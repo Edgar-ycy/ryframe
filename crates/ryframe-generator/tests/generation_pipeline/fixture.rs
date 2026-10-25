@@ -69,7 +69,7 @@ pub(super) fn verify(frontend_source: &Path, target_dir: &Path) {
     frontend_before.verify().unwrap();
 }
 
-pub(super) fn verify_conflicts(frontend_source: &Path, target_dir: &Path) {
+pub(super) fn verify_conflicts(frontend_source: &Path, target_dir: &Path, cases: &[(&str, &str)]) {
     let backend_before =
         snapshot::SourceSnapshot::capture(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
             .unwrap();
@@ -108,12 +108,7 @@ pub(super) fn verify_conflicts(frontend_source: &Path, target_dir: &Path) {
         &backend,
         Some(&frontend),
         "pipeline_business",
-        &[
-            ("resource", "业务资源名称冲突"),
-            ("table", "业务表名冲突"),
-            ("route", "业务路由冲突"),
-            ("permission", "业务权限与其他资源或目录冲突"),
-        ],
+        cases,
         |sync| {
             let output = std::process::Command::new(env!("CARGO_BIN_EXE_ryframe-generate"))
                 .args([

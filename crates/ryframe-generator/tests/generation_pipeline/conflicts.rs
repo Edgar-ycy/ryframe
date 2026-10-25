@@ -82,7 +82,7 @@ fn fixture_conflict_module(
     let namespace = module.replace('_', "-");
     let resource = name.replace('_', "-");
     let extra = if shared { "\n[resources.extension_permissions]\nuse_shared='fixture-first:shared:use'\n" } else { "" };
-    let catalog = format!("version=1\n[[resources]]\nname={name:?}\nmodule='business'\nsystem_tenant_only=true\n[resources.labels]\nzh_cn='夹具'\nen='Fixture'\n[resources.menu]\nkey='{namespace}.{resource}'\nparent='system'\norder=0\n[resources.menu.labels]\nzh_cn='夹具'\nen='Fixture'\n[resources.route]\nkey='{namespace}.{resource}'\npath={route:?}\n[resources.permissions]\ncreate='{namespace}:{resource}:add'\nread='{namespace}:{resource}:list'\nlist='{namespace}:{resource}:list'\nupdate='{namespace}:{resource}:edit'\ndelete='{namespace}:{resource}:remove'\n{extra}");
+    let catalog = format!("version=1\n[[resources]]\nname={name:?}\nmodule='business'\nsystem_tenant_only=true\n[resources.labels]\nzh_cn='夹具'\nen='Fixture'\n[resources.menu]\nkey='{namespace}.{resource}'\nparent='system'\norder=10\n[resources.menu.labels]\nzh_cn='夹具'\nen='Fixture'\n[resources.route]\nkey='{namespace}.{resource}'\npath={route:?}\n[resources.permissions]\ncreate='{namespace}:{resource}:add'\nread='{namespace}:{resource}:list'\nlist='{namespace}:{resource}:list'\nupdate='{namespace}:{resource}:edit'\ndelete='{namespace}:{resource}:remove'\n{extra}");
     ryframe_sdk::BusinessModuleBuilder::new(module)
         .resources([descriptor]).control_tables(tables)
         .access_catalog(Box::leak(catalog.into_boxed_str())).build()
