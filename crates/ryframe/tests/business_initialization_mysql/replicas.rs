@@ -6,6 +6,8 @@ use tokio::task::JoinHandle;
 
 #[path = "replicas/configuration.rs"]
 mod configuration;
+#[path = "replicas/diagnostics.rs"]
+mod diagnostics;
 #[path = "replicas/transport.rs"]
 mod transport;
 use configuration::{Configuration, REPLICA};
@@ -49,6 +51,7 @@ async fn scenario(
     );
     let proxy = transport::Proxy::start(&binding.app.database.primary).await?;
     let config = binding.derive(&primary_id.1, &replica_id.1, proxy.port())?;
+    diagnostics::install(&config)?;
     let cluster = ryframe::boot::datasource::connect(&config)
         .await
         .map_err(message)?;
