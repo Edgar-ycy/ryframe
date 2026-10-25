@@ -70,31 +70,13 @@ fn resource_workspace_compilation_with_profile(
         .into());
     }
     let jobs = jobs.to_string();
-    let mut args = vec![
-        "test",
-        "--locked",
-        "--target-dir",
-        target_dir,
-        "-p",
-        "ryframe-generator",
-        "--test",
-        RESOURCE_WORKSPACE_TEST,
-        "--no-run",
-        "--message-format=json-render-diagnostics",
-    ];
-    if profile == ResourceWorkspaceProfile::Full {
-        args.extend(["--test", CONFLICT_TEST_TARGET]);
-    }
-    let output =
-        command_output_with_env(root, "cargo", &args, &[("CARGO_BUILD_JOBS", jobs.as_str())])?;
-    let executable = resource_test_executable_from_messages(&output, RESOURCE_WORKSPACE_TEST)?;
+    let (executable, conflicts) = compile_resource_tests(root, target_dir, &jobs, profile)?;
     let executable = executable
         .to_str()
         .ok_or("资源 Workspace 测试可执行文件路径不是有效 UTF-8")?;
     let shared_target = resolve_target_dir(root, target_dir);
     let control = resource_workspace_control(root, &frontend_dir, &shared_target, profile)?;
-    let conflicts = if profile == ResourceWorkspaceProfile::Full {
-        let path = resource_test_executable_from_messages(&output, CONFLICT_TEST_TARGET)?;
+    if let Some(path) = &conflicts {
         let program = path.to_str().ok_or("冲突测试程序路径不是有效 UTF-8")?;
         let listed = command_output_with_env(
             control.path(),
@@ -103,10 +85,7 @@ fn resource_workspace_compilation_with_profile(
             &[("CARGO_BUILD_JOBS", jobs.as_str())],
         )?;
         validate_resource_conflict_tests(&listed)?;
-        Some(path)
-    } else {
-        None
-    };
+    }
     run_with_env_removed(
         control.path(),
         executable,
@@ -124,6 +103,40 @@ fn resource_workspace_compilation_with_profile(
         )?;
     }
     Ok(())
+}
+
+fn compile_resource_tests(
+    root: &Path,
+    target_dir: &str,
+    jobs: &str,
+    profile: ResourceWorkspaceProfile,
+) -> Result<(PathBuf, Option<PathBuf>)> {
+    let mut args = vec![
+        "test",
+        "--locked",
+        "--target-dir",
+        target_dir,
+        "-p",
+        "ryframe-generator",
+        "--test",
+        RESOURCE_WORKSPACE_TEST,
+        "--no-run",
+        "--message-format=json-render-diagnostics",
+    ];
+    if profile == ResourceWorkspaceProfile::Full {
+        args.extend(["--test", CONFLICT_TEST_TARGET]);
+    }
+    let output = command_output_with_env(root, "cargo", &args, &[("CARGO_BUILD_JOBS", jobs)])?;
+    let executable = resource_test_executable_from_messages(&output, RESOURCE_WORKSPACE_TEST)?;
+    let conflicts = if profile == ResourceWorkspaceProfile::Full {
+        Some(resource_test_executable_from_messages(
+            &output,
+            CONFLICT_TEST_TARGET,
+        )?)
+    } else {
+        None
+    };
+    Ok((executable, conflicts))
 }
 
 pub(crate) fn resolve_frontend_dir(root: &Path, frontend_dir: &Path) -> Result<PathBuf> {
