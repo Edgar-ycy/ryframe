@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Formal adoption of existing tables uses read-only control framework ledger and physical-schema prechecks without requiring new business permissions or menus to be seeded first. Normal verify/API/Worker retain complete access-catalog verification. Confirm adoption by inspecting the original plan, explicitly run up for required access initialization, then perform full verification; preserve rejection of unknown results, schema drift and incorrect targets.
+
 - Fix initial-password-change sessions incorrectly rejecting context reads and password changes after nested routing rewrites the URI. Check the existing method and path allowlist against the original full URI, preserve business and message-ticket restrictions and normal permission checks, and cover nested behavior with HTTP middleware requests.
 
 - Fix generated business models and entities with JSON fields referencing an undeclared direct `serde_json` dependency. Generate the type through the SDK's public export and include a JSON field in the existing real business compilation scenario.
