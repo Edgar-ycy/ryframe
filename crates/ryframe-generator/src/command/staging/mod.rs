@@ -38,7 +38,6 @@ pub(super) fn execute(plan: &GenerationPlan, tables: Option<&[TableInfo]>) -> Re
     let pipeline_target = cache.join("pipeline");
     println!("→ 编译候选模型并生成整批 CRUD 与迁移");
     let mut backend_allowed = backend::generate(plan, &backend.path, tables, &catalog_target)?;
-    preflight::validate(&backend.path, &pipeline_target)?;
     let mut frontend_allowed = BTreeSet::new();
     let frontend = if let Some(root) = &frontend_root {
         let frontend = CandidateWorkspace::create(root, false)?;
@@ -52,6 +51,7 @@ pub(super) fn execute(plan: &GenerationPlan, tables: Option<&[TableInfo]>) -> Re
         backend_allowed.insert("openapi/openapi.json".into());
         Some(frontend)
     } else {
+        preflight::validate(&backend.path, &pipeline_target)?;
         None
     };
     let backend_changes = backend.changes(&backend_allowed)?;
