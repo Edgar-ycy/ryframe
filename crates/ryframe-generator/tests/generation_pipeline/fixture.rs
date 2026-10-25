@@ -5,6 +5,9 @@ use ryframe_generator::command::{GenerationBuilder, GenerationOperation};
 #[path = "../../src/command/staging/snapshot.rs"]
 mod snapshot;
 
+#[path = "conflicts.rs"]
+mod conflicts;
+
 pub(super) fn verify(frontend_source: &Path, target_dir: &Path) {
     let backend_before =
         snapshot::SourceSnapshot::capture(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
@@ -70,6 +73,15 @@ pub(super) fn verify(frontend_source: &Path, target_dir: &Path) {
     failed_backend.verify().unwrap();
     failed_frontend.verify().unwrap();
     fs::remove_file(fault).unwrap();
+    conflicts::verify(&backend, Some(&frontend), "pipeline_business", |sync| {
+        GenerationBuilder::new(&backend)
+            .operation(GenerationOperation::Resource)
+            .package("pipeline-business")
+            .sync_frontend(sync)
+            .write(true)
+            .plan()?
+            .execute()
+    });
     backend_before.verify().unwrap();
     frontend_before.verify().unwrap();
 }

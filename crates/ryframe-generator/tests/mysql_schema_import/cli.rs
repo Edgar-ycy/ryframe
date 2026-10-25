@@ -18,6 +18,9 @@ mod frontend;
 #[path = "../../src/command/staging/snapshot.rs"]
 mod snapshot;
 
+#[path = "../generation_pipeline/conflicts.rs"]
+mod conflicts;
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn actual_cli_imports_two_tables_from_business_subdirectory_without_database_writes() {
     mysql::run_mysql_test("cliimport", |database| async move {
@@ -76,6 +79,18 @@ async fn actual_cli_imports_two_tables_from_business_subdirectory_without_databa
         }
         mysql::require_count(&database, "SELECT COUNT(*) AS value FROM table1 WHERE name='existing' AND CAST(price AS CHAR)='90071992547409.123456'", 1).await?;
         mysql::require_count(&database, "SELECT COUNT(*) AS value FROM information_schema.tables WHERE table_schema=DATABASE()", 3).await?;
+        // 新模型尚未安装，避免只在零差异重跑上证明冲突不会留下半批资产。
+        mysql::execute(&database, "CREATE TABLE table3 (id BIGINT NOT NULL PRIMARY KEY, name VARCHAR(32) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci").await?;
+        assert!(!business.join("src/resources/table3.rs").exists());
+        conflicts::verify(&root, frontend.as_ref().map(|value| value.path.as_path()), "cli_import_business", |sync| {
+            let mut command = import_command(&root, &configuration, "table1,table2,table3")?;
+            command.args([if sync { "--sync-frontend" } else { "--no-sync-frontend" }, "--write"]);
+            let output = command.output().map_err(message)?;
+            configuration.verify()?;
+            require_success(output)
+        });
+        mysql::require_count(&database, "SELECT COUNT(*) AS value FROM table1 WHERE name='existing' AND CAST(price AS CHAR)='90071992547409.123456'", 1).await?;
+        mysql::require_count(&database, "SELECT COUNT(*) AS value FROM information_schema.tables WHERE table_schema=DATABASE()", 4).await?;
         configuration.verify()?;
         original.verify()?;
         Ok(())
