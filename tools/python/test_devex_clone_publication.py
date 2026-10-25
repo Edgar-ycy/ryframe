@@ -1,6 +1,7 @@
 """阶段发布的真实控制器退出及外层来源失败回归；不连接业务服务。"""
 from contextlib import contextmanager
 import os
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import devex_clone_run as run
 import devex_clone_run_state as state
 from devex_clone_capture import read_json, write_json
+from rate_limit_tool import tool_binding
 import test_devex_clone_run as fixtures
 
 
@@ -35,24 +37,37 @@ class PublicationTests(unittest.TestCase):
         return result
 
     def test_real_exit_after_directory_lock_cleanup_is_recoverable_in_same_run(self):
+        native_tool = tool_binding()
+        self.assertIsNotNone(native_tool, "此用例必须通过安装受管工具绑定的正式检查入口运行")
         child_code = (
             "from pathlib import Path\nfrom contextlib import nullcontext\nfrom unittest.mock import patch\n"
             "import os,sys\nimport devex_clone_run as run\n"
+            "from rate_limit_tool import install_verified_binding\n"
+            "install_verified_binding(sys.argv[3])\n"
+            "def interrupt_publication(directory, number, **options):\n"
+            " if options.get('error') is not None: raise options['error']\n"
+            " assert not (directory / 'run.lock').exists()\n"
+            " assert options['result'] == {'status':'copy_completed'}\n"
+            " assert run.load_state(directory)['attempts'][-1]['status'] == 'running'\n"
+            " assert (directory / f'controller-{number:04d}.json').is_file()\n"
+            " os._exit(73)\n"
             "with patch('source_fingerprints.current_execution_source', return_value={'fixture':'child'}), "
             "patch('source_fingerprints.artifact_sources', return_value=nullcontext()), "
             "patch.object(run,'run_copy', return_value={'status':'copy_completed'}), "
-            "patch.object(run,'finish', side_effect=lambda *a, **k: os._exit(73)):\n"
+            "patch.object(run,'finish', side_effect=interrupt_publication):\n"
             " run.execute(Path(sys.argv[1]), Path(sys.argv[2]), 'copy', 'run')\n"
         )
         environment = dict(os.environ, PYTHONPATH=os.pathsep.join([str(Path(run.__file__).parent),
                            str(Path(sys.modules["process_guard"].__file__).parent)]))
-        child = subprocess.run([sys.executable, "-c", child_code, str(self.backend), str(self.directory)],
+        child = subprocess.run([sys.executable, "-c", child_code, str(self.backend), str(self.directory),
+                                json.dumps(native_tool, ensure_ascii=False)],
                                env=environment, capture_output=True, timeout=15,
                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
         self.assertEqual(child.returncode, 73, child.stderr.decode(errors="replace"))
         self.assertFalse((self.directory / "run.lock").exists())
         self.assertEqual(state.load_state(self.directory)["attempts"][0]["status"], "running")
         descriptor = state.pending_controller(self.directory)
+        self.assertIsNotNone(descriptor)
         self.assertEqual(Path(descriptor["path"]).name, "controller-0001.json")
         controller = state.controller_observation(self.directory)
         self.assertTrue(controller["process_missing"])
