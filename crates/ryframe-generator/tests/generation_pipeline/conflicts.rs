@@ -6,16 +6,12 @@ pub(super) fn verify(
     backend: &Path,
     frontend: Option<&Path>,
     business: &str,
+    cases: &[(&str, &str)],
     mut execute: impl FnMut(bool) -> Result<(), String>,
 ) {
     let path = backend.join("crates/ryframe/src/business.rs");
     let original = fs::read_to_string(&path).unwrap();
-    for (case, expected) in [
-        ("resource", "业务资源名称冲突"),
-        ("table", "业务表名冲突"),
-        ("route", "业务路由冲突"),
-        ("permission", "业务权限与其他资源或目录冲突"),
-    ] {
+    for &(case, expected) in cases {
         let source = registration(&original, business, case);
         fs::write(&path, source).unwrap();
         let before = SourceSnapshot::capture(backend).unwrap();

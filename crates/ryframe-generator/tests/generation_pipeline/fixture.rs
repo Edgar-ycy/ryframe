@@ -1,4 +1,7 @@
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use ryframe_generator::command::{GenerationBuilder, GenerationOperation};
 
@@ -12,25 +15,14 @@ pub(super) fn verify(frontend_source: &Path, target_dir: &Path) {
     let backend_before =
         snapshot::SourceSnapshot::capture(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
             .unwrap();
-    let backend_source = &backend_before.root;
     let frontend_before = snapshot::SourceSnapshot::capture(frontend_source).unwrap();
     assert!(
         backend_before
             .input_paths()
             .any(|path| path == Path::new("Cargo.toml"))
     );
-    let backend_cache = backend_source.join(".local-tests/generation-pipeline");
-    let frontend_cache = frontend_source.join(".local-tests/generation-pipeline");
-    fs::create_dir_all(&backend_cache).unwrap();
-    fs::create_dir_all(&frontend_cache).unwrap();
-    let backend_scope = tempfile::tempdir_in(backend_cache).unwrap();
-    let frontend_scope = tempfile::tempdir_in(frontend_cache).unwrap();
-    let backend = backend_scope.path().join("backend");
-    let frontend = frontend_scope.path().join("frontend");
-    backend_before.copy_to(&backend).unwrap();
-    frontend_before.copy_to(&frontend).unwrap();
-    fs::create_dir_all(backend.join(".local-tests")).unwrap();
-    fs::write(backend.join(".local-tests/tools.toml"), format!("[workspace]\nfrontend_dir={:?}\n[generator]\ntarget_dir={:?}\npackage='pipeline-business'\nsync_frontend=true\n", frontend.to_string_lossy(), target_dir.to_string_lossy())).unwrap();
+    let (_backend_scope, _frontend_scope, backend, frontend) =
+        prepare(&backend_before, &frontend_before, target_dir);
     bootstrap(&backend);
     let model = backend.join("crates/pipeline-business/src/resources/mod.rs");
     fs::write(&model, MODELS).unwrap();
@@ -73,7 +65,27 @@ pub(super) fn verify(frontend_source: &Path, target_dir: &Path) {
     failed_backend.verify().unwrap();
     failed_frontend.verify().unwrap();
     fs::remove_file(fault).unwrap();
-    conflicts::verify(&backend, Some(&frontend), "pipeline_business", |sync| {
+    backend_before.verify().unwrap();
+    frontend_before.verify().unwrap();
+}
+
+pub(super) fn verify_conflicts(frontend_source: &Path, target_dir: &Path) {
+    let backend_before =
+        snapshot::SourceSnapshot::capture(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .unwrap();
+    let frontend_before = snapshot::SourceSnapshot::capture(frontend_source).unwrap();
+    let (_backend_scope, _frontend_scope, backend, frontend) =
+        prepare(&backend_before, &frontend_before, target_dir);
+    GenerationBuilder::new(&backend)
+        .operation(GenerationOperation::NewBusiness("pipeline-business".into()))
+        .write(true)
+        .plan()
+        .unwrap()
+        .execute()
+        .unwrap();
+    let model = backend.join("crates/pipeline-business/src/resources/mod.rs");
+    fs::write(&model, MODELS).unwrap();
+    let generate = |sync| {
         GenerationBuilder::new(&backend)
             .operation(GenerationOperation::Resource)
             .package("pipeline-business")
@@ -81,9 +93,78 @@ pub(super) fn verify(frontend_source: &Path, target_dir: &Path) {
             .write(true)
             .plan()?
             .execute()
-    });
+    };
+    // 仅构建一次有效后端 baseline；不执行原前端正链、重复生成或 TS 故障链。
+    generate(false).unwrap();
+    fs::write(
+        model,
+        MODELS.replace(
+            "pub name: String,",
+            "pub name: String,\n    pub note: Option<String>,",
+        ),
+    )
+    .unwrap();
+    conflicts::verify(
+        &backend,
+        Some(&frontend),
+        "pipeline_business",
+        &[
+            ("resource", "业务资源名称冲突"),
+            ("table", "业务表名冲突"),
+            ("route", "业务路由冲突"),
+            ("permission", "业务权限与其他资源或目录冲突"),
+        ],
+        |sync| {
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_ryframe-generate"))
+                .args([
+                    "resource",
+                    "--package",
+                    "pipeline-business",
+                    "--write",
+                    if sync {
+                        "--sync-frontend"
+                    } else {
+                        "--no-sync-frontend"
+                    },
+                ])
+                .current_dir(backend.join("crates/pipeline-business/src"))
+                .output()
+                .map_err(|error| error.to_string())?;
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                ))
+            }
+        },
+    );
     backend_before.verify().unwrap();
     frontend_before.verify().unwrap();
+}
+
+fn prepare(
+    backend_before: &snapshot::SourceSnapshot,
+    frontend_before: &snapshot::SourceSnapshot,
+    target_dir: &Path,
+) -> (tempfile::TempDir, tempfile::TempDir, PathBuf, PathBuf) {
+    let backend_cache = backend_before.root.join(".local-tests/generation-pipeline");
+    let frontend_cache = frontend_before
+        .root
+        .join(".local-tests/generation-pipeline");
+    fs::create_dir_all(&backend_cache).unwrap();
+    fs::create_dir_all(&frontend_cache).unwrap();
+    let backend_scope = tempfile::tempdir_in(backend_cache).unwrap();
+    let frontend_scope = tempfile::tempdir_in(frontend_cache).unwrap();
+    let backend = backend_scope.path().join("backend");
+    let frontend = frontend_scope.path().join("frontend");
+    backend_before.copy_to(&backend).unwrap();
+    frontend_before.copy_to(&frontend).unwrap();
+    fs::create_dir_all(backend.join(".local-tests")).unwrap();
+    fs::write(backend.join(".local-tests/tools.toml"), format!("[workspace]\nfrontend_dir={:?}\n[generator]\ntarget_dir={:?}\npackage='pipeline-business'\nsync_frontend=true\n", frontend.to_string_lossy(), target_dir.to_string_lossy())).unwrap();
+    (backend_scope, frontend_scope, backend, frontend)
 }
 
 fn bootstrap(root: &Path) {

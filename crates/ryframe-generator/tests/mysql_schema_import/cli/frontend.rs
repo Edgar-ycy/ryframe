@@ -5,7 +5,7 @@ use std::{
 };
 
 pub(super) struct Candidate {
-    pub(super) path: PathBuf,
+    path: PathBuf,
     target: PathBuf,
     original: SourceSnapshot,
     _directory: tempfile::TempDir,
