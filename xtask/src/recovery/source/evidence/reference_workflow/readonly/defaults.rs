@@ -34,13 +34,13 @@ fn parse(raw: &str) -> Result<BTreeMap<String, String>> {
             continue;
         }
         let indent = line.chars().take_while(|ch| ch.is_whitespace()).count();
-        if let Some((key, previous_indent)) = &previous {
-            if indent > *previous_indent {
-                let value = values.get_mut(key).ok_or("INI 字段缺失")?;
-                value.push('\n');
-                value.push_str(stripped);
-                continue;
-            }
+        if let Some((key, previous_indent)) = &previous
+            && indent > *previous_indent
+        {
+            let value = values.get_mut(key).ok_or("INI 字段缺失")?;
+            value.push('\n');
+            value.push_str(stripped);
+            continue;
         }
         if stripped.starts_with('[') {
             let end = stripped.rfind(']').ok_or("MySQL 凭据段格式无效")?;
