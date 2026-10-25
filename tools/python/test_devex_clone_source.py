@@ -341,10 +341,7 @@ class SourceExportTests(unittest.TestCase):
                 self.assertEqual(self.fixture.calls, [])
                 path.write_bytes(original)
 
-    def test_malformed_current_identity_and_missing_producer_registry_fail_before_resources(self):
-        self.fixture.mocks[-2].return_value = {"pid": 100, "started": "other", "executable": "unknown"}
-        self.failed("source_generation_before")
-        self.fixture.mocks[-2].return_value = None
+    def test_missing_producer_registry_fails_before_resources(self):
         self.fixture.registry["processes"] = self.fixture.registry["processes"][:2]
         path = Path(self.fixture.request["producers_registry"]["path"])
         self.fixture.request["producers_registry"] = self.fixture.bind(path, self.fixture.registry)
@@ -353,19 +350,22 @@ class SourceExportTests(unittest.TestCase):
         self.failed("source_generation_before")
         self.assertEqual(self.fixture.calls, [])
 
-    def test_newer_pid_generations_preserve_original_source_generation(self):
-        item = self.fixture
-        identities = {row["identity"]["pid"]: row["identity"] for row in item.registry["processes"]}
-        original = proof.verify_generation(item.backend, item.request, item)
-        item.mocks[-2].side_effect = lambda pid: {**identities[pid], "started": str(int(identities[pid]["started"]) + 1)}
-        self.assertEqual(proof.verify_generation(item.backend, item.request, item), original)
-
     def test_extra_registered_producer_is_checked_even_when_api_and_worker_are_stopped(self):
         identity = self.fixture.registry["processes"][-1]["identity"]
-        self.fixture.mocks[-2].side_effect = lambda pid: identity if pid == identity["pid"] else None
-        self.failed("source_generation_before")
+
+        def require_stopped(expected):
+            if expected == identity:
+                raise ValueError("额外 producer 停止证明拒绝")
+
+        self.fixture.mocks[-2].side_effect = require_stopped
+        failure = self.failed("source_generation_before")
+        self.assertEqual(failure["error_type"], "ValueError")
+        self.assertIn("额外 producer 停止证明拒绝", failure["reason"])
         self.assertEqual(self.fixture.calls, [])
-        self.assertEqual([call.args[0] for call in self.fixture.mocks[-2].call_args_list], [100, 101, 102])
+        self.assertEqual(
+            [call.args[0] for call in self.fixture.mocks[-2].call_args_list],
+            [item["identity"] for item in self.fixture.registry["processes"]],
+        )
 
     def test_registered_empty_target_cannot_be_omitted_from_inventory(self):
         value = copy.deepcopy(self.fixture.request["source"]["databases"][-1])
