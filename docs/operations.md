@@ -48,7 +48,7 @@ docker compose -f deploy/compose.prod.yml up -d
 | 现象 | 核对与处理 |
 | --- | --- |
 | 限流拒绝 | 区分租户配额、账号策略和基础设施故障。只在确认业务容量允许后调整配置，不删除限流键或绕过租户边界。 |
-| API 必需数据库启动失败 | 诊断区分连接池建立与 PING 阶段，标明安全目标、`database.primary` 或 `database.sources[i]` 及 source name，并保留脱敏后的底层原因；本次 API 尚未绑定监听。核对所选配置的 host/port/database、MySQL 服务监听、网络、账号及数据库访问权限、TLS/证书和连接/获取超时与池容量，修复后重新启动；pool timeout 本身不证明密码错误。日志不输出用户名、密码、凭据 URL 或私钥。 |
+| 必需数据库启动失败 | 诊断区分连接池建立与 PING 阶段，标明安全目标、`database.primary` 或 `database.sources[i]` 及 source name，并保留脱敏后的底层原因；本次进程启动已中止，尚未进入服务监听阶段。核对所选配置的 host/port/database、MySQL 服务监听、网络、账号及数据库访问权限、TLS/证书和连接/获取超时与池容量，修复后重新启动；pool timeout 本身不证明密码错误。日志不输出用户名、密码、凭据 URL 或私钥。 |
 | 数据库副本与读回退 | 检查复制延迟、连接健康和 read consistency。授权、任务、导出与状态变更必须回到主库；不要把强一致读临时改为副本读。 |
 | 后台任务 | 检查 lease、heartbeat、attempt、公开错误和死信状态。数据库会拒绝重复领取；修复原因后使用受控重试，不直接改任务终态。 |
 | 定时调度 | 核对表达式、时区、misfire 策略和下一次运行时间。避免同一业务任务由多个 scheduler 重复创建。 |

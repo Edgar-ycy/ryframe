@@ -8,6 +8,10 @@ const REPLICA_HEALTH_INTERVAL: Duration = Duration::from_secs(5);
 const REPLICA_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const REPLICA_RECONNECT_MAX_DELAY: Duration = Duration::from_secs(60);
 
+#[cfg(test)]
+#[path = "../../tests/boot_contract/datasource_diagnostics.rs"]
+mod tests;
+
 /// 连接主数据库、可选副本和具名数据源。
 /// 主库和具名数据源连接失败仍会导致启动失败；副本以降级状态启动，避免短暂的副本
 /// 故障阻止 API 提供由主库支撑的服务。
@@ -102,7 +106,7 @@ fn startup_database_error(
     };
     let message = format!(
         "必需数据库依赖启动失败：阶段={phase}；字段={field}；name={name}；目标=[{host}]:{}/{database}；原因链= {cause} ；\
-         本次必需依赖准备已中止，API 尚未绑定监听。请核对当前所选配置文件中的 \
+         本次进程启动已中止，尚未进入服务监听阶段。请核对当前所选配置文件中的 \
          {field}.host、port、database，确认 MySQL 服务监听与网络可达、账号连接及数据库访问权限、\
          tls_mode 与 CA/客户端证书/私钥配置；结合底层原因检查 connect_timeout_secs={}、\
          acquire_timeout_secs={} 和连接池容量，修复后重新启动。超时本身不能证明凭据错误。",
@@ -200,7 +204,7 @@ fn redact_database_diagnostic(config: &AppConfig, message: &str) -> String {
         redacted = redacted.replace(&secret, "<已隐藏>");
     }
     if redacted.contains("-----BEGIN") && redacted.contains("PRIVATE KEY-----") {
-        return "数据库启动诊断包含私钥材料，已隐藏；必需依赖准备已中止，API 尚未绑定监听；请核对所选配置的数据库 TLS 字段及私钥格式后重新启动".into();
+        return "数据库启动诊断包含私钥材料，已隐藏；本次进程启动已中止，尚未进入服务监听阶段；请核对所选配置的数据库 TLS 字段及私钥格式后重新启动".into();
     }
     redacted
 }
