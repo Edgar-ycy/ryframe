@@ -2,7 +2,7 @@ use super::*;
 use ryframe_config::{DatabaseReplicaConfig, DatabaseSourceConfig};
 
 #[test]
-fn required_database_diagnostics_preserve_context_and_hide_sensitive_causes() {
+fn required_database_diagnostic_context_is_preserved() {
     let config = diagnostic_configuration();
 
     for (connection, field, name) in [
@@ -41,7 +41,11 @@ fn required_database_diagnostics_preserve_context_and_hide_sensitive_causes() {
             }
         }
     }
+}
 
+#[test]
+fn required_database_diagnostics_hide_credentials_and_uris() {
+    let config = diagnostic_configuration();
     let mut forbidden = Vec::new();
     for connection in std::iter::once(&config.database.primary)
         .chain(
@@ -109,7 +113,11 @@ fn required_database_diagnostics_preserve_context_and_hide_sensitive_causes() {
     assert!(actual.contains("access denied"));
     assert!(actual.contains("database.primary"));
     assert!(actual.contains("修复后重新启动"));
+}
 
+#[test]
+fn required_database_diagnostics_hide_pem_and_keep_repair_guidance() {
+    let config = diagnostic_configuration();
     let pem = "-----BEGIN PRIVATE KEY-----\nSYNTHETIC-KEY-MATERIAL\n-----END PRIVATE KEY-----";
     let actual = startup_database_error(
         &config,
