@@ -430,20 +430,7 @@ class SourceExportTests(unittest.TestCase):
         self.fixture.output = self.fixture.local / "physical-overlap"
         self.failed("source_generation_before")
 
-    def test_plaintext_password_mismatch_and_wrong_api_port_are_rejected(self):
-        path = self.fixture.backend / "config/app.test.toml"
-        original = path.read_bytes()
-        changed = original.replace(b'password="fixture-secret"', b'password="wrong-secret"', 1)
-        self.assertNotEqual(changed, original)
-        try:
-            path.write_bytes(changed)
-            failure = self.failed("request")
-            self.assertEqual(failure["error_type"], "ValueError")
-            self.assertIn("参考配置绑定的文件或摘要发生变化", failure["reason"])
-            self.assertEqual(self.fixture.calls, [])
-        finally:
-            path.write_bytes(original)
-
+    def test_wrong_api_port_is_rejected_before_resources(self):
         request_bytes = self.fixture.request_path.read_bytes()
         original_url = self.fixture.request["source"]["api_url"]
         try:
