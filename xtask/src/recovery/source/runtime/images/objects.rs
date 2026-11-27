@@ -84,6 +84,26 @@ pub(super) fn verify(
     verify_bound(backend, selected, directory, expected, max_bytes, None)
 }
 
+#[cfg(windows)]
+pub(super) fn verify_held(
+    backend: &Path,
+    selected: &Value,
+    directory: &Path,
+    expected: &Value,
+    max_bytes: u64,
+    image: &super::held::Image<'_>,
+) -> Result<Value> {
+    verify_evidence(
+        backend,
+        selected,
+        directory,
+        expected,
+        max_bytes,
+        None,
+        Some(image),
+    )
+}
+
 fn verify_bound(
     backend: &Path,
     selected: &Value,
@@ -91,6 +111,27 @@ fn verify_bound(
     expected: &Value,
     max_bytes: u64,
     proofs: Option<&mut saved::ProofDigest>,
+) -> Result<Value> {
+    verify_evidence(
+        backend,
+        selected,
+        directory,
+        expected,
+        max_bytes,
+        proofs,
+        #[cfg(windows)]
+        None,
+    )
+}
+
+fn verify_evidence(
+    backend: &Path,
+    selected: &Value,
+    directory: &Path,
+    expected: &Value,
+    max_bytes: u64,
+    proofs: Option<&mut saved::ProofDigest>,
+    #[cfg(windows)] image: Option<&super::held::Image<'_>>,
 ) -> Result<Value> {
     common::local_directory(backend, directory, "完整像对象证据")?;
     reject_failure(directory)?;
@@ -116,7 +157,16 @@ fn verify_bound(
         return Err("对象实际载荷大小不等于已登记大小".into());
     }
     let mut files = evidence_names();
-    let held = Inputs::open(files.iter().map(|name| directory.join(name)))?;
+    #[cfg(windows)]
+    let guard_body = image.is_none();
+    #[cfg(not(windows))]
+    let guard_body = true;
+    let held = Inputs::open(
+        files
+            .iter()
+            .filter(|name| guard_body || name.as_str() != "object.bin")
+            .map(|name| directory.join(name)),
+    )?;
     reject_failure(directory)?;
     let configuration = &selected["s3"]["configuration"];
     let objects = app_configuration::public_configuration(backend, configuration)?;
@@ -130,6 +180,12 @@ fn verify_bound(
     let head = document::read(&directory.join("head-before.json"))?;
     let get = document::read(&directory.join("get.json"))?;
     let repeated = document::read(&directory.join("head-after.json"))?;
+    #[cfg(windows)]
+    let actual = match image {
+        Some(image) => image.object_body(&body, bytes)?,
+        None => digest::file(&body)?,
+    };
+    #[cfg(not(windows))]
     let actual = digest::file(&body)?;
     let calculated = result(
         &request,

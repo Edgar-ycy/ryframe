@@ -7,17 +7,19 @@ use sha2::{Digest, Sha256};
 use crate::{
     Result,
     recovery::clone::native::{
-        digest,
-        export::inventory as logical_inventory,
-        input::BUCKETS,
-        json as document,
-        resources::common,
-        target_verify::{guard::Inputs, tree},
+        digest, export::inventory as logical_inventory, input::BUCKETS, json as document,
+        resources::common, target_verify::tree,
     },
 };
 
+#[cfg(not(windows))]
+use crate::recovery::clone::native::target_verify::guard::Inputs;
+
 #[path = "images/capture.rs"]
 pub(super) mod capture;
+#[cfg(windows)]
+#[path = "images/held.rs"]
+mod held;
 
 #[path = "images/inventory.rs"]
 pub(super) mod inventory;
@@ -54,6 +56,9 @@ pub(super) fn verify(
     let path = common::bound_file(backend, descriptor, "来源完整像")?;
     let directory = path.parent().ok_or("来源完整像缺少目录")?;
     let before = tree::snapshot(backend, directory, false)?;
+    #[cfg(windows)]
+    let held = held::Image::open(directory, &before)?;
+    #[cfg(not(windows))]
     let held = Inputs::open(tree::files(directory, &before)?)?;
     let value = common::read_bound(backend, descriptor, "来源完整像")?;
     document::exact(&value, FIELDS, "来源完整像")?;
@@ -99,14 +104,34 @@ pub(super) fn verify(
     let databases = inventory::verify(backend, &value["inventory"], selected, execution)?;
     verify_raw(backend, directory, &value, &databases)?;
     verify_owners(backend, directory, &value, selected)?;
-    verify_objects(backend, directory, &value, selected, predecessor)?;
+    verify_objects(
+        backend,
+        directory,
+        &value,
+        selected,
+        predecessor,
+        #[cfg(windows)]
+        &held,
+    )?;
     verify_logical(backend, directory, &value, selected, &models, &databases)?;
-    held.check()?;
-    if tree::snapshot(backend, directory, false)? != before {
-        return Err("来源完整像核验期间原始证据、目录或文件集合变化".into());
+    #[cfg(windows)]
+    held.verify_final_snapshot(backend)?;
+    #[cfg(not(windows))]
+    {
+        held.check()?;
+        verify_snapshot(backend, directory, &before)?;
     }
     common::bound_file(backend, descriptor, "来源完整像")?;
+    #[cfg(windows)]
+    held.check_identities()?;
     Ok(value)
+}
+
+fn verify_snapshot(backend: &Path, directory: &Path, before: &Value) -> Result<()> {
+    if tree::snapshot(backend, directory, false)? != *before {
+        return Err("来源完整像核验期间原始证据、目录或文件集合变化".into());
+    }
+    Ok(())
 }
 
 fn verify_schema_files(backend: &Path, directory: &Path, value: &Value) -> Result<()> {
@@ -187,6 +212,7 @@ fn verify_objects(
     value: &Value,
     selected: &Value,
     predecessor: &Value,
+    #[cfg(windows)] held: &held::Image<'_>,
 ) -> Result<()> {
     let mut observed = BUCKETS
         .iter()
@@ -211,13 +237,12 @@ fn verify_objects(
             &["bytes", "sha256", "metadata", "identity"],
             "完整对象像",
         )?;
-        let capture = objects::verify(
-            backend,
-            selected,
-            path.parent().ok_or("对象证据缺少目录")?,
-            &json!({"bytes":expected["bytes"],"sha256":expected["sha256"]}),
-            max,
-        )?;
+        let object = path.parent().ok_or("对象证据缺少目录")?;
+        let digest = json!({"bytes":expected["bytes"],"sha256":expected["sha256"]});
+        #[cfg(windows)]
+        let capture = objects::verify_held(backend, selected, object, &digest, max, held)?;
+        #[cfg(not(windows))]
+        let capture = objects::verify(backend, selected, object, &digest, max)?;
         let rows = observed.get_mut(bucket).ok_or("完整像对象包含未知桶")?;
         if rows
             .insert(
