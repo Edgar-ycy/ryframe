@@ -1,12 +1,11 @@
 use ryframe_application::ports::tenant_data::{
-    CreateTenantDataMigrationRecord, TenantDataBackupPointRecord, TenantDataMigrationItemRecord,
-    TenantDataMigrationRecord, TenantDataPlacementRecord, TenantOperationLeaseRecord,
+    CreateTenantDataMigrationRecord, TenantDataMigrationItemRecord, TenantDataMigrationRecord,
+    TenantDataPlacementRecord, TenantOperationLeaseRecord,
 };
 use ryframe_db::{
     entities::tenant::{
-        data_backup_point as tenant_data_backup_point, data_migration as tenant_data_migration,
-        data_migration_item as tenant_data_migration_item, data_placement as tenant_data_placement,
-        operation_lease as tenant_operation_lease,
+        data_migration as tenant_data_migration, data_migration_item as tenant_data_migration_item,
+        data_placement as tenant_data_placement, operation_lease as tenant_operation_lease,
     },
     repositories::{CreateTenantDataMigration, ValidatedTenantDataBackup},
 };
@@ -181,30 +180,6 @@ pub fn map_placement_model(record: TenantDataPlacementRecord) -> tenant_data_pla
         switch_token: record.switch_token,
         created_at: record.created_at,
         updated_at: record.updated_at,
-    }
-}
-
-pub(super) fn map_backup_point(
-    model: tenant_data_backup_point::Model,
-) -> TenantDataBackupPointRecord {
-    TenantDataBackupPointRecord {
-        id: model.id,
-        scope: model.scope,
-        tenant_id: model.tenant_id,
-        target_key: model.target_key,
-        placement_generation: model.placement_generation,
-        schema_fingerprint: model.schema_fingerprint,
-        provider_ref: model.provider_ref,
-        captured_at: model.captured_at,
-        checksum: model.checksum,
-        validation_status: model.validation_status,
-        validation_detail: model.validation_detail,
-        retention_until: model.retention_until,
-        expires_at: model.expires_at,
-        last_restore_drill_at: model.last_restore_drill_at,
-        created_by: model.created_by,
-        created_at: model.created_at,
-        updated_at: model.updated_at,
     }
 }
 

@@ -1,8 +1,8 @@
 //! 租户数据备份点实体。
 
-use chrono::{DateTime, Utc};
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 /// 由数据库平台生成、RyFrame 仅登记引用的备份恢复点。
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
@@ -16,16 +16,30 @@ pub struct Model {
     pub placement_generation: Option<i64>,
     pub schema_fingerprint: String,
     pub provider_ref: String,
-    pub captured_at: DateTime<Utc>,
+    #[serde(with = "ryframe_application::ports::utc_timestamp")]
+    pub captured_at: OffsetDateTime,
     pub checksum: Option<String>,
     pub validation_status: String,
     pub validation_detail: Option<String>,
-    pub retention_until: DateTime<Utc>,
-    pub expires_at: Option<DateTime<Utc>>,
-    pub last_restore_drill_at: Option<DateTime<Utc>>,
+    #[serde(with = "ryframe_application::ports::utc_timestamp")]
+    pub retention_until: OffsetDateTime,
+    #[serde(
+        default,
+        serialize_with = "ryframe_application::ports::utc_timestamp::serialize_optional",
+        deserialize_with = "ryframe_application::ports::utc_timestamp::deserialize_optional"
+    )]
+    pub expires_at: Option<OffsetDateTime>,
+    #[serde(
+        default,
+        serialize_with = "ryframe_application::ports::utc_timestamp::serialize_optional",
+        deserialize_with = "ryframe_application::ports::utc_timestamp::deserialize_optional"
+    )]
+    pub last_restore_drill_at: Option<OffsetDateTime>,
     pub created_by: Option<i64>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    #[serde(with = "ryframe_application::ports::utc_timestamp")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "ryframe_application::ports::utc_timestamp")]
+    pub updated_at: OffsetDateTime,
 }
 
 impl Model {

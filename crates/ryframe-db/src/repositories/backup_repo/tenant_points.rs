@@ -1,7 +1,7 @@
 use crate::{
     DbResultExt,
     entities::tenant::data_backup_point,
-    repositories::{RegisterTenantDataBackupPoint, TenantDataRepository},
+    repositories::{RegisterTenantDataBackupPoint, TenantDataRepository, utc_time_from_chrono},
 };
 use ryframe_application::ports::backup::{BackupDatabaseKind, BackupRecord, DatabaseBackup};
 use ryframe_kernel::{AppError, AppResult};
@@ -32,7 +32,7 @@ pub(super) async fn save<C: ConnectionTrait>(db: &C, record: &BackupRecord) -> A
             {
                 continue;
             }
-            let updated_at = existing.updated_at.max(record.checked_at);
+            let updated_at = existing.updated_at.max(expected.now);
             let mut model = data_backup_point::ActiveModel::from(existing);
             model.validation_status = Set(expected.validation_status);
             model.validation_detail = Set(expected.validation_detail);
@@ -41,7 +41,7 @@ pub(super) async fn save<C: ConnectionTrait>(db: &C, record: &BackupRecord) -> A
         } else {
             let id = crate::next_id()?;
             repository
-                .insert_backup(db, registration_command(record, target, reference, id))
+                .insert_backup(db, registration_command(record, target, reference, id)?)
                 .await?;
         }
     }
@@ -59,7 +59,7 @@ pub(super) async fn lock_projection<C: ConnectionTrait>(
         .lock_backup_by_provider_ref(db, &reference)
         .await?
         .ok_or_else(|| AppError::Database("备份点权威投影不可读".into()))?;
-    let expected = registration_command(record, target, reference, existing.id);
+    let expected = registration_command(record, target, reference, existing.id)?;
     validate_projection(&existing, &expected)?;
     Ok((existing, expected))
 }
@@ -69,11 +69,16 @@ fn registration_command(
     target: &DatabaseBackup,
     reference: String,
     id: i64,
-) -> RegisterTenantDataBackupPoint {
+) -> AppResult<RegisterTenantDataBackupPoint> {
     let placement = (!target.shared)
         .then(|| target.placements.first())
         .flatten();
-    RegisterTenantDataBackupPoint {
+    let captured_at =
+        utc_time_from_chrono(record.manifest.captured_at).db_context("备份点采集时间")?;
+    let retention_until =
+        utc_time_from_chrono(record.manifest.retention_until).db_context("备份点保留期限")?;
+    let now = utc_time_from_chrono(record.checked_at).db_context("备份点校验时间")?;
+    Ok(RegisterTenantDataBackupPoint {
         id,
         scope: if target.shared { "shard" } else { "tenant" }.into(),
         tenant_id: placement.map(|item| item.tenant_id.clone()),
@@ -81,15 +86,15 @@ fn registration_command(
         placement_generation: placement.map(|item| item.generation),
         schema_fingerprint: record.manifest.tenant_schema_fingerprint.clone(),
         provider_ref: reference,
-        captured_at: record.manifest.captured_at,
+        captured_at,
         checksum: Some(record.manifest_hash.clone()),
         validation_status: if record.valid { "valid" } else { "invalid" }.into(),
         validation_detail: record.failure.clone(),
-        retention_until: record.manifest.retention_until,
-        expires_at: Some(record.manifest.retention_until),
+        retention_until,
+        expires_at: Some(retention_until),
         created_by: None,
-        now: record.checked_at,
-    }
+        now,
+    })
 }
 
 fn validate_projection(
@@ -171,7 +176,8 @@ mod tests {
             &target(true),
             "backup-set:backup-1:target-1".into(),
             42,
-        );
+        )
+        .unwrap();
         assert_eq!(invalid.validation_status, "invalid");
         assert_eq!(invalid.validation_detail.as_deref(), Some("校验和错误"));
         assert_eq!((invalid.scope.as_str(), invalid.tenant_id), ("shard", None));
@@ -181,7 +187,8 @@ mod tests {
             &target(false),
             "backup-set:backup-1:target-1".into(),
             43,
-        );
+        )
+        .unwrap();
         assert_eq!(valid.validation_status, "valid");
         assert_eq!(valid.validation_detail, None);
         assert_eq!(valid.scope, "tenant");
@@ -196,7 +203,8 @@ mod tests {
             &target(true),
             "backup-set:backup-1:target-1".into(),
             42,
-        );
+        )
+        .unwrap();
         let mut model = data_backup_point::Model {
             id: command.id,
             scope: command.scope.clone(),

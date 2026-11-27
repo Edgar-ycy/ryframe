@@ -9,6 +9,8 @@ use time::{OffsetDateTime, UtcOffset, macros::offset};
 
 #[path = "backup/restore_safety.rs"]
 mod restore_safety;
+#[path = "backup/tenant_points.rs"]
+mod tenant_points;
 
 fn check(condition: bool, message: &str) -> Result<(), String> {
     if condition {
@@ -48,6 +50,7 @@ async fn backup_transactions_health_and_restore_states_use_real_mysql() {
         let stored = repository.backup(&record.manifest.id).await.map_err(|error| error.to_string())?.ok_or("备份记录丢失")?;
         check(stored.manifest == record.manifest, "备份清单往返发生变化")?;
         require_count(&database, "SELECT COUNT(*) AS value FROM sys_tenant_data_backup_point", 1).await?;
+        tenant_points::check_registration_readback(&database, &record).await?;
         check_health(repository.as_ref(), &database, &record, now).await?;
         check_restores(repository.as_ref(), &database, &record, now).await?;
         check_registration_concurrency(repository.as_ref(), &database, now).await?;
@@ -479,7 +482,8 @@ async fn check_restore_drill_monotonic(
         ),
         1,
     )
-    .await
+    .await?;
+    tenant_points::check_drill_readback(database, now).await
 }
 
 async fn persist_create(

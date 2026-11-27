@@ -283,6 +283,8 @@ pub(super) async fn update_drill_time<C: ConnectionTrait>(
                 "恢复演练绑定的备份点校验状态不一致".into(),
             ));
         }
+        let completed = crate::repositories::utc_time_from_chrono(completed)
+            .db_context("备份点演练完成时间")?;
         let result = db
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::MySql,

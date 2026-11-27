@@ -400,7 +400,7 @@ impl TenantDataRepository {
     where
         C: ConnectionTrait,
     {
-        backup_active_model(command).insert(db).await.db()
+        backup_active_model(command)?.insert(db).await.db()
     }
 
     pub async fn validated_backup_for_destination<C>(

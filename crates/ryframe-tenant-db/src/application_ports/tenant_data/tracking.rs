@@ -24,7 +24,7 @@ use time::OffsetDateTime;
 
 mod mappers;
 
-use mappers::{map_backup_point, map_create_migration, map_lease, validated_backup_query};
+use mappers::{map_create_migration, map_lease, validated_backup_query};
 pub use mappers::{
     map_item, map_item_model, map_migration, map_migration_model, map_placement,
     map_placement_model,
@@ -166,7 +166,7 @@ impl TenantDataMigrationPersistencePort for TenantDataMigrationPersistence {
         TenantDataRepository
             .backup_points_for_target(self.database.write(), target_key, tenant_id, limit)
             .await
-            .map(|records| records.into_iter().map(map_backup_point).collect())
+            .and_then(|records| records.into_iter().map(TryInto::try_into).collect())
     }
 
     async fn has_validated_backup<'a>(
