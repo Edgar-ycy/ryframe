@@ -505,11 +505,24 @@ fn prepare_frontend_workspace(source: &Path, target: &Path) {
         "tsconfig.json",
         "tsconfig.base.json",
         "tsconfig.app.json",
-        "eslint.config.js",
         "package.json",
+        frontend_eslint_config(source),
     ] {
         sync_file(&source.join(file), &target.join(file));
     }
+}
+
+fn frontend_eslint_config(source: &Path) -> &'static str {
+    // 原验收检出和现行 TypeScript 检出分别复制实际使用的配置。
+    let mut configs = ["eslint.config.ts", "eslint.config.js"]
+        .into_iter()
+        .filter(|file| source.join(file).is_file());
+    let config = configs.next().expect("前端 Workspace 缺少 ESLint 配置");
+    assert!(
+        configs.next().is_none(),
+        "前端 Workspace 的 ESLint 配置不唯一"
+    );
+    config
 }
 
 fn assert_frontend_checks(source: &Path, target: &Path) {
