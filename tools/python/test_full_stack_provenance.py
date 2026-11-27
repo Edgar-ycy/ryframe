@@ -171,24 +171,6 @@ class BusinessSourceEvidenceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     provenance.full_stack_source_evidence(self.backend, self.directory)
 
-    def test_core_pair_sources_duplicate_fields_and_stale_ci_fail_closed(self):
-        raw = self.pair_path.read_bytes()
-        wrong = copy.deepcopy(self.pair)
-        wrong["frontend_sha"] = "c" * 40
-        duplicate = raw.replace(b'"format_version": 1', b'"format_version": 1, "format_version": 1', 1)
-        self.assertNotEqual(duplicate, raw)
-        for name, content in (("frontend", json.dumps(wrong).encode()), ("duplicate", duplicate)):
-            with self.subTest(name=name):
-                self.pair_path.write_bytes(content)
-                with self.assertRaises(ValueError):
-                    provenance.full_stack_source_evidence(self.backend, self.directory)
-        self.pair_path.write_bytes(raw)
-        for identity in ({"GITHUB_RUN_ID": "13", "GITHUB_RUN_ATTEMPT": "3"},
-                         {"GITHUB_RUN_ID": "12", "GITHUB_RUN_ATTEMPT": "4"},
-                         {"GITHUB_RUN_ID": "invalid", "GITHUB_RUN_ATTEMPT": "3"}):
-            with self.subTest(ci=identity), patch.dict(os.environ, identity), self.assertRaises(ValueError):
-                provenance.full_stack_source_evidence(self.backend, self.directory)
-
     def test_frozen_consumers_reject_changed_fixture_artifact_runtime_and_source_fact(self):
         self.prepare_business()
         _, binaries, build, runtime, _ = self.frozen_receipts()

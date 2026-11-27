@@ -24,32 +24,78 @@ fn copy_generation_accepts_only_the_read_only_registered_run() {
 
 #[test]
 fn full_stack_source_facts_are_read_only_and_reject_undeclared_inputs() {
-    let backend = crate::workspace::root_dir();
-    let local = backend.join(".local-tests");
-    std::fs::create_dir_all(&local).unwrap();
-    let directory = tempfile::tempdir_in(local).unwrap();
-    let marker = directory.path().join("original");
-    std::fs::write(&marker, b"unchanged").unwrap();
+    use crate::recovery::full_stack::build::tests::Fixture;
+    use std::fs;
+
+    let fixture = Fixture::new();
+    let context = &fixture.context;
+    let directory = &context.output;
+    let marker = directory.join("original");
+    fs::write(&marker, b"unchanged").unwrap();
+    let read_source = |request: &Value| execute(&serde_json::to_vec(request).unwrap());
     let request = json!({"operation":"full-stack-source-evidence","write":false,
-        "arguments":{"backend":backend,"directory":directory.path(),"ci":{"run_id":null,"attempt":null}}});
-    assert_eq!(
-        execute(&serde_json::to_vec(&request).unwrap()).unwrap(),
-        Value::Null
-    );
+        "arguments":{"backend":context.root,"directory":directory,"ci":{"run_id":null,"attempt":null}}});
+    assert_eq!(read_source(&request).unwrap(), Value::Null);
     let mut changed = request.clone();
     changed["write"] = json!(true);
-    assert!(execute(&serde_json::to_vec(&changed).unwrap()).is_err());
+    assert!(read_source(&changed).is_err());
     let mut changed = request.clone();
     changed["arguments"]["source"] = json!({"forged":true});
-    assert!(execute(&serde_json::to_vec(&changed).unwrap()).is_err());
+    assert!(read_source(&changed).is_err());
     let mut changed = request.clone();
     changed["arguments"]["ci"]["run_id"] = json!(1);
-    assert!(execute(&serde_json::to_vec(&changed).unwrap()).is_err());
-    let mut changed = request;
+    assert!(read_source(&changed).is_err());
+    let mut changed = request.clone();
     changed["arguments"]["backend"] = json!("relative-backend");
-    assert!(execute(&serde_json::to_vec(&changed).unwrap()).is_err());
-    assert_eq!(std::fs::read(marker).unwrap(), b"unchanged");
-    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    assert!(read_source(&changed).is_err());
+    assert_eq!(fs::read_dir(directory).unwrap().count(), 1);
+
+    let pair_path = directory.join("source-pair.json");
+    let pair = fixture.pair();
+    fixture.write_pair(&pair);
+    let original = fs::read_to_string(&pair_path).unwrap();
+    let source = read_source(&request).unwrap();
+    assert_eq!(source["fixture"], "core");
+
+    let mut wrong_frontend = pair.clone();
+    wrong_frontend["frontend_sha"] = json!("c".repeat(40));
+    fixture.write_pair(&wrong_frontend);
+    let error = read_source(&request).unwrap_err().to_string();
+    assert!(
+        error.contains("源码组合原始快照与目标提交不匹配"),
+        "{error}"
+    );
+
+    let duplicate = original.replacen(
+        r#""format_version": 1"#,
+        r#""format_version": 1, "format_version": 1"#,
+        1,
+    );
+    assert_ne!(duplicate, original);
+    fs::write(&pair_path, duplicate.as_bytes()).unwrap();
+    let error = read_source(&request).unwrap_err().to_string();
+    assert!(error.contains("重复 JSON 字段"), "{error}");
+    assert_eq!(fs::read_to_string(&pair_path).unwrap(), duplicate);
+
+    fs::write(&pair_path, original.as_bytes()).unwrap();
+    let run = pair["run_id"].as_u64().unwrap();
+    let attempt = pair["attempt"].as_u64().unwrap();
+    let mut exact_ci = request;
+    exact_ci["arguments"]["ci"] = json!({"run_id":run.to_string(),"attempt":attempt.to_string()});
+    assert_eq!(read_source(&exact_ci).unwrap(), source);
+    for (field, value) in [
+        ("run_id", run.checked_add(1).unwrap_or(1).to_string()),
+        ("attempt", attempt.checked_add(1).unwrap_or(1).to_string()),
+        ("run_id", "invalid".to_owned()),
+    ] {
+        let mut stale = exact_ci.clone();
+        stale["arguments"]["ci"][field] = json!(value);
+        let error = read_source(&stale).unwrap_err().to_string();
+        assert!(error.contains("不属于当前 CI attempt"), "{field}: {error}");
+    }
+    assert_eq!(fs::read_to_string(&pair_path).unwrap(), original);
+    assert_eq!(fs::read(marker).unwrap(), b"unchanged");
+    assert_eq!(fs::read_dir(directory).unwrap().count(), 2);
 }
 
 #[test]

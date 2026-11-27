@@ -52,7 +52,7 @@ impl Fixture {
         }
     }
 
-    fn pair(&self) -> Value {
+    pub(in crate::recovery) fn pair(&self) -> Value {
         let sources = json!({"backend":provenance::snapshot(&self.context.root).unwrap(),
             "frontend":provenance::snapshot(&self.context.root.parent().unwrap().join("frontend")).unwrap()});
         // CI 身份来自当前进程，测试不修改全局环境。
@@ -68,7 +68,7 @@ impl Fixture {
             "frontend_sha":sources["frontend"]["head"],"run_id":run,"attempt":attempt,"sources":sources})
     }
 
-    fn write_pair(&self, value: &Value) {
+    pub(in crate::recovery) fn write_pair(&self, value: &Value) {
         documents::write_replace(&self.context.output.join("source-pair.json"), value).unwrap();
     }
 
