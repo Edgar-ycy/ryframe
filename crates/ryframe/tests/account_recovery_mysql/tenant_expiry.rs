@@ -7,9 +7,12 @@ use ryframe_api::{
 use ryframe_application::{AuthService, PrincipalResolver};
 use ryframe_auth::jwt::{Claims, decode_token};
 use ryframe_kernel::AppError;
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use serde_json::{Value, json};
-use time::{Duration, OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
+use time::{
+    Duration, OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339,
+    macros::format_description,
+};
 
 use super::{
     NEW_PASSWORD,
@@ -118,7 +121,65 @@ async fn verify_expiry(
         auth.login(TENANT_ID, TENANT_ADMIN, TENANT_PASSWORD).await,
         Err(AppError::Authentication(reason)) if reason == "租户已到期"
     ));
+    verify_fractional_expiry(database, server, &token, future, clock_offset, saved).await
+}
+
+async fn verify_fractional_expiry(
+    database: &DatabaseConnection,
+    server: &Server,
+    token: &str,
+    base: OffsetDateTime,
+    offset: UtcOffset,
+    (id, version): (i64, i32),
+) -> Result<(), String> {
+    for (nanos, sequence) in [(499_999_999, 1), (500_000_000, 2), (500_001_000, 3)] {
+        let requested = base.replace_nanosecond(nanos).map_err(message)?;
+        let expected = expiry_stored_by_mysql(database, requested).await?;
+        let non_utc = requested
+            .to_offset(offset)
+            .format(&Rfc3339)
+            .map_err(message)?;
+        let response = update(server, token, Some(json!(non_utc))).await?;
+        assert_eq!(
+            require_image(database, &response, Some(expected)).await?,
+            (id, version + sequence),
+            "到期时间小数 {nanos} 纳秒的读回或会话版本不同"
+        );
+    }
     Ok(())
+}
+
+async fn expiry_stored_by_mysql(
+    database: &DatabaseConnection,
+    requested: OffsetDateTime,
+) -> Result<OffsetDateTime, String> {
+    let literal = requested
+        .format(format_description!(
+            "[year]-[month]-[day] [hour]:[minute]:[second].[subsecond digits:6]"
+        ))
+        .map_err(message)?;
+    // 在同一自有库中用 UTC 字符串写原列，比对 MySQL 的秒精度行为，随后回滚。
+    let transaction = database.begin().await.map_err(message)?;
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            "UPDATE sys_tenant SET expire_at = ? WHERE tenant_id = ?",
+            [literal.into(), TENANT_ID.into()],
+        ))
+        .await
+        .map_err(message)?;
+    let row = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            "SELECT DATE_FORMAT(expire_at, '%Y-%m-%dT%H:%i:%sZ') AS expires FROM sys_tenant WHERE tenant_id = ?",
+            [TENANT_ID.into()],
+        ))
+        .await
+        .map_err(message)?
+        .ok_or("未找到当前验收到期时间的对照行")?;
+    let value = row.try_get::<String>("", "expires").map_err(message)?;
+    transaction.rollback().await.map_err(message)?;
+    OffsetDateTime::parse(&value, &Rfc3339).map_err(message)
 }
 
 async fn platform_token(auth: &AuthService, server: &Server) -> Result<String, String> {
@@ -222,7 +283,7 @@ async fn require_image(
     let row = database
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
-            "SELECT id, status, DATE_FORMAT(expire_at, '%Y-%m-%dT%H:%i:%sZ') AS expires, session_version FROM sys_tenant WHERE tenant_id=?",
+            "SELECT id, status, DATE_FORMAT(expire_at, '%Y-%m-%dT%H:%i:%sZ') AS expires, CAST(MICROSECOND(expire_at) AS SIGNED) AS micros, session_version FROM sys_tenant WHERE tenant_id=?",
             [TENANT_ID.into()],
         ))
         .await
@@ -236,6 +297,10 @@ async fn require_image(
         row.try_get::<Option<String>>("", "expires")
             .map_err(message)?,
         expected
+    );
+    assert_eq!(
+        row.try_get::<Option<i64>>("", "micros").map_err(message)?,
+        expiry.map(|_| 0)
     );
     Ok((
         row.try_get("", "id").map_err(message)?,

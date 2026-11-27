@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use ryframe_application::ports::users::{
     NewImportedUser, NewUserImportRow, UserImportJobRecord, UserImportRowRecord,
     UserImportSourceRecord, UserImportSourceState,
@@ -88,11 +87,6 @@ pub(super) fn source_record(file: sys_file::Model) -> UserImportSourceRecord {
         sha256: file.file_sha256,
         state,
     }
-}
-
-pub(super) fn legacy_identity_time(instant: OffsetDateTime) -> AppResult<DateTime<Utc>> {
-    DateTime::from_timestamp(instant.unix_timestamp(), instant.nanosecond())
-        .ok_or_else(|| AppError::Database("导入账号使用的数据库时间超出 UTC 表示范围".into()))
 }
 
 pub(super) fn user_model(user: NewImportedUser) -> AppResult<user::Model> {

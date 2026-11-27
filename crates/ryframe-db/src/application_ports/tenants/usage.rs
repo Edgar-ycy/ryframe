@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
-    ControlDatabaseCluster, DbResultExt, ReadConsistency, TenantRepository, TenantUsageAggregate,
+    ControlDatabaseCluster, ReadConsistency, TenantRepository, TenantUsageAggregate,
     TenantUsagePageFilter, TenantUsageRepository, entities::tenant,
 };
 
@@ -46,11 +46,7 @@ impl TenantUsagePersistencePort for DatabaseTenantUsagePersistence {
             )
             .await?;
         Ok(ryframe_kernel::PageResult {
-            records: result
-                .records
-                .into_iter()
-                .map(to_tenant_record)
-                .collect::<AppResult<Vec<_>>>()?,
+            records: result.records.into_iter().map(to_tenant_record).collect(),
             total: result.total,
             page: result.page,
             page_size: result.page_size,
@@ -65,11 +61,10 @@ impl TenantUsagePersistencePort for DatabaseTenantUsagePersistence {
             .database
             .select_read(ReadConsistency::Strong)
             .connection;
-        TenantRepository
+        Ok(TenantRepository
             .find_by_tenant_id(&database, tenant_id)
             .await?
-            .map(to_tenant_record)
-            .transpose()
+            .map(to_tenant_record))
     }
 
     async fn aggregate<'a>(
@@ -89,22 +84,18 @@ impl TenantUsagePersistencePort for DatabaseTenantUsagePersistence {
     }
 }
 
-fn to_tenant_record(tenant: tenant::Model) -> AppResult<TenantCapacityRecord> {
-    Ok(TenantCapacityRecord {
+fn to_tenant_record(tenant: tenant::Model) -> TenantCapacityRecord {
+    TenantCapacityRecord {
         tenant_id: tenant.tenant_id,
         name: tenant.name,
         domain: tenant.domain,
         status: tenant.status,
-        expire_at: tenant
-            .expire_at
-            .map(crate::repositories::utc_time_from_chrono)
-            .transpose()
-            .db_context("读取租户到期时间")?,
+        expire_at: tenant.expire_at,
         max_users: tenant.max_users,
         max_roles: tenant.max_roles,
         max_storage_mb: tenant.max_storage_mb,
         max_requests_per_min: tenant.max_requests_per_min,
-    })
+    }
 }
 
 fn to_aggregate_entry(aggregate: TenantUsageAggregate) -> (String, TenantUsageAggregateRecord) {

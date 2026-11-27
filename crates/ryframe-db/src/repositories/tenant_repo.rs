@@ -5,7 +5,7 @@ use sea_orm::{
     QueryFilter, QueryOrder, QuerySelect,
     sea_query::{Expr, LockType},
 };
-use time::OffsetDateTime;
+use time::{OffsetDateTime, UtcOffset};
 
 use crate::entities::{role, sys_file, tenant, user};
 
@@ -342,7 +342,7 @@ impl TenantRepository {
         }
         if tenant
             .expire_at
-            .is_some_and(|expire_at| expire_at <= chrono::Utc::now())
+            .is_some_and(|expire_at| expire_at <= OffsetDateTime::now_utc())
         {
             return Err(AppError::Authentication("租户已到期".into()));
         }
@@ -357,11 +357,19 @@ impl TenantRepository {
         use sea_orm::sea_query::Expr;
 
         let tenant_id = tenant.tenant_id.clone();
+        let expire_at = tenant
+            .expire_at
+            .map(|value| {
+                value
+                    .checked_to_offset(UtcOffset::UTC)
+                    .ok_or_else(|| AppError::Database("租户到期时间无法精确表示为 UTC".into()))
+            })
+            .transpose()?;
         let result = tenant::Entity::update_many()
             .col_expr(tenant::Column::Name, Expr::value(tenant.name))
             .col_expr(tenant::Column::Domain, Expr::value(tenant.domain))
             .col_expr(tenant::Column::Status, Expr::value(tenant.status))
-            .col_expr(tenant::Column::ExpireAt, Expr::value(tenant.expire_at))
+            .col_expr(tenant::Column::ExpireAt, Expr::value(expire_at))
             .col_expr(tenant::Column::MaxUsers, Expr::value(tenant.max_users))
             .col_expr(tenant::Column::MaxRoles, Expr::value(tenant.max_roles))
             .col_expr(

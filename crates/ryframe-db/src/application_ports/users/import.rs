@@ -10,10 +10,7 @@ use crate::{
 
 mod model;
 
-use model::{
-    import_row_model, job_model, job_record, legacy_identity_time, row_record, source_record,
-    user_model,
-};
+use model::{import_row_model, job_model, job_record, row_record, source_record, user_model};
 use ryframe_kernel::{PageResult, ValidatedPageQuery};
 use sea_orm::{EntityTrait, TransactionTrait};
 use time::OffsetDateTime;
@@ -362,7 +359,7 @@ impl UserImportTransaction for DatabaseUserImportTransaction {
             .await?;
         Ok(UserImportAuthorizationSnapshot {
             tenant_epoch: tenant.authorization_epoch,
-            tenant_available: tenant.is_available(legacy_identity_time(now)?),
+            tenant_available: tenant.is_available(now),
             requester_enabled: requester.as_ref().is_some_and(user::Model::is_enabled),
             requester_version: requester.map(|user| user.authorization_version),
         })

@@ -12,7 +12,6 @@ pub mod operation_lease;
 pub mod product_plan;
 pub mod provision_request;
 
-use chrono::{DateTime, Utc};
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -26,7 +25,12 @@ pub struct Model {
     pub name: String,
     pub domain: Option<String>,
     pub status: String,
-    pub expire_at: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        serialize_with = "ryframe_application::ports::utc_timestamp::serialize_optional",
+        deserialize_with = "ryframe_application::ports::utc_timestamp::deserialize_optional"
+    )]
+    pub expire_at: Option<OffsetDateTime>,
     pub max_users: i32,
     pub max_roles: i32,
     pub max_storage_mb: i64,
@@ -54,7 +58,7 @@ impl Model {
     pub const STATUS_DISABLED: &str = "disabled";
     pub const STATUS_NORMAL: &str = Self::STATUS_ENABLED;
 
-    pub fn is_available(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_available(&self, now: OffsetDateTime) -> bool {
         self.status == Self::STATUS_NORMAL && self.expire_at.is_none_or(|expire_at| expire_at > now)
     }
 }

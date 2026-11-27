@@ -1,12 +1,10 @@
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use ryframe_kernel::AppResult;
-use time::OffsetDateTime;
 
 use crate::{
-    ControlDatabaseCluster, DbResultExt, DeptRepository, PermissionRepository, Repository,
-    RoleRepository, TenantRepository, UserRepository,
+    ControlDatabaseCluster, DeptRepository, PermissionRepository, Repository, RoleRepository,
+    TenantRepository, UserRepository,
 };
 
 use ryframe_application::ports::auth::{
@@ -27,11 +25,10 @@ impl IdentityAuthorizationReadPort for DatabaseIdentityAuthorization {
         &'a self,
         tenant_id: &'a str,
     ) -> ryframe_kernel::AppResult<Option<IdentityTenantRecord>> {
-        TenantRepository
+        Ok(TenantRepository
             .find_by_tenant_id(self.database.write(), tenant_id)
             .await?
-            .map(to_tenant)
-            .transpose()
+            .map(to_tenant))
     }
 
     async fn user_by_id<'a>(
@@ -130,23 +127,17 @@ impl IdentityAuthorizationReadPort for DatabaseIdentityAuthorization {
     }
 }
 
-fn to_tenant(tenant: crate::entities::tenant::Model) -> AppResult<IdentityTenantRecord> {
-    Ok(IdentityTenantRecord {
+fn to_tenant(tenant: crate::entities::tenant::Model) -> IdentityTenantRecord {
+    IdentityTenantRecord {
         tenant_id: tenant.tenant_id,
         name: tenant.name,
         status: tenant.status,
-        expire_at: tenant.expire_at.map(tenant_expiry).transpose()?,
+        expire_at: tenant.expire_at,
         max_requests_per_min: tenant.max_requests_per_min,
         session_version: tenant.session_version,
         authorization_epoch: tenant.authorization_epoch,
         data_scope_version: tenant.data_scope_version,
-    })
-}
-
-fn tenant_expiry(value: DateTime<Utc>) -> AppResult<OffsetDateTime> {
-    OffsetDateTime::from_unix_timestamp(value.timestamp())
-        .and_then(|instant| instant.replace_nanosecond(value.timestamp_subsec_nanos()))
-        .db_context("读取身份租户到期时间")
+    }
 }
 
 fn to_user(user: crate::entities::user::Model) -> IdentityUserRecord {
@@ -169,27 +160,43 @@ fn to_user(user: crate::entities::user::Model) -> IdentityUserRecord {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
-    use ryframe_kernel::AppError;
+    use time::{UtcOffset, macros::datetime};
 
     use super::*;
 
     #[test]
     fn tenant_expiry_retains_mysql_calendar_and_subsecond_precision() {
+        use crate::entities::tenant::Model;
+
+        let mut tenant = Model {
+            id: 1,
+            tenant_id: "tenant-time".into(),
+            name: "到期时间测试".into(),
+            domain: None,
+            status: Model::STATUS_ENABLED.into(),
+            expire_at: None,
+            max_users: 100,
+            max_roles: 20,
+            max_storage_mb: 1024,
+            max_requests_per_min: 1000,
+            session_version: 1,
+            authorization_epoch: 1,
+            data_scope_version: 1,
+            runtime_epoch: 1,
+            configuration_version: 1,
+            created_at: datetime!(2026-08-21 00:00 UTC),
+            updated_at: datetime!(2026-08-21 00:00 UTC),
+        };
+        assert!(to_tenant(tenant.clone()).expire_at.is_none());
         for stored in [
-            Utc.with_ymd_and_hms(1, 1, 1, 0, 0, 0).unwrap(),
-            DateTime::from_timestamp(-1, 123_456_000).unwrap(),
-            Utc.with_ymd_and_hms(9999, 12, 31, 23, 59, 59).unwrap(),
+            datetime!(0001-01-01 00:00 UTC),
+            datetime!(1969-12-31 23:59:59.123456 UTC),
+            datetime!(9999-12-31 23:59:59 UTC),
         ] {
-            let expiry = tenant_expiry(stored).unwrap();
-            assert_eq!(expiry.unix_timestamp(), stored.timestamp());
-            assert_eq!(expiry.nanosecond(), stored.timestamp_subsec_nanos());
-            assert_eq!(expiry.offset(), time::UtcOffset::UTC);
+            tenant.expire_at = Some(stored);
+            let expiry = to_tenant(tenant.clone()).expire_at.unwrap();
+            assert_eq!(expiry.unix_timestamp_nanos(), stored.unix_timestamp_nanos());
+            assert_eq!(expiry.offset(), UtcOffset::UTC);
         }
-        let unrepresentable = DateTime::from_timestamp(-1, 1_123_456_000).unwrap();
-        assert!(matches!(
-            tenant_expiry(unrepresentable),
-            Err(AppError::Database(_))
-        ));
     }
 }

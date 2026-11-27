@@ -1,10 +1,9 @@
 use ryframe_application::ports::tenants::TenantProvisioningPlacement;
 use ryframe_db::entities::tenant;
-use ryframe_kernel::AppError;
 use ryframe_tenant_db::application_ports::tenants::{
     map_tenant, map_tenant_model, to_application_placement, to_infrastructure_placement,
 };
-use time::{UtcOffset, macros::datetime};
+use time::{Duration, UtcOffset, macros::datetime};
 
 #[test]
 fn tenant_mapping_preserves_every_field() {
@@ -28,10 +27,11 @@ fn tenant_mapping_preserves_every_field() {
         updated_at: datetime!(2026-08-21 01:02:04.123400 UTC),
     };
 
-    let mapped = map_tenant(model.clone()).unwrap();
+    let mapped = map_tenant(model.clone());
     assert_eq!(mapped.expire_at, None);
     assert_eq!(map_tenant_model(mapped).unwrap(), model);
     let wire = serde_json::to_value(&model).unwrap();
+    assert!(wire["expire_at"].is_null());
     assert_eq!(wire["created_at"], "2026-08-21T01:02:03Z");
     assert_eq!(wire["updated_at"], "2026-08-21T01:02:04.123400Z");
     assert_eq!(
@@ -39,19 +39,26 @@ fn tenant_mapping_preserves_every_field() {
         model
     );
 
-    model.expire_at = Some("1969-12-31T23:59:59.123456789Z".parse().unwrap());
-    let mut mapped = map_tenant(model.clone()).unwrap();
+    model.expire_at = Some(datetime!(1969-12-31 23:59:59.123456789 UTC));
+    let mut mapped = map_tenant(model.clone());
     let expires = mapped.expire_at.unwrap();
     assert_eq!(expires.unix_timestamp_nanos(), -876_543_211);
     assert_eq!(expires.offset(), UtcOffset::UTC);
-    mapped.expire_at = Some(expires.to_offset(UtcOffset::from_hms(8, 0, 0).unwrap()));
-    assert_eq!(map_tenant_model(mapped).unwrap(), model);
+    let wire = serde_json::to_value(&model).unwrap();
+    assert_eq!(wire["expire_at"], "1969-12-31T23:59:59.123456789Z");
+    assert_eq!(
+        serde_json::from_value::<tenant::Model>(wire).unwrap(),
+        model
+    );
 
-    model.expire_at = Some("2016-12-31T23:59:60.123456Z".parse().unwrap());
-    assert!(matches!(
-        map_tenant(model),
-        Err(AppError::Internal(message)) if message == "租户响应的 expire_at 无法精确表示为 UTC"
-    ));
+    mapped.expire_at = Some(expires.to_offset(UtcOffset::from_hms(8, 0, 0).unwrap()));
+    let normalized = map_tenant_model(mapped).unwrap();
+    assert_eq!(normalized.expire_at.unwrap().offset(), UtcOffset::UTC);
+    assert_eq!(normalized, model);
+
+    assert!(model.is_available(expires - Duration::nanoseconds(1)));
+    assert!(!model.is_available(expires));
+    assert!(!model.is_available(expires + Duration::nanoseconds(1)));
 }
 
 #[test]

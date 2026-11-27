@@ -1,8 +1,7 @@
-use chrono::DateTime;
 use ryframe_application::ports::tenants::{ProvisionTenantRecord, TenantProvisioningIdentity};
 use ryframe_kernel::{AppError, AppResult};
 use sea_orm::{ActiveModelTrait, ActiveValue, DatabaseTransaction};
-use time::OffsetDateTime;
+use time::{OffsetDateTime, UtcOffset};
 
 use super::TenantProvisioningRepository;
 use crate::{
@@ -69,7 +68,8 @@ async fn insert_tenant_and_request(
     let expire_at = record
         .expire_at
         .map(|value| {
-            DateTime::from_timestamp(value.unix_timestamp(), value.nanosecond())
+            value
+                .checked_to_offset(UtcOffset::UTC)
                 .ok_or_else(|| AppError::Database("租户到期时间无法精确表示为 UTC".into()))
         })
         .transpose()?;
