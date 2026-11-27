@@ -89,11 +89,7 @@ impl ProfilePersistencePort for DatabaseProfilePersistence {
             status: user.status,
             remark: user.remark,
             login_ip: user.login_ip,
-            login_date: user
-                .login_date
-                .map(crate::repositories::utc_time_from_chrono)
-                .transpose()
-                .db_context("读取个人资料登录时间")?,
+            login_date: user.login_date,
             created_at: user.created_at,
             roles: role_codes,
             permissions,

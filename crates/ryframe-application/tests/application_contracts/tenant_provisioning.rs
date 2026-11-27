@@ -7,7 +7,6 @@ mod business_access;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use chrono::Utc;
 use ryframe_kernel::{ActorContext, AppError, AppResult, DataScope, ErrorCode};
 use time::OffsetDateTime;
 
@@ -463,7 +462,7 @@ async fn run_create(
 }
 
 fn tenant(tenant_id: &str, status: &str) -> TenantRecord {
-    let now = Utc::now();
+    let now = OffsetDateTime::now_utc();
     TenantRecord {
         id: 1,
         tenant_id: tenant_id.to_owned(),

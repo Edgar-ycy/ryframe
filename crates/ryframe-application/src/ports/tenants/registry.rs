@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use time::OffsetDateTime;
 
 use crate::{
@@ -33,8 +32,8 @@ pub struct TenantRecord {
     pub data_scope_version: i64,
     pub runtime_epoch: i64,
     pub configuration_version: i64,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
 }
 
 #[derive(Debug)]

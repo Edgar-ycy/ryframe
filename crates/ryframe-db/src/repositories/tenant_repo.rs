@@ -5,6 +5,7 @@ use sea_orm::{
     QueryFilter, QueryOrder, QuerySelect,
     sea_query::{Expr, LockType},
 };
+use time::OffsetDateTime;
 
 use crate::entities::{role, sys_file, tenant, user};
 
@@ -105,7 +106,10 @@ impl TenantRepository {
                 tenant::Column::AuthorizationEpoch,
                 Expr::col(tenant::Column::AuthorizationEpoch).add(1),
             )
-            .col_expr(tenant::Column::UpdatedAt, Expr::value(chrono::Utc::now()))
+            .col_expr(
+                tenant::Column::UpdatedAt,
+                Expr::value(OffsetDateTime::now_utc()),
+            )
             .filter(tenant::Column::TenantId.eq(tenant_id))
             .exec(txn)
             .await
@@ -134,7 +138,10 @@ impl TenantRepository {
                 tenant::Column::DataScopeVersion,
                 Expr::col(tenant::Column::DataScopeVersion).add(1),
             )
-            .col_expr(tenant::Column::UpdatedAt, Expr::value(chrono::Utc::now()))
+            .col_expr(
+                tenant::Column::UpdatedAt,
+                Expr::value(OffsetDateTime::now_utc()),
+            )
             .filter(tenant::Column::TenantId.eq(tenant_id))
             .exec(txn)
             .await
@@ -163,7 +170,10 @@ impl TenantRepository {
                 tenant::Column::RuntimeEpoch,
                 Expr::col(tenant::Column::RuntimeEpoch).add(1),
             )
-            .col_expr(tenant::Column::UpdatedAt, Expr::value(chrono::Utc::now()))
+            .col_expr(
+                tenant::Column::UpdatedAt,
+                Expr::value(OffsetDateTime::now_utc()),
+            )
             .filter(tenant::Column::TenantId.eq(tenant_id))
             .exec(txn)
             .await
@@ -392,7 +402,10 @@ impl TenantRepository {
                 tenant::Column::SessionVersion,
                 Expr::cust("session_version + 1"),
             )
-            .col_expr(tenant::Column::UpdatedAt, Expr::value(chrono::Utc::now()))
+            .col_expr(
+                tenant::Column::UpdatedAt,
+                Expr::value(OffsetDateTime::now_utc()),
+            )
             .filter(tenant::Column::TenantId.eq(tenant_id))
             .exec(transaction)
             .await

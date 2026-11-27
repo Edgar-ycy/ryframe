@@ -4,11 +4,10 @@ use ryframe_kernel::AppError;
 use ryframe_tenant_db::application_ports::tenants::{
     map_tenant, map_tenant_model, to_application_placement, to_infrastructure_placement,
 };
-use time::UtcOffset;
+use time::{UtcOffset, macros::datetime};
 
 #[test]
 fn tenant_mapping_preserves_every_field() {
-    let now = "2026-08-21T01:02:03Z".parse().unwrap();
     let mut model = tenant::Model {
         id: 42,
         tenant_id: "tenant-a".to_owned(),
@@ -25,13 +24,20 @@ fn tenant_mapping_preserves_every_field() {
         data_scope_version: 1,
         runtime_epoch: 5,
         configuration_version: 6,
-        created_at: now,
-        updated_at: now,
+        created_at: datetime!(2026-08-21 01:02:03 UTC),
+        updated_at: datetime!(2026-08-21 01:02:04.123400 UTC),
     };
 
     let mapped = map_tenant(model.clone()).unwrap();
     assert_eq!(mapped.expire_at, None);
     assert_eq!(map_tenant_model(mapped).unwrap(), model);
+    let wire = serde_json::to_value(&model).unwrap();
+    assert_eq!(wire["created_at"], "2026-08-21T01:02:03Z");
+    assert_eq!(wire["updated_at"], "2026-08-21T01:02:04.123400Z");
+    assert_eq!(
+        serde_json::from_value::<tenant::Model>(wire).unwrap(),
+        model
+    );
 
     model.expire_at = Some("1969-12-31T23:59:59.123456789Z".parse().unwrap());
     let mut mapped = map_tenant(model.clone()).unwrap();

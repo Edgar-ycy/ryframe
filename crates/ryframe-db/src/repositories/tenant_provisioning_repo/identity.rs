@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::DateTime;
 use ryframe_application::ports::tenants::{ProvisionTenantRecord, TenantProvisioningIdentity};
 use ryframe_kernel::{AppError, AppResult};
 use sea_orm::{ActiveModelTrait, ActiveValue, DatabaseTransaction};
@@ -23,26 +23,24 @@ impl TenantProvisioningRepository {
         transaction: &DatabaseTransaction,
         record: &ProvisionTenantRecord,
     ) -> AppResult<TenantProvisioningIdentity> {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         insert_tenant_and_request(transaction, record, now).await?;
-        let utc_now =
-            crate::repositories::utc_time_from_chrono(now).db_context("租户身份初始化时间")?;
         CacheNamespaceVersionRepository
             .insert_initial_in_transaction(
                 transaction,
                 &record.tenant_id,
                 CONFIG_CACHE_NAMESPACE,
-                utc_now,
+                now,
             )
             .await?;
         let ids = IdentityIds::allocate()?;
-        insert_default_roles(transaction, &record.tenant_id, &ids, utc_now).await?;
-        insert_admin_user(transaction, record, &ids, utc_now).await?;
+        insert_default_roles(transaction, &record.tenant_id, &ids, now).await?;
+        insert_admin_user(transaction, record, &ids, now).await?;
         Ok(TenantProvisioningIdentity {
             tenant_id: record.tenant_id.clone(),
             admin_role_id: ids.admin_role_id,
             user_role_id: ids.user_role_id,
-            provisioned_at: utc_now,
+            provisioned_at: now,
         })
     }
 }
@@ -66,7 +64,7 @@ impl IdentityIds {
 async fn insert_tenant_and_request(
     transaction: &DatabaseTransaction,
     record: &ProvisionTenantRecord,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> AppResult<()> {
     let expire_at = record
         .expire_at

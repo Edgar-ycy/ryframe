@@ -11,7 +11,6 @@ pub use login_choices::{LoginTenantChoice, LoginTenantPage};
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use ryframe_kernel::{ActorContext, AppError, AppResult};
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -158,7 +157,7 @@ impl TenantService {
         tenant.max_roles = params.max_roles;
         tenant.max_storage_mb = params.max_storage_mb;
         tenant.max_requests_per_min = params.max_requests_per_min;
-        tenant.updated_at = Utc::now();
+        tenant.updated_at = OffsetDateTime::now_utc();
 
         let saved = transaction.save_tenant(tenant).await?;
         let authorization_epoch = self

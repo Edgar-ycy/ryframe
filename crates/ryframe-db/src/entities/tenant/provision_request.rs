@@ -1,7 +1,7 @@
 //! 租户开通幂等请求实体。
 
-use chrono::{DateTime, Utc};
 use sea_orm::entity::prelude::*;
+use time::OffsetDateTime;
 
 /// 租户创建 Saga 的持久幂等请求；request_token 是原始幂等键与完整请求的 HMAC，
 /// 不保存原始幂等键、管理员明文密码或可逆请求体。
@@ -12,8 +12,8 @@ pub struct Model {
     pub tenant_id: String,
     pub request_token: String,
     pub admin_password_hash: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
 }
 
 impl std::fmt::Debug for Model {

@@ -16,7 +16,7 @@ use ryframe_application::{
 use ryframe_db::{
     AutoFill, ControlDatabaseCluster, FillContext,
     application_ports::{system::dict, transaction::DatabasePortTransaction},
-    entities::{cache_namespace_version, dept, menu, permission, role, user},
+    entities::{cache_namespace_version, dept, menu, permission, role, tenant, user},
     generated::entities::post,
     migration,
     repositories::{
@@ -124,6 +124,7 @@ async fn verify_cache_namespace_utc_writes(database: &DatabaseConnection) -> Res
         (provisioned_second..=provisioned_second + 1)
             .contains(&initial.created_at.unix_timestamp())
     );
+    verify_provisioning_lifecycle_times(&transaction, &provisioned, initial.created_at).await?;
     verify_provisioning_copy_times(&transaction, &provisioned, initial.created_at).await?;
 
     let before = OffsetDateTime::now_utc().unix_timestamp();
@@ -143,6 +144,37 @@ async fn verify_cache_namespace_utc_writes(database: &DatabaseConnection) -> Res
     assert_eq!(updated.created_at, initial.created_at);
     assert_eq!(updated.updated_at.offset(), UtcOffset::UTC);
     assert!((before..=after + 1).contains(&updated.updated_at.unix_timestamp()));
+    Ok(())
+}
+
+async fn verify_provisioning_lifecycle_times(
+    transaction: &DatabasePortTransaction,
+    identity: &TenantProvisioningIdentity,
+    initial_time: OffsetDateTime,
+) -> Result<(), String> {
+    let registered = tenant::Entity::find()
+        .filter(tenant::Column::TenantId.eq(&identity.tenant_id))
+        .one(transaction)
+        .await
+        .map_err(db_error)?
+        .ok_or("未找到开通写入的租户")?;
+    assert_eq!(registered.created_at, initial_time);
+    assert_eq!(registered.updated_at, initial_time);
+    assert_eq!(registered.created_at.nanosecond(), 0);
+    assert_eq!(registered.created_at.offset(), UtcOffset::UTC);
+    assert_eq!(registered.updated_at.offset(), UtcOffset::UTC);
+
+    let request = tenant::provision_request::Entity::find_by_id(identity.tenant_id.clone())
+        .one(transaction)
+        .await
+        .map_err(db_error)?
+        .ok_or("未找到租户开通幂等请求")?;
+    let provisioned_nanos = identity.provisioned_at.unix_timestamp_nanos();
+    let stored_nanos = provisioned_nanos.div_euclid(1_000) * 1_000;
+    for timestamp in [request.created_at, request.updated_at] {
+        assert_eq!(timestamp.offset(), UtcOffset::UTC);
+        assert_eq!(timestamp.unix_timestamp_nanos(), stored_nanos);
+    }
     Ok(())
 }
 
@@ -312,7 +344,7 @@ async fn verify_auto_fill_utc_writes(database: &DatabaseConnection) -> Result<()
     let role_id = verify_model!(role, 2, model, {
         model.code = "fill_probe".into();
     });
-    let login = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+    let login = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
     let user_id = verify_model!(
         user,
         2,

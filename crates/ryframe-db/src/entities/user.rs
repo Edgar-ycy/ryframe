@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use ryframe_macro::AutoFill;
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -29,7 +28,12 @@ pub struct Model {
     pub remark: Option<String>,
     pub login_ip: Option<String>,
     #[auto_fill(skip)]
-    pub login_date: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        serialize_with = "ryframe_application::ports::utc_timestamp::serialize_optional",
+        deserialize_with = "ryframe_application::ports::utc_timestamp::deserialize_optional"
+    )]
+    pub login_date: Option<OffsetDateTime>,
     pub del_flag: String,
     #[serde(with = "ryframe_application::ports::utc_timestamp")]
     pub created_at: OffsetDateTime,
