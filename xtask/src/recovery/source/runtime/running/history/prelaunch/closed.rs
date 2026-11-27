@@ -1,5 +1,5 @@
-//! 只有完整成功恢复收据才能封存原零启动失败；全部旧文件仍逐项读取。
-use super::{number, origin, partial, proof, reregistration, revalidated};
+//! 只有完整成功恢复收据才能封存原启动失败；全部旧文件仍逐项读取。
+use super::{api_only, number, origin, partial, proof, reregistration, revalidated};
 use crate::recovery::source::evidence::images;
 use crate::{
     Result,
@@ -49,15 +49,21 @@ pub(in crate::recovery::source::evidence) fn closed(
     }
     match matches.as_slice() {
         [] => Ok(Value::Null),
-        [(record, value)] if value["status"] != revalidated::STATUS => {
+        [(record, value)] if !is_followup(value) => {
             read_original(backend, run, attempts, record, value)
         }
-        [(first_record, first), (next_record, next)]
+        [(first_record, first), (next_record, next), rest @ ..]
             if first["status"] == "seed_source_partial_prelaunch_closed"
-                && next["status"] == revalidated::STATUS =>
+                && next["status"] == revalidated::STATUS
+                && (rest.is_empty()
+                    || matches!(rest, [(_, last)] if last["status"] == api_only::STATUS)) =>
         {
             let original = read_original(backend, run, attempts, first_record, first)?;
-            read_revalidated(backend, run, attempts, next_record, next, &original)
+            let archive = read_followup(backend, run, attempts, next_record, next, &original)?;
+            match rest {
+                [(record, value)] => read_followup(backend, run, attempts, record, value, &archive),
+                _ => Ok(archive),
+            }
         }
         _ => Err("原未启动尝试不能重复封存恢复，后继完整前像收口必须继承原封存".into()),
     }
@@ -67,7 +73,14 @@ fn is_closure(value: &Value) -> bool {
     matches!(
         value["status"].as_str(),
         Some("seed_source_prelaunch_closed" | "seed_source_partial_prelaunch_closed")
-    ) || value["status"] == revalidated::STATUS
+    ) || is_followup(value)
+}
+
+fn is_followup(value: &Value) -> bool {
+    matches!(
+        value["status"].as_str(),
+        Some(revalidated::STATUS | api_only::STATUS)
+    )
 }
 
 fn read_original(
@@ -121,7 +134,7 @@ fn read_original(
     Ok(json!({"start":start,"recovery":record,"records":records,"receipt":value,"image":image}))
 }
 
-fn read_revalidated(
+fn read_followup(
     backend: &Path,
     run: &Path,
     attempts: &[Value],
@@ -129,24 +142,67 @@ fn read_revalidated(
     receipt: &Value,
     archive: &Value,
 ) -> Result<Value> {
-    document::exact(receipt, FIELDS, "后继完整前像封存收据")?;
+    let api_only = receipt["status"] == api_only::STATUS;
+    if api_only {
+        let mut fields = FIELDS.to_vec();
+        fields.push("api_stop");
+        document::exact(receipt, &fields, "原 API 单角色关闭封存收据")?;
+    } else {
+        document::exact(receipt, FIELDS, "后继完整前像封存收据")?;
+    }
     let index = attempts
         .iter()
         .position(|row| row == record)
         .ok_or("后继封存不属于完整历史")?;
     let prefix = &attempts[..index];
     let recovery_number = number(record)?;
-    let original = revalidated::load(
-        backend,
-        run,
-        prefix,
-        recovery_number,
-        &receipt["request"],
-        archive,
-    )?;
-    if receipt["failed_start"] != original.start["number"]
-        || receipt["failure_proof"] != original.proof
-        || receipt["before"] != original.before
+    let (start, proof, before, prior_image) = if api_only {
+        let original = api_only::load(
+            backend,
+            run,
+            prefix,
+            recovery_number,
+            &receipt["request"],
+            archive,
+        )?;
+        let stop = if api_only::observe_only(recovery_number) {
+            original.proof["interrupted_close"]["api_stop"].clone()
+        } else {
+            api_only::verify_stop(backend, run)?
+        };
+        if receipt["api_stop"] != stop {
+            return Err("原 API 单角色封存未绑定正常停止的完整证明".into());
+        }
+        if let Some(source) = original.proof.pointer("/failed_observation/source")
+            && &record["sources"] != source
+        {
+            return Err("原观察封存改变了同一协调源码".into());
+        }
+        (
+            original.start,
+            original.proof,
+            original.before,
+            original.image,
+        )
+    } else {
+        let original = revalidated::load(
+            backend,
+            run,
+            prefix,
+            recovery_number,
+            &receipt["request"],
+            archive,
+        )?;
+        (
+            original.start,
+            original.proof,
+            original.before,
+            original.image,
+        )
+    };
+    if receipt["failed_start"] != start["number"]
+        || receipt["failure_proof"] != proof
+        || receipt["before"] != before
         || !receipt["collection_failure"].is_null()
         || receipt["history_length"].as_u64() != Some(u64::try_from(prefix.len())?)
         || receipt["history_sha256"] != digest::plan_hash(&json!(prefix))?
@@ -166,12 +222,32 @@ fn read_revalidated(
     {
         return Err("后继封存配置不属于同一恢复 attempt".into());
     }
-    let verified_image = image(backend, &output, receipt, Some(original.image))?;
-    let mut records = document::array(&archive["records"], "原封存历史")?.to_vec();
-    records.extend([original.start.clone(), record.clone()]);
+    let verified_image = image(backend, &output, receipt, Some(prior_image))?;
+    let records = followup_records(archive, prefix, &start, record, api_only)?;
     Ok(
-        json!({"start":original.start,"recovery":record,"records":records,"receipt":receipt,"image":verified_image}),
+        json!({"start":start,"recovery":record,"records":records,"receipt":receipt,"image":verified_image}),
     )
+}
+
+fn followup_records(
+    archive: &Value,
+    prefix: &[Value],
+    start: &Value,
+    record: &Value,
+    api_only: bool,
+) -> Result<Vec<Value>> {
+    let mut records = document::array(&archive["records"], "原封存历史")?.to_vec();
+    if api_only {
+        let start_index = prefix
+            .iter()
+            .position(|row| row == start)
+            .ok_or("原 API 单角色封存缺少已核验的 START")?;
+        records.extend_from_slice(&prefix[start_index..]);
+    } else {
+        records.push(start.clone());
+    }
+    records.push(record.clone());
+    Ok(records)
 }
 
 fn failure(

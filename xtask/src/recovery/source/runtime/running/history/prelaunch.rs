@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use sha2::Digest;
 use std::{collections::BTreeMap, path::Path};
 
+#[path = "prelaunch/api_only.rs"]
+mod api_only;
 #[path = "prelaunch/binary.rs"]
 mod binary;
 #[path = "prelaunch/closed.rs"]
