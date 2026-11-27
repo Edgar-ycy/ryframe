@@ -60,14 +60,14 @@ async fn verify_database_clock(
     repository: &dyn BackupRepository,
     database: &sea_orm::DatabaseConnection,
 ) -> Result<DateTime<Utc>, String> {
-    let before = ryframe_db::repositories::database_utc_now(database)
+    let before = ryframe_db::repositories::database_utc_now_time(database)
         .await
         .map_err(|error| error.to_string())?;
     let now = repository
         .database_now()
         .await
         .map_err(|error| error.to_string())?;
-    let after = ryframe_db::repositories::database_utc_now(database)
+    let after = ryframe_db::repositories::database_utc_now_time(database)
         .await
         .map_err(|error| error.to_string())?;
     let value =
@@ -75,7 +75,7 @@ async fn verify_database_clock(
     check(
         now.offset() == UtcOffset::UTC
             && now.nanosecond().is_multiple_of(1_000)
-            && (before..=after).contains(&value),
+            && (before..=after).contains(&now),
         "备份仓储时钟必须落在数据库 UTC 微秒读数之间",
     )?;
     Ok(value)

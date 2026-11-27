@@ -101,7 +101,7 @@ pub(crate) use repositories::{
     TenantOperationLeaseRepository, TenantProductBundle, TenantProvisioningRepository,
     TenantRepository, TenantUsageAggregate, TenantUsagePageFilter, TenantUsageRepository,
     UserFilter, UserImportArtifact, UserImportFilter, UserImportRepository, UserRepository,
-    ValidatedTenantDataBackup, database_utc_now, validate_cache_namespace,
+    ValidatedTenantDataBackup, validate_cache_namespace,
 };
 #[cfg(feature = "repositories")]
 pub mod application_ports;

@@ -90,7 +90,9 @@ async fn validate_backup_for_restore<C: ConnectionTrait>(
     let backup = super::backup(db, &record.plan.backup_id, true)
         .await?
         .ok_or_else(|| AppError::NotFound("恢复演练绑定的备份集不存在".into()))?;
-    let now = crate::repositories::database_utc_now(db).await?;
+    let now = crate::repositories::database_utc_now_time(db).await?;
+    let now = chrono::DateTime::from_timestamp(now.unix_timestamp(), now.nanosecond())
+        .ok_or_else(|| AppError::Database("备份与恢复记录时间无法精确表示为 UTC".into()))?;
     validate_restore_plan(&backup, &record.plan, now)?;
     if record.recovered_at != backup.manifest.captured_at {
         return Err(AppError::Validation(
