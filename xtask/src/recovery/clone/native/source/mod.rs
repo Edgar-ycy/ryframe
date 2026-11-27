@@ -443,7 +443,7 @@ fn file_value(file: &FileRecord) -> Value {
     json!({"path": file.path, "sha256": file.sha256})
 }
 
-fn git(root: &Path, arguments: &[&str]) -> Result<Vec<u8>> {
+pub(in crate::recovery) fn git(root: &Path, arguments: &[&str]) -> Result<Vec<u8>> {
     let mut command = Command::new("git");
     command.arg("-C").arg(root).args(arguments);
     // 来源仅由显式仓库决定，拒绝继承的仓库、索引、配置和 replace 覆盖。

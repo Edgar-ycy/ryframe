@@ -4,7 +4,10 @@ use super::{
     plan::{self, Context, Paths, SourceGuard, input_guards, output_set, outputs, runtime_args},
     publication,
 };
-use crate::{Result, recovery::clone::native::resources::common};
+use crate::{
+    Result,
+    recovery::{clone::native::resources::common, frontend_build::RestoreEntry},
+};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::PathBuf};
 pub(super) struct Base {
@@ -164,7 +167,7 @@ impl Base {
             )?;
         }
         output_set(runtime, run_id, &outputs, fresh)?;
-        let commands = commands(frontend, server)?;
+        let (commands, _) = commands(frontend, server)?;
         let response_audit = if server == "preview" {
             json!({"path":outputs["response_audit"],"initial_state":"absent","first_writer":"frontend-preview-static-proxy"})
         } else {
@@ -238,7 +241,10 @@ impl Base {
     }
 }
 
-pub(super) fn commands(frontend: &std::path::Path, server: &str) -> Result<Value> {
+pub(super) fn commands(
+    frontend: &std::path::Path,
+    server: &str,
+) -> Result<(Value, Option<RestoreEntry>)> {
     check(matches!(server, "dev" | "preview"), "浏览器模式无效")?;
     let browser = json!([
         "check",
@@ -250,17 +256,20 @@ pub(super) fn commands(frontend: &std::path::Path, server: &str) -> Result<Value
         "--server",
         server
     ]);
+    if server == "dev" {
+        return Ok((json!([browser]), None));
+    }
+    let restore = RestoreEntry::capture(frontend)?;
     let verify = json!([
         "exec",
         "node",
-        "scripts/restore-build.mjs",
+        restore.relative(),
         "verify",
         "--source-root",
         frontend
     ]);
-    Ok(if server == "dev" {
-        json!([browser])
-    } else {
-        json!([["build", "--real"], verify, browser, verify])
-    })
+    Ok((
+        json!([["build", "--real"], verify, browser, verify]),
+        Some(restore),
+    ))
 }

@@ -122,6 +122,8 @@ impl Fixture {
 #[derive(Default)]
 struct Commands {
     calls: Vec<String>,
+    frontend_root: Option<PathBuf>,
+    frontend_entry: Option<PathBuf>,
     fail_worker: bool,
     drift_source: bool,
     drift_context: bool,
@@ -131,11 +133,12 @@ impl Port for Commands {
     fn command(&mut self, root: &Path, program: &str, args: &[String]) -> Result<String> {
         self.calls.push(program.into());
         if program == "node" {
+            self.frontend_entry = Some(PathBuf::from(&args[0]));
             assert_eq!(args[1], "external-build");
             assert_eq!(args[2], "--source-root");
             assert_eq!(&args[4..], ["--expected-head", args[5].as_str(), "--write"]);
             let front = Path::new(&args[3]);
-            assert_eq!(front, root);
+            assert_eq!(front, self.frontend_root.as_deref().unwrap_or(root));
             let inventory = inventory::inventory_value(&inventory::capture(front)?);
             frontend_build::tests::write_receipt(front, &args[5], &inventory);
             return Ok(String::new());
@@ -407,6 +410,52 @@ fn frontend_inventory_binding_uses_tool_checkout_and_preserves_existing_receipt(
         result.verify().unwrap();
         assert_eq!(fs::read(receipt).unwrap(), before);
     }
+}
+
+#[test]
+fn frontend_restore_entry_uses_independent_tool_checkout_and_rechecks_existing_receipt() {
+    let tools = Fixture::new();
+    let execution = Fixture::new();
+    let root = execution.frontend();
+    let tool_root = tools.frontend();
+    let legacy = "scripts/restore-build.mjs";
+    let current = "scripts/restore-build.ts";
+    fs::rename(tool_root.join(legacy), tool_root.join(current)).unwrap();
+    let ignore = tool_root.join(".gitignore");
+    let original = fs::read_to_string(&ignore).unwrap();
+    fs::write(ignore, format!("{original}\n/{legacy}\n")).unwrap();
+    commit(tool_root);
+
+    let head = inventory::capture(root).unwrap().source.snapshot.head;
+    let mut port = Commands {
+        frontend_root: Some(root.to_owned()),
+        ..Commands::default()
+    };
+    let built = frontend::run(tool_root, root, &head, &mut port).unwrap();
+    assert_eq!(built.result["frontend_action"], "built");
+    assert_eq!(port.frontend_entry, Some(tool_root.join(current)));
+    built.verify().unwrap();
+
+    let receipt = root.join("dist/.vite/restore-build.json");
+    let original = fs::read(&receipt).unwrap();
+    let verified = frontend::run(tool_root, root, &head, &mut port).unwrap();
+    assert_eq!(verified.result["frontend_action"], "verified");
+    assert_eq!(port.calls, ["node"]);
+
+    fs::create_dir(tool_root.join(legacy)).unwrap();
+    assert!(
+        verified
+            .verify()
+            .unwrap_err()
+            .to_string()
+            .contains("未绑定的恢复构建入口")
+    );
+    let error = frontend::run(tool_root, root, &head, &mut port)
+        .err()
+        .expect("已有收据不能绕过工具入口检查");
+    assert!(error.to_string().contains("未绑定的恢复构建入口"));
+    assert_eq!(port.calls, ["node"]);
+    assert_eq!(fs::read(receipt).unwrap(), original);
 }
 
 #[test]

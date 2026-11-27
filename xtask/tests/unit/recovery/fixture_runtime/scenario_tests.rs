@@ -83,6 +83,10 @@ impl Fixture {
         let backend = temp.path().join("backend");
         let frontend = temp.path().join("frontend");
         repo(&backend, "Cargo.toml");
+        if server == "preview" {
+            fs::create_dir_all(frontend.join("scripts")).unwrap();
+            fs::write(frontend.join("scripts/restore-build.mjs"), b"fixture entry").unwrap();
+        }
         repo(&frontend, "package.json");
         let runtime = backend.join(".local-tests/reference-fixture/runtime");
         fs::create_dir_all(&runtime).unwrap();
@@ -321,6 +325,18 @@ fn preview_build_browser_verify_close_preserve_order_and_bound_origin() {
     let published = document(&f.runtime.join("browser-binding-run-a.json"))
         .unwrap()
         .0;
+    assert_eq!(
+        published["commands"][1],
+        json!([
+            "exec",
+            "node",
+            "scripts/restore-build.mjs",
+            "verify",
+            "--source-root",
+            f.frontend
+        ])
+    );
+    assert_eq!(published["commands"][3], published["commands"][1]);
     assert!(
         !published["tools"]
             .as_object()
@@ -371,6 +387,41 @@ fn preview_build_browser_verify_close_preserve_order_and_bound_origin() {
     );
     assert_eq!(fs::read(f.outputs()["result"].clone()).unwrap(), before);
 }
+#[test]
+fn preview_commands_require_one_tracked_restore_entry_and_reject_physical_shadows() {
+    let temp = super::tests::temporary();
+    let root = temp.path().join("frontend");
+    repo(&root, "package.json");
+    let commands = |server| super::binding::commands(&root, server).map(|(value, _)| value);
+    assert!(commands("dev").is_ok());
+    assert!(commands("preview").is_err());
+
+    let current = root.join("scripts/restore-build.ts");
+    let legacy = root.join("scripts/restore-build.mjs");
+    fs::create_dir_all(current.parent().unwrap()).unwrap();
+    fs::write(&current, b"fixture entry").unwrap();
+    assert!(commands("preview").is_err());
+    git(&root, &["add", "scripts/restore-build.ts"]);
+    let preview = commands("preview").unwrap();
+    assert_eq!(preview[1][2], "scripts/restore-build.ts");
+    assert_eq!(preview[1], preview[3]);
+
+    fs::hard_link(root.join("package.json"), &legacy).unwrap();
+    assert!(commands("preview").is_err());
+    fs::remove_file(&legacy).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("missing"), &legacy).unwrap();
+        assert!(commands("preview").is_err());
+        fs::remove_file(&legacy).unwrap();
+    }
+    fs::write(&legacy, b"fixture duplicate").unwrap();
+    git(&root, &["add", "scripts/restore-build.mjs"]);
+    fs::remove_file(&legacy).unwrap();
+    let error = commands("preview").unwrap_err();
+    assert!(error.to_string().contains("Git 索引必须绑定唯一"));
+}
+
 #[test]
 fn dev_uses_independent_run_without_build_and_refuses_extra_build() {
     let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());

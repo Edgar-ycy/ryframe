@@ -4,7 +4,7 @@ use crate::{
     Result,
     recovery::{
         clone::native::{digest, source as inventory},
-        frontend_build,
+        frontend_build::{self, RestoreEntry},
     },
 };
 use serde_json::{Value, json};
@@ -53,7 +53,7 @@ pub(super) const TOOL_FILES: &[&str] = &[
     "scripts/build-identity.mjs",
     JSON_TOOL,
     "src/shared/config/apiEndpoint.ts",
-    "scripts/restore-build.mjs",
+    RestoreEntry::LEGACY_PATH,
 ];
 
 pub(super) struct Built {
@@ -70,9 +70,15 @@ struct Current {
     proof: frontend_build::Proof,
     tools: std::path::PathBuf,
     inventory: inventory::Inventory,
-    files: Vec<(&'static str, digest::FileDigest)>,
+    files: ToolFiles,
     execution: std::path::PathBuf,
     unbound_loader: &'static str,
+}
+
+#[derive(PartialEq, Eq)]
+struct ToolFiles {
+    restore: RestoreEntry,
+    files: Vec<(&'static str, digest::FileDigest)>,
 }
 impl Built {
     pub(super) fn verify(&self) -> Result<()> {
@@ -96,10 +102,7 @@ impl Current {
     }
 }
 
-fn capture_tool_files(
-    tools: &Path,
-    source: &inventory::Inventory,
-) -> Result<Vec<(&'static str, digest::FileDigest)>> {
+fn capture_tool_files(tools: &Path, source: &inventory::Inventory) -> Result<ToolFiles> {
     let present = |path| source.files.iter().any(|file| file.path == path);
     // 以已复核的工具检出确定入口，执行检出可能来自另一代。
     let (legacy, unbound): (bool, &[&str]) = match (
@@ -123,12 +126,14 @@ fn capture_tool_files(
             "前端构建工具目录存在未绑定的 JSON 解析文件",
         ),
     )?;
-    TOOL_FILES
+    let restore = RestoreEntry::capture(tools)?;
+    let files = TOOL_FILES
         .iter()
         .filter_map(|&path| match (legacy, path) {
             (true, INVENTORY_TOOL) => Some(LEGACY_INVENTORY_TOOL),
             (true, DOMAINS_TOOL) => None,
             (_, JSON_TOOL) => Some(json_tool),
+            (_, RestoreEntry::LEGACY_PATH) => Some(restore.relative()),
             _ => Some(path),
         })
         .map(|path| {
@@ -146,7 +151,8 @@ fn capture_tool_files(
             };
             Ok((path, digest::file(&digest::safe_file(tools, path)?)?))
         })
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok(ToolFiles { restore, files })
 }
 
 fn select_file_pair(
@@ -238,7 +244,7 @@ pub(super) fn run(
             "node",
             &[
                 tools
-                    .join("scripts/restore-build.mjs")
+                    .join(files.restore.relative())
                     .to_str()
                     .ok_or("前端工具路径不是UTF8")?
                     .to_owned(),

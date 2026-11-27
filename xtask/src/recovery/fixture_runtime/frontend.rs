@@ -1,6 +1,9 @@
 //! 前端有限命令的冻结输入；进程监督和整树回收仍归 full_stack 唯一引擎。
 use super::{model::*, plan, process, runtime};
-use crate::{Result, recovery::clone::native::json as strict};
+use crate::{
+    Result,
+    recovery::{clone::native::json as strict, frontend_build::RestoreEntry},
+};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -75,7 +78,7 @@ pub(super) fn contract(backend: &Path, output: &Path) -> Result<Value> {
     let frontend = path(&binding["frontend"]["path"])?;
     let runtime_file = path(&binding["runtime"]["path"])?;
     let runtime_dir = runtime_file.parent().ok_or("浏览器运行绑定缺少父目录")?;
-    let index = stage(binding, &frontend, runtime_dir, output)?;
+    let (index, restore) = stage(binding, &frontend, runtime_dir, output)?;
     check(
         value["arguments"] == binding["commands"][index],
         "前端命令参数与冻结阶段不一致",
@@ -116,6 +119,9 @@ pub(super) fn contract(backend: &Path, output: &Path) -> Result<Value> {
     for guard in guards {
         unchanged(&guard)?;
     }
+    if let Some(restore) = restore {
+        restore.verify_files(&frontend)?;
+    }
     Ok(
         json!({"scope_id":binding["scope_id"],"artifacts":{"frontend":artifact},
         "frontend_completion":"exit-and-members","command":command,"cwd":frontend,
@@ -123,7 +129,12 @@ pub(super) fn contract(backend: &Path, output: &Path) -> Result<Value> {
     )
 }
 
-fn stage(binding: &Value, frontend: &Path, runtime_dir: &Path, output: &Path) -> Result<usize> {
+fn stage(
+    binding: &Value,
+    frontend: &Path,
+    runtime_dir: &Path,
+    output: &Path,
+) -> Result<(usize, Option<RestoreEntry>)> {
     let run_id = text(&binding["run_id"])?;
     check(
         regex::Regex::new(r"^[a-z0-9][a-z0-9-]{0,63}$")?.is_match(run_id),
@@ -131,8 +142,9 @@ fn stage(binding: &Value, frontend: &Path, runtime_dir: &Path, output: &Path) ->
     )?;
     let server = text(&binding["server"])?;
     check(matches!(server, "dev" | "preview"), "浏览器运行模式无效")?;
+    let (commands, restore) = super::binding::commands(frontend, server)?;
     check(
-        binding["commands"] == super::binding::commands(frontend, server)?,
+        binding["commands"] == commands,
         "前端命令集与正式浏览器阶段不一致",
     )?;
     let outputs = plan::outputs(frontend, runtime_dir, run_id, server);
@@ -150,7 +162,7 @@ fn stage(binding: &Value, frontend: &Path, runtime_dir: &Path, output: &Path) ->
         .iter()
         .find(|(name, _)| outputs.get(*name).is_some_and(|path| path == output))
         .ok_or("前端命令目录不是该浏览器阶段的固定输出")?;
-    Ok(*index)
+    Ok((*index, restore))
 }
 
 fn validate_environment(environment: &Value, private: &Value, binding: &Value) -> Result<()> {

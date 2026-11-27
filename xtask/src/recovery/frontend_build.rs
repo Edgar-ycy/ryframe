@@ -13,6 +13,9 @@ pub(super) mod files;
 mod model;
 #[path = "frontend_build/protocol.rs"]
 pub(crate) mod protocol;
+#[path = "frontend_build/restore_entry.rs"]
+mod restore_entry;
+pub(in crate::recovery) use restore_entry::RestoreEntry;
 #[cfg(test)]
 #[path = "../../tests/unit/recovery/frontend_build.rs"]
 pub(in crate::recovery) mod tests;
