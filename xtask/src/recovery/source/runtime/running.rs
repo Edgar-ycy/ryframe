@@ -22,6 +22,8 @@ pub(super) use facts::load;
 pub(super) use facts::{HeldLoad, load_held};
 #[path = "running/roles.rs"]
 pub(super) mod roles;
+#[path = "control/start/failure.rs"]
+pub(super) mod start_failure;
 
 fn runtime(
     backend: &Path,
@@ -124,6 +126,7 @@ pub(super) fn directory(backend: &Path, output: &Path) -> Result<()> {
         "runtime-evidence.json",
         "running-evidence.json",
         "dataset-lineage.json",
+        start_failure::FILE,
     ]);
     let directories = BTreeSet::from([
         "runtime",
@@ -149,6 +152,9 @@ pub(super) fn directory(backend: &Path, output: &Path) -> Result<()> {
                 || directories.contains(name.as_str()) && metadata.is_dir())
         {
             return Err("来源代次存在未知、链接或类型不符的项".into());
+        }
+        if name == start_failure::FILE {
+            start_failure::verify(backend, output, &metadata)?;
         }
     }
     Ok(())

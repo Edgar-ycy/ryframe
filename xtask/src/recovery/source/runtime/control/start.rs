@@ -5,12 +5,13 @@ use super::{
     observation::{self, Observation, Prepared},
     trees,
 };
+use crate::recovery::source::evidence::running::start_failure::{self, Phase};
 use crate::{
     Result,
     recovery::{
         clone::native::{
             export::transport::Transport, json as document, lifecycle::state, resources::common,
-            seed::generation::coordinator,
+            seed::generation::coordinator, target_verify::guard::Inputs,
         },
         full_stack::worker::{role::Role, start as supervised},
         source::evidence::running::history,
@@ -55,15 +56,7 @@ pub(super) fn run<T: Transport + Sync>(
     let api = supervised::reserve(Role::Api, execution, &runtime, environment)?;
     let worker = supervised::reserve(Role::Worker, execution, &runtime, environment)?;
     let operations = json!({"api":api.id(),"worker":worker.id()});
-    document::write_new(
-        &output.join("intent.json"),
-        &json!({"format_version":1,"kind":"seed-source-runtime-intent",
-        "request":common::binding(&output.join("request.json"))?,"runtime_directory":runtime,"operations":operations}),
-    )?;
-    let guard = crate::recovery::clone::native::target_verify::guard::Inputs::open([
-        output.join("request.json"),
-        output.join("intent.json"),
-    ])?;
+    let guard = protect_intent(output, &runtime, &operations)?;
     let checkpoint = || {
         guard.check()?;
         observation.checkpoint()?;
@@ -74,51 +67,62 @@ pub(super) fn run<T: Transport + Sync>(
     archived_image(&archive, &segment, &image["image"])?;
     let lineage = publication::lineage(&observation, &before, &image)?;
     document::write_new(&output.join("dataset-lineage.json"), &lineage)?;
+    let frame = observation.frame;
+    let bindings =
+        start_failure::Bindings::capture(frame.run, frame.state(), output, frame.number)?;
     let result = (|| {
-        checkpoint()?;
-        api.start(90.0)?;
-        checkpoint()?;
-        worker.start(90.0)?;
-        checkpoint()?;
-        let (running, current) = observation.capture("running")?;
+        Phase::BeforeApi.check(checkpoint())?;
+        Phase::ApiStart.check(api.start(90.0))?;
+        Phase::AfterApi.check(checkpoint())?;
+        Phase::WorkerStart.check(worker.start(90.0))?;
+        Phase::AfterWorker.check(checkpoint())?;
+        let (running, current) = Phase::RunningObservation.check(observation.capture("running"))?;
         if image["image"] != current["image"] {
-            return Err("源启动前后完整数据库、对象或Redis像变化；保留现场，不发布、不重放".into());
+            return Phase::RunningVerification.check(Err(
+                "源启动前后完整数据库、对象或Redis像变化；保留现场，不发布、不重放".into(),
+            ));
         }
-        publication::evidence(&observation, &operations)?;
-        checkpoint()?;
-        let receipt = publication::receipt(&observation, &before, &running)?;
-        checkpoint()?;
+        Phase::RunningEvidence.check(publication::evidence(&observation, &operations))?;
+        Phase::AfterRunningEvidence.check(checkpoint())?;
+        let receipt =
+            Phase::StartReceipt.check(publication::receipt(&observation, &before, &running))?;
+        Phase::AfterStartReceipt.check(checkpoint())?;
         Ok(receipt)
     })();
     match result {
         Ok(value) => Ok(value),
-        Err(error) => failure(&observation, &image["image"], error),
+        Err((phase, error)) => Err(start_failure::finish(
+            error,
+            |error| bindings.publish(observation.frame.backend, output, phase, error),
+            || cleanup_failed_start(&observation, &image["image"]),
+        )),
     }
 }
 
-fn failure<T: Transport + Sync>(
+fn protect_intent(output: &Path, runtime: &Path, operations: &Value) -> Result<Inputs> {
+    let request = output.join("request.json");
+    let intent = output.join("intent.json");
+    document::write_new(
+        &intent,
+        &json!({"format_version":1,"kind":"seed-source-runtime-intent",
+        "request":common::binding(&request)?,"runtime_directory":runtime,"operations":operations}),
+    )?;
+    Inputs::open([request, intent])
+}
+
+fn cleanup_failed_start<T: Transport + Sync>(
     observation: &Observation<'_, '_, T>,
     before: &Value,
-    failure: Box<dyn std::error::Error>,
-) -> Result<Value> {
+) -> Result<()> {
     let mut facts = observation.prepared.facts.clone();
     facts["runtime"] = observation.contract.clone();
-    let cleanup: Result<()> = (|| {
-        trees::stop(observation.frame, &facts)?;
-        observation.checkpoint()?;
-        let (_, after) = observation.capture("after")?;
-        if after["image"] != *before {
-            return Err("失败启动后完整像变化；禁止重放".into());
-        }
-        Ok(())
-    })();
-    match cleanup {
-        Ok(()) => Err(failure),
-        Err(error) => Err(format!(
-            "源启动失败：{failure}；原监督树回收或失败后像未确认：{error}；保留全部证据，不重放"
-        )
-        .into()),
+    trees::stop(observation.frame, &facts)?;
+    observation.checkpoint()?;
+    let (_, after) = observation.capture("after")?;
+    if after["image"] != *before {
+        return Err("失败启动后完整像变化；禁止重放".into());
     }
+    Ok(())
 }
 
 fn archived_image(archive: &Value, segment: &Value, current: &Value) -> Result<()> {
