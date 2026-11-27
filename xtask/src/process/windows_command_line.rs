@@ -130,3 +130,26 @@ pub(crate) fn windows_argv(line: &str) -> Result<Vec<String>> {
     }
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn windows_arguments_keep_empty_unicode_space_quotes_and_backslashes() {
+        use super::windows_argv;
+
+        for (raw, expected) in [
+            (
+                r#""D:\中文 空格\rustfs.exe" server "D:\data dir\\""#,
+                vec![r"D:\中文 空格\rustfs.exe", "server", "D:\\data dir\\"],
+            ),
+            (r#"tool "" "a b" a\"b"#, vec!["tool", "", "a b", "a\"b"]),
+            ("tool\tserver", vec!["tool", "server"]),
+            (" tool", vec!["", "tool"]),
+            (r#"tool "a""b""#, vec!["tool", "a\"b"]),
+        ] {
+            assert_eq!(windows_argv(raw).unwrap(), expected, "{raw}");
+        }
+        assert!(windows_argv("").is_err());
+        assert!(windows_argv("tool\0server").is_err());
+    }
+}

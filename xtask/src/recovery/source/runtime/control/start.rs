@@ -256,6 +256,16 @@ impl Plan {
     }
 }
 
+fn model(action: &str, input: Value) -> Result<Value> {
+    let value = coordinator::dispatch(&json!({"action":action,"input":input}))?;
+    if let Some(reason) = value.get("rejected") {
+        return Err(document::text(reason, "START 阶段拒绝原因")?
+            .to_owned()
+            .into());
+    }
+    Ok(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,14 +287,4 @@ mod tests {
         archive["receipt"]["status"] = json!("seed_source_prelaunch_closed");
         assert!(partial_request(&archive, &other).is_ok());
     }
-}
-
-fn model(action: &str, input: Value) -> Result<Value> {
-    let value = coordinator::dispatch(&json!({"action":action,"input":input}))?;
-    if let Some(reason) = value.get("rejected") {
-        return Err(document::text(reason, "START 阶段拒绝原因")?
-            .to_owned()
-            .into());
-    }
-    Ok(value)
 }

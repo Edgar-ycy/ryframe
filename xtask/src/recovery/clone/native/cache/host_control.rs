@@ -32,7 +32,7 @@ fn bind_once(port: u16) -> std::result::Result<(), (Category, std::io::Error)> {
     Ok(())
 }
 
-#[cfg(any(test, windows))]
+#[cfg(windows)]
 pub(super) fn wait_before_start(
     request: &Value,
     guard: &mut impl FnMut() -> Result<()>,

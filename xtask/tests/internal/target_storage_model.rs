@@ -161,26 +161,6 @@ fn rustfs_launch_rejects_unknown_fields_and_credential_or_argument_changes() {
 }
 
 #[test]
-fn windows_arguments_keep_empty_unicode_space_quotes_and_backslashes() {
-    use crate::process::windows_command_line::windows_argv;
-
-    for (raw, expected) in [
-        (
-            r#""D:\中文 空格\rustfs.exe" server "D:\data dir\\""#,
-            vec![r"D:\中文 空格\rustfs.exe", "server", "D:\\data dir\\"],
-        ),
-        (r#"tool "" "a b" a\"b"#, vec!["tool", "", "a b", "a\"b"]),
-        ("tool\tserver", vec!["tool", "server"]),
-        (" tool", vec!["", "tool"]),
-        (r#"tool "a""b""#, vec!["tool", "a\"b"]),
-    ] {
-        assert_eq!(windows_argv(raw).unwrap(), expected, "{raw}");
-    }
-    assert!(windows_argv("").is_err());
-    assert!(windows_argv("tool\0server").is_err());
-}
-
-#[test]
 fn storage_transition_only_accepts_registered_complete_replacements() {
     let expected = json!({"rustfs":{"identity":1},"redis":{"run_id":"old"}});
     let runtime = json!({"storage":{"identity":2}});

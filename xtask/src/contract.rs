@@ -30,7 +30,7 @@ pub(crate) use candidate::generate_api;
 pub(crate) use atomic::write_atomically_with;
 #[cfg(test)]
 #[allow(unused_imports)]
-pub(crate) use candidate::{apply_candidate, apply_candidate_with_staging_hook};
+pub(crate) use candidate::apply_candidate_stage;
 #[allow(unused_imports)]
 pub(crate) use candidate::{generated_artifact_paths, validate_candidate_contract};
 #[allow(unused_imports)]

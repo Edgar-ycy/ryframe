@@ -308,15 +308,14 @@ fn hash_pairs(value: &Value, count: usize) -> Result<BTreeMap<&str, &str>> {
         .as_array()
         .filter(|fields| fields.len() == count * 2)
         .ok_or("来源 Redis 快照的哈希响应长度无效")?;
+    let (field_pairs, _) = fields.as_chunks::<2>();
     let mut pairs = BTreeMap::new();
-    for pair in fields.chunks_exact(2) {
-        let field = pair[0]
+    for [field, value] in field_pairs {
+        let field = field
             .as_str()
             .filter(|field| !field.is_empty())
             .ok_or("来源 Redis 快照的哈希字段无效")?;
-        let value = pair[1]
-            .as_str()
-            .ok_or("来源 Redis 快照的哈希值不是字符串")?;
+        let value = value.as_str().ok_or("来源 Redis 快照的哈希值不是字符串")?;
         if pairs.insert(field, value).is_some() {
             return Err("来源 Redis 快照的哈希字段重复".into());
         }

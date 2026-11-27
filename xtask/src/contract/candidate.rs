@@ -130,42 +130,7 @@ pub(crate) fn canonical_contract(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(canonical)
 }
 
-#[cfg(test)]
-pub(crate) fn apply_candidate<F>(
-    backend_dir: &Path,
-    frontend_dir: &Path,
-    candidate: &[u8],
-    generate: F,
-) -> Result<()>
-where
-    F: FnOnce(&Path) -> Result<()>,
-{
-    apply_candidate_with_staging_hook(backend_dir, frontend_dir, candidate, |_| Ok(()), generate)
-}
-
-#[cfg(test)]
-pub(crate) fn apply_candidate_with_staging_hook<F, H>(
-    backend_dir: &Path,
-    frontend_dir: &Path,
-    candidate: &[u8],
-    after_staging: H,
-    generate: F,
-) -> Result<()>
-where
-    F: FnOnce(&Path) -> Result<()>,
-    H: FnOnce(&Path) -> Result<()>,
-{
-    apply_candidate_stage(
-        backend_dir,
-        frontend_dir,
-        candidate,
-        after_staging,
-        generate,
-        None,
-    )
-}
-
-fn apply_candidate_stage<F, H>(
+pub(crate) fn apply_candidate_stage<F, H>(
     backend_dir: &Path,
     frontend_dir: &Path,
     candidate: &[u8],

@@ -157,7 +157,7 @@ fn held_source_proofs_allow_identity_ledger_publication_in_the_same_run() {
     document::write_new(&ledger, &prepared).unwrap();
 
     let (held, _) = fixture.hold().unwrap();
-    let protected = Inputs::open([fixture.request.clone(), head.clone(), plan]).unwrap();
+    let protected = Inputs::open([fixture.request, head.clone(), plan]).unwrap();
     held.checkpoint().unwrap();
     assert!(document::write_replace(&head, &json!({"sequence":5})).is_err());
 

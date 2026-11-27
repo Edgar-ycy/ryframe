@@ -4,12 +4,46 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use crate::Result;
+
 use super::contract::{
-    ContractFileOperations, GeneratorEntry, Snapshot, apply_candidate,
-    apply_candidate_with_staging_hook, formal_sync_arguments, generated_artifact_paths,
-    github_repository_identifier, install_snapshots_with, sha256_hex, validate_candidate_contract,
-    validate_formal_sync, write_atomically_with,
+    ContractFileOperations, GeneratorEntry, Snapshot, apply_candidate_stage, formal_sync_arguments,
+    generated_artifact_paths, github_repository_identifier, install_snapshots_with, sha256_hex,
+    validate_candidate_contract, validate_formal_sync, write_atomically_with,
 };
+
+fn apply_candidate<F>(
+    backend_dir: &Path,
+    frontend_dir: &Path,
+    candidate: &[u8],
+    generate: F,
+) -> Result<()>
+where
+    F: FnOnce(&Path) -> Result<()>,
+{
+    apply_candidate_with_staging_hook(backend_dir, frontend_dir, candidate, |_| Ok(()), generate)
+}
+
+fn apply_candidate_with_staging_hook<F, H>(
+    backend_dir: &Path,
+    frontend_dir: &Path,
+    candidate: &[u8],
+    after_staging: H,
+    generate: F,
+) -> Result<()>
+where
+    F: FnOnce(&Path) -> Result<()>,
+    H: FnOnce(&Path) -> Result<()>,
+{
+    apply_candidate_stage(
+        backend_dir,
+        frontend_dir,
+        candidate,
+        after_staging,
+        generate,
+        None,
+    )
+}
 
 const CANDIDATE_MANAGED_PATHS: &[&str] = &[
     "openapi/openapi.json",
