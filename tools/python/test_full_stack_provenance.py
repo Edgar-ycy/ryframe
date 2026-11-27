@@ -148,29 +148,6 @@ class BusinessSourceEvidenceTests(unittest.TestCase):
             provenance.build_evidence(self.backend, self.directory,
                                       {role: path for role, path in binaries.items() if role != "ryframe-worker"}, source)
 
-    def test_business_fixture_and_generated_snapshot_drift_fail_closed(self):
-        self.prepare_business()
-        model = self.model.read_bytes()
-        readme = self.backend / "README.md"
-        original_readme = readme.read_bytes()
-        mutations = (
-            ("status", lambda: self.fixture.update(status="preparing")),
-            ("commit", lambda: self.fixture["sources"]["backend"].update(head="c" * 40)),
-            ("path", lambda: self.fixture["paths"].update(backend=str(self.backend) + "/../backend")),
-            ("definition", lambda: self.model.write_bytes(b"changed model\n")),
-            ("snapshot", lambda: readme.write_bytes(b"changed generated tree\n")),
-        )
-        baseline = copy.deepcopy(self.fixture)
-        for name, mutate in mutations:
-            with self.subTest(name=name):
-                self.fixture = copy.deepcopy(baseline)
-                self.model.write_bytes(model)
-                readme.write_bytes(original_readme)
-                mutate()
-                write_receipt(self.fixture_path, self.fixture)
-                with self.assertRaises(ValueError):
-                    provenance.full_stack_source_evidence(self.backend, self.directory)
-
     def test_frozen_consumers_reject_changed_fixture_artifact_runtime_and_source_fact(self):
         self.prepare_business()
         _, binaries, build, runtime, _ = self.frozen_receipts()

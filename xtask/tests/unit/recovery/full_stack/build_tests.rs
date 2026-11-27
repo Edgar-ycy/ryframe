@@ -439,21 +439,66 @@ fn business_source_binds_original_generated_model_and_local_pair_without_ci_clai
 
 #[test]
 fn business_source_rejects_unready_wrong_frontend_and_rebound_fixture() {
-    for field in ["status", "paths", "generated", "sources"] {
+    for (case, expected_error) in [
+        ("status", "业务 fixture 尚未完成或格式不受支持"),
+        ("frontend path", "业务 fixture 必须绑定两个独立工作树"),
+        (
+            "generated frontend",
+            "业务 fixture 原始 SHA 与生成工作树 HEAD 不匹配",
+        ),
+        ("original frontend", "业务 fixture 原始来源与源码组合不匹配"),
+        (
+            "original backend",
+            "业务 fixture 原始 SHA 与生成工作树 HEAD 不匹配",
+        ),
+        ("backend path alias", "业务工作树必须使用规范绝对路径"),
+        (
+            "generated backend README",
+            "业务 fixture 生成工作树与登记快照不匹配",
+        ),
+    ] {
         let fixture = Fixture::new();
         let mut value = fixture.business();
-        match field {
+        let context = &fixture.context;
+        let parent = context.root.parent().unwrap();
+        let receipt = parent.join("fixture.json");
+        let readme = context.root.join("README.md");
+        match case {
             "status" => value["status"] = json!("preparing"),
-            "paths" => value["paths"]["frontend"] = json!(fixture.context.root),
-            "generated" => value["generated"]["frontend"]["head"] = json!("a".repeat(40)),
-            "sources" => value["sources"]["frontend"]["patch_sha256"] = json!("f".repeat(64)),
+            "frontend path" => value["paths"]["frontend"] = json!(context.root),
+            "generated frontend" => value["generated"]["frontend"]["head"] = json!("a".repeat(40)),
+            "original frontend" => {
+                value["sources"]["frontend"]["patch_sha256"] = json!("f".repeat(64));
+            }
+            "original backend" => value["sources"]["backend"]["head"] = json!("c".repeat(40)),
+            "backend path alias" => {
+                let alias = format!("{}/../backend", context.root.display());
+                assert_eq!(
+                    portable_path(&fs::canonicalize(&alias).unwrap()),
+                    context.root
+                );
+                value["paths"]["backend"] = json!(alias);
+            }
+            "generated backend README" => fs::write(&readme, b"changed generated tree\n").unwrap(),
             _ => unreachable!(),
         }
-        documents::write_replace(
-            &fixture.context.root.parent().unwrap().join("fixture.json"),
-            &value,
-        )
-        .unwrap();
-        assert!(provenance::current(&fixture.context.root, &fixture.context.output).is_err());
+        documents::write_replace(&receipt, &value).unwrap();
+        let inputs = [
+            receipt,
+            context.output.join("source-pair.json"),
+            context
+                .root
+                .join("tools/python/fixtures/order-business/src/resources/mod.rs"),
+            readme,
+            parent.join("frontend").join("README.md"),
+        ];
+        let input_bytes = || inputs.each_ref().map(|path| fs::read(path).unwrap());
+        let before = input_bytes();
+        let error = provenance::current(&context.root, &context.output)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected_error), "{case}: {error}");
+        assert_eq!(input_bytes(), before, "{case}");
+        assert_eq!(fs::read_dir(&context.output).unwrap().count(), 1, "{case}");
     }
 }
