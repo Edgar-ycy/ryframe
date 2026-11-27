@@ -1,8 +1,10 @@
 //! 源 API/Worker 使用原进程树格式，不把 RustFS 专用 reader 改成宽泛角色入口。
+use super::start_failure::{self, InnerStep, ObservedRole, ReadySocket, RoleStep};
 use crate::recovery::fixture_control::services::lifecycle::readonly::process as observation;
 use std::{
     collections::BTreeSet,
-    io::{BufRead, BufReader, Write},
+    error::Error,
+    io::{self, BufRead, BufReader, Write},
     net::{IpAddr, SocketAddr, TcpStream},
     path::Path,
     time::Duration,
@@ -162,7 +164,7 @@ fn read(path: &Path) -> Result<Value> {
     Ok(value)
 }
 
-pub(super) fn ready(url: &str) -> Result<()> {
+fn ready(url: &str, held: bool) -> Result<()> {
     let parsed = url::Url::parse(url).map_err(|_| "源 ready URL 无效")?;
     common::endpoint(url)?;
     if parsed.path() != "/readyz" || parsed.query().is_some() || parsed.fragment().is_some() {
@@ -176,23 +178,23 @@ pub(super) fn ready(url: &str) -> Result<()> {
         parsed.port_or_known_default().ok_or("源 ready 缺少端口")?,
     );
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(1))
-        .map_err(|error| ready_io(address, "连接", &error))?;
+        .map_err(|error| ready_io(address, ReadySocket::Connect, error, held))?;
     stream
         .set_read_timeout(Some(Duration::from_secs(1)))
-        .map_err(|error| ready_io(address, "设置读取期限", &error))?;
+        .map_err(|error| ready_io(address, ReadySocket::ReadTimeout, error, held))?;
     stream
         .set_write_timeout(Some(Duration::from_secs(1)))
-        .map_err(|error| ready_io(address, "设置写入期限", &error))?;
+        .map_err(|error| ready_io(address, ReadySocket::WriteTimeout, error, held))?;
     write!(
         stream,
         "GET /readyz HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
         address
     )
-    .map_err(|error| ready_io(address, "发送只读 ready 请求", &error))?;
+    .map_err(|error| ready_io(address, ReadySocket::Send, error, held))?;
     let mut line = Vec::new();
     std::io::Read::take(BufReader::new(stream), 65537)
         .read_until(b'\n', &mut line)
-        .map_err(|error| ready_io(address, "读取 HTTP 状态", &error))?;
+        .map_err(|error| ready_io(address, ReadySocket::ReadStatus, error, held))?;
     if line.len() > 65536 || !line.ends_with(b"\n") {
         return Err(format!("源 ready {address} 状态行缺失、截断或超过 HTTP 状态行上限；检查绑定服务的 HTTP 响应，保留现场，不重试").into());
     }
@@ -225,43 +227,147 @@ pub(in crate::recovery::source::evidence) fn observe(
     contract: &Value,
     live: bool,
 ) -> Result<()> {
-    document::exact(&evidence["roles"], &["api", "worker"], "运行中源角色")?;
-    for role in ["api", "worker"] {
-        let row = &evidence["roles"][role];
-        document::exact(row, &["process", "tree", "ready"], "运行中源角色证据")?;
-        let identity = process(runtime, role, &selected["scope_id"])?;
-        let tree = tree(runtime, role, &selected["scope_id"])?;
-        if row["process"] != common::binding(&runtime.join(format!("{role}.json")))?
-            || row["tree"] != common::binding(&runtime.join(format!("{role}-tree.json")))?
-            || row["ready"] != true
-            || tree["operation_id"] != intent["operations"][role]
-            || tree["process"] != identity
-        {
-            return Err("运行中源进程树、创建身份或启动意图变化".into());
+    observe_with(
+        runtime,
+        evidence,
+        intent,
+        selected,
+        contract,
+        ObservationMode { live, held: false },
+    )
+}
+
+#[cfg(windows)]
+pub(in crate::recovery::source::evidence) fn observe_held(
+    runtime: &Path,
+    evidence: &Value,
+    intent: &Value,
+    selected: &Value,
+    contract: &Value,
+) -> Result<()> {
+    observe_with(
+        runtime,
+        evidence,
+        intent,
+        selected,
+        contract,
+        ObservationMode {
+            live: true,
+            held: true,
+        },
+    )
+}
+
+#[derive(Clone, Copy)]
+struct ObservationMode {
+    live: bool,
+    held: bool,
+}
+
+impl ObservationMode {
+    fn check<T>(self, role: ObservedRole, step: RoleStep, result: Result<T>) -> Result<T> {
+        if self.held {
+            InnerStep::Role { role, step }.check(result)
+        } else {
+            result
         }
-        if live {
+    }
+}
+
+fn observe_with(
+    runtime: &Path,
+    evidence: &Value,
+    intent: &Value,
+    selected: &Value,
+    contract: &Value,
+    mode: ObservationMode,
+) -> Result<()> {
+    document::exact(&evidence["roles"], &["api", "worker"], "运行中源角色")?;
+    for role in ObservedRole::ALL {
+        let name = role.name();
+        let (identity, tree) = mode.check(
+            role,
+            RoleStep::Evidence,
+            role_evidence(
+                runtime,
+                &evidence["roles"][name],
+                intent,
+                &selected["scope_id"],
+                name,
+            ),
+        )?;
+        if mode.live {
             for field in ["process", "supervisor", "monitor"] {
-                observation::require(&tree[field])?;
+                mode.check(role, RoleStep::Identity, observation::require(&tree[field]))?;
             }
-            let url = if role == "api" {
-                format!(
-                    "{}/readyz",
-                    document::text(&selected["api_url"], "源 API")?.trim_end_matches('/')
-                )
-            } else {
-                document::text(&contract["worker_ready_url"], "源 Worker ready")?.to_owned()
-            };
-            observation::listener(&identity, &url)?;
-            ready(&url)?;
+            let url = mode.check(
+                role,
+                RoleStep::Endpoint,
+                ready_url(role, selected, contract),
+            )?;
+            mode.check(
+                role,
+                RoleStep::Listener,
+                observation::listener(&identity, &url),
+            )?;
+            mode.check(role, RoleStep::Ready, ready(&url, mode.held))?;
         }
     }
     Ok(())
 }
 
-fn ready_io(address: SocketAddr, stage: &str, error: &std::io::Error) -> String {
+fn role_evidence(
+    runtime: &Path,
+    row: &Value,
+    intent: &Value,
+    scope: &Value,
+    role: &str,
+) -> Result<(Value, Value)> {
+    document::exact(row, &["process", "tree", "ready"], "运行中源角色证据")?;
+    let identity = process(runtime, role, scope)?;
+    let tree = tree(runtime, role, scope)?;
+    if row["process"] != common::binding(&runtime.join(format!("{role}.json")))?
+        || row["tree"] != common::binding(&runtime.join(format!("{role}-tree.json")))?
+        || row["ready"] != true
+        || tree["operation_id"] != intent["operations"][role]
+        || tree["process"] != identity
+    {
+        return Err("运行中源进程树、创建身份或启动意图变化".into());
+    }
+    Ok((identity, tree))
+}
+
+fn ready_url(role: ObservedRole, selected: &Value, contract: &Value) -> Result<String> {
+    match role {
+        ObservedRole::Api => Ok(format!(
+            "{}/readyz",
+            document::text(&selected["api_url"], "源 API")?.trim_end_matches('/')
+        )),
+        ObservedRole::Worker => {
+            Ok(document::text(&contract["worker_ready_url"], "源 Worker ready")?.to_owned())
+        }
+    }
+}
+
+fn ready_io(
+    address: SocketAddr,
+    step: ReadySocket,
+    error: io::Error,
+    held: bool,
+) -> Box<dyn Error> {
+    if held {
+        return start_failure::ready_io(step, error);
+    }
+    let stage = match step {
+        ReadySocket::Connect => "连接",
+        ReadySocket::ReadTimeout => "设置读取期限",
+        ReadySocket::WriteTimeout => "设置写入期限",
+        ReadySocket::Send => "发送只读 ready 请求",
+        ReadySocket::ReadStatus => "读取 HTTP 状态",
+    };
     format!(
         "源 ready {address} 在{stage}阶段失败：{error}（类别 {:?}，OS码 {:?}）；检查绑定端口、服务进程和本机网络权限，保留现场，不启动或重试",
         error.kind(),
         error.raw_os_error()
-    )
+    ).into()
 }

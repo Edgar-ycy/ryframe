@@ -8,7 +8,11 @@ use crate::{
             target_verify::guard::Inputs,
         },
         fixture_control::artifact,
-        source::evidence::running::{builds::held::HeldBuilds, roles},
+        source::evidence::running::{
+            builds::held::HeldBuilds,
+            roles,
+            start_failure::{self, HeldStep, InnerStep, ObservedRole, RoleStep},
+        },
     },
 };
 use serde_json::{Map, Value, json};
@@ -33,13 +37,21 @@ impl Phase {
     fn requires_quiet(self) -> bool {
         self != Self::Running
     }
+
+    fn check<T>(self, step: HeldStep, result: Result<T>) -> Result<T> {
+        if self == Self::Running {
+            InnerStep::Held { step }.check(result)
+        } else {
+            result
+        }
+    }
 }
 
 pub(super) fn capture<T: Transport + Sync>(
     observation: &Observation<'_, '_, T>,
     phase: Phase,
 ) -> Result<(Value, Value)> {
-    let expected = observation.full_checkpoint()?;
+    let expected = phase.check(HeldStep::EntryFull, observation.full_checkpoint())?;
     let opened = (|| {
         if phase.requires_quiet() {
             observation.predecessor_quiet()?;
@@ -48,21 +60,34 @@ pub(super) fn capture<T: Transport + Sync>(
     })();
     let held = match opened {
         Ok(held) => held,
-        Err(error) => return combine(Err(error), finish_boundary(observation, phase)),
+        Err(error) => return combine(phase, Err(error), finish_boundary(observation, phase)),
     };
     let checkpoint = || held.checkpoint(observation);
-    let result = checkpoint().and_then(|()| observation.capture_with(phase.name(), &checkpoint));
-    let result = combine(result, checkpoint());
-    let result = combine(result, held.inputs.check());
+    let result = checkpoint().and_then(|()| {
+        phase.check(
+            HeldStep::CaptureImage,
+            observation.capture_with(phase.name(), &checkpoint),
+        )
+    });
+    let result = combine(phase, result, checkpoint());
     let result = combine(
+        phase,
         result,
-        held.builds.finish(
-            observation.frame.backend,
-            &observation.prepared.facts["request"],
+        phase.check(HeldStep::FinishInputs, held.inputs.check()),
+    );
+    let result = combine(
+        phase,
+        result,
+        phase.check(
+            HeldStep::FinishBuilds,
+            held.builds.finish(
+                observation.frame.backend,
+                &observation.prepared.facts["request"],
+            ),
         ),
     );
-    let result = combine(result, finish_boundary(observation, phase));
-    combine(result, checkpoint())
+    let result = combine(phase, result, finish_boundary(observation, phase));
+    combine(phase, result, checkpoint())
 }
 
 fn finish_boundary<T: Transport + Sync>(
@@ -74,7 +99,14 @@ fn finish_boundary<T: Transport + Sync>(
     } else {
         Ok(())
     };
-    combine(quiet, observation.full_checkpoint().map(drop))
+    combine(
+        phase,
+        quiet,
+        phase.check(
+            HeldStep::FinishFull,
+            observation.full_checkpoint().map(drop),
+        ),
+    )
 }
 
 struct HeldObservation {
@@ -91,15 +123,19 @@ impl HeldObservation {
         phase: Phase,
         expected: &Value,
     ) -> Result<Self> {
-        let output = observation.output()?;
+        let output = phase.check(HeldStep::StaticPaths, observation.output())?;
         let runtime = output.join("runtime");
-        let (inputs, roles) = role_inputs(output, &runtime, phase)?;
-        let builds = HeldBuilds::open(
-            observation.frame.backend,
-            &observation.prepared.facts["request"],
-            expected,
+        let (inputs, roles) =
+            phase.check(HeldStep::RoleInputs, role_inputs(output, &runtime, phase))?;
+        let builds = phase.check(
+            HeldStep::BuildWindow,
+            HeldBuilds::open(
+                observation.frame.backend,
+                &observation.prepared.facts["request"],
+                expected,
+            ),
         )?;
-        inputs.check()?;
+        phase.check(HeldStep::InputBytes, inputs.check())?;
         Ok(Self {
             builds,
             inputs,
@@ -110,24 +146,50 @@ impl HeldObservation {
     }
 
     fn checkpoint<T: Transport + Sync>(&self, observation: &Observation<'_, '_, T>) -> Result<()> {
-        self.inputs.check_identities()?;
-        self.check_paths(observation.output()?)?;
-        observation.checkpoint_with(
-            || observation.frame.checkpoint(),
-            |backend, request| self.builds.checkpoint(backend, request),
-            |execution, runtime| {
-                Ok(artifact::runtime::verify_configuration(execution, runtime)?.receipt)
-            },
+        let phase = self.phase;
+        phase.check(HeldStep::InputIdentity, self.inputs.check_identities())?;
+        phase.check(
+            HeldStep::StaticPaths,
+            observation
+                .output()
+                .and_then(|output| self.check_paths(output)),
+        )?;
+        phase.check(
+            HeldStep::RuntimeStorage,
+            observation.checkpoint_with(
+                || phase.check(HeldStep::Frame, observation.frame.checkpoint()),
+                |backend, request| {
+                    phase.check(
+                        HeldStep::BuildCheckpoint,
+                        self.builds.checkpoint(backend, request),
+                    )
+                },
+                |execution, runtime| {
+                    phase.check(
+                        HeldStep::RuntimeConfiguration,
+                        artifact::runtime::verify_configuration(execution, runtime)
+                            .map(|binding| binding.receipt),
+                    )
+                },
+            ),
         )?;
         let facts = &observation.prepared.facts;
-        self.roles.check(
-            observation.frame.backend,
-            &self.runtime,
-            &facts["selected"],
-            &observation.contract,
+        phase.check(
+            HeldStep::RoleObservation,
+            self.roles.check(
+                observation.frame.backend,
+                &self.runtime,
+                &facts["selected"],
+                &observation.contract,
+            ),
         )?;
-        self.check_paths(observation.output()?)?;
-        self.inputs.check_identities()
+        phase.check(
+            HeldStep::StaticPaths,
+            observation
+                .output()
+                .and_then(|output| self.check_paths(output)),
+        )?;
+        phase.check(HeldStep::InputIdentity, self.inputs.check_identities())
     }
 
     fn check_paths(&self, output: &Path) -> Result<()> {
@@ -210,12 +272,17 @@ enum RoleCheck {
 impl RoleCheck {
     fn running(runtime: &Path, intent: Value) -> Result<Self> {
         let mut evidence = Map::new();
-        for role in ["api", "worker"] {
+        for role in ObservedRole::ALL {
+            let name = role.name();
+            let binding = InnerStep::Role {
+                role,
+                step: RoleStep::Evidence,
+            };
             evidence.insert(
-                role.into(),
+                name.into(),
                 json!({
-                    "process":common::binding(&runtime.join(format!("{role}.json")))?,
-                    "tree":common::binding(&runtime.join(format!("{role}-tree.json")))?,
+                    "process":binding.check(common::binding(&runtime.join(format!("{name}.json"))))?,
+                    "tree":binding.check(common::binding(&runtime.join(format!("{name}-tree.json"))))?,
                     "ready":true,
                 }),
             );
@@ -239,14 +306,18 @@ impl RoleCheck {
                 document::text(&contract["worker_ready_url"], "源 Worker ready")?,
             ),
             Self::Running { intent, evidence } => {
-                roles::observe(runtime, evidence, intent, selected, contract, true)?;
-                for role in ["api", "worker"] {
+                roles::observe_held(runtime, evidence, intent, selected, contract)?;
+                for role in ObservedRole::ALL {
                     for field in ["process", "tree"] {
-                        common::bound_file(
+                        InnerStep::Role {
+                            role,
+                            step: RoleStep::BoundFiles,
+                        }
+                        .check(common::bound_file(
                             backend,
-                            &evidence["roles"][role][field],
+                            &evidence["roles"][role.name()][field],
                             "持有源启动的原角色收据",
-                        )?;
+                        ))?;
                     }
                 }
                 Ok(())
@@ -255,10 +326,13 @@ impl RoleCheck {
     }
 }
 
-fn combine<T>(result: Result<T>, checked: Result<()>) -> Result<T> {
+fn combine<T>(phase: Phase, result: Result<T>, checked: Result<()>) -> Result<T> {
     match (result, checked) {
         (Ok(value), Ok(())) => Ok(value),
         (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(check)) if phase == Phase::Running => {
+            Err(start_failure::join_held(error, check))
+        }
         (Err(error), Err(check)) => {
             Err(format!("{error}。源代次观察收口复核同时失败：{check}").into())
         }
