@@ -31,8 +31,19 @@ const CONFIG_PATHS: (&str, &str) = (
     "scripts/application-config-paths.mjs",
     "scripts/application-config-paths.ts",
 );
-const CONFIG_TOOL_PAIRS: &[(&str, &str)] =
-    &[CONFIG_LOADER, CONFIG_TOML, CONFIG_FILES, CONFIG_PATHS];
+const VITE_TOOL_CONFIG: (&str, &str) = (
+    "scripts/frontend-tool-config.mjs",
+    "scripts/frontend-tool-config.ts",
+);
+const BUILD_IDENTITY: (&str, &str) = ("scripts/build-identity.mjs", "scripts/build-identity.ts");
+const CONFIG_TOOL_PAIRS: &[(&str, &str)] = &[
+    CONFIG_LOADER,
+    CONFIG_TOML,
+    CONFIG_FILES,
+    CONFIG_PATHS,
+    VITE_TOOL_CONFIG,
+    BUILD_IDENTITY,
+];
 const CONFIG_LAYOUT_ERROR: &str = "前端配置源码必须为每个模块绑定唯一入口";
 const CONFIG_SHADOW_ERROR: &str = "前端检出存在未绑定的配置文件";
 
@@ -49,8 +60,8 @@ pub(super) const TOOL_FILES: &[&str] = &[
     CONFIG_TOML.0,
     CONFIG_FILES.0,
     CONFIG_PATHS.0,
-    "scripts/frontend-tool-config.mjs",
-    "scripts/build-identity.mjs",
+    VITE_TOOL_CONFIG.0,
+    BUILD_IDENTITY.0,
     JSON_TOOL,
     "src/shared/config/apiEndpoint.ts",
     RestoreEntry::LEGACY_PATH,
@@ -72,7 +83,7 @@ struct Current {
     inventory: inventory::Inventory,
     files: ToolFiles,
     execution: std::path::PathBuf,
-    unbound_loader: &'static str,
+    unbound_execution_files: Vec<&'static str>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -98,7 +109,10 @@ impl Current {
             return Err("前端构建工具文件发生漂移".into());
         }
         self.proof.verify()?;
-        require_absent_tool(&self.execution, self.unbound_loader, CONFIG_SHADOW_ERROR)
+        for file in &self.unbound_execution_files {
+            require_absent_tool(&self.execution, file, CONFIG_SHADOW_ERROR)?;
+        }
+        Ok(())
     }
 }
 
@@ -179,6 +193,23 @@ fn require_absent_tool(root: &Path, path: &str, duplicate: &'static str) -> Resu
     }
 }
 
+fn execution_alternates(root: &Path, source: &inventory::Inventory) -> Result<Vec<&'static str>> {
+    digest::safe_file(root, "vite.config.ts")?;
+    [CONFIG_LOADER, VITE_TOOL_CONFIG, BUILD_IDENTITY]
+        .into_iter()
+        .map(|pair| {
+            let (selected, unbound) = select_file_pair(
+                root,
+                source,
+                pair,
+                (CONFIG_LAYOUT_ERROR, CONFIG_SHADOW_ERROR),
+            )?;
+            digest::safe_file(root, selected)?;
+            Ok(unbound)
+        })
+        .collect()
+}
+
 pub(super) fn run_b0(root: &Path, expected: &str) -> Result<Built> {
     let root = source::repository(root)?;
     if expected != frontend_build::b0::HEAD {
@@ -218,20 +249,7 @@ pub(super) fn run(
         return Err("前端工具与执行源码必须是干净来源，执行提交必须精确匹配".into());
     }
     let files = capture_tool_files(&tools, &tools_before)?;
-    let (loader, unbound_loader) = select_file_pair(
-        &root,
-        &before,
-        CONFIG_LOADER,
-        (CONFIG_LAYOUT_ERROR, CONFIG_SHADOW_ERROR),
-    )?;
-    for name in [
-        "vite.config.ts",
-        loader,
-        "scripts/frontend-tool-config.mjs",
-        "scripts/build-identity.mjs",
-    ] {
-        digest::safe_file(&root, name)?;
-    }
+    let unbound_execution_files = execution_alternates(&root, &before)?;
     let receipt = root.join("dist/.vite/restore-build.json");
     let absent = match std::fs::symlink_metadata(&receipt) {
         Ok(_) => false,
@@ -269,7 +287,9 @@ pub(super) fn run(
         return Err("前端构建工具文件在使用窗口发生漂移".into());
     }
     proof.verify()?;
-    require_absent_tool(&root, unbound_loader, CONFIG_SHADOW_ERROR)?;
+    for file in &unbound_execution_files {
+        require_absent_tool(&root, file, CONFIG_SHADOW_ERROR)?;
+    }
     Ok(Built {
         result: json!({"frontend_source":root,"frontend_receipt":receipt,"frontend_action":if absent {"built"} else {"verified"}}),
         verification: Verification::Current(Box::new(Current {
@@ -278,7 +298,7 @@ pub(super) fn run(
             inventory: tools_before,
             files,
             execution: root,
-            unbound_loader,
+            unbound_execution_files,
         })),
     })
 }

@@ -164,7 +164,9 @@ fn frontend_domains_keep_documents_tools_and_unknown_product_inputs() {
         "scripts/application-config-toml.mjs",
         "scripts/application-config-toml.ts",
         "scripts/frontend-tool-config.mjs",
+        "scripts/frontend-tool-config.ts",
         "scripts/build-identity.mjs",
+        "scripts/build-identity.ts",
         "scripts/resource-render/json.mjs",
         "scripts/resource-render/json.ts",
         ".gitignore",
@@ -191,7 +193,9 @@ fn frontend_domains_keep_documents_tools_and_unknown_product_inputs() {
         "scripts/application-config-toml.mjs",
         "scripts/application-config-toml.ts",
         "scripts/frontend-tool-config.mjs",
+        "scripts/frontend-tool-config.ts",
         "scripts/build-identity.mjs",
+        "scripts/build-identity.ts",
         "scripts/resource-render/json.mjs",
         "scripts/resource-render/json.ts",
     ] {
@@ -223,6 +227,10 @@ fn frontend_domains_keep_documents_tools_and_unknown_product_inputs() {
         "tsconfig.test.json",
         "scripts/application-config-files.mjs",
         "scripts/application-config-files.ts",
+        "scripts/frontend-tool-config.mjs",
+        "scripts/frontend-tool-config.ts",
+        "scripts/build-identity.mjs",
+        "scripts/build-identity.ts",
     ] {
         let mut changed = value.clone();
         let row = changed["files"]

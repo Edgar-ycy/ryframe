@@ -7,6 +7,13 @@ const DOMAINS_TOOL: &str = "scripts/build-source-domains.ts";
 const LEGACY_INVENTORY_TOOL: &str = "scripts/build-source-inventory.mjs";
 const JSON_TOOL: &str = "scripts/resource-render/json.ts";
 const LEGACY_JSON_TOOL: &str = "scripts/resource-render/json.mjs";
+const VITE_PAIRS: [(&str, &str); 2] = [
+    (
+        "scripts/frontend-tool-config.mjs",
+        "scripts/frontend-tool-config.ts",
+    ),
+    ("scripts/build-identity.mjs", "scripts/build-identity.ts"),
+];
 const CONFIG_PAIRS: &[(&str, &str)] = &[
     (
         "scripts/application-config.mjs",
@@ -24,6 +31,8 @@ const CONFIG_PAIRS: &[(&str, &str)] = &[
         "scripts/application-config-paths.mjs",
         "scripts/application-config-paths.ts",
     ),
+    VITE_PAIRS[0],
+    VITE_PAIRS[1],
 ];
 
 fn git(root: &Path, args: &[&str]) {
@@ -552,6 +561,8 @@ fn frontend_config_binding_tracks_the_two_checkouts_and_preserves_existing_recei
         (mixed, legacy),
         (CONFIG_PAIRS, mixed),
         (CONFIG_PAIRS, CONFIG_PAIRS),
+        (&VITE_PAIRS[..1], &VITE_PAIRS[1..]),
+        (&VITE_PAIRS[1..], &VITE_PAIRS[..1]),
     ] {
         let tools = Fixture::new();
         let execution = Fixture::new();
@@ -574,7 +585,14 @@ fn frontend_config_binding_tracks_the_two_checkouts_and_preserves_existing_recei
 
 #[test]
 fn frontend_config_binding_rejects_missing_or_duplicate_registered_paths() {
-    for (tool_side, (legacy, current)) in [(true, CONFIG_PAIRS[1]), (false, CONFIG_PAIRS[0])] {
+    for (tool_side, (legacy, current)) in [
+        (true, CONFIG_PAIRS[1]),
+        (false, CONFIG_PAIRS[0]),
+        (true, VITE_PAIRS[0]),
+        (true, VITE_PAIRS[1]),
+        (false, VITE_PAIRS[0]),
+        (false, VITE_PAIRS[1]),
+    ] {
         for duplicate in [false, true] {
             let tools = Fixture::new();
             let execution = Fixture::new();
@@ -648,6 +666,57 @@ fn frontend_config_binding_rejects_untracked_and_ignored_execution_loader_shadow
     );
     assert!(port.calls.is_empty());
     assert_eq!(fs::read(receipt).unwrap(), bytes);
+}
+
+#[test]
+fn frontend_vite_binding_rejects_ignored_shadows_before_dispatch_and_on_recheck() {
+    for (legacy, current) in VITE_PAIRS {
+        for tool_side in [false, true] {
+            let tools = Fixture::new();
+            let execution = Fixture::new();
+            let root = execution.frontend();
+            let tool_root = tools.frontend();
+            let (checkout, alternate) = if tool_side {
+                (tool_root, current)
+            } else {
+                fs::rename(root.join(legacy), root.join(current)).unwrap();
+                (root, legacy)
+            };
+            let ignore = checkout.join(".gitignore");
+            let original = fs::read_to_string(&ignore).unwrap();
+            fs::write(&ignore, format!("{original}\n/{alternate}\n")).unwrap();
+            commit(checkout);
+            let observed = inventory::capture(checkout).unwrap();
+            let head = inventory::capture(root).unwrap().source.snapshot.head;
+            let shadow = checkout.join(alternate);
+            let receipt = root.join("dist/.vite/restore-build.json");
+            let mut port = Commands {
+                frontend_root: Some(root.to_owned()),
+                ..Default::default()
+            };
+
+            fs::write(&shadow, "ignored Vite shadow").unwrap();
+            assert_eq!(inventory::capture(checkout).unwrap(), observed);
+            let error = frontend::run(tool_root, root, &head, &mut port)
+                .err()
+                .expect("Vite 输入影子必须在构建之前拒绝");
+            assert!(error.to_string().contains("未绑定的配置文件"));
+            assert!(port.calls.is_empty());
+            assert!(!receipt.exists());
+
+            fs::remove_file(&shadow).unwrap();
+            let built = frontend::run(tool_root, root, &head, &mut port).unwrap();
+            assert_eq!(built.result["frontend_action"], "built");
+            assert_eq!(port.calls, ["node"]);
+            built.verify().unwrap();
+            let bytes = fs::read(&receipt).unwrap();
+            fs::write(&shadow, "ignored Vite shadow").unwrap();
+            assert_eq!(inventory::capture(checkout).unwrap(), observed);
+            let error = built.verify().unwrap_err();
+            assert!(error.to_string().contains("未绑定的配置文件"));
+            assert_eq!(fs::read(receipt).unwrap(), bytes);
+        }
+    }
 }
 
 #[test]
