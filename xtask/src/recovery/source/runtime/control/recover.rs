@@ -1,5 +1,5 @@
 //! 原代次回收不启动第二个产品或验收生产者；基线失败仍精确收树，但绝不发布零漂移证明。
-use super::{existing, frame::Frame, lineage, prelaunch, trees, window::Window};
+use super::{dual_close, existing, frame::Frame, lineage, prelaunch, trees, window::Window};
 use crate::{
     Result,
     recovery::{
@@ -35,6 +35,9 @@ pub(super) fn preflight(backend: &Path, run: &Path, saved: &Value, request: &Pat
         return Ok(());
     }
     reject_retry(prefix)?;
+    if dual_close::applies(run, prefix) {
+        return dual_close::preflight(backend, run, prefix, number, request);
+    }
     if prefix.last().is_some_and(revalidated::applies) {
         return prelaunch::preflight_revalidated(backend, run, prefix, number, request);
     }
@@ -74,6 +77,9 @@ pub(super) fn run<T: Transport + Sync>(
         return lineage::run(frame, request, transport);
     }
     reject_retry(&frame.prefix)?;
+    if dual_close::applies(frame.run, &frame.prefix) {
+        return dual_close::run(frame, request);
+    }
     if frame.prefix.last().is_some_and(revalidated::applies) {
         return prelaunch::run_revalidated(frame, request, transport);
     }

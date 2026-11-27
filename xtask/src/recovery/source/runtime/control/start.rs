@@ -191,7 +191,8 @@ pub(super) fn preflight(
 fn partial_request(archive: &Value, descriptor: &Value) -> Result<()> {
     let receipt = &archive["receipt"];
     if (receipt["status"] == "seed_source_partial_prelaunch_closed"
-        || receipt["status"] == super::super::running::history::prelaunch::revalidated::STATUS)
+        || receipt["status"] == super::super::running::history::prelaunch::revalidated::STATUS
+        || receipt["status"] == super::super::running::history::prelaunch::dual_closed::STATUS)
         && receipt["request"] != *descriptor
     {
         return Err("部分启动前封存后的实际 START 必须使用同一正式请求".into());
@@ -283,6 +284,7 @@ mod tests {
         for status in [
             "seed_source_partial_prelaunch_closed",
             super::super::super::running::history::prelaunch::revalidated::STATUS,
+            super::super::super::running::history::prelaunch::dual_closed::STATUS,
         ] {
             archive["receipt"]["status"] = json!(status);
             assert!(partial_request(&archive, &request).is_ok());

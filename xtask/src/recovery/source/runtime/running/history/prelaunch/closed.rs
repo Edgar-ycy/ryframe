@@ -1,5 +1,5 @@
 //! 只有完整成功恢复收据才能封存原启动失败；全部旧文件仍逐项读取。
-use super::{api_only, number, origin, partial, proof, reregistration, revalidated};
+use super::{api_only, dual_closed, number, origin, partial, proof, reregistration, revalidated};
 use crate::recovery::source::evidence::images;
 use crate::{
     Result,
@@ -55,17 +55,58 @@ pub(in crate::recovery::source::evidence) fn closed(
         [(first_record, first), (next_record, next), rest @ ..]
             if first["status"] == "seed_source_partial_prelaunch_closed"
                 && next["status"] == revalidated::STATUS
-                && (rest.is_empty()
-                    || matches!(rest, [(_, last)] if last["status"] == api_only::STATUS)) =>
+                && api_followup(rest) =>
         {
             let original = read_original(backend, run, attempts, first_record, first)?;
             let archive = read_followup(backend, run, attempts, next_record, next, &original)?;
             match rest {
-                [(record, value)] => read_followup(backend, run, attempts, record, value, &archive),
-                _ => Ok(archive),
+                [] => Ok(archive),
+                [(record, value), rest @ ..] => {
+                    let archive = read_followup(backend, run, attempts, record, value, &archive)?;
+                    match rest {
+                        [(record, value)] => {
+                            read_dual(backend, run, attempts, record, value, &archive)
+                        }
+                        _ => Ok(archive),
+                    }
+                }
             }
         }
         _ => Err("原未启动尝试不能重复封存恢复，后继完整前像收口必须继承原封存".into()),
+    }
+}
+
+fn api_followup(rest: &[(&Value, Value)]) -> bool {
+    match rest {
+        [] => true,
+        [(_, api)] => api["status"] == api_only::STATUS,
+        [(_, api), (_, dual)] => {
+            api["status"] == api_only::STATUS && dual["status"] == dual_closed::STATUS
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{api_followup, api_only, dual_closed};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn dual_start_closure_extends_the_api_closure_once() {
+        let api = json!({"status":api_only::STATUS});
+        let dual = json!({"status":dual_closed::STATUS});
+        let row = Value::Null;
+        assert!(api_followup(&[]));
+        assert!(api_followup(&[(&row, api.clone())]));
+        assert!(api_followup(&[(&row, api.clone()), (&row, dual.clone())]));
+        assert!(!api_followup(&[(&row, dual.clone())]));
+        assert!(!api_followup(&[(&row, dual.clone()), (&row, api.clone())]));
+        assert!(!api_followup(&[
+            (&row, api),
+            (&row, dual.clone()),
+            (&row, dual)
+        ]));
     }
 }
 
@@ -79,7 +120,61 @@ fn is_closure(value: &Value) -> bool {
 fn is_followup(value: &Value) -> bool {
     matches!(
         value["status"].as_str(),
-        Some(revalidated::STATUS | api_only::STATUS)
+        Some(revalidated::STATUS | api_only::STATUS | dual_closed::STATUS)
+    )
+}
+
+pub(in crate::recovery::source::evidence) fn dual_receipt(
+    prefix: &[Value],
+    source: &Value,
+    request: &Value,
+    facts: &Value,
+    original: &dual_closed::Original,
+) -> Result<Value> {
+    Ok(json!({
+        "status":dual_closed::STATUS,"request":request,"failed_start":original.start["number"],
+        "failure_proof":original.proof,"history_length":prefix.len(),
+        "history_sha256":digest::plan_hash(&json!(prefix))?,
+        "coordinator_source":source,"runtime":original.runtime,
+        "source_registration":facts["source_registration"],"source_rebind":facts["source_rebind"],
+        "review_successor":facts["review_successor"],"current_storage":facts["current_storage"],
+        "before":original.before,"after":original.after,"historical_image_compared":true,
+        "remote_writes":0,"restore_qualified":false
+    }))
+}
+
+fn read_dual(
+    backend: &Path,
+    run: &Path,
+    attempts: &[Value],
+    record: &Value,
+    receipt: &Value,
+    archive: &Value,
+) -> Result<Value> {
+    let index = attempts
+        .iter()
+        .position(|row| row == record)
+        .ok_or("双角色启动封存不属于完整历史")?;
+    let prefix = &attempts[..index];
+    let recovery_number = number(record)?;
+    let request = &receipt["request"];
+    let original = dual_closed::load(backend, run, prefix, recovery_number, request, archive)?;
+    let facts = common::read_bound(backend, request, "双角色封存原请求")?;
+    crate::recovery::source::evidence::staging::validate_source(&record["sources"])?;
+    if record["sources"] != original.start["sources"]
+        || !record["error_type"].is_null()
+        || common::bound_file(backend, &record["result"], "双角色封存结果")?
+            != run.join(format!("results/{recovery_number:04}.json"))
+        || *receipt != dual_receipt(prefix, &record["sources"], request, &facts, &original)?
+    {
+        return Err("双角色启动封存没有精确继承同一控制源码、请求和原始完整证明".into());
+    }
+    frozen_request(backend, receipt, prefix)?;
+    let mut records = document::array(&archive["records"], "前序封存历史")?.to_vec();
+    records.extend([original.start.clone(), record.clone()]);
+    Ok(
+        json!({"start":original.start,"recovery":record,"records":records,"receipt":receipt,
+        "image":original.image}),
     )
 }
 

@@ -294,7 +294,7 @@ impl<'a, 'b, T: Transport + Sync> Observation<'a, 'b, T> {
     }
 }
 
-fn physical(
+pub(super) fn physical(
     backend: &Path,
     run: &Path,
     request: &Value,

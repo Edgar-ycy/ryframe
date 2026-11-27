@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "control/configuration.rs"]
 mod configuration;
+#[path = "control/dual_close.rs"]
+mod dual_close;
 #[path = "control/existing.rs"]
 mod existing;
 #[path = "control/frame.rs"]

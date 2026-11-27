@@ -18,12 +18,14 @@ mod binary;
 mod closed;
 #[path = "prelaunch/data.rs"]
 mod data;
+#[path = "prelaunch/dual_closed.rs"]
+pub(in crate::recovery::source::evidence) mod dual_closed;
 #[path = "prelaunch/partial.rs"]
 pub(in crate::recovery::source::evidence) mod partial;
 #[path = "prelaunch/revalidated.rs"]
 pub(in crate::recovery::source::evidence) mod revalidated;
-pub(in crate::recovery::source::evidence) use closed::closed;
 pub(super) use closed::starts;
+pub(in crate::recovery::source::evidence) use closed::{closed, dual_receipt};
 
 const START: &str = "source-generation-start";
 const RECOVER: &str = "source-generation-recover";

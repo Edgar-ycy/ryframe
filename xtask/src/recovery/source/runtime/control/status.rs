@@ -48,6 +48,24 @@ fn archived(backend: &Path, run: &Path, attempts: &[Value]) -> Result<Value> {
     }
     let archive = history::prelaunch::closed(backend, run, attempts)?;
     if !archive.is_null() {
+        let receipt = &archive["receipt"];
+        if receipt["status"] == history::prelaunch::dual_closed::STATUS {
+            let proof = &receipt["failure_proof"];
+            history::prelaunch::dual_closed::require_stopped(backend, proof)?;
+            let mut observed = serde_json::Map::new();
+            for role in ["api", "worker"] {
+                let stopped = &proof["roles"][role];
+                observed.insert(
+                    role.to_owned(),
+                    json!({"state":"stopped","tree":stopped["tree"],"completion":stopped["members"]}),
+                );
+            }
+            return result(
+                &archive["start"],
+                proof["intent"].clone(),
+                Value::Object(observed),
+            );
+        }
         return result(&archive["start"], Value::Null, roles("not_started"));
     }
     Err("source-generation status 需要唯一 START 或完整已封存恢复记录".into())
