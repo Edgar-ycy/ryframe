@@ -4,6 +4,8 @@
 mod atomic;
 #[path = "contract/candidate.rs"]
 mod candidate;
+#[path = "contract/candidate_frontend.rs"]
+mod candidate_frontend;
 #[path = "contract/formal.rs"]
 mod formal;
 #[path = "contract/generator.rs"]
@@ -24,13 +26,10 @@ mod transaction;
 pub(crate) use candidate::canonical_contract;
 
 #[allow(unused_imports)]
-pub(crate) use candidate::generate_api;
+pub(crate) use candidate::{generate_api, run_candidate_if_requested};
 
 #[allow(unused_imports)]
 pub(crate) use atomic::write_atomically_with;
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(crate) use candidate::apply_candidate_stage;
 #[allow(unused_imports)]
 pub(crate) use candidate::{generated_artifact_paths, validate_candidate_contract};
 #[allow(unused_imports)]
@@ -48,3 +47,6 @@ pub(crate) use readonly::check_current_with;
 pub(crate) use source::verify_contract_source;
 #[allow(unused_imports)]
 pub(crate) use transaction::install_snapshots_with;
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use {candidate::apply_candidate_stage, candidate_frontend::CandidateFrontend};

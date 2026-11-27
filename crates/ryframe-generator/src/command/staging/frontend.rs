@@ -23,7 +23,8 @@ pub(super) fn generate(
         .arg(backend.join("xtask/Cargo.toml"))
         .arg("--target-dir")
         .arg(target)
-        .args(["--", "generate", "api", "--write", "--frontend-dir"])
+        .args(["--", "__generate-candidate-contract"])
+        .arg(&frontend.source.root)
         .arg(&frontend.path)
         .current_dir(backend)
         // 子 xtask 用同一独占目录构建并运行 OpenAPI 导出程序。

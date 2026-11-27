@@ -140,6 +140,9 @@ fn dispatch_data(command: DataCommand) -> Result<()> {
 }
 
 fn run_hidden_handlers() -> bool {
+    if let Some(code) = contract::run_candidate_if_requested() {
+        std::process::exit(code);
+    }
     #[cfg(windows)]
     if let Some(code) = windows_acl::protocol::run_hidden_if_requested() {
         std::process::exit(code);

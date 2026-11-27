@@ -1,4 +1,5 @@
 use std::{
+    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     process,
@@ -14,8 +15,8 @@ use crate::{
 
 use super::{
     atomic::write_atomically,
+    candidate_frontend::CandidateFrontend,
     formal::sync_commit,
-    generator::GeneratorEntry,
     model::{
         CANDIDATE_MARKER, CRUD_RESOURCE_ARTIFACT, ContractLock, Snapshot, StagingFrontend,
         export_target, nonce, sha256_hex,
@@ -33,11 +34,35 @@ pub(crate) fn generate_api(command: &ApiGenerateCommand, frontend_dir: &Path) ->
     }
 }
 
+pub(crate) fn run_candidate_if_requested() -> Option<i32> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some(OsStr::new("__generate-candidate-contract")) {
+        return None;
+    }
+    let (Some(source), Some(directory), None) = (args.next(), args.next(), args.next()) else {
+        eprintln!("内部候选契约生成需要原前端和受管候选两个绝对路径");
+        return Some(2);
+    };
+    let result = CandidateFrontend::managed(Path::new(&source), Path::new(&directory))
+        .and_then(|frontend| sync_bound_candidate(&frontend));
+    Some(match result {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("候选契约生成失败：{error}");
+            crate::process::failure_exit_code(error.as_ref()).unwrap_or(1)
+        }
+    })
+}
+
 fn sync_candidate(frontend_dir: &Path) -> Result<()> {
     if !frontend_dir.is_dir() {
         return Err(format!("前端目录不存在：{}", frontend_dir.display()).into());
     }
-    let entry = GeneratorEntry::capture(frontend_dir)?;
+    sync_bound_candidate(&CandidateFrontend::checkout(frontend_dir)?)
+}
+
+fn sync_bound_candidate(frontend: &CandidateFrontend) -> Result<()> {
+    let frontend_dir = frontend.directory();
     let root = root_dir();
     let temporary_dir = root.join(".local-tests/contract-export");
     fs::create_dir_all(&temporary_dir)?;
@@ -84,8 +109,8 @@ fn sync_candidate(frontend_dir: &Path) -> Result<()> {
             frontend_dir,
             &bytes,
             |_| Ok(()),
-            |staging| entry.run(frontend_dir, staging),
-            Some(&entry),
+            |staging| frontend.run(staging),
+            Some(frontend),
         )
     })();
     let cleanup_result = fs::remove_file(&candidate_path);
@@ -136,20 +161,31 @@ pub(crate) fn apply_candidate_stage<F, H>(
     candidate: &[u8],
     after_staging: H,
     generate: F,
-    entry: Option<&GeneratorEntry>,
+    frontend: Option<&CandidateFrontend>,
 ) -> Result<()>
 where
     F: FnOnce(&Path) -> Result<()>,
     H: FnOnce(&Path) -> Result<()>,
 {
+    if let Some(frontend) = frontend {
+        frontend.verify()?;
+    }
     let _lock = ContractLock::acquire(frontend_dir)?;
     let candidate = canonical_contract(candidate)?;
     let has_crud_resources = serde_json::from_slice::<serde_json::Value>(&candidate)?
         .get("x-ryframe-crud-resources")
         .is_some();
-    let inputs = snapshot_staging_inputs(frontend_dir)?;
+    let input_paths = staging_input_paths(frontend_dir)?;
+    if let Some(frontend) = frontend {
+        frontend.verify_files(&input_paths)?;
+        frontend.verify_files(&[frontend_dir.join("src/api/generated/ownership.json")])?;
+    }
+    let inputs = snapshot_managed_files(&input_paths)?;
     let artifact_paths = artifact_paths_from_inputs(&inputs, frontend_dir)?;
     let mut managed_paths = contract_managed_paths(frontend_dir, &artifact_paths)?;
+    if let Some(frontend) = frontend {
+        frontend.verify_files(&managed_paths)?;
+    }
     managed_paths.insert(0, backend_dir.join("openapi/openapi.json"));
     reject_contract_recovery_artifacts(&managed_paths)?;
     let before = snapshot_managed_files(&managed_paths)?;
@@ -166,6 +202,9 @@ where
         })?;
     let staging = prepare_staging_frontend(frontend_dir, &before, &inputs)?;
     after_staging(&staging.path)?;
+    if let Some(frontend) = frontend {
+        frontend.verify_staging(&staging.path)?;
+    }
     let openapi_path = staging.path.join("openapi/openapi.json");
     let marker_path = staging.path.join(CANDIDATE_MARKER);
     let marker = candidate_marker(&candidate, metadata_before)?;
@@ -177,23 +216,7 @@ where
         if metadata_after != metadata_before {
             return Err("候选契约生成过程修改了 openapi/source.json，已拒绝该结果".into());
         }
-        for relative in &artifact_paths {
-            let path = staging.path.join(relative);
-            if !path.is_file() {
-                return Err(format!("候选契约缺少派生文件：{}", path.display()).into());
-            }
-        }
-        if has_crud_resources
-            && (!artifact_paths
-                .iter()
-                .any(|path| path == CRUD_RESOURCE_ARTIFACT)
-                || !staging.path.join(CRUD_RESOURCE_ARTIFACT).is_file())
-        {
-            return Err(format!(
-                "候选契约包含 CRUD 资源扩展，但缺少派生文件：{CRUD_RESOURCE_ARTIFACT}"
-            )
-            .into());
-        }
+        verify_candidate_artifacts(&staging.path, &artifact_paths, has_crud_resources)?;
         verify_input_snapshots(&inputs)?;
         let desired = desired_candidate_snapshots(
             &before,
@@ -202,11 +225,37 @@ where
             &staging.path,
             &candidate,
         )?;
-        if let Some(entry) = entry {
-            entry.verify(frontend_dir, &staging.path)?;
+        if let Some(frontend) = frontend {
+            frontend.verify_staging(&staging.path)?;
+            frontend.verify_files(&managed_paths[1..])?;
         }
         install_snapshots(&before, &desired)
     })()
+}
+
+fn verify_candidate_artifacts(
+    staging: &Path,
+    artifact_paths: &[String],
+    has_crud_resources: bool,
+) -> Result<()> {
+    for relative in artifact_paths {
+        let path = staging.join(relative);
+        if !path.is_file() {
+            return Err(format!("候选契约缺少派生文件：{}", path.display()).into());
+        }
+    }
+    if has_crud_resources
+        && (!artifact_paths
+            .iter()
+            .any(|path| path == CRUD_RESOURCE_ARTIFACT)
+            || !staging.join(CRUD_RESOURCE_ARTIFACT).is_file())
+    {
+        return Err(format!(
+            "候选契约包含 CRUD 资源扩展，但缺少派生文件：{CRUD_RESOURCE_ARTIFACT}"
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn candidate_marker(candidate: &[u8], formal_source: &[u8]) -> Result<Vec<u8>> {
@@ -298,6 +347,10 @@ pub(super) fn snapshot_managed_files(managed_paths: &[PathBuf]) -> Result<Vec<Sn
 }
 
 pub(super) fn snapshot_staging_inputs(frontend_dir: &Path) -> Result<Vec<Snapshot>> {
+    snapshot_managed_files(&staging_input_paths(frontend_dir)?)
+}
+
+fn staging_input_paths(frontend_dir: &Path) -> Result<Vec<PathBuf>> {
     let scripts = frontend_dir.join("scripts");
     let mut paths = vec![
         frontend_dir.join("package.json"),
@@ -306,7 +359,7 @@ pub(super) fn snapshot_staging_inputs(frontend_dir: &Path) -> Result<Vec<Snapsho
     collect_file_paths(&scripts, &mut paths)?;
     paths.sort();
     paths.dedup();
-    snapshot_managed_files(&paths)
+    Ok(paths)
 }
 
 fn collect_file_paths(directory: &Path, paths: &mut Vec<PathBuf>) -> Result<()> {

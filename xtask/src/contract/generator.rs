@@ -60,13 +60,21 @@ impl GeneratorEntry {
     }
 
     pub(crate) fn verify_staging(&self, staging: &Path) -> Result<()> {
+        self.verify_staging_in(&self.worktree, staging)
+    }
+
+    pub(super) fn verify_staging_in(&self, frontend: &Path, staging: &Path) -> Result<()> {
         let name = staging.file_name().ok_or("前端契约暂存目录缺少名称")?;
-        let expected = self.worktree.join(".local-tests").join(name);
+        let expected = frontend.join(".local-tests").join(name);
         validate_absolute_path(&expected, LocalTestPathKind::ExistingDirectory)?;
         if staging.canonicalize()? != expected.canonicalize()? {
             return Err("前端契约暂存目录不属于已核验工作区".into());
         }
-        let (relative, bytes) = read_entry(&expected)?;
+        self.verify_copy(&expected)
+    }
+
+    pub(super) fn verify_copy(&self, directory: &Path) -> Result<()> {
+        let (relative, bytes) = read_entry(directory)?;
         if relative != self.relative || bytes != self.bytes {
             return Err("前端契约生成入口与原暂存输入的路径或字节不一致".into());
         }
@@ -74,9 +82,17 @@ impl GeneratorEntry {
     }
 
     pub(super) fn run(&self, frontend: &Path, staging: &Path) -> Result<()> {
-        self.verify(frontend, staging)?;
+        self.run_checked(staging, || self.verify(frontend, staging))
+    }
+
+    pub(super) fn run_checked(
+        &self,
+        staging: &Path,
+        verify: impl Fn() -> Result<()>,
+    ) -> Result<()> {
+        verify()?;
         let executed = run(staging, "node", &self.arguments());
-        let after = self.verify(frontend, staging);
+        let after = verify();
         executed.and(after)
     }
 

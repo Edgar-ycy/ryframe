@@ -147,7 +147,10 @@ fn generator_rejects_missing_dual_and_unowned_entries_before_staging() {
 }
 
 fn generator_checkout() -> tempfile::TempDir {
-    let frontend = tempfile::tempdir().unwrap();
+    let frontend = tempfile::Builder::new()
+        .prefix("contract frontend ")
+        .tempdir()
+        .unwrap();
     generator_git(frontend.path(), &["init", "--quiet"]);
     fs::create_dir(frontend.path().join("scripts")).unwrap();
     frontend
@@ -173,6 +176,10 @@ impl TestFrontend {
         let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
         let root =
             std::env::temp_dir().join(format!("ryframe xtask 契约-{}-{id}", std::process::id()));
+        Self::at(root)
+    }
+
+    fn at(root: PathBuf) -> Self {
         for relative in CANDIDATE_MANAGED_PATHS {
             let path = root.join(relative);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -217,6 +224,9 @@ impl Drop for TestFrontend {
 fn candidate() -> &'static [u8] {
     b"{\n  \"info\": {\n    \"title\": \"RyFrame API\"\n  },\n  \"openapi\": \"3.1.0\"\n}\n"
 }
+
+#[path = "contract/nested_candidate.rs"]
+mod nested_candidate;
 
 #[path = "contract/readonly.rs"]
 mod readonly;
