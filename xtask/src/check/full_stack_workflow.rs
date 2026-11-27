@@ -9,6 +9,8 @@ const FRONTEND_ROOT: &str = r#""$GITHUB_WORKSPACE/frontend""#;
 const FIXTURE_OUTPUT: &str = r#""$GITHUB_WORKSPACE/backend/.local-tests/business-fixture""#;
 const DIAGNOSTICS: &str = "保存全栈诊断产物";
 const TOOL_TARGET: &str = "$RUNNER_TEMP/ryframe-full-stack-tool";
+const TOOL_BUILD_ID: &str = "full-stack-tool";
+const COLLECT_IF: &str = "${{ always() && steps.full-stack-tool.outcome == 'success' }}";
 const CORE: &str = "${{ matrix.fixture == 'core' }}";
 const BUSINESS: &str = "${{ matrix.fixture == 'business' }}";
 const CORE_BUILD: &str = r#"corepack pnpm build --source-commit "$(git rev-parse HEAD)""#;
@@ -74,10 +76,18 @@ fn validate_stages(steps: &[YamlValue], upload: usize) -> YamlResult<()> {
         &format!(r#"cargo build --locked -p xtask --bin xtask --target-dir "{TOOL_TARGET}""#),
         None,
     )?;
+    let tool_build_step = &steps[tool_build];
+    required_text(tool_build_step, "id", TOOL_BUILD_ID, "全栈协调工具构建")?;
+    if tool_build_step
+        .get("continue-on-error")
+        .is_some_and(|setting| setting != &YamlValue::Bool(false))
+    {
+        return Err("全栈协调工具构建必须保留失败状态".into());
+    }
     let tool = format!(r#""{TOOL_TARGET}/debug/xtask" check recovery full-stack"#);
     let prepare = matrix_tool_step(steps, &format!("{tool} prepare"), None)?;
     let start = matrix_tool_step(steps, &format!("{tool} start"), None)?;
-    let collect = matrix_tool_step(steps, &format!("{tool} collect"), Some("${{ always() }}"))?;
+    let collect = matrix_tool_step(steps, &format!("{tool} collect"), Some(COLLECT_IF))?;
     let (core_build, step) = command(steps, "corepack pnpm build")?;
     required_text(
         step,

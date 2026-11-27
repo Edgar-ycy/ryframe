@@ -77,14 +77,40 @@ fn rejects_drift_in_source_pair_and_stage_ownership() {
             "- name: 启动真实 API、Worker 并等待就绪\n        if: ${{ false }}\n",
             "无条件",
         ),
-        (
-            "收集进程与基础设施日志\n        if: ${{ always() }}",
-            "收集进程与基础设施日志\n        if: ${{ success() }}",
-            "full-stack collect 的 if",
-        ),
     ] {
         assert_rejected(CURRENT.replacen(old, new, 1), expected, old);
     }
+}
+
+#[test]
+fn rejects_collection_without_the_actual_tool_build_outcome() {
+    for invalid in [
+        "${{ always() }}",
+        "${{ success() }}",
+        "${{ always() && steps.full-stack-tool.conclusion == 'success' }}",
+        "${{ always() && steps.frontend-ref.outcome == 'success' }}",
+    ] {
+        assert_rejected(
+            CURRENT.replacen(COLLECT_IF, invalid, 1),
+            "full-stack collect 的 if",
+            invalid,
+        );
+    }
+    let build_id = "id: full-stack-tool";
+    assert_rejected(
+        CURRENT.replacen(build_id, "id: other-tool", 1),
+        "全栈协调工具构建 的 id",
+        build_id,
+    );
+    assert_rejected(
+        CURRENT.replacen(
+            build_id,
+            "id: full-stack-tool\n        continue-on-error: true",
+            1,
+        ),
+        "全栈协调工具构建必须保留失败状态",
+        "continue-on-error",
+    );
 }
 
 #[test]

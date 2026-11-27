@@ -243,6 +243,7 @@ jobs:
           --s3-container "${{ job.services.rustfs.id }}" --write
 
       - name: 构建全栈协调工具
+        id: full-stack-tool
         working-directory: ${{ matrix.backend }}
         run: cargo build --locked -p xtask --bin xtask --target-dir "$RUNNER_TEMP/ryframe-full-stack-tool"
 
@@ -272,7 +273,7 @@ jobs:
           --frontend-dir "$GITHUB_WORKSPACE/frontend"
 
       - name: 收集进程与基础设施日志
-        if: ${{ always() }}
+        if: ${{ always() && steps.full-stack-tool.outcome == 'success' }}
         working-directory: ${{ matrix.backend }}
         run: '"$RUNNER_TEMP/ryframe-full-stack-tool/debug/xtask" check recovery full-stack collect'
 
