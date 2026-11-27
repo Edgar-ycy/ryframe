@@ -15,6 +15,26 @@ const DOMAINS_TOOL: &str = "scripts/build-source-domains.ts";
 const LEGACY_INVENTORY_TOOL: &str = "scripts/build-source-inventory.mjs";
 const JSON_TOOL: &str = "scripts/resource-render/json.ts";
 const LEGACY_JSON_TOOL: &str = "scripts/resource-render/json.mjs";
+const CONFIG_LOADER: (&str, &str) = (
+    "scripts/application-config.mjs",
+    "scripts/application-config.ts",
+);
+const CONFIG_TOML: (&str, &str) = (
+    "scripts/application-config-toml.mjs",
+    "scripts/application-config-toml.ts",
+);
+const CONFIG_FILES: (&str, &str) = (
+    "scripts/application-config-files.mjs",
+    "scripts/application-config-files.ts",
+);
+const CONFIG_PATHS: (&str, &str) = (
+    "scripts/application-config-paths.mjs",
+    "scripts/application-config-paths.ts",
+);
+const CONFIG_TOOL_PAIRS: &[(&str, &str)] =
+    &[CONFIG_LOADER, CONFIG_TOML, CONFIG_FILES, CONFIG_PATHS];
+const CONFIG_LAYOUT_ERROR: &str = "前端配置源码必须为每个模块绑定唯一入口";
+const CONFIG_SHADOW_ERROR: &str = "前端检出存在未绑定的配置文件";
 
 pub(super) const TOOL_FILES: &[&str] = &[
     "package.json",
@@ -25,10 +45,10 @@ pub(super) const TOOL_FILES: &[&str] = &[
     DOMAINS_TOOL,
     "scripts/build-source.mjs",
     "scripts/build-context-schema.mjs",
-    "scripts/application-config.mjs",
-    "scripts/application-config-toml.mjs",
-    "scripts/application-config-files.mjs",
-    "scripts/application-config-paths.mjs",
+    CONFIG_LOADER.0,
+    CONFIG_TOML.0,
+    CONFIG_FILES.0,
+    CONFIG_PATHS.0,
     "scripts/frontend-tool-config.mjs",
     "scripts/build-identity.mjs",
     JSON_TOOL,
@@ -51,6 +71,8 @@ struct Current {
     tools: std::path::PathBuf,
     inventory: inventory::Inventory,
     files: Vec<(&'static str, digest::FileDigest)>,
+    execution: std::path::PathBuf,
+    unbound_loader: &'static str,
 }
 impl Built {
     pub(super) fn verify(&self) -> Result<()> {
@@ -69,7 +91,8 @@ impl Current {
         if capture_tool_files(&self.tools, &self.inventory)? != self.files {
             return Err("前端构建工具文件发生漂移".into());
         }
-        self.proof.verify()
+        self.proof.verify()?;
+        require_absent_tool(&self.execution, self.unbound_loader, CONFIG_SHADOW_ERROR)
     }
 }
 
@@ -91,15 +114,14 @@ fn capture_tool_files(
     for &path in unbound {
         require_absent_tool(tools, path, "前端构建工具目录存在未绑定的来源清单文件")?;
     }
-    let (json_tool, other_json_tool) = match (present(JSON_TOOL), present(LEGACY_JSON_TOOL)) {
-        (true, false) => (JSON_TOOL, LEGACY_JSON_TOOL),
-        (false, true) => (LEGACY_JSON_TOOL, JSON_TOOL),
-        _ => return Err("前端构建工具来源必须绑定唯一的 JSON 解析入口".into()),
-    };
-    require_absent_tool(
+    let (json_tool, _) = select_file_pair(
         tools,
-        other_json_tool,
-        "前端构建工具目录存在未绑定的 JSON 解析文件",
+        source,
+        (JSON_TOOL, LEGACY_JSON_TOOL),
+        (
+            "前端构建工具来源必须绑定唯一的 JSON 解析入口",
+            "前端构建工具目录存在未绑定的 JSON 解析文件",
+        ),
     )?;
     TOOL_FILES
         .iter()
@@ -109,8 +131,38 @@ fn capture_tool_files(
             (_, JSON_TOOL) => Some(json_tool),
             _ => Some(path),
         })
-        .map(|path| Ok((path, digest::file(&digest::safe_file(tools, path)?)?)))
+        .map(|path| {
+            let path = match CONFIG_TOOL_PAIRS.iter().find(|(legacy, _)| *legacy == path) {
+                Some(pair) => {
+                    select_file_pair(
+                        tools,
+                        source,
+                        *pair,
+                        (CONFIG_LAYOUT_ERROR, CONFIG_SHADOW_ERROR),
+                    )?
+                    .0
+                }
+                None => path,
+            };
+            Ok((path, digest::file(&digest::safe_file(tools, path)?)?))
+        })
         .collect()
+}
+
+fn select_file_pair(
+    root: &Path,
+    source: &inventory::Inventory,
+    (first, second): (&'static str, &'static str),
+    (layout_error, shadow_error): (&'static str, &'static str),
+) -> Result<(&'static str, &'static str)> {
+    let present = |path| source.files.iter().any(|file| file.path == path);
+    let (selected, unbound) = match (present(first), present(second)) {
+        (true, false) => (first, second),
+        (false, true) => (second, first),
+        _ => return Err(layout_error.into()),
+    };
+    require_absent_tool(root, unbound, shadow_error)?;
+    Ok((selected, unbound))
 }
 
 fn require_absent_tool(root: &Path, path: &str, duplicate: &'static str) -> Result<()> {
@@ -160,9 +212,15 @@ pub(super) fn run(
         return Err("前端工具与执行源码必须是干净来源，执行提交必须精确匹配".into());
     }
     let files = capture_tool_files(&tools, &tools_before)?;
+    let (loader, unbound_loader) = select_file_pair(
+        &root,
+        &before,
+        CONFIG_LOADER,
+        (CONFIG_LAYOUT_ERROR, CONFIG_SHADOW_ERROR),
+    )?;
     for name in [
         "vite.config.ts",
-        "scripts/application-config.mjs",
+        loader,
         "scripts/frontend-tool-config.mjs",
         "scripts/build-identity.mjs",
     ] {
@@ -205,6 +263,7 @@ pub(super) fn run(
         return Err("前端构建工具文件在使用窗口发生漂移".into());
     }
     proof.verify()?;
+    require_absent_tool(&root, unbound_loader, CONFIG_SHADOW_ERROR)?;
     Ok(Built {
         result: json!({"frontend_source":root,"frontend_receipt":receipt,"frontend_action":if absent {"built"} else {"verified"}}),
         verification: Verification::Current(Box::new(Current {
@@ -212,6 +271,8 @@ pub(super) fn run(
             tools,
             inventory: tools_before,
             files,
+            execution: root,
+            unbound_loader,
         })),
     })
 }

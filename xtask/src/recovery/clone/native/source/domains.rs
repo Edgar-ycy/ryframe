@@ -161,9 +161,13 @@ pub(super) fn frontend_product(relative: &str) -> bool {
     if matches!(
         relative,
         "scripts/application-config.mjs"
+            | "scripts/application-config.ts"
             | "scripts/application-config-files.mjs"
+            | "scripts/application-config-files.ts"
             | "scripts/application-config-paths.mjs"
+            | "scripts/application-config-paths.ts"
             | "scripts/application-config-toml.mjs"
+            | "scripts/application-config-toml.ts"
             | "scripts/frontend-tool-config.mjs"
             | "scripts/build-identity.mjs"
             | "scripts/resource-render/json.mjs"

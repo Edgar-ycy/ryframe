@@ -7,6 +7,24 @@ const DOMAINS_TOOL: &str = "scripts/build-source-domains.ts";
 const LEGACY_INVENTORY_TOOL: &str = "scripts/build-source-inventory.mjs";
 const JSON_TOOL: &str = "scripts/resource-render/json.ts";
 const LEGACY_JSON_TOOL: &str = "scripts/resource-render/json.mjs";
+const CONFIG_PAIRS: &[(&str, &str)] = &[
+    (
+        "scripts/application-config.mjs",
+        "scripts/application-config.ts",
+    ),
+    (
+        "scripts/application-config-toml.mjs",
+        "scripts/application-config-toml.ts",
+    ),
+    (
+        "scripts/application-config-files.mjs",
+        "scripts/application-config-files.ts",
+    ),
+    (
+        "scripts/application-config-paths.mjs",
+        "scripts/application-config-paths.ts",
+    ),
+];
 
 fn git(root: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -431,6 +449,7 @@ fn frontend_inventory_binding_rechecks_alternate_paths_outside_the_git_inventory
         (true, DOMAINS_TOOL, "未绑定的来源清单文件"),
         (false, LEGACY_JSON_TOOL, "未绑定的 JSON 解析文件"),
         (true, JSON_TOOL, "未绑定的 JSON 解析文件"),
+        (false, CONFIG_PAIRS[1].1, "未绑定的配置文件"),
     ] {
         let fixture = Fixture::new();
         let root = fixture.frontend();
@@ -463,6 +482,123 @@ fn frontend_inventory_binding_rechecks_alternate_paths_outside_the_git_inventory
             before
         );
     }
+}
+
+fn migrate_frontend_config(root: &Path, pairs: &[(&str, &str)]) {
+    for &(old, current) in pairs {
+        fs::rename(root.join(old), root.join(current)).unwrap();
+    }
+    if !pairs.is_empty() {
+        commit(root);
+    }
+}
+
+#[test]
+fn frontend_config_binding_tracks_the_two_checkouts_and_preserves_existing_receipts() {
+    let legacy = &CONFIG_PAIRS[..0];
+    let mixed = &CONFIG_PAIRS[1..2];
+    for (tool_paths, execution_paths) in [
+        (legacy, legacy),
+        (legacy, CONFIG_PAIRS),
+        (mixed, legacy),
+        (CONFIG_PAIRS, mixed),
+        (CONFIG_PAIRS, CONFIG_PAIRS),
+    ] {
+        let tools = Fixture::new();
+        let execution = Fixture::new();
+        let root = execution.frontend();
+        migrate_frontend_config(tools.frontend(), tool_paths);
+        migrate_frontend_config(root, execution_paths);
+        let observed = inventory::capture(root).unwrap();
+        let head = &observed.source.snapshot.head;
+        frontend_build::tests::write_receipt(root, head, &inventory::inventory_value(&observed));
+        let receipt = root.join("dist/.vite/restore-build.json");
+        let bytes = fs::read(&receipt).unwrap();
+        let mut port = Commands::default();
+        let result = frontend::run(tools.frontend(), root, head, &mut port).unwrap();
+        assert_eq!(result.result["frontend_action"], "verified");
+        assert!(port.calls.is_empty());
+        result.verify().unwrap();
+        assert_eq!(fs::read(receipt).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn frontend_config_binding_rejects_missing_or_duplicate_registered_paths() {
+    for (tool_side, (legacy, current)) in [(true, CONFIG_PAIRS[1]), (false, CONFIG_PAIRS[0])] {
+        for duplicate in [false, true] {
+            let tools = Fixture::new();
+            let execution = Fixture::new();
+            let root = execution.frontend();
+            let checkout = if tool_side { tools.frontend() } else { root };
+            if duplicate {
+                fs::write(checkout.join(current), "duplicate fixture config").unwrap();
+            } else {
+                fs::remove_file(checkout.join(legacy)).unwrap();
+            }
+            commit(checkout);
+            let observed = inventory::capture(root).unwrap();
+            let mut port = Commands::default();
+            let error = frontend::run(
+                tools.frontend(),
+                root,
+                &observed.source.snapshot.head,
+                &mut port,
+            )
+            .err()
+            .expect("配置入口必须唯一存在");
+            assert!(error.to_string().contains("每个模块绑定唯一入口"));
+            assert!(port.calls.is_empty());
+            assert!(!root.join("dist/.vite/restore-build.json").exists());
+        }
+    }
+}
+
+#[test]
+fn frontend_config_binding_rejects_untracked_and_ignored_execution_loader_shadows() {
+    let tools = Fixture::new();
+    let execution = Fixture::new();
+    let root = execution.frontend();
+    let (legacy, current) = CONFIG_PAIRS[0];
+    fs::rename(root.join(legacy), root.join(current)).unwrap();
+    let ignore = root.join(".gitignore");
+    let original = fs::read_to_string(&ignore).unwrap();
+    fs::write(&ignore, format!("{original}\n/{legacy}\n")).unwrap();
+    commit(root);
+    let observed = inventory::capture(root).unwrap();
+    let head = &observed.source.snapshot.head;
+    frontend_build::tests::write_receipt(root, head, &inventory::inventory_value(&observed));
+    let receipt = root.join("dist/.vite/restore-build.json");
+    let bytes = fs::read(&receipt).unwrap();
+    let mut port = Commands::default();
+    let result = frontend::run(tools.frontend(), root, head, &mut port).unwrap();
+
+    fs::write(root.join(legacy), "ignored loader shadow").unwrap();
+    assert_eq!(inventory::capture(root).unwrap(), observed);
+    let error = result.verify().unwrap_err();
+    assert!(error.to_string().contains("未绑定的配置文件"));
+    let error = frontend::run(tools.frontend(), root, head, &mut port)
+        .err()
+        .expect("忽略的 loader 影子必须拒绝");
+    assert!(error.to_string().contains("未绑定的配置文件"));
+
+    fs::remove_file(root.join(legacy)).unwrap();
+    fs::write(ignore, original).unwrap();
+    commit(root);
+    fs::write(root.join(legacy), "untracked loader shadow").unwrap();
+    let observed = inventory::capture(root).unwrap();
+    assert!(!observed.source.snapshot.clean);
+    assert!(
+        frontend::run(
+            tools.frontend(),
+            root,
+            &observed.source.snapshot.head,
+            &mut port
+        )
+        .is_err()
+    );
+    assert!(port.calls.is_empty());
+    assert_eq!(fs::read(receipt).unwrap(), bytes);
 }
 
 #[test]
