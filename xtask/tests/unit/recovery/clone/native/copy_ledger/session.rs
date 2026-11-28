@@ -501,6 +501,60 @@ fn failed_completion_publication_preserves_the_conflicting_file_and_records_faul
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn failed_ledger_lock_removal_preserves_owner_and_records_fault_without_completion() {
+    use winsafe::{self as w, co, prelude::*};
+
+    let fixture = Fixture::new();
+    let (before, after) = images('6');
+    let ledger = fixture.ledger();
+    let lock = ledger.join("clone.lock");
+    let owner_path = lock.join("owner.json");
+    let mut directory = None;
+    let mut original = None;
+    let mut completion = None;
+    let result = fixture.run(Mode::New, |session, owner| {
+        session.intent("object-first", &before, &after, ARTIFACT)?;
+        session.write_once("object-first", &before, &after, ARTIFACT, |verify| verify())?;
+        session.confirm("object-first", &after)?;
+        original = Some((
+            fs::read(&owner_path)?,
+            common::device_inode_for(&lock, &fs::symlink_metadata(&lock)?)?,
+        ));
+        completion = Some(ledger.join(format!("complete-{}.json", owner.session_id())));
+        let (held, _) = w::HFILE::CreateFile(
+            &common::windows_path(&lock)?,
+            co::GENERIC::READ,
+            Some(co::FILE_SHARE::READ | co::FILE_SHARE::WRITE),
+            None,
+            co::DISPOSITION::OPEN_EXISTING,
+            co::FILE_ATTRIBUTE::NORMAL,
+            Some(co::FILE_FLAG::BACKUP_SEMANTICS | co::FILE_FLAG::OPEN_REPARSE_POINT),
+            None,
+            None,
+        )?;
+        directory = Some(held);
+        session.finish()
+    });
+    drop(directory);
+    assert!(result.is_err());
+    let (owner_bytes, identity) = original.unwrap();
+    assert_eq!(fs::read(&owner_path).unwrap(), owner_bytes);
+    assert_eq!(
+        common::device_inode_for(&lock, &fs::symlink_metadata(&lock).unwrap()).unwrap(),
+        identity
+    );
+    let journal = fs::read_to_string(ledger.join("events.ndjson")).unwrap();
+    let frame: Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        frame["event"],
+        json!({"type":"fault","stage":"lock_release"})
+    );
+    assert_eq!(fixture.inspect()["status"], "needs_reconciliation");
+    assert!(!completion.unwrap().exists());
+}
+
 #[test]
 fn reconcile_completion_requires_fresh_observations_of_every_existing_step() {
     let fixture = Fixture::new();
