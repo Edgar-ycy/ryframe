@@ -1,5 +1,10 @@
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, NaiveDateTime, Timelike};
 use serde_json::{Value, json};
+use time::Duration;
+
+#[path = "timestamp.rs"]
+mod timestamp;
+
+pub(crate) use timestamp::timestamp;
 
 type EvidenceResult = Result<Value, &'static str>;
 
@@ -91,83 +96,6 @@ pub(crate) fn associated_job(rows: &[Value], expected: &Value) -> EvidenceResult
     Ok(row.clone())
 }
 
-pub(crate) fn timestamp(value: &Value) -> Result<DateTime<FixedOffset>, &'static str> {
-    let text = value.as_str().ok_or("missing_attempt_timestamp")?;
-    // fromisoformat 只接受大写 Z；chrono 的 RFC 解析还接受小写 z。
-    if text.ends_with('z') {
-        return Err("invalid_attempt_timestamp");
-    }
-    let normalized = normalize_timestamp(text);
-    if let Ok(parsed) = DateTime::parse_from_rfc3339(&normalized) {
-        return microsecond_timestamp(parsed);
-    }
-    // MySQL 时间使用扩展 ISO 格式；同时保留 Python 接受的空格和基本 ISO 写法。
-    for date in ["%Y-%m-%d", "%Y%m%d", "%G-W%V-%u", "%GW%V%u"] {
-        for separator in ['T', ' '] {
-            for time in ["%H:%M:%S%.f", "%H%M%S%.f", "%H:%M", "%H%M", "%H"] {
-                let format = format!("{date}{separator}{time}");
-                for offset in ["%:z", "%z", "%#z"] {
-                    if let Ok(parsed) =
-                        DateTime::parse_from_str(&normalized, &format!("{format}{offset}"))
-                    {
-                        return microsecond_timestamp(parsed);
-                    }
-                }
-                if let Ok(parsed) = NaiveDateTime::parse_from_str(&normalized, &format) {
-                    if !(1..=9999).contains(&parsed.year()) {
-                        return Err("invalid_attempt_timestamp");
-                    }
-                    return Err("timestamp_without_timezone");
-                }
-            }
-        }
-        if let Ok(parsed) = NaiveDate::parse_from_str(&normalized, date) {
-            if !(1..=9999).contains(&parsed.year()) {
-                return Err("invalid_attempt_timestamp");
-            }
-            return Err("timestamp_without_timezone");
-        }
-    }
-    Err("invalid_attempt_timestamp")
-}
-
-fn normalize_timestamp(text: &str) -> String {
-    // Python 接受逗号小数及任意位小数，并截断至微秒；先归一化再交给 chrono。
-    let mut normalized = String::with_capacity(text.len());
-    let mut characters = text.chars().peekable();
-    while let Some(character) = characters.next() {
-        match character {
-            'Z' => normalized.push_str("+00:00"),
-            '.' | ',' => {
-                normalized.push('.');
-                let mut digits = 0;
-                while characters.peek().is_some_and(char::is_ascii_digit) {
-                    if let Some(digit) = characters.next() {
-                        if digits < 6 {
-                            normalized.push(digit);
-                        }
-                        digits += 1;
-                    }
-                }
-            }
-            _ => normalized.push(character),
-        }
-    }
-    normalized
-}
-
-fn microsecond_timestamp(
-    parsed: DateTime<FixedOffset>,
-) -> Result<DateTime<FixedOffset>, &'static str> {
-    // datetime 的精度为微秒，拒绝闰秒并截去更细精度，避免与原模型出现顺序差异。
-    if !(1..=9999).contains(&parsed.year()) || parsed.nanosecond() >= 1_000_000_000 {
-        return Err("invalid_attempt_timestamp");
-    }
-    parsed
-        .with_nanosecond(parsed.nanosecond() / 1000 * 1000)
-        .ok_or("invalid_attempt_timestamp")
-}
-
 pub(crate) fn attempt_times(row: &Value, attempts: &[Value]) -> EvidenceResult {
     if !row.is_object() {
         return Err("invalid_job_row");
@@ -225,9 +153,10 @@ pub(crate) fn attempt_times(row: &Value, attempts: &[Value]) -> EvidenceResult {
     }))
 }
 
-fn milliseconds(duration: chrono::TimeDelta) -> f64 {
+fn milliseconds(duration: Duration) -> f64 {
     // 分开整秒与微秒余数，避免整数毫秒截断及超长时间跨度的微秒计数溢出。
-    (duration.num_seconds() as f64 + f64::from(duration.subsec_micros()) / 1_000_000.0) * 1000.0
+    (duration.whole_seconds() as f64 + f64::from(duration.subsec_microseconds()) / 1_000_000.0)
+        * 1000.0
 }
 
 fn business_result(row: &Value) -> Result<bool, &'static str> {

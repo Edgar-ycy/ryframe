@@ -2,8 +2,8 @@
 
 use crate::devex::job_evidence::{model, sql};
 
-use chrono::SecondsFormat;
 use serde_json::{Value, json};
+use time::macros::format_description;
 
 fn selection() -> Value {
     json!({"kind": "export", "id": "101", "tenant_id": "tenant-a",
@@ -518,6 +518,12 @@ fn timestamps_require_valid_timezone_and_retain_microseconds() {
         "0000-01-01",
         "2026-09-04T00:00:00z",
         "",
+        "2026-09-04T08+08:30",
+        "2026-09-04T08:09:10Z ",
+        "2026-09-04T08:09:10+05:3",
+        "2026-09-04T08:09:10+24:00",
+        "2026-09-04t08:09:10+08",
+        "9999-W52-7T23:59:59-23",
     ] {
         assert_eq!(
             model::timestamp(&json!(value)),
@@ -528,12 +534,17 @@ fn timestamps_require_valid_timezone_and_retain_microseconds() {
         "2026-09-04T00:00:00.000001",
         "2026-09-04 00:00:00",
         "2026-09-04",
+        "2026W365",
+        "2016-12-31 23:59:60",
     ] {
         assert_eq!(
             model::timestamp(&json!(value)),
             Err("timestamp_without_timezone")
         );
     }
+    let format = format_description!(
+        "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:6][offset_hour sign:mandatory]:[offset_minute]"
+    );
     for (value, expected) in [
         (
             "2026-09-04T00:00:00.000001Z",
@@ -563,10 +574,55 @@ fn timestamps_require_valid_timezone_and_retain_microseconds() {
             "2026-09-04 08:00:00+0800",
             "2026-09-04T08:00:00.000000+08:00",
         ),
+        ("2026-09-04t08:09:10Z", "2026-09-04T08:09:10.000000+00:00"),
+        (
+            "2026-09-04\u{00A0}08:09:10Z",
+            "2026-09-04T08:09:10.000000+00:00",
+        ),
+        (
+            "2026-09-04T08:09:10−05:30",
+            "2026-09-04T08:09:10.000000-05:30",
+        ),
+        (
+            "2026-09-04T08:09:10+08:",
+            "2026-09-04T08:09:10.000000+08:00",
+        ),
+        ("2026-W53-7T08:09:10Z", "2027-01-03T08:09:10.000000+00:00"),
+        (
+            "2026-W36-5T080910,000000999+08",
+            "2026-09-04T08:09:10.000000+08:00",
+        ),
+        (
+            "+02026-09-04T08:09:10+08",
+            "2026-09-04T08:09:10.000000+08:00",
+        ),
     ] {
         let parsed = model::timestamp(&json!(value))
-            .map(|timestamp| timestamp.to_rfc3339_opts(SecondsFormat::Micros, false));
-        assert_eq!(parsed, Ok(expected.to_owned()));
+            .map(|timestamp| timestamp.format(format).expect("六位微秒和原偏移"));
+        assert_eq!(parsed, Ok(expected.to_owned()), "{value}");
+    }
+}
+
+#[test]
+fn timestamps_preserve_instant_when_offset_crosses_utc_year_limits() {
+    for (input, seconds, nanos, offset) in [
+        (
+            "0001-01-01T00:00:00.000001+23:59",
+            -62_135_683_140,
+            1_000,
+            86_340,
+        ),
+        (
+            "9999-12-31T23:59:59.999999-23:59",
+            253_402_387_139,
+            999_999_000,
+            -86_340,
+        ),
+    ] {
+        let parsed = model::timestamp(&json!(input)).expect("偏移跨越 UTC 年界");
+        assert_eq!(parsed.unix_timestamp(), seconds);
+        assert_eq!(parsed.nanosecond(), nanos);
+        assert_eq!(parsed.offset().whole_seconds(), offset);
     }
 }
 
@@ -590,6 +646,14 @@ fn fractional_milliseconds_and_offset_order_are_not_truncated() {
     assert_eq!(result["valid"], true);
     assert!((result["queue_ms"].as_f64().expect("浮点毫秒") - 0.005).abs() < 1e-12);
     assert!((result["execution_ms"].as_f64().expect("浮点毫秒") - 0.018).abs() < 1e-12);
+    assert_eq!(
+        result["queue_ms"].as_f64().map(f64::to_bits),
+        Some(0x3f74_7ae1_47ae_147b)
+    );
+    assert_eq!(
+        result["execution_ms"].as_f64().map(f64::to_bits),
+        Some(0x3f92_6e97_8d4f_df3b)
+    );
 }
 
 #[test]
