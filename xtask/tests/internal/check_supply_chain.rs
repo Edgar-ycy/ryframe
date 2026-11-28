@@ -4,8 +4,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use chrono::NaiveDate;
 use serde_json::{Value, json};
+use time::{Date, macros::format_description};
 
 use super::{
     check::supply_chain::{self, cargo_graph, local_patch, policy, policy::Policy, workflow},
@@ -20,8 +20,10 @@ const UPLOAD_SHA: &str = "3333333333333333333333333333333333333333";
 const DIGEST_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const DIGEST_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-fn test_date() -> NaiveDate {
-    NaiveDate::parse_from_str(DATE, "%Y-%m-%d").unwrap()
+fn test_date() -> i32 {
+    Date::parse(DATE, &format_description!("[year]-[month]-[day]"))
+        .unwrap()
+        .to_julian_day()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -299,8 +301,17 @@ fn malformed_runtime_policy_fails_closed() {
 
     let mut expired = policy_document(json!([]), json!([]));
     expired["dependency_graph_exceptions"][0]["expires"] = json!(DATE);
+    assert!(
+        policy::parse(&expired.to_string(), test_date())
+            .unwrap_err()
+            .contains("已到期或不是未来日期")
+    );
     expired["dependency_graph_exceptions"][0]["owner"] = json!("");
-    assert!(policy::parse(&expired.to_string(), test_date()).is_err());
+    assert!(
+        policy::parse(&expired.to_string(), test_date())
+            .unwrap_err()
+            .contains(".owner")
+    );
 }
 
 fn local_patch_entry(mit: &[u8], apache: &[u8]) -> Value {

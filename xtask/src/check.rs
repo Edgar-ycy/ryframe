@@ -24,6 +24,8 @@ mod feature;
 mod full_stack_workflow;
 #[path = "check/language.rs"]
 pub(crate) mod language;
+#[path = "check/local_date.rs"]
+mod local_date;
 #[path = "check/metrics.rs"]
 pub(crate) mod metrics;
 #[path = "check/model.rs"]

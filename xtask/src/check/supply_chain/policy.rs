@@ -4,9 +4,10 @@ use std::{
     path::Path,
 };
 
-use chrono::NaiveDate;
 use regex::Regex;
 use serde_json::{Map, Value};
+
+use crate::check::local_date::{parse_config_date, today_julian_day};
 
 #[path = "policy/patch.rs"]
 mod patch;
@@ -125,7 +126,7 @@ pub(crate) struct DependencyException {
     pub(crate) version: String,
 }
 
-pub(crate) fn load_file(path: &Path, today: NaiveDate) -> PolicyResult<Policy> {
+pub(crate) fn load_file(path: &Path, today: i32) -> PolicyResult<Policy> {
     let source = fs::read_to_string(path)
         .map_err(|error| format!("无法读取供应链策略 {}: {error}", path.display()))?;
     parse(&source, today)
@@ -136,13 +137,10 @@ pub(crate) fn parse_vulnerability_gate(source: &str) -> PolicyResult<Vulnerabili
     let value = serde_json::from_str::<Value>(source)
         .map_err(|error| format!("无法读取供应链策略: {error}"))?;
     let root = object(Some(&value), "供应链策略")?;
-    parse_vulnerability_gate_value(
-        root.get("vulnerability_gate"),
-        chrono::Local::now().date_naive(),
-    )
+    parse_vulnerability_gate_value(root.get("vulnerability_gate"), today_julian_day()?)
 }
 
-pub(crate) fn parse(source: &str, today: NaiveDate) -> PolicyResult<Policy> {
+pub(crate) fn parse(source: &str, today: i32) -> PolicyResult<Policy> {
     let value = serde_json::from_str::<Value>(source)
         .map_err(|error| format!("无法读取供应链策略: {error}"))?;
     let policy = object(Some(&value), "供应链策略")?;
@@ -233,7 +231,7 @@ fn parse_service_images(value: Option<&Value>) -> PolicyResult<Vec<ServiceImage>
 
 fn parse_vulnerability_gate_value(
     value: Option<&Value>,
-    today: NaiveDate,
+    today: i32,
 ) -> PolicyResult<VulnerabilityGate> {
     let gate = object(value, "vulnerability_gate")?;
     exact_keys(gate, &["severities", "exceptions"], "vulnerability_gate")?;
@@ -315,7 +313,7 @@ fn parse_vulnerability_gate_value(
 
 fn parse_dependency_graph_exceptions(
     value: Option<&Value>,
-    today: NaiveDate,
+    today: i32,
 ) -> PolicyResult<Vec<DependencyException>> {
     let entries = array(value, "dependency_graph_exceptions")?;
     let mut seen = BTreeSet::new();
@@ -390,14 +388,14 @@ fn text(value: Option<&Value>, label: &str, minimum: usize) -> PolicyResult<Stri
     Ok(trimmed.to_owned())
 }
 
-fn future_date(value: Option<&Value>, label: &str, today: NaiveDate) -> PolicyResult<NaiveDate> {
+fn future_date(value: Option<&Value>, label: &str, today: i32) -> PolicyResult<()> {
     let raw = text(value, label, 1)?;
-    let expires = NaiveDate::parse_from_str(&raw, "%Y-%m-%d")
-        .map_err(|_| format!("{label} 必须是 YYYY-MM-DD 日期"))?;
-    if expires <= today {
+    let expires =
+        parse_config_date(&raw).ok_or_else(|| format!("{label} 必须是 YYYY-MM-DD 日期"))?;
+    if expires.to_julian_day() <= today {
         return Err(format!("{label} 已到期或不是未来日期：{raw}"));
     }
-    Ok(expires)
+    Ok(())
 }
 
 fn string_array(

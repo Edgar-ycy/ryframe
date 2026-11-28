@@ -3,8 +3,9 @@ use std::{
     path::Path,
 };
 
-use chrono::{Local, NaiveDate};
 use toml::{Table, Value};
+
+use crate::check::local_date;
 
 pub(crate) type Edge = (String, String);
 
@@ -311,20 +312,20 @@ pub(crate) fn parse_temporary_edges(
 
 fn validate_expiry(value: Option<&Value>, label: &str, errors: &mut Vec<String>) {
     let expiry = match value {
-        Some(Value::Datetime(datetime)) if datetime.time.is_none() => {
-            datetime.date.and_then(|date| {
-                NaiveDate::from_ymd_opt(date.year.into(), date.month.into(), date.day.into())
-            })
-        }
-        Some(Value::String(value)) => NaiveDate::parse_from_str(value, "%Y-%m-%d").ok(),
+        Some(value @ Value::Datetime(_)) => local_date::toml_calendar_date(value),
+        Some(Value::String(value)) => local_date::parse_config_date(value),
         _ => None,
     };
     let Some(expiry) = expiry else {
         errors.push(format!("{label}.expires 必须是 YYYY-MM-DD 日期"));
         return;
     };
-    if expiry < Local::now().date_naive() {
-        errors.push(format!("{label} 已于 {} 过期", expiry.format("%Y-%m-%d")));
+    match local_date::today_julian_day() {
+        Ok(today) if expiry.to_julian_day() < today => {
+            errors.push(format!("{label} 已于 {expiry} 过期"));
+        }
+        Err(error) => errors.push(error.into()),
+        Ok(_) => {}
     }
 }
 

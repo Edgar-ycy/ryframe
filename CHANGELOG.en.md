@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Backup and recovery receipts and local-date gates now use time while preserving historical formats, leap-second semantics, manifest digests, and expiry rules.
+
 - Tenant provisioning passes a single UTC timestamp as a time value to both authorization and base catalog copying.
 
 - Recovery tools verify the source inventory and JSON parser from the registered frontend tools checkout, preserving the respective sources for historical build receipts and the current TypeScript layout.

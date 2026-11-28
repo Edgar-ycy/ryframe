@@ -7,11 +7,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::{Datelike, Local};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::{Date, Month, Weekday, macros::date};
 
+use super::local_date::{date_number, parse_year, today_julian_day};
 use crate::{Result, process::PreservedFailure};
 
 #[path = "prerelease/deployment.rs"]
@@ -141,37 +141,6 @@ fn iso_week_day(mut input: &str, week_prefix: &str, weekday_prefix: &str) -> Opt
     // 先验证 ISO 周的星期一，日序可表达第 9999 年末周跨到下一年的结果。
     let monday = Date::from_iso_week_date(year, week, Weekday::Monday).ok()?;
     Some(monday.to_julian_day() + i32::from(weekday - 1))
-}
-
-fn parse_year(input: &mut &str) -> Option<i32> {
-    *input = (*input).trim_start();
-    let value = *input;
-    let sign = match value.as_bytes().first() {
-        Some(b'+') => 1,
-        Some(b'-') => -1,
-        _ => return digits(input, 4)?.parse().ok(),
-    };
-    *input = &value[1..];
-    // 年份的符号之后不再跳过空白，显式符号也解除原四位读取宽度。
-    let year: i32 = digits(input, usize::MAX)?.parse().ok()?;
-    year.checked_mul(sign)
-}
-
-fn date_number(input: &mut &str, width: usize) -> Option<u8> {
-    *input = (*input).trim_start();
-    digits(input, width)?.parse().ok()
-}
-
-fn digits<'a>(input: &mut &'a str, width: usize) -> Option<&'a str> {
-    let value = *input;
-    let count = value
-        .bytes()
-        .take(width)
-        .take_while(u8::is_ascii_digit)
-        .count();
-    let (number, remaining) = value.split_at(count);
-    *input = remaining;
-    (!number.is_empty()).then_some(number)
 }
 
 fn read(root: &Path, relative: &str) -> Result<String> {
@@ -340,7 +309,7 @@ pub(crate) fn check(root: &Path, today: i32) -> Result<Vec<String>> {
 }
 
 pub(crate) fn run(root: &Path) -> Result<()> {
-    let today = Local::now().date_naive().num_days_from_ce() + LAST_DAY_BEFORE_COMMON_ERA;
+    let today = today_julian_day().map_err(|error| PreservedFailure::new(error.into(), Some(1)))?;
     let errors =
         check(root, today).map_err(|error| PreservedFailure::new(error.to_string(), Some(1)))?;
     if !errors.is_empty() {

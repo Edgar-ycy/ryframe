@@ -4,8 +4,9 @@ use std::{collections::BTreeSet, fs, path::Path};
 
 use serde_json::Value;
 
-use super::supply_chain::policy::{
-    self as supply_policy, VulnerabilityException, VulnerabilityGate,
+use super::{
+    local_date::today_julian_day,
+    supply_chain::policy::{self as supply_policy, VulnerabilityException, VulnerabilityGate},
 };
 use crate::{Result, process::PreservedFailure};
 
@@ -166,13 +167,11 @@ pub(crate) fn check(path: &Path, policy: &Policy) -> Result<Vec<String>> {
 }
 
 pub(crate) fn run(path: &Path, backend_root: &Path) -> Result<()> {
-    let policy = supply_policy::load_file(
-        &backend_root.join(POLICY_PATH),
-        chrono::Local::now().date_naive(),
-    )
-    .map_err(|_| {
-        PreservedFailure::new("无法读取供应链策略：策略结构或取值无效".to_owned(), Some(1))
-    })?;
+    let today = today_julian_day().map_err(|error| PreservedFailure::new(error.into(), Some(1)))?;
+    let policy =
+        supply_policy::load_file(&backend_root.join(POLICY_PATH), today).map_err(|_| {
+            PreservedFailure::new("无法读取供应链策略：策略结构或取值无效".to_owned(), Some(1))
+        })?;
     let errors = check(path, &policy.vulnerability_gate)?;
     if !errors.is_empty() {
         return Err(PreservedFailure::new(errors.join("\n"), Some(1)).into());

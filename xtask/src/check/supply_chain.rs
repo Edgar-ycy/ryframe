@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use super::local_date::today_julian_day;
 use crate::{Result, process::PreservedFailure};
 
 #[path = "supply_chain/cargo_graph.rs"]
@@ -33,7 +34,9 @@ pub(crate) fn run_at(
     workflow_directory: &Path,
     verify_cargo_graph: bool,
 ) -> Result<()> {
-    let policy = policy::load_file(policy_path, chrono::Local::now().date_naive())
+    let policy = today_julian_day()
+        .map_err(str::to_owned)
+        .and_then(|today| policy::load_file(policy_path, today))
         .map_err(|error| PreservedFailure::new(format!("供应链策略无效：{error}"), Some(1)))?;
     let mut errors = local_patch::validate(root, &policy, None);
     errors.extend(workflow::validate(workflow_directory, &policy));

@@ -3,9 +3,9 @@ use std::{
     path::Path,
 };
 
-use chrono::{Duration, Local, NaiveDate};
-
 use toml::{Table, Value};
+
+use crate::check::local_date;
 
 #[path = "ast/changed.rs"]
 pub(crate) mod changed;
@@ -236,7 +236,13 @@ fn parse_exceptions(
         errors.push("function_size.exceptions 必须是 table 数组".into());
         return Vec::new();
     };
-    let today = Local::now().date_naive();
+    let today = match local_date::today_julian_day() {
+        Ok(today) => today,
+        Err(error) => {
+            errors.push(error.into());
+            return Vec::new();
+        }
+    };
     let mut result = Vec::new();
     for (index, value) in values.iter().enumerate() {
         let label = format!("function_size.exceptions[{index}]");
@@ -261,17 +267,20 @@ fn parse_exceptions(
             errors.push(format!("{label}.reason 必须是非空字符串"));
             continue;
         }
-        let Some(expires) = entry.get("expires").and_then(toml_date) else {
+        let Some(expires) = entry
+            .get("expires")
+            .and_then(local_date::toml_calendar_date)
+        else {
             errors.push(format!("{label}.expires 必须是 TOML 日期"));
             continue;
         };
-        if expires < today {
-            errors.push(format!("{label} 已过期：{}", expires.format("%Y-%m-%d")));
+        let expires_day = expires.to_julian_day();
+        if expires_day < today {
+            errors.push(format!("{label} 已过期：{expires}"));
         }
-        if expires > today + Duration::days(max_exception_days as i64) {
+        if i64::from(expires_day - today) > max_exception_days as i64 {
             errors.push(format!(
-                "{label}.expires 不得超过 {max_exception_days} 天：{}",
-                expires.format("%Y-%m-%d")
+                "{label}.expires 不得超过 {max_exception_days} 天：{expires}"
             ));
         }
         result.push(FunctionException {
@@ -280,15 +289,6 @@ fn parse_exceptions(
         });
     }
     result
-}
-
-fn toml_date(value: &Value) -> Option<NaiveDate> {
-    let datetime = value.as_datetime()?;
-    if datetime.time.is_some() {
-        return None;
-    }
-    let date = datetime.date?;
-    NaiveDate::from_ymd_opt(date.year.into(), date.month.into(), date.day.into())
 }
 
 fn valid_relative_rust_path(value: &str) -> bool {
