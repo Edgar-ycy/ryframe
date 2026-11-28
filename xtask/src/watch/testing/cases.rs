@@ -87,6 +87,19 @@ fn drain(watcher: &SourceWatcher) -> BTreeSet<String> {
     paths
 }
 
+fn wait_for_fence(watcher: &SourceWatcher, revision: SourceRevision) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        watch::testing::flush(watcher);
+        if watcher.final_revision_fence(revision) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "raw 队列未在截止时间内稳定处理");
+        let events = drain(watcher);
+        assert!(events.is_empty(), "等待修订围栏稳定时收到意外源事件");
+    }
+}
+
 #[test]
 fn external_and_ignored_inputs_generate_selected_logical_paths() {
     for ignored in [false, true] {
@@ -169,7 +182,7 @@ fn input_switch_invalidates_old_fence_and_stops_mapping_old_external_paths() {
     let fixture = Fixture::new(false);
     let mut watcher = fixture.watcher(70);
     let old_revision = watcher.current_revision();
-    assert!(watcher.final_revision_fence(old_revision));
+    wait_for_fence(&watcher, old_revision);
     let base = fixture.directory.path().join("next");
     let next = WatchInputRoots {
         config_dir: base.join("config"),

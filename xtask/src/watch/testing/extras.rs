@@ -109,19 +109,6 @@ fn normal_workspace_events_from_retired_or_failed_preparation_are_not_discarded(
     assert!(harness.fence(6));
 }
 
-fn wait_for_fence(watcher: &SourceWatcher, revision: SourceRevision) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        watch::testing::flush(watcher);
-        if watcher.final_revision_fence(revision) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "raw 队列未在截止时间内稳定处理");
-        let events = drain(watcher);
-        assert!(events.is_empty(), "隔离的新实例失败不得产生当前实例变更");
-    }
-}
-
 #[test]
 fn cross_generation_nested_config_switch_keeps_new_parent_and_recursive_watch_alive() {
     let fixture = Fixture::new(false);
