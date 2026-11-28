@@ -11,12 +11,17 @@ use crate::{
     },
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, ffi::OsString, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 // 新会话证据只适用于这次保留原 Redis 会话的来源登记和显式 v2 请求。
 const H_SOURCE_REGISTRATION: &str =
     "4f084753d4c2b797d3aa73c967a3bab0d9051f8cc569536651e2eaed79166ff6";
 const H_GENERATION_ID: &str = "wkc61111h-current-20261127-r1";
+const APPLICATION_ROOT: &str = "--application-configuration-root";
 
 const REQUIRED: &[&str] = &[
     "--backend-dir",
@@ -46,11 +51,13 @@ pub(super) const DESCRIPTORS: &[&str] = &[
 ];
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
-    let args = common::arguments(args, REQUIRED, "--write")?;
+    let args = common::arguments(args, REQUIRED, Some(APPLICATION_ROOT), "--write")?;
     let root = common::path(&args, "--backend-dir")?;
     if root != std::env::current_dir()? {
         return Err("来源已有数据后端目录必须是当前工作目录".into());
     }
+    let execution = common::path(&args, "--configuration-root")?;
+    let application_root = application_root(&args, &root, &execution)?;
     let run = common::path(&args, "--run-dir")?;
     validate_local_test_path(&run, &root, LocalTestPathKind::ExistingDirectory)?;
     if run.file_name().and_then(|value| value.to_str()) != Some("verification") {
@@ -90,15 +97,15 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     }
     let mut snapshots = vec![lineage_snapshot, contract_snapshot, manifest_snapshot];
     let mut configuration_snapshots = Vec::new();
-    let configuration_root = common::path(&args, "--configuration-root")?;
     let reference = common::reference_dataset(
-        &configuration_root,
+        &execution,
         &lineage["reference_plan"],
         &mut configuration_snapshots,
     )?;
     let password = common::password(
         &root,
-        &configuration_root,
+        &application_root,
+        &execution,
         &common::path(&args, "--configuration")?,
         &reference,
         &mut snapshots,
@@ -148,6 +155,24 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         result["session_subjects"] = json!(counts.session_subjects);
     }
     common::write_result(&result)
+}
+
+pub(super) fn application_root(
+    args: &BTreeMap<String, String>,
+    backend: &Path,
+    execution: &Path,
+) -> Result<PathBuf> {
+    if !args.contains_key(APPLICATION_ROOT) {
+        return Ok(execution.to_owned());
+    }
+    let application = common::path(args, APPLICATION_ROOT)?;
+    if application != backend
+        || application == execution
+        || std::fs::canonicalize(&application)? == std::fs::canonicalize(execution)?
+    {
+        return Err("额外应用配置根必须是协调后端，且与原参考执行根独立".into());
+    }
+    Ok(application)
 }
 
 fn warm_sessions(

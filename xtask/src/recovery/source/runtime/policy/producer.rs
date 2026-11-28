@@ -22,21 +22,22 @@ pub(super) fn validate_operation(args: &Value) -> Result<Value> {
 }
 
 pub(super) fn command(args: &Value) -> Result<Value> {
-    documents::exact(
-        args,
-        &[
-            "staging",
-            "backend",
-            "execution",
-            "directory",
-            "operation",
-            "tool",
-            "start",
-            "lineage",
-            "configuration",
-        ],
-        "来源生产者命令参数",
-    )?;
+    let guard = args.get("application_configuration_root");
+    let mut fields = vec![
+        "staging",
+        "backend",
+        "execution",
+        "directory",
+        "operation",
+        "tool",
+        "start",
+        "lineage",
+        "configuration",
+    ];
+    if guard.is_some() {
+        fields.push("application_configuration_root");
+    }
+    documents::exact(args, &fields, "来源生产者命令参数")?;
     operation(&args["operation"])?;
     let staging = Path::new(documents::text(&args["staging"], "来源staging")?);
     let manifest = staging.join("manifest.json");
@@ -58,6 +59,15 @@ pub(super) fn command(args: &Value) -> Result<Value> {
     ] {
         documents::text(&value, "来源生产者参数")?;
         argv.extend([json!(flag), value]);
+    }
+    if let Some(guard) = guard {
+        let application = Path::new(documents::text(guard, "应用配置根")?);
+        if application != Path::new(documents::text(&args["execution"], "参考执行根")?) {
+            if application != Path::new(documents::text(&args["backend"], "协调后端")?) {
+                return Err("来源生产者的独立应用配置根必须等于协调后端".into());
+            }
+            argv.extend([json!("--application-configuration-root"), guard.clone()]);
+        }
     }
     argv.push(json!("--write"));
     Ok(json!({"manifest":manifest,"argv":argv}))

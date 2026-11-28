@@ -1,6 +1,6 @@
 use super::{clone, common, source};
 use serde_json::{Value, json};
-use std::{ffi::OsString, path::Path};
+use std::{collections::BTreeMap, ffi::OsString, path::Path};
 
 #[test]
 fn tracked_openapi_snapshot_stays_bound_without_relaxing_managed_inputs() {
@@ -141,7 +141,14 @@ fn private_arguments_require_unique_complete_non_secret_values() {
         "--write",
     ]
     .map(OsString::from);
-    assert!(common::arguments(&valid, &required, "--write").is_ok());
+    assert!(common::arguments(&valid, &required, None, "--write").is_ok());
+    let optional = "--application-configuration-root";
+    let mut extended = valid.to_vec();
+    extended.extend([optional, "D:/backend"].map(OsString::from));
+    assert!(common::arguments(&extended, &required, Some(optional), "--write").is_ok());
+    assert!(common::arguments(&extended, &required, None, "--write").is_err());
+    extended.push(optional.into());
+    assert!(common::arguments(&extended, &required, Some(optional), "--write").is_err());
     for invalid in [
         vec!["--backend-dir", "D:/backend", "--write"],
         vec![
@@ -162,7 +169,7 @@ fn private_arguments_require_unique_complete_non_secret_values() {
         ],
     ] {
         let args = invalid.into_iter().map(OsString::from).collect::<Vec<_>>();
-        let error = common::arguments(&args, &required, "--write")
+        let error = common::arguments(&args, &required, None, "--write")
             .unwrap_err()
             .to_string();
         assert!(!error.contains("private-password"));
@@ -214,6 +221,7 @@ fn shared_source_and_clone_password_loader_uses_current_credentials_without_boot
         common::password(
             &root,
             &root,
+            &root,
             &binding_file,
             &dataset,
             &mut snapshots,
@@ -225,4 +233,97 @@ fn shared_source_and_clone_password_loader_uses_current_credentials_without_boot
     common::unchanged(&root, &snapshots, &configuration_snapshots).unwrap();
     fs::write(&credentials, b"private-drift").unwrap();
     assert!(common::unchanged(&root, &snapshots, &configuration_snapshots).is_err());
+}
+
+#[test]
+fn source_bound_application_configuration_and_reference_credentials_keep_separate_roots() {
+    use crate::recovery::dataset_prepare::model;
+    use std::fs;
+
+    let local = crate::workspace::root_dir().join(".local-tests");
+    fs::create_dir_all(&local).unwrap();
+    let temporary = tempfile::tempdir_in(local).unwrap();
+    let case = crate::recovery::fixture_control::portable_path(temporary.path());
+    let coordinator = case.join("coordinator");
+    let execution = case.join("execution");
+    let work = coordinator.join(".local-tests");
+    let reference = execution.join(".local-tests");
+    let configuration = work.join("configuration");
+    fs::create_dir_all(&configuration).unwrap();
+    fs::create_dir_all(&reference).unwrap();
+    let config_file = configuration.join("app.test.toml");
+    let app = b"scope_id='verify-split-roots'\n";
+    fs::write(&config_file, app).unwrap();
+    let mut binding = json!({"app_env":"test","directory":configuration,
+        "files":{"app.test.toml":{"bytes":app.len(),"sha256":model::sha(app)}}});
+    binding["sha256"] = json!(model::hash(&binding).unwrap());
+    let binding_file = work.join("configuration.json");
+    fs::write(&binding_file, serde_json::to_vec(&binding).unwrap()).unwrap();
+    let credentials = reference.join("administrator.toml");
+    let private =
+        b"[administrator]\ntenant_id='system'\nusername='admin'\npassword='Current!Changed123'\n";
+    fs::write(&credentials, private).unwrap();
+    let dataset = json!({"admin":{"tenant_id":"system","username":"admin"},
+        "administrator_credentials":{"path":credentials,"bytes":private.len(),"sha256":model::sha(private)}});
+
+    let option = "--application-configuration-root".to_owned();
+    let mut args = BTreeMap::new();
+    assert_eq!(
+        source::application_root(&args, &coordinator, &execution).unwrap(),
+        execution
+    );
+    for invalid in [&execution, &case] {
+        args.insert(option.clone(), invalid.to_str().unwrap().to_owned());
+        assert!(source::application_root(&args, &coordinator, &execution).is_err());
+    }
+    args.insert(option, coordinator.to_str().unwrap().to_owned());
+    let application = source::application_root(&args, &coordinator, &execution).unwrap();
+    assert_eq!(application, coordinator);
+    assert!(source::application_root(&args, &coordinator, &coordinator).is_err());
+
+    for (app_root, reference_root) in [(&execution, &execution), (&application, &coordinator)] {
+        assert!(
+            common::password(
+                &coordinator,
+                app_root,
+                reference_root,
+                &binding_file,
+                &dataset,
+                &mut Vec::new(),
+                &mut Vec::new()
+            )
+            .is_err()
+        );
+    }
+    let mut snapshots = Vec::new();
+    let mut private_snapshots = Vec::new();
+    assert_eq!(
+        common::password(
+            &coordinator,
+            &application,
+            &execution,
+            &binding_file,
+            &dataset,
+            &mut snapshots,
+            &mut private_snapshots
+        )
+        .unwrap(),
+        "Current!Changed123"
+    );
+    common::unchanged(&coordinator, &snapshots, &private_snapshots).unwrap();
+    fs::write(&config_file, b"scope_id='drifted'\n").unwrap();
+    assert!(common::unchanged(&coordinator, &snapshots, &private_snapshots).is_err());
+    fs::remove_file(&config_file).unwrap();
+    assert!(
+        common::password(
+            &coordinator,
+            &application,
+            &execution,
+            &binding_file,
+            &dataset,
+            &mut Vec::new(),
+            &mut Vec::new()
+        )
+        .is_err()
+    );
 }

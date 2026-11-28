@@ -110,6 +110,25 @@ fn producer_command_keeps_explicit_configuration_and_unicode_paths_without_secre
         "D:/运行/verification/source-producer-configuration.json"
     )));
     assert_eq!(argv.last().unwrap(), "--write");
+    let mut configured = args.clone();
+    configured["application_configuration_root"] = args["execution"].clone();
+    assert_eq!(producer::command(&configured).unwrap(), value);
+    configured["application_configuration_root"] = args["backend"].clone();
+    let split = producer::command(&configured).unwrap();
+    let split_argv = split["argv"].as_array().unwrap();
+    assert_eq!(&split_argv[..argv.len() - 1], &argv[..argv.len() - 1]);
+    assert_eq!(
+        &split_argv[argv.len() - 1..],
+        &[
+            json!("--application-configuration-root"),
+            args["backend"].clone(),
+            json!("--write")
+        ]
+    );
+    for bad in [json!("D:/其他"), json!(null)] {
+        configured["application_configuration_root"] = bad;
+        assert!(producer::command(&configured).is_err());
+    }
     let mut invalid = args;
     invalid["operation"] = json!("BAD");
     assert!(producer::command(&invalid).is_err());

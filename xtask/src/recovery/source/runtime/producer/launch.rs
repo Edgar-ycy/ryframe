@@ -42,7 +42,7 @@ pub(super) fn prepare(inputs: &Inputs<'_>, operation: &str) -> Result<Value> {
         common::process_identity(std::process::id())?.ok_or("来源控制器缺少内核创建身份")?;
     let tool = common::binding(inputs.tool)?;
     let configuration_path = inputs.directory.join("source-producer-configuration.json");
-    let (_, configuration) =
+    let (application_configuration_root, configuration) =
         super::super::generation_request::configuration::for_start(inputs.backend, inputs.start)?;
     document::write_new(&configuration_path, &configuration)?;
     let descriptor = staging::create(
@@ -57,7 +57,8 @@ pub(super) fn prepare(inputs: &Inputs<'_>, operation: &str) -> Result<Value> {
     )?;
     let command = inputs.policy("producer-command", json!({"staging":staged["root"],"backend":inputs.backend,
         "execution":inputs.execution,"directory":inputs.directory,"operation":operation,"tool":inputs.tool,
-        "start":inputs.start,"lineage":inputs.lineage,"configuration":configuration_path}))?;
+        "start":inputs.start,"lineage":inputs.lineage,"configuration":configuration_path,
+        "application_configuration_root":application_configuration_root}))?;
     let files =
         inventory::files_request(&json!({"backend":inputs.backend,"directory":inputs.directory}))?;
     let files = document::array(&files, "生产者启动前文件")?

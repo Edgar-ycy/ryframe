@@ -20,7 +20,7 @@ const REQUIRED: &[&str] = &[
 ];
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
-    let args = common::arguments(args, REQUIRED, "--write")?;
+    let args = common::arguments(args, REQUIRED, None, "--write")?;
     let root = common::path(&args, "--backend-dir")?;
     if root != std::env::current_dir()? {
         return Err("复制已有数据后端目录必须是当前工作目录".into());
@@ -63,6 +63,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     ];
     let mut configuration_snapshots = Vec::new();
     let password = common::password(
+        &root,
         &root,
         &root,
         &common::path(&args, "--configuration")?,

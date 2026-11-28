@@ -66,11 +66,12 @@ impl Inputs<'_> {
         if configuration != self.directory.join("source-producer-configuration.json") {
             return Err("来源原生配置绑定不属于同一 verification 目录".into());
         }
-        let (_, expected) =
+        let (application_configuration_root, expected) =
             super::generation_request::configuration::for_start(self.backend, self.start)?;
         let command = self.policy("producer-command", json!({"staging":staged["root"],"backend":self.backend,
             "execution":self.execution,"directory":self.directory,"operation":intent["operation_id"],
-            "tool":self.tool,"start":self.start,"lineage":self.lineage,"configuration":configuration}))?;
+            "tool":self.tool,"start":self.start,"lineage":self.lineage,"configuration":configuration,
+            "application_configuration_root":application_configuration_root}))?;
         let value = self.policy("producer-registration", json!({"backend":self.backend,"directory":self.directory,
             "start":self.start,"lineage":self.lineage,"tool":self.tool,"argv":command["argv"],
             "environment_sha256":digest::plan_hash(&json!(self.environment))?,"coordinator_source":self.coordinator,

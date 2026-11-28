@@ -71,6 +71,7 @@ impl Snapshot {
 pub(super) fn arguments(
     args: &[OsString],
     required: &[&str],
+    optional: Option<&str>,
     flag: &str,
 ) -> Result<BTreeMap<String, String>> {
     let allowed = required.iter().copied().collect::<BTreeSet<_>>();
@@ -79,7 +80,7 @@ pub(super) fn arguments(
     while index < args.len() {
         let name = args[index]
             .to_str()
-            .filter(|value| allowed.contains(*value) || *value == flag)
+            .filter(|value| allowed.contains(*value) || optional == Some(*value) || *value == flag)
             .ok_or("已有数据参数未知或不是UTF-8")?;
         if result.contains_key(name) {
             return Err("已有数据参数重复".into());
@@ -99,7 +100,10 @@ pub(super) fn arguments(
     }
     if required.iter().any(|name| !result.contains_key(*name))
         || result.get(flag).map(String::as_str) != Some("true")
-        || result.len() != required.len() + 1
+        || result.len()
+            != required.len()
+                + 1
+                + usize::from(optional.is_some_and(|name| result.contains_key(name)))
     {
         return Err("已有数据私有入口缺少完整显式参数与 --write".into());
     }
@@ -120,7 +124,8 @@ pub(super) fn path(arguments: &BTreeMap<String, String>, name: &str) -> Result<P
 
 pub(super) fn password(
     protocol_root: &Path,
-    configuration_root: &Path,
+    application_root: &Path,
+    reference_root: &Path,
     binding_path: &Path,
     dataset: &Value,
     snapshots: &mut Vec<Snapshot>,
@@ -129,11 +134,11 @@ pub(super) fn password(
     let (snapshot, binding) =
         Snapshot::read(protocol_root, binding_path, 1024 * 1024, "应用配置绑定")?;
     crate::recovery::clone::native::s3::app_configuration::load(
-        configuration_root,
+        application_root,
         &binding,
         configuration_snapshots,
     )?;
-    let password = configuration::current(configuration_root, dataset, configuration_snapshots)?;
+    let password = configuration::current(reference_root, dataset, configuration_snapshots)?;
     snapshots.push(snapshot);
     Ok(password)
 }
