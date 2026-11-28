@@ -93,56 +93,104 @@ fn staging_contract_generation_runs_node_without_package_installation() {
         generator_git(root, &["add", "--", relative]);
         assert!(edited.verify_source(root).is_err());
     }
-    assert_eq!(
-        formal_sync_arguments("owner/backend", &"a".repeat(40), "D:/backend"),
-        vec![
-            "scripts/sync-api-contract.mjs".to_owned(),
-            "--backend-repository".to_owned(),
-            "owner/backend".to_owned(),
-            "--backend-commit".to_owned(),
-            "a".repeat(40),
-            "--backend-worktree".to_owned(),
-            "D:/backend".to_owned(),
-            "--openapi-path".to_owned(),
-            "openapi/openapi.json".to_owned(),
-            "--write".to_owned(),
-        ]
-    );
 }
 
 const GENERATOR_ENTRIES: [&str; 2] = [
     "scripts/generate-api-artifacts.mjs",
     "scripts/generate-api-artifacts.ts",
 ];
+const SYNC_ENTRIES: [&str; 2] = [
+    "scripts/sync-api-contract.mjs",
+    "scripts/sync-api-contract.ts",
+];
+
+#[test]
+fn formal_sync_binds_the_registered_entry_and_rechecks_the_staged_copy() {
+    for (index, relative) in SYNC_ENTRIES.into_iter().enumerate() {
+        let frontend = generator_checkout();
+        let root = frontend.path();
+        let generator = GENERATOR_ENTRIES[index];
+        let content = b"// frontend worktree entry\n";
+        for path in [relative, generator] {
+            fs::write(root.join(path), content).unwrap();
+        }
+        generator_git(root, &["add", "--", relative, generator]);
+        let entry = GeneratorEntry::capture_formal_sync(root).unwrap();
+        let generation = GeneratorEntry::capture(root).unwrap();
+        let commit = "a".repeat(40);
+        assert_eq!(
+            formal_sync_arguments(&entry, "owner/backend", &commit, "D:/backend"),
+            [
+                relative,
+                "--backend-repository",
+                "owner/backend",
+                "--backend-commit",
+                &commit,
+                "--backend-worktree",
+                "D:/backend",
+                "--openapi-path",
+                "openapi/openapi.json",
+                "--write",
+            ]
+            .map(str::to_owned)
+        );
+        assert_eq!(generation.arguments(), [generator, "--write"]);
+
+        let staging = root.join(".local-tests/contract-stage-fixture");
+        fs::create_dir_all(staging.join("scripts")).unwrap();
+        for path in [relative, generator] {
+            fs::copy(root.join(path), staging.join(path)).unwrap();
+        }
+        entry.verify_staging(&staging).unwrap();
+        assert!(GeneratorEntry::capture_formal_sync(&staging).is_err());
+
+        let alternate = staging.join(SYNC_ENTRIES[1 - index]);
+        fs::create_dir(&alternate).unwrap();
+        assert!(entry.verify_staging(&staging).is_err());
+        fs::remove_dir(alternate).unwrap();
+        let staged = staging.join(relative);
+        fs::remove_file(&staged).unwrap();
+        fs::write(staged, b"// replaced bytes\n").unwrap();
+        assert!(entry.verify_staging(&staging).is_err());
+        generation.verify_staging(&staging).unwrap();
+
+        fs::write(root.join(relative), b"// source changed\n").unwrap();
+        assert!(entry.verify_source(root).is_err());
+    }
+}
 
 #[test]
 fn generator_rejects_missing_dual_and_unowned_entries_before_staging() {
+    reject_missing_dual_and_unowned_entries(GENERATOR_ENTRIES, GeneratorEntry::capture);
+    reject_missing_dual_and_unowned_entries(SYNC_ENTRIES, GeneratorEntry::capture_formal_sync);
+}
+
+fn reject_missing_dual_and_unowned_entries(
+    [legacy, current]: [&str; 2],
+    capture: impl Fn(&Path) -> Result<GeneratorEntry>,
+) {
     let frontend = generator_checkout();
     let root = frontend.path();
-    let [legacy, current] = GENERATOR_ENTRIES;
-    assert!(GeneratorEntry::capture(root).is_err());
+    assert!(capture(root).is_err());
     fs::write(root.join(legacy), b"// legacy\n").unwrap();
-    assert!(GeneratorEntry::capture(root).is_err());
+    assert!(capture(root).is_err());
     generator_git(root, &["add", "--", legacy]);
-    let entry = GeneratorEntry::capture(root).unwrap();
+    let entry = capture(root).unwrap();
     fs::write(root.join(current), b"// untracked alternate\n").unwrap();
-    assert!(GeneratorEntry::capture(root).is_err());
+    assert!(capture(root).is_err());
     assert!(entry.verify_source(root).is_err());
     generator_git(root, &["add", "--", current]);
-    assert!(GeneratorEntry::capture(root).is_err());
+    assert!(capture(root).is_err());
     fs::remove_file(root.join(legacy)).unwrap();
-    assert!(GeneratorEntry::capture(root).is_err());
+    assert!(capture(root).is_err());
     generator_git(root, &["add", "--", legacy]);
-    assert_eq!(
-        GeneratorEntry::capture(root).unwrap().arguments()[0],
-        current
-    );
+    assert_eq!(capture(root).unwrap().relative(), current);
     let linked = root.join("another-script");
     fs::hard_link(root.join(current), &linked).unwrap();
-    assert!(GeneratorEntry::capture(root).is_err());
+    assert!(capture(root).is_err());
     fs::remove_file(linked).unwrap();
     fs::remove_file(root.join(current)).unwrap();
-    assert!(GeneratorEntry::capture(root).is_err());
+    assert!(capture(root).is_err());
     assert!(!root.join(".local-tests").exists());
 }
 

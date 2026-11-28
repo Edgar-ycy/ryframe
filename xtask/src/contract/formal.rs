@@ -19,9 +19,14 @@ use super::{
     transaction::install_snapshots,
 };
 
-pub(crate) fn formal_sync_arguments(repository: &str, commit: &str, worktree: &str) -> Vec<String> {
+pub(crate) fn formal_sync_arguments(
+    entry: &GeneratorEntry,
+    repository: &str,
+    commit: &str,
+    worktree: &str,
+) -> Vec<String> {
     [
-        "scripts/sync-api-contract.mjs",
+        entry.relative(),
         "--backend-repository",
         repository,
         "--backend-commit",
@@ -50,8 +55,9 @@ pub(super) fn sync_commit(reference: &str, frontend_dir: &Path) -> Result<()> {
     let worktree = root
         .to_str()
         .ok_or("后端工作区路径不是有效 UTF-8，无法同步契约")?;
-    let sync_arguments = formal_sync_arguments(&repository, &commit, worktree);
     let entry = GeneratorEntry::capture(frontend_dir)?;
+    let sync_entry = GeneratorEntry::capture_formal_sync(frontend_dir)?;
+    let sync_arguments = formal_sync_arguments(&sync_entry, &repository, &commit, worktree);
     let _lock = ContractLock::acquire(frontend_dir)?;
     let inputs = snapshot_staging_inputs(frontend_dir)?;
     let artifact_paths = artifact_paths_from_inputs(&inputs, frontend_dir)?;
@@ -60,12 +66,15 @@ pub(super) fn sync_commit(reference: &str, frontend_dir: &Path) -> Result<()> {
     let before = snapshot_managed_files(&managed_paths)?;
     let staging = prepare_staging_frontend(frontend_dir, &before, &inputs)?;
     entry.verify_staging(&staging.path)?;
-    run_owned(&staging.path, "node", &sync_arguments)?;
+    sync_entry.verify(frontend_dir, &staging.path)?;
+    let executed = run_owned(&staging.path, "node", &sync_arguments);
+    executed.and(sync_entry.verify(frontend_dir, &staging.path))?;
     entry.run(frontend_dir, &staging.path)?;
     validate_formal_sync(&staging.path, &repository, &commit, &artifact_paths)?;
     verify_input_snapshots(&inputs)?;
     let desired = desired_frontend_snapshots(&before, frontend_dir, &staging.path)?;
     entry.verify(frontend_dir, &staging.path)?;
+    sync_entry.verify(frontend_dir, &staging.path)?;
     install_snapshots(&before, &desired)
 }
 
