@@ -59,3 +59,29 @@ fn native_role_directory_rejects_unbound_lock_archive_and_hardlink_without_repai
     assert!(directory(runtime, &operations).is_err());
     assert_eq!(fs::read(&held).unwrap(), [0]);
 }
+
+#[test]
+fn native_role_ready_endpoint_requires_exact_ipv4_ready_url() {
+    assert_eq!(
+        ready_endpoint("http://127.0.0.1:18080/readyz").unwrap(),
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 18080))
+    );
+    for url in [
+        "http://127.0.0.1:18080",
+        "http://127.0.0.1:18080/readyz/",
+        "http://127.0.0.1:18080/other/readyz",
+        "http://127.0.0.1:18080/%72eadyz",
+        "http://127.0.0.1:18080/readyz?x=1",
+        "http://127.0.0.1:18080/readyz?x=/readyz",
+        "http://127.0.0.1:18080/readyz#fragment",
+        "http://127.0.0.2:18080/readyz",
+        "http://localhost:18080/readyz",
+        "http://[::1]:18080/readyz",
+        "https://127.0.0.1:18080/readyz",
+        "http://127.0.0.1/readyz",
+        "http://127.0.0.1:0/readyz",
+        "http://127.0.0.1:65536/readyz",
+    ] {
+        assert!(ready_endpoint(url).is_err(), "{url}");
+    }
+}

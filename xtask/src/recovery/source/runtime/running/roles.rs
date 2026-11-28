@@ -5,7 +5,7 @@ use std::{
     collections::BTreeSet,
     error::Error,
     io::{self, BufRead, BufReader, Write},
-    net::{IpAddr, SocketAddr, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpStream},
     path::Path,
     time::Duration,
 };
@@ -164,19 +164,15 @@ fn read(path: &Path) -> Result<Value> {
     Ok(value)
 }
 
-fn ready(url: &str, held: bool) -> Result<()> {
-    let parsed = url::Url::parse(url).map_err(|_| "源 ready URL 无效")?;
-    common::endpoint(url)?;
-    if parsed.path() != "/readyz" || parsed.query().is_some() || parsed.fragment().is_some() {
-        return Err("源 ready 观察必须使用精确 /readyz".into());
-    }
-    let address = SocketAddr::new(
-        parsed
-            .host_str()
-            .and_then(|s| s.parse::<IpAddr>().ok())
-            .ok_or("源 ready 必须绑定明确 IP")?,
-        parsed.port_or_known_default().ok_or("源 ready 缺少端口")?,
-    );
+fn ready_endpoint(url: &str) -> Result<SocketAddr> {
+    let root = url
+        .strip_suffix("/readyz")
+        .ok_or("源 ready 观察必须使用精确 /readyz")?;
+    let (port, _) = common::endpoint(root)?;
+    Ok(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+}
+
+fn ready(address: SocketAddr, held: bool) -> Result<()> {
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(1))
         .map_err(|error| ready_io(address, ReadySocket::Connect, error, held))?;
     stream
@@ -300,17 +296,17 @@ fn observe_with(
             for field in ["process", "supervisor", "monitor"] {
                 mode.check(role, RoleStep::Identity, observation::require(&tree[field]))?;
             }
-            let url = mode.check(
+            let address = mode.check(
                 role,
                 RoleStep::Endpoint,
-                ready_url(role, selected, contract),
+                ready_url(role, selected, contract).and_then(|url| ready_endpoint(&url)),
             )?;
             mode.check(
                 role,
                 RoleStep::Listener,
-                observation::listener(&identity, &url),
+                observation::listener_at(&identity, address.ip(), address.port()),
             )?;
-            mode.check(role, RoleStep::Ready, ready(&url, mode.held))?;
+            mode.check(role, RoleStep::Ready, ready(address, mode.held))?;
         }
     }
     Ok(())
