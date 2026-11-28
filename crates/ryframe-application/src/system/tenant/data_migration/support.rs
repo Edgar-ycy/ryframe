@@ -6,7 +6,6 @@ use crate::ports::tenant_data::{
     TenantDataBackupPointRecord, TenantDataMigrationItemRecord, TenantDataMigrationRecord,
     TenantDataPlacementRecord, TenantDataTargetHealth, TenantDataTargetMetadata,
 };
-use crate::ports::utc_timestamp;
 
 use super::{
     BackupPointView, CreateMigrationCommand, DataPlacementView, DataTargetSummary,
@@ -167,8 +166,8 @@ impl TryFrom<TenantDataBackupPointRecord> for BackupPointView {
     type Error = AppError;
 
     fn try_from(model: TenantDataBackupPointRecord) -> AppResult<Self> {
-        let to_utc = |timestamp, field| {
-            utc_timestamp::from_chrono(timestamp).map_err(|_| {
+        let to_utc = |timestamp: OffsetDateTime, field| {
+            timestamp.checked_to_offset(UtcOffset::UTC).ok_or_else(|| {
                 AppError::Internal(format!("租户数据备份点的 {field} 无法精确表示为 UTC"))
             })
         };

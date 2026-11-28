@@ -22,15 +22,27 @@ pub(super) async fn check_registration_readback(
     };
     let record =
         TenantDataBackupPointRecord::try_from(point.clone()).map_err(|error| error.to_string())?;
+    let captured_at = health_observation(backup.manifest.captured_at);
+    let retention_until = health_observation(backup.manifest.retention_until);
+    let checked_at = health_observation(backup.checked_at);
     check(
         point.captured_at.offset() == UtcOffset::UTC
             && point.captured_at.nanosecond() == 123_456_000
-            && record.captured_at == backup.manifest.captured_at
-            && record.retention_until == backup.manifest.retention_until
-            && record.expires_at == Some(backup.manifest.retention_until)
+            && record.captured_at == captured_at
+            && record.retention_until == retention_until
+            && record.expires_at == Some(retention_until)
             && record.last_restore_drill_at.is_none()
-            && record.created_at == backup.checked_at
-            && record.updated_at == backup.checked_at,
+            && record.created_at == checked_at
+            && record.updated_at == checked_at
+            && [
+                record.captured_at,
+                record.retention_until,
+                record.created_at,
+                record.updated_at,
+            ]
+            .into_iter()
+            .chain(record.expires_at)
+            .all(|timestamp| timestamp.offset() == UtcOffset::UTC),
         "已登记备份点的 UTC 微秒值或可空时间不一致",
     )?;
     check_qualification_boundaries(database, backup, point.id).await
@@ -147,8 +159,12 @@ pub(super) async fn check_drill_readback(
         .ok_or("恢复演练的备份点不可读")?;
     let utc = point.last_restore_drill_at.ok_or("缺少演练完成时间")?;
     let record = TenantDataBackupPointRecord::try_from(point).map_err(|error| error.to_string())?;
+    let expected = health_observation(expected);
     check(
-        utc.offset() == UtcOffset::UTC && record.last_restore_drill_at == Some(expected),
+        utc.offset() == UtcOffset::UTC
+            && record.last_restore_drill_at.is_some_and(|timestamp| {
+                timestamp.offset() == UtcOffset::UTC && timestamp == expected
+            }),
         "演练时间通过备份点实体读回时发生变化",
     )
 }

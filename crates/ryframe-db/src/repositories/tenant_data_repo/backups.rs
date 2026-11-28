@@ -1,5 +1,4 @@
 use crate::entities::tenant::data_backup_point;
-use chrono::DateTime;
 use ryframe_application::ports::tenant_data::TenantDataBackupPointRecord;
 use ryframe_kernel::{AppError, AppResult};
 use sea_orm::ActiveValue::Set;
@@ -81,8 +80,9 @@ impl TryFrom<data_backup_point::Model> for TenantDataBackupPointRecord {
     type Error = AppError;
 
     fn try_from(model: data_backup_point::Model) -> AppResult<Self> {
-        let legacy = |value: OffsetDateTime| {
-            DateTime::from_timestamp(value.unix_timestamp(), value.nanosecond())
+        let to_utc = |value: OffsetDateTime| {
+            value
+                .checked_to_offset(UtcOffset::UTC)
                 .ok_or_else(|| AppError::Database("备份点读回时间无法精确表示为 UTC".into()))
         };
         Ok(Self {
@@ -93,16 +93,16 @@ impl TryFrom<data_backup_point::Model> for TenantDataBackupPointRecord {
             placement_generation: model.placement_generation,
             schema_fingerprint: model.schema_fingerprint,
             provider_ref: model.provider_ref,
-            captured_at: legacy(model.captured_at)?,
+            captured_at: to_utc(model.captured_at)?,
             checksum: model.checksum,
             validation_status: model.validation_status,
             validation_detail: model.validation_detail,
-            retention_until: legacy(model.retention_until)?,
-            expires_at: model.expires_at.map(legacy).transpose()?,
-            last_restore_drill_at: model.last_restore_drill_at.map(legacy).transpose()?,
+            retention_until: to_utc(model.retention_until)?,
+            expires_at: model.expires_at.map(to_utc).transpose()?,
+            last_restore_drill_at: model.last_restore_drill_at.map(to_utc).transpose()?,
             created_by: model.created_by,
-            created_at: legacy(model.created_at)?,
-            updated_at: legacy(model.updated_at)?,
+            created_at: to_utc(model.created_at)?,
+            updated_at: to_utc(model.updated_at)?,
         })
     }
 }

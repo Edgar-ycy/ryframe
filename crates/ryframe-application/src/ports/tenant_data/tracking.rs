@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 
-use chrono::{DateTime, Utc};
 use serde_json::Value as JsonValue;
 use time::OffsetDateTime;
 
@@ -172,16 +171,16 @@ pub struct TenantDataBackupPointRecord {
     pub placement_generation: Option<i64>,
     pub schema_fingerprint: String,
     pub provider_ref: String,
-    pub captured_at: DateTime<Utc>,
+    pub captured_at: OffsetDateTime,
     pub checksum: Option<String>,
     pub validation_status: String,
     pub validation_detail: Option<String>,
-    pub retention_until: DateTime<Utc>,
-    pub expires_at: Option<DateTime<Utc>>,
-    pub last_restore_drill_at: Option<DateTime<Utc>>,
+    pub retention_until: OffsetDateTime,
+    pub expires_at: Option<OffsetDateTime>,
+    pub last_restore_drill_at: Option<OffsetDateTime>,
     pub created_by: Option<i64>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug)]
