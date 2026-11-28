@@ -13,6 +13,8 @@ use std::{
 
 use winsafe::{HPROCESS, co, prelude::kernel_Hprocess};
 
+#[path = "../src/local_test_path.rs"]
+mod local_test_path;
 #[path = "../src/process.rs"]
 mod process;
 #[path = "support/process_liveness.rs"]

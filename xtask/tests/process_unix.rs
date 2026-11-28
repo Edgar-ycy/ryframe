@@ -17,6 +17,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../src/local_test_path.rs"]
+mod local_test_path;
 #[path = "../src/process.rs"]
 mod process;
 #[path = "../src/workspace.rs"]
