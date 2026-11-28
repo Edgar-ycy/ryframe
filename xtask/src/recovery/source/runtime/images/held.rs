@@ -8,19 +8,21 @@ use serde_json::Value;
 use crate::{
     Result,
     recovery::clone::native::{
-        digest::FileDigest, json as document, target_verify::guard::BackupInputs,
+        digest::FileDigest,
+        json as document,
+        target_verify::{guard::BackupInputs, tree},
     },
 };
 
-pub(super) struct Image<'a> {
-    root: &'a Path,
-    before: &'a Value,
-    bodies: BTreeMap<PathBuf, &'a Value>,
+pub(super) struct Image {
+    root: PathBuf,
+    before: Value,
+    bodies: BTreeMap<PathBuf, Value>,
     inputs: BackupInputs,
 }
 
-impl<'a> Image<'a> {
-    pub(super) fn open(root: &'a Path, before: &'a Value) -> Result<Self> {
+impl Image {
+    pub(super) fn open(root: &Path, before: &Value) -> Result<Self> {
         let mut directories = Vec::new();
         let mut files = Vec::new();
         let mut bodies = BTreeMap::new();
@@ -30,7 +32,7 @@ impl<'a> Image<'a> {
             match entry["type"].as_str() {
                 Some("directory") => directories.push(path),
                 Some("file") => {
-                    if is_body(relative) && bodies.insert(path.clone(), entry).is_some() {
+                    if is_body(relative) && bodies.insert(path.clone(), entry.clone()).is_some() {
                         return Err("来源完整像对象载荷文件重复".into());
                     }
                     files.push(path);
@@ -40,8 +42,8 @@ impl<'a> Image<'a> {
         }
         let inputs = BackupInputs::open(root, directories, files)?;
         Ok(Self {
-            root,
-            before,
+            root: root.to_owned(),
+            before: before.clone(),
             bodies,
             inputs,
         })
@@ -66,11 +68,15 @@ impl<'a> Image<'a> {
         self.inputs.checkpoint()?;
         // 首次快照早于句柄取得。结束时在所有句柄仍有效的状态下逐字节重验，
         // 同时核对完整目录成员，才可使用首份快照中的载荷摘要。
-        super::verify_snapshot(backend, self.root, self.before)
+        super::verify_snapshot(backend, &self.root, &self.before)
     }
 
     pub(super) fn check_identities(&self) -> Result<()> {
         self.inputs.check_identities()
+    }
+
+    pub(super) fn check_members(&self) -> Result<()> {
+        tree::check_members(&self.root, &self.before)
     }
 }
 
@@ -104,7 +110,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::recovery::clone::native::{digest, target_verify::tree};
+    use crate::recovery::clone::native::digest;
 
     fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
         let backend = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -129,6 +135,7 @@ mod tests {
 
         let held = Image::open(&root, &before).unwrap();
         assert!(fs::write(&body, b"changed").is_err());
+        assert!(fs::remove_file(&body).is_err());
         assert!(fs::rename(&body, body.with_extension("old")).is_err());
         let parent = body.parent().unwrap();
         assert!(fs::rename(parent, parent.with_extension("old")).is_err());
@@ -141,7 +148,7 @@ mod tests {
 
     #[test]
     fn held_image_requires_exact_object_path_size_and_unchanged_members() {
-        let (_temporary, backend, root, body) = fixture();
+        let (temporary, backend, root, body) = fixture();
         let same_bytes = body.with_file_name("other.bin");
         fs::write(&same_bytes, b"body").unwrap();
         let before = tree::snapshot(&backend, &root, false).unwrap();
@@ -159,10 +166,32 @@ mod tests {
 
         let fresh = root.join("fresh.json");
         fs::write(&fresh, b"new").unwrap();
+        assert!(held.check_members().is_err());
         assert!(held.verify_final_snapshot(&backend).is_err());
         fs::remove_file(&fresh).unwrap();
+        fs::create_dir(&fresh).unwrap();
+        assert!(held.check_members().is_err());
+        fs::remove_dir(&fresh).unwrap();
+
+        let original = temporary.path().join("outside-image.bin");
+        fs::write(&original, b"outside").unwrap();
+        fs::hard_link(&original, &fresh).unwrap();
+        assert!(
+            held.check_members()
+                .unwrap_err()
+                .to_string()
+                .contains("额外硬链接")
+        );
+        fs::remove_file(&fresh).unwrap();
+        held.check_members().unwrap();
         held.verify_final_snapshot(&backend).unwrap();
         held.check_identities().unwrap();
+        drop(held);
+
+        fs::remove_file(&same_bytes).unwrap();
+        assert!(tree::check_members(&root, &before).is_err());
+        fs::create_dir(&same_bytes).unwrap();
+        assert!(tree::check_members(&root, &before).is_err());
     }
 
     #[test]
@@ -171,10 +200,16 @@ mod tests {
         let before = tree::snapshot(&backend, &root, false).unwrap();
         fs::write(&body, b"drft").unwrap();
         let held = Image::open(&root, &before).unwrap();
+        held.check_members().unwrap();
         assert_ne!(
             held.object_body(&body, 4).unwrap(),
             digest::file(&body).unwrap()
         );
         assert!(held.verify_final_snapshot(&backend).is_err());
+        drop(held);
+
+        fs::write(&body, b"different size").unwrap();
+        let held = Image::open(&root, &before).unwrap();
+        assert!(held.check_members().is_err());
     }
 }

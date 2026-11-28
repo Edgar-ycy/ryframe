@@ -1,5 +1,5 @@
 //! 原暖态来源的 Windows 持有会话，始末仍完整复核。
-use super::{HeldBuilds, Session};
+use super::{HeldBuilds, Session, images::window::Window};
 use crate::{
     Result,
     recovery::{
@@ -19,13 +19,16 @@ impl<T: Transport> Session<'_, T> {
         // 保存已取得的句柄。若后续源码保护失败，finish 仍复核构建并持有至释放控制锁。
         self.held_builds = Some(HeldBuilds::open(self.backend, request, &expected)?);
         self.scope.hold_windows_sources(&[&execution])?;
-        self.checkpoint_full()
+        self.checkpoint_full()?;
+        self.held_images = Some(Window::default());
+        Ok(())
     }
 
     pub(super) fn finish_held(&self, builds: &HeldBuilds) -> Result<()> {
         let builds = builds.finish(self.backend, &self.facts["request"]);
         let original = self.checkpoint_full();
-        combine(builds, original)
+        let images = self.held_images.as_ref().map_or(Ok(()), Window::finish);
+        combine(combine(builds, original), images)
     }
 
     fn checkpoint_full(&self) -> Result<()> {

@@ -20,6 +20,9 @@ pub(super) mod capture;
 #[cfg(windows)]
 #[path = "images/held.rs"]
 mod held;
+#[cfg(windows)]
+#[path = "images/window.rs"]
+pub(super) mod window;
 
 #[path = "images/inventory.rs"]
 pub(super) mod inventory;
@@ -55,11 +58,56 @@ pub(super) fn verify(
 ) -> Result<Value> {
     let path = common::bound_file(backend, descriptor, "来源完整像")?;
     let directory = path.parent().ok_or("来源完整像缺少目录")?;
-    let before = tree::snapshot(backend, directory, false)?;
     #[cfg(windows)]
-    let held = held::Image::open(directory, &before)?;
+    {
+        let request = window::Request {
+            backend,
+            directory,
+            descriptor,
+            selected,
+            predecessor,
+            registration,
+        };
+        window::verify(request, |held| {
+            verify_content(
+                backend,
+                directory,
+                descriptor,
+                selected,
+                predecessor,
+                registration,
+                held,
+            )
+        })
+    }
     #[cfg(not(windows))]
-    let held = Inputs::open(tree::files(directory, &before)?)?;
+    {
+        let before = tree::snapshot(backend, directory, false)?;
+        let held = Inputs::open(tree::files(directory, &before)?)?;
+        let value = verify_content(
+            backend,
+            directory,
+            descriptor,
+            selected,
+            predecessor,
+            registration,
+        )?;
+        held.check()?;
+        verify_snapshot(backend, directory, &before)?;
+        common::bound_file(backend, descriptor, "来源完整像")?;
+        Ok(value)
+    }
+}
+
+fn verify_content(
+    backend: &Path,
+    directory: &Path,
+    descriptor: &Value,
+    selected: &Value,
+    predecessor: &Value,
+    registration: &Value,
+    #[cfg(windows)] held: &held::Image,
+) -> Result<Value> {
     let value = common::read_bound(backend, descriptor, "来源完整像")?;
     document::exact(&value, FIELDS, "来源完整像")?;
     document::exact(
@@ -111,19 +159,9 @@ pub(super) fn verify(
         selected,
         predecessor,
         #[cfg(windows)]
-        &held,
+        held,
     )?;
     verify_logical(backend, directory, &value, selected, &models, &databases)?;
-    #[cfg(windows)]
-    held.verify_final_snapshot(backend)?;
-    #[cfg(not(windows))]
-    {
-        held.check()?;
-        verify_snapshot(backend, directory, &before)?;
-    }
-    common::bound_file(backend, descriptor, "来源完整像")?;
-    #[cfg(windows)]
-    held.check_identities()?;
     Ok(value)
 }
 
@@ -212,7 +250,7 @@ fn verify_objects(
     value: &Value,
     selected: &Value,
     predecessor: &Value,
-    #[cfg(windows)] held: &held::Image<'_>,
+    #[cfg(windows)] held: &held::Image,
 ) -> Result<()> {
     let mut observed = BUCKETS
         .iter()

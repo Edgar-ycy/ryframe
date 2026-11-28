@@ -39,6 +39,8 @@ pub(super) struct Session<'a, T> {
     recovery_tools: Value,
     #[cfg(windows)]
     held_builds: Option<HeldBuilds>,
+    #[cfg(windows)]
+    held_images: Option<images::window::Window>,
     owner: RunLock,
     guard: ProcessGuard,
 }
@@ -108,6 +110,8 @@ impl<'a, T: Transport> Session<'a, T> {
             recovery_tools,
             #[cfg(windows)]
             held_builds: None,
+            #[cfg(windows)]
+            held_images: None,
             owner,
             guard,
         };
@@ -129,12 +133,18 @@ impl<'a, T: Transport> Session<'a, T> {
         #[cfg(windows)]
         if let Some(builds) = &self.held_builds {
             return self.checkpoint_with(|| {
-                running::load_held(
-                    self.backend,
-                    &self.start,
-                    running::HeldLoad::Live(&self.facts["coordinator_source"]),
-                    builds,
-                )
+                let load = || {
+                    running::load_held(
+                        self.backend,
+                        &self.start,
+                        running::HeldLoad::Live(&self.facts["coordinator_source"]),
+                        builds,
+                    )
+                };
+                match &self.held_images {
+                    Some(images) => images.load(load),
+                    None => load(),
+                }
             });
         }
         self.checkpoint_original()
@@ -169,7 +179,7 @@ impl<'a, T: Transport> Session<'a, T> {
         );
         #[cfg(not(windows))]
         let checked = self.checkpoint();
-        // 源码与构建持有句柄仍归本会话所有，直到同一控制锁完成释放。
+        // 源码、构建与影像持有句柄仍归本会话所有，直到同一控制锁完成释放。
         let released = self.owner.release();
         match (result,checked,released) {
             (Ok(value),Ok(()),Ok(())) => Ok(value),

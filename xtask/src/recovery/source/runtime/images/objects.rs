@@ -91,7 +91,7 @@ pub(super) fn verify_held(
     directory: &Path,
     expected: &Value,
     max_bytes: u64,
-    image: &super::held::Image<'_>,
+    image: &super::held::Image,
 ) -> Result<Value> {
     verify_evidence(
         backend,
@@ -131,7 +131,7 @@ fn verify_evidence(
     expected: &Value,
     max_bytes: u64,
     proofs: Option<&mut saved::ProofDigest>,
-    #[cfg(windows)] image: Option<&super::held::Image<'_>>,
+    #[cfg(windows)] image: Option<&super::held::Image>,
 ) -> Result<Value> {
     common::local_directory(backend, directory, "完整像对象证据")?;
     reject_failure(directory)?;
