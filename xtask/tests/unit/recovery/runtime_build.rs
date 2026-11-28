@@ -14,6 +14,13 @@ const VITE_PAIRS: [(&str, &str); 2] = [
     ),
     ("scripts/build-identity.mjs", "scripts/build-identity.ts"),
 ];
+const SOURCE_PAIRS: [(&str, &str); 2] = [
+    ("scripts/build-source.mjs", "scripts/build-source.ts"),
+    (
+        "scripts/build-context-schema.mjs",
+        "scripts/build-context-schema.ts",
+    ),
+];
 const CONFIG_PAIRS: &[(&str, &str)] = &[
     (
         "scripts/application-config.mjs",
@@ -508,6 +515,8 @@ fn frontend_inventory_binding_rechecks_alternate_paths_outside_the_git_inventory
         (false, LEGACY_JSON_TOOL, "未绑定的 JSON 解析文件"),
         (true, JSON_TOOL, "未绑定的 JSON 解析文件"),
         (false, CONFIG_PAIRS[1].1, "未绑定的配置文件"),
+        (false, SOURCE_PAIRS[0].1, "未绑定的构建来源文件"),
+        (false, SOURCE_PAIRS[1].1, "未绑定的构建来源文件"),
     ] {
         let fixture = Fixture::new();
         let root = fixture.frontend();
@@ -542,7 +551,7 @@ fn frontend_inventory_binding_rechecks_alternate_paths_outside_the_git_inventory
     }
 }
 
-fn migrate_frontend_config(root: &Path, pairs: &[(&str, &str)]) {
+fn migrate_frontend_tools(root: &Path, pairs: &[(&str, &str)]) {
     for &(old, current) in pairs {
         fs::rename(root.join(old), root.join(current)).unwrap();
     }
@@ -563,12 +572,15 @@ fn frontend_config_binding_tracks_the_two_checkouts_and_preserves_existing_recei
         (CONFIG_PAIRS, CONFIG_PAIRS),
         (&VITE_PAIRS[..1], &VITE_PAIRS[1..]),
         (&VITE_PAIRS[1..], &VITE_PAIRS[..1]),
+        (&SOURCE_PAIRS, legacy),
+        (&SOURCE_PAIRS[..1], &SOURCE_PAIRS[1..]),
+        (&SOURCE_PAIRS[1..], &SOURCE_PAIRS[..1]),
     ] {
         let tools = Fixture::new();
         let execution = Fixture::new();
         let root = execution.frontend();
-        migrate_frontend_config(tools.frontend(), tool_paths);
-        migrate_frontend_config(root, execution_paths);
+        migrate_frontend_tools(tools.frontend(), tool_paths);
+        migrate_frontend_tools(root, execution_paths);
         let observed = inventory::capture(root).unwrap();
         let head = &observed.source.snapshot.head;
         frontend_build::tests::write_receipt(root, head, &inventory::inventory_value(&observed));
@@ -592,6 +604,8 @@ fn frontend_config_binding_rejects_missing_or_duplicate_registered_paths() {
         (true, VITE_PAIRS[1]),
         (false, VITE_PAIRS[0]),
         (false, VITE_PAIRS[1]),
+        (true, SOURCE_PAIRS[0]),
+        (true, SOURCE_PAIRS[1]),
     ] {
         for duplicate in [false, true] {
             let tools = Fixture::new();

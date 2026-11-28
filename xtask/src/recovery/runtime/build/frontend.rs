@@ -13,6 +13,16 @@ use std::{fs, io::ErrorKind, path::Path};
 const INVENTORY_TOOL: &str = "scripts/build-source-inventory.ts";
 const DOMAINS_TOOL: &str = "scripts/build-source-domains.ts";
 const LEGACY_INVENTORY_TOOL: &str = "scripts/build-source-inventory.mjs";
+const BUILD_SOURCE: (&str, &str) = ("scripts/build-source.mjs", "scripts/build-source.ts");
+const BUILD_CONTEXT_SCHEMA: (&str, &str) = (
+    "scripts/build-context-schema.mjs",
+    "scripts/build-context-schema.ts",
+);
+const SOURCE_TOOL_PAIRS: &[(&str, &str)] = &[BUILD_SOURCE, BUILD_CONTEXT_SCHEMA];
+const SOURCE_TOOL_ERRORS: (&str, &str) = (
+    "前端构建来源工具必须为每个模块绑定唯一入口",
+    "前端构建工具目录存在未绑定的构建来源文件",
+);
 const JSON_TOOL: &str = "scripts/resource-render/json.ts";
 const LEGACY_JSON_TOOL: &str = "scripts/resource-render/json.mjs";
 const CONFIG_LOADER: (&str, &str) = (
@@ -54,8 +64,8 @@ pub(super) const TOOL_FILES: &[&str] = &[
     "vite.config.ts",
     INVENTORY_TOOL,
     DOMAINS_TOOL,
-    "scripts/build-source.mjs",
-    "scripts/build-context-schema.mjs",
+    BUILD_SOURCE.0,
+    BUILD_CONTEXT_SCHEMA.0,
     CONFIG_LOADER.0,
     CONFIG_TOML.0,
     CONFIG_FILES.0,
@@ -141,6 +151,13 @@ fn capture_tool_files(tools: &Path, source: &inventory::Inventory) -> Result<Too
         ),
     )?;
     let restore = RestoreEntry::capture(tools)?;
+    let tool_pairs = [
+        (SOURCE_TOOL_PAIRS, SOURCE_TOOL_ERRORS),
+        (
+            CONFIG_TOOL_PAIRS,
+            (CONFIG_LAYOUT_ERROR, CONFIG_SHADOW_ERROR),
+        ),
+    ];
     let files = TOOL_FILES
         .iter()
         .filter_map(|&path| match (legacy, path) {
@@ -151,16 +168,14 @@ fn capture_tool_files(tools: &Path, source: &inventory::Inventory) -> Result<Too
             _ => Some(path),
         })
         .map(|path| {
-            let path = match CONFIG_TOOL_PAIRS.iter().find(|(legacy, _)| *legacy == path) {
-                Some(pair) => {
-                    select_file_pair(
-                        tools,
-                        source,
-                        *pair,
-                        (CONFIG_LAYOUT_ERROR, CONFIG_SHADOW_ERROR),
-                    )?
-                    .0
-                }
+            let pair = tool_pairs.iter().find_map(|(pairs, errors)| {
+                pairs
+                    .iter()
+                    .find(|(legacy, _)| *legacy == path)
+                    .map(|pair| (*pair, *errors))
+            });
+            let path = match pair {
+                Some((pair, errors)) => select_file_pair(tools, source, pair, errors)?.0,
                 None => path,
             };
             Ok((path, digest::file(&digest::safe_file(tools, path)?)?))
