@@ -90,12 +90,16 @@ fn renderer_entry(frontend: &Path) -> Result<PathBuf, ResourceError> {
     for name in ["scripts", "resource-render"] {
         directory.push(name);
         let metadata = fs::symlink_metadata(&directory).map_err(|error| {
-            failure(format!("无法读取前端资源渲染目录：{error}；本批未安装"))
-                .with_file(directory.to_string_lossy())
+            failure(format!(
+                "无法读取前端资源渲染入口所在目录：{error}；本批未安装"
+            ))
+            .with_file(directory.to_string_lossy())
         })?;
         if !metadata.is_dir() || is_link(&metadata) {
-            return Err(failure("前端资源渲染目录必须是普通目录；本批未安装")
-                .with_file(directory.to_string_lossy()));
+            return Err(
+                failure("前端资源渲染入口所在目录必须是普通目录；本批未安装")
+                    .with_file(directory.to_string_lossy()),
+            );
         }
     }
     let mut selected = None;
