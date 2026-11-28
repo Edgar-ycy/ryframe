@@ -1,8 +1,8 @@
-use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
 
 use super::super::{exact_object, text_field, valid_sha256};
 use crate::Result;
+use crate::utc_timestamp::{UtcOrderKey, rfc3339_order_key};
 
 pub(super) const SHIFT_HOURS: i64 = 169;
 pub(super) const MIGRATION_TIMES: &[&str] = &[
@@ -224,12 +224,7 @@ fn verify_timeline(before: &Value, after: &Value) -> Result<()> {
         return Err("时间字段没有完整平移".into());
     }
     for (field, value) in old {
-        let expected = timestamp(value)?
-            .map(|v| {
-                v.checked_sub_signed(Duration::hours(SHIFT_HOURS))
-                    .ok_or("历史时间溢出")
-            })
-            .transpose()?;
+        let expected = timestamp(value)?.map(shift_timestamp).transpose()?;
         if timestamp(&new[field])? != expected {
             return Err("迁移、检查点或任务尝试时间没有完整平移".into());
         }
@@ -237,14 +232,22 @@ fn verify_timeline(before: &Value, after: &Value) -> Result<()> {
     Ok(())
 }
 
-fn timestamp(value: &Value) -> Result<Option<DateTime<Utc>>> {
+fn shift_timestamp((seconds, nanos): UtcOrderKey) -> Result<UtcOrderKey> {
+    const NANOS_PER_SECOND: u32 = 1_000_000_000;
+    // 旧整秒减法先把闰秒归入下一整秒，并保留小数部分。
+    let seconds = seconds
+        .checked_add(i64::from(nanos / NANOS_PER_SECOND))
+        .and_then(|seconds| seconds.checked_sub(SHIFT_HOURS * 3600))
+        .ok_or("历史时间溢出")?;
+    Ok((seconds, nanos % NANOS_PER_SECOND))
+}
+
+fn timestamp(value: &Value) -> Result<Option<UtcOrderKey>> {
     if value.is_null() {
         return Ok(None);
     }
     let text = value.as_str().ok_or("时间字段无效")?;
     Ok(Some(
-        DateTime::parse_from_rfc3339(text)
-            .map_err(|_| "时间必须是 RFC3339")?
-            .with_timezone(&Utc),
+        rfc3339_order_key(text).map_err(|_| "时间必须是 RFC3339")?,
     ))
 }

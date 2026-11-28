@@ -189,6 +189,26 @@ fn complete_shift_preserves_state_policy_and_unknown_finish() {
 }
 
 #[test]
+fn shift_preserves_legacy_leap_second_fraction_and_rejects_one_second_drift() {
+    let mut before = snapshot();
+    before["item_times"]["copied_at"] = json!("2016-12-31T23:59:60.123456Z");
+    let mut after = shifted(&before);
+    assert_eq!(
+        after["item_times"]["copied_at"],
+        json!("2016-12-24T23:00:00.123456Z")
+    );
+    model::verify_shift(&before, &after).unwrap();
+
+    after["item_times"]["copied_at"] = json!("2016-12-24T22:59:59.123456Z");
+    assert_eq!(
+        model::verify_shift(&before, &after)
+            .unwrap_err()
+            .to_string(),
+        "迁移、检查点或任务尝试时间没有完整平移"
+    );
+}
+
+#[test]
 fn partial_shift_and_unknown_write_never_commit_and_keep_front_image() {
     for interrupted in [false, true] {
         let directory = temporary();
