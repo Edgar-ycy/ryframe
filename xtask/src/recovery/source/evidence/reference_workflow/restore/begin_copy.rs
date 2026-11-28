@@ -4,7 +4,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::DateTime;
 use serde_json::{Value, json};
 
 use super::super::{artifact_shape, exact, files, local::Lock, native, path, text};
@@ -18,6 +17,7 @@ use crate::{
         domain::{identifier, validate_plan},
         inventory::verify_artifacts,
     },
+    utc_timestamp::rfc3339_order_key,
 };
 use native::target_verify::guard::Inputs;
 
@@ -178,8 +178,8 @@ fn verify_receipt(
             "result",
         ],
     )?;
-    let started = DateTime::parse_from_rfc3339(text(&receipt["started_at"])?)?;
-    let completed = DateTime::parse_from_rfc3339(text(&receipt["completed_at"])?)?;
+    let started = rfc3339_order_key(text(&receipt["started_at"])?)?;
+    let completed = rfc3339_order_key(text(&receipt["completed_at"])?)?;
     if receipt["command"] != "copy"
         || receipt["status"] != "completed"
         || receipt["plan_sha256"] != native::digest::plan_hash(publisher_plan)?

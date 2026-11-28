@@ -1,8 +1,10 @@
-use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use super::{exact, inputs, native, path, text, unlinked};
-use crate::Result;
+use crate::{
+    Result,
+    utc_timestamp::{now_rfc3339, rfc3339, rfc3339_order_key},
+};
 
 pub(super) fn start(args: &Value) -> Result<Value> {
     exact(
@@ -50,7 +52,7 @@ pub(super) fn start(args: &Value) -> Result<Value> {
     }
     unlinked(&receipt)?;
     let mut started = json!({"command":command,"plan_sha256":native::digest::plan_hash(plan)?,
-        "started_at":Utc::now().to_rfc3339(),"status":"running"});
+        "started_at":now_rfc3339(),"status":"running"});
     if command == "restore" {
         let bindings = exact(
             &args["bindings"],
@@ -132,9 +134,9 @@ pub(super) fn check_started(receipt: &Value) -> Result<&std::path::Path> {
 }
 
 fn finish_started(file: &std::path::Path, receipt: &Value, args: &Value) -> Result<Value> {
-    let started = DateTime::parse_from_rfc3339(text(&receipt["started"]["started_at"])?)?;
-    let completed = Utc::now();
-    if completed < started {
+    let started = rfc3339_order_key(text(&receipt["started"]["started_at"])?)?;
+    let completed = time::OffsetDateTime::now_utc();
+    if (completed.unix_timestamp(), completed.nanosecond()) < started {
         return Err("收据完成时间早于开始时间".into());
     }
     let failed = !args["failure"].is_null();
@@ -146,7 +148,7 @@ fn finish_started(file: &std::path::Path, receipt: &Value, args: &Value) -> Resu
     }
     let mut value = receipt["started"].clone();
     value["status"] = json!(if failed { "failed" } else { "completed" });
-    value["completed_at"] = json!(completed.to_rfc3339());
+    value["completed_at"] = json!(rfc3339(completed));
     if failed {
         validate_failure(&args["failure"])?;
         value["failure"] = args["failure"].clone();
