@@ -14,6 +14,9 @@ use native::{
     schedule, sql,
 };
 
+#[path = "capture_failures.rs"]
+mod capture_failures;
+
 const DATABASE: &str = "shared-control";
 const SCHEDULE: &str = "sys_job_schedule";
 const SQL_TIME: &str = "2026-09-01 00:00:00.123456";
@@ -378,10 +381,10 @@ fn add_cleanup(rows: &mut SqlFixture, index: usize, job_type: &str) {
     );
 }
 
-fn run(context: &Context, script: &Script) -> crate::Result<Value> {
+fn run(context: &Context, transport: &impl Transport) -> crate::Result<Value> {
     capture::capture_data(
         context,
-        script,
+        transport,
         &|| Ok(json!({"source":{"head":"a".repeat(40)}})),
         &|| Ok(()),
     )
