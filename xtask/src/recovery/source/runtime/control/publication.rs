@@ -11,7 +11,7 @@ use crate::{
             seed::generation::coordinator,
         },
         fixture_control::services::lifecycle::readonly::NativeRuntime,
-        source::evidence::running::roles,
+        source::evidence::{generation_request::configuration, running::roles},
     },
 };
 use serde_json::{Value, json};
@@ -36,12 +36,13 @@ pub(super) fn finish<T: Transport + Sync>(window: &Window<'_, '_, T>) -> Result<
             "completion":NativeRuntime::new(window.frame.backend).complete_registered_tree(&tree)?, "ready":true}));
     }
     producers(window, &processes)?;
+    let runtime_binding = common::binding(&runtime.join("runtime.json"))?;
     document::write_new(
         &output.join("runtime-evidence.json"),
         &json!({
             "format_version":1,"kind":"seed-source-runtime-quiescence",
             "intent":common::binding(&output.join("intent.json"))?,
-            "runtime":common::binding(&runtime.join("runtime.json"))?,
+            "runtime":runtime_binding,
             "roles":observed_roles,"physical_binding":window.facts["source"]["generation"]["physical_binding"],
             "ports_idle":["api","worker"],"observed_stopped_at":now_rfc3339(),
         }),
@@ -51,12 +52,22 @@ pub(super) fn finish<T: Transport + Sync>(window: &Window<'_, '_, T>) -> Result<
         &window.facts["request"]["backend_build"],
         "源构建",
     )?;
-    let request = coordinator::dispatch(&json!({"action":"source-request","input":{
+    let mut input = json!({
         "source_request":window.facts["source"]["request"],"request":window.facts["request"],
         "fingerprint":build["sources"]["full"]["source"]["worktree_fingerprint"],
-        "runtime":common::binding(&runtime.join("runtime.json"))?,"processes":processes,
+        "runtime":runtime_binding,"processes":processes,
         "producers_registry":common::binding(&output.join("producers.json"))?,"runtime_dir":runtime,
-    }}))?;
+    });
+    if let Some(binding) = configuration::published_api_configuration(
+        window.frame.backend,
+        &runtime,
+        &runtime_binding,
+        &window.facts["request"],
+        &input["source_request"]["source"]["scope_id"],
+    )? {
+        input["runtime_configuration"] = binding;
+    }
+    let request = coordinator::dispatch(&json!({"action":"source-request","input":input}))?;
     document::write_new(&output.join("source-request.json"), &request)?;
     let mut context = window.context(&output)?;
     context.request = request;

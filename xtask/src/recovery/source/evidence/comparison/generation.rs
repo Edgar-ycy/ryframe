@@ -1,5 +1,5 @@
 //! 已发布代次的只读组合；复用 START、来源验收、完整像和 generation 模型。
-use super::super::{execution, images};
+use super::super::{execution, generation_request::configuration, images};
 use super::{common, document, path};
 use crate::{
     Result,
@@ -157,14 +157,22 @@ fn effective_request(
     input::validate_request(backend, &effective)?;
     let runtime_dir = output.join("runtime");
     let build = common::read_bound(backend, &request["backend_build"], "后继源构建")?;
-    let expected = model(
-        "source-request",
-        json!({"source_request":source["request"],"request":request,
+    let runtime_binding = common::binding(&runtime_dir.join("runtime.json"))?;
+    let mut input = json!({"source_request":source["request"],"request":request,
         "fingerprint":build["sources"]["full"]["source"]["worktree_fingerprint"],
-        "runtime":common::binding(&runtime_dir.join("runtime.json"))?,
+        "runtime":runtime_binding,
         "processes":{"api":common::binding(&runtime_dir.join("api.json"))?,"worker":common::binding(&runtime_dir.join("worker.json"))?},
-        "producers_registry":common::binding(&output.join("producers.json"))?,"runtime_dir":runtime_dir}),
-    )?;
+        "producers_registry":common::binding(&output.join("producers.json"))?,"runtime_dir":runtime_dir});
+    if let Some(binding) = configuration::published_api_configuration(
+        backend,
+        &runtime_dir,
+        &runtime_binding,
+        request,
+        &input["source_request"]["source"]["scope_id"],
+    )? {
+        input["runtime_configuration"] = binding;
+    }
+    let expected = model("source-request", input)?;
     if effective != expected {
         return Err("后继请求改变了同一物理来源或构建绑定".into());
     }

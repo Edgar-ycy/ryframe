@@ -3,6 +3,7 @@ use crate::{
     Result,
     recovery::clone::native::{
         json as document, resources::common, s3::app_configuration, seed::generation::coordinator,
+        target_verify::input::request_configuration::configuration_identity,
     },
 };
 use serde_json::Value;
@@ -69,6 +70,52 @@ pub(crate) fn for_start(backend: &Path, start: &Value) -> Result<(PathBuf, Value
         backend.to_owned()
     };
     Ok((guard, binding))
+}
+
+/// 后继导出绑定实际运行的 API 副本，原 START 请求仍绑定原始配置。
+pub(crate) fn published_api_configuration(
+    backend: &Path,
+    runtime_directory: &Path,
+    runtime_binding: &Value,
+    request: &Value,
+    scope: &Value,
+) -> Result<Option<Value>> {
+    coordinator::request(request)?;
+    if request["format_version"].as_u64() == Some(1) {
+        return Ok(None);
+    }
+    let runtime_path = runtime_directory.join("runtime.json");
+    if common::bound_file(backend, runtime_binding, "后继运行收据")? != runtime_path {
+        return Err("后继配置必须绑定同代 runtime.json".into());
+    }
+    let runtime = common::read_bound(backend, runtime_binding, "后继运行收据")?;
+    let scope = document::text(scope, "后继来源范围")?;
+    let configuration_directory = runtime_directory
+        .parent()
+        .ok_or("后继运行目录缺少代次")?
+        .join("runtime-configuration")
+        .join("config");
+    let api = Path::new(document::text(
+        &runtime["api_config_dir"],
+        "后继 API 配置目录",
+    )?);
+    if runtime["format_version"] != 1
+        || runtime["scope_id"] != scope
+        || runtime["backend_root"] != request["execution_backend"]
+        || api != configuration_directory
+    {
+        return Err("后继 API 配置不属于同代运行范围、后端或私有目录".into());
+    }
+    let binding = capture(backend, api)?;
+    let files = document::object(&binding["files"], "后继 API 配置文件")?
+        .iter()
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    if runtime["api_configuration_sha256"] != configuration_identity(api, &files)? {
+        return Err("后继 API 配置与同代运行收据的文件摘要不同".into());
+    }
+    common::bound_file(backend, runtime_binding, "后继运行收据")?;
+    Ok(Some(binding))
 }
 
 pub(crate) fn execution_source(backend: &Path, request: &Value) -> Result<()> {

@@ -181,20 +181,128 @@ fn online_verification_rejects_later_control_and_preserves_historical_validation
 
 #[test]
 fn source_request_keeps_original_physical_target_and_only_replaces_generation_bindings() {
-    let request = request_fixture();
-    let original =
-        json!({"source":{"database":"same","runtime_dir":"old"},"other":{"retained":true}});
-    let args = json!({"source_request":original,"request":request,"fingerprint":"fingerprint","runtime":{},
+    let mut request = request_fixture();
+    let root = crate::workspace::root_dir();
+    let binding = json!({"app_env":"test","directory":root.join("g0054/runtime-configuration/config"),
+        "files":{"app.test.toml":{"bytes":10,"sha256":"a".repeat(64)}},"sha256":"b".repeat(64)});
+    let original = json!({"source":{"database":"same","runtime_dir":"old",
+        "s3":{"configuration":request["configuration"]}},"other":{"retained":true}});
+    let mut args = json!({"source_request":original,"request":request,"fingerprint":"fingerprint","runtime":{},
         "processes":{"api":{},"worker":{}},"producers_registry":{},"runtime_dir":"new"});
-    let value = call("source-request", args).unwrap();
+    assert!(call("source-request", args.clone()).is_err());
+    args["runtime_configuration"] = binding.clone();
+    let value = call("source-request", args.clone()).unwrap();
     assert_eq!(value["source"]["database"], "same");
     assert_eq!(value["source"]["runtime_dir"], "new");
     assert_eq!(value["other"], original["other"]);
     assert_eq!(original["source"]["runtime_dir"], "old");
-    assert_eq!(
-        value["source"]["s3"]["configuration"],
-        request["configuration"]
+    assert_eq!(value["source"]["s3"]["configuration"], binding);
+    args["runtime_configuration"]["files"]["app.test.toml"]["extra"] = json!("synthetic-secret");
+    assert!(call("source-request", args.clone()).is_err());
+
+    request["format_version"] = json!(1);
+    let fields = request.as_object_mut().unwrap();
+    fields.remove("configuration");
+    fields.remove("execution_source");
+    args["request"] = request;
+    assert!(call("source-request", args.clone()).is_err());
+    args.as_object_mut()
+        .unwrap()
+        .remove("runtime_configuration");
+    let old = call("source-request", args).unwrap();
+    assert_eq!(old["source"]["s3"], original["source"]["s3"]);
+}
+
+#[test]
+fn published_source_configuration_uses_same_generation_runtime_copy_and_rejects_drift() {
+    use crate::recovery::{
+        clone::native::resources::common,
+        fixture_control::{artifact::runtime::configuration_digest, portable_path},
+        source::evidence::generation_request::configuration,
+    };
+    use std::fs;
+
+    let backend = crate::workspace::root_dir();
+    let local = backend.join(".local-tests");
+    fs::create_dir_all(&local).unwrap();
+    let fixture = tempfile::tempdir_in(local).unwrap();
+    let fixture_root = portable_path(fixture.path());
+    let origin = fixture_root
+        .join("post-copy")
+        .join("runtime-configuration")
+        .join("config");
+    let generation = fixture_root.join("g0054");
+    let api = generation.join("runtime-configuration").join("config");
+    let runtime = generation.join("runtime");
+    let contents = b"scope_id='fixture-scope'\n[object_storage]\nsecret_key='synthetic-secret'\n";
+    for config in [&origin, &api] {
+        fs::create_dir_all(config).unwrap();
+        fs::write(config.join("app.test.toml"), contents).unwrap();
+    }
+    fs::create_dir(&runtime).unwrap();
+    let path = runtime.join("runtime.json");
+    let original = configuration::capture(&backend, &origin).unwrap();
+    let copy = configuration::capture(&backend, &api).unwrap();
+    assert_eq!(original["files"], copy["files"]);
+    assert_ne!(original["sha256"], copy["sha256"]);
+    let mut request = request_fixture();
+    request["execution_backend"] = json!(backend);
+    request["configuration"] = original.clone();
+    let contract = json!({"format_version":1,"backend_root":backend,"scope_id":"fixture-scope",
+        "api_config_dir":api,"api_configuration_sha256":configuration_digest(&api).unwrap()});
+    fs::write(&path, serde_json::to_vec(&contract).unwrap()).unwrap();
+    let runtime_binding = common::binding(&path).unwrap();
+    let scope = json!("fixture-scope");
+    let capture = |scope: &Value| {
+        configuration::published_api_configuration(
+            &backend,
+            &runtime,
+            &runtime_binding,
+            &request,
+            scope,
+        )
+    };
+    let binding = capture(&scope).unwrap().unwrap();
+    assert_eq!(binding, copy);
+    assert_eq!(capture(&scope).unwrap().unwrap(), binding);
+    assert!(!binding.to_string().contains("synthetic-secret"));
+    assert_eq!(request["configuration"], original);
+    assert!(capture(&json!("other-scope")).is_err());
+    let mut historical = request.clone();
+    historical["format_version"] = json!(1);
+    let fields = historical.as_object_mut().unwrap();
+    fields.remove("configuration");
+    fields.remove("execution_source");
+    assert!(
+        configuration::published_api_configuration(
+            &backend,
+            &fixture_root.join("absent-runtime"),
+            &Value::Null,
+            &historical,
+            &scope
+        )
+        .unwrap()
+        .is_none()
     );
+    let mut wrong_directory = contract;
+    wrong_directory["api_config_dir"] = json!(origin);
+    fs::write(&path, serde_json::to_vec(&wrong_directory).unwrap()).unwrap();
+    assert!(capture(&scope).is_err());
+    let wrong_binding = common::binding(&path).unwrap();
+    assert!(
+        configuration::published_api_configuration(
+            &backend,
+            &runtime,
+            &wrong_binding,
+            &request,
+            &scope
+        )
+        .is_err()
+    );
+    wrong_directory["api_config_dir"] = json!(api);
+    fs::write(&path, serde_json::to_vec(&wrong_directory).unwrap()).unwrap();
+    fs::write(api.join("app.test.toml"), b"scope_id='changed'\n").unwrap();
+    assert!(capture(&scope).is_err());
 }
 
 #[test]

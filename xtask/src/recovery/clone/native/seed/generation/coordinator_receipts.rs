@@ -46,21 +46,23 @@ pub(crate) const RESULT_FIELDS: &[&str] = &[
 ];
 
 pub(super) fn source_request(args: &Value) -> Result<Value> {
-    document::exact(
-        args,
-        &[
-            "source_request",
-            "request",
-            "fingerprint",
-            "runtime",
-            "processes",
-            "producers_registry",
-            "runtime_dir",
-        ],
-        "后继来源请求",
-    )?;
-    document::object(&args["source_request"], "原始来源请求")?;
     request(&args["request"])?;
+    let current = args["request"]["format_version"].as_u64() == Some(2);
+    let mut fields = vec![
+        "source_request",
+        "request",
+        "fingerprint",
+        "runtime",
+        "processes",
+        "producers_registry",
+        "runtime_dir",
+    ];
+    if current {
+        fields.push("runtime_configuration");
+        runtime_configuration(&args["runtime_configuration"])?;
+    }
+    document::exact(args, &fields, "后继来源请求")?;
+    document::object(&args["source_request"], "原始来源请求")?;
     let mut value = args["source_request"].clone();
     for key in ["id", "backend_build", "maintenance_build"] {
         value[key] = args["request"][key].clone();
@@ -71,10 +73,52 @@ pub(super) fn source_request(args: &Value) -> Result<Value> {
     }
     document::object(&value["source"], "来源物理目标")?;
     value["source"]["runtime_dir"] = args["runtime_dir"].clone();
-    if args["request"]["format_version"].as_u64() == Some(2) {
-        value["source"]["s3"]["configuration"] = args["request"]["configuration"].clone();
+    if current {
+        value["source"]["s3"]["configuration"] = args["runtime_configuration"].clone();
     }
     Ok(value)
+}
+
+fn runtime_configuration(configuration: &Value) -> Result<()> {
+    document::exact(
+        configuration,
+        &["app_env", "directory", "files", "sha256"],
+        "后继 API 配置绑定",
+    )?;
+    if configuration["app_env"] != "test"
+        || !std::path::Path::new(document::text(
+            &configuration["directory"],
+            "后继 API 配置目录",
+        )?)
+        .is_absolute()
+    {
+        return Err("后继 API 配置必须绑定test和明确目录".into());
+    }
+    let files = &configuration["files"];
+    let names = if files.get("app.toml").is_some() {
+        &["app.toml", "app.test.toml"][..]
+    } else {
+        &["app.test.toml"][..]
+    };
+    for file in document::exact(files, names, "后继 API 配置文件")?.values() {
+        document::exact(file, &["bytes", "sha256"], "后继 API 配置文件绑定")?;
+        if !file["bytes"].is_u64() || !configuration_sha(&file["sha256"]) {
+            return Err("后继 API 配置文件长度或摘要无效".into());
+        }
+    }
+    if !configuration_sha(&configuration["sha256"]) {
+        return Err("后继 API 配置绑定摘要无效".into());
+    }
+    Ok(())
+}
+
+fn configuration_sha(value: &Value) -> bool {
+    value.as_str().is_some_and(|sha| {
+        sha.len() == 64
+            && sha
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    })
 }
 
 pub(super) fn running(args: &Value) -> Result<Value> {
