@@ -58,27 +58,21 @@ impl ActiveModelBehavior for ActiveModel {}
 
 /// SQL 字段使用无偏移时间，实体的 JSON 时间沿用原 UTC 字符串。
 pub(super) mod utc_time_serde {
-    use chrono::{DateTime, Utc};
-    use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser::Error as _};
-    use time::{OffsetDateTime, PrimitiveDateTime};
+    use ryframe_application::ports::utc_timestamp::contract_offset;
+    use serde::{Deserializer, Serializer};
+    use time::PrimitiveDateTime;
 
     pub fn serialize<S: Serializer>(
         value: &PrimitiveDateTime,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        let value = value.assume_utc();
-        DateTime::<Utc>::from_timestamp(value.unix_timestamp(), value.nanosecond())
-            .ok_or_else(|| S::Error::custom("日志时间超出 UTC 表示范围"))?
-            .serialize(serializer)
+        contract_offset::serialize(&value.assume_utc(), serializer)
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<PrimitiveDateTime, D::Error> {
-        let value = DateTime::<Utc>::deserialize(deserializer)?;
-        let utc = OffsetDateTime::from_unix_timestamp(value.timestamp())
-            .and_then(|utc| utc.replace_nanosecond(value.timestamp_subsec_nanos()))
-            .map_err(de::Error::custom)?;
+        let utc = contract_offset::deserialize(deserializer)?;
         Ok(PrimitiveDateTime::new(utc.date(), utc.time()))
     }
 }
