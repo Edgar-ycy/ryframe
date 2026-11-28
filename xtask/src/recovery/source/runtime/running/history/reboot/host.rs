@@ -73,13 +73,9 @@ pub(super) fn proof() -> Result<Value> {
 fn recorded(observed: u64, uptime: u64) -> Result<Value> {
     let boot = checked(observed, uptime)?;
     let seconds = i64::try_from(boot / TICKS)? - 11_644_473_600;
-    let micros = (boot % TICKS) / 10;
-    let date = chrono::DateTime::from_timestamp(seconds, 0).ok_or("主机启动时间超出范围")?;
-    let mut time = date.format("%Y-%m-%dT%H:%M:%S").to_string();
-    if micros != 0 {
-        time.push_str(&format!(".{micros:06}"));
-    }
-    time.push_str("+00:00");
+    let nanos = u32::try_from((boot % TICKS / 10) * 1_000)?;
+    let time = crate::utc_timestamp::rfc3339_seconds_or_micros_from_order_key((seconds, nanos))
+        .map_err(|_| "主机启动时间超出范围")?;
     Ok(json!({"format_version":1,"kind":"host-boot-proof",
         "source":if cfg!(windows) {"GetTickCount64"} else {"/proc/stat"},
         "margin_seconds":300,"observed_ticks":observed,"uptime_ticks":uptime,
@@ -154,5 +150,27 @@ mod tests {
         assert!(recorded(observed, 0).is_err());
         assert!(recorded(observed, observed).is_err());
         assert!(recorded(observed, observed + 1).is_err());
+
+        const YEAR_10000: u64 = 2_650_467_744_000_000_000;
+        for (boot, expected) in [
+            (1, "1601-01-01T00:00:00+00:00"),
+            (YEAR_10000 - 1, "9999-12-31T23:59:59.999999+00:00"),
+            (YEAR_10000, "+10000-01-01T00:00:00+00:00"),
+            // 正运行时长为一 tick 时，最大采集值导出最大合法启动刻度。
+            (u64::MAX - 1, "+60056-05-28T05:36:10.955161+00:00"),
+        ] {
+            let seconds = i64::try_from(boot / TICKS).unwrap() - 11_644_473_600;
+            let micros = boot % TICKS / 10;
+            let date = chrono::DateTime::from_timestamp(seconds, 0).unwrap();
+            let mut old = date.format("%Y-%m-%dT%H:%M:%S").to_string();
+            if micros != 0 {
+                old.push_str(&format!(".{micros:06}"));
+            }
+            old.push_str("+00:00");
+            assert_eq!(old, expected);
+            let proof = recorded(boot + 1, 1).unwrap();
+            assert_eq!(proof["boot_time"], expected);
+            assert_eq!(verify_recorded(&proof).unwrap(), boot);
+        }
     }
 }

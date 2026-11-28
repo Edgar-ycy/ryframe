@@ -95,6 +95,12 @@ pub(crate) fn rfc3339_from_order_key(value: UtcOrderKey) -> crate::Result<String
     encode_rfc3339_key(value, Precision::AutoSi)
 }
 
+pub(crate) fn rfc3339_seconds_or_micros_from_order_key(
+    value: UtcOrderKey,
+) -> crate::Result<String> {
+    encode_rfc3339_key(value, Precision::SecondsOrMicros)
+}
+
 fn normalize_rfc3339(value: &str, precision: Precision) -> crate::Result<String> {
     encode_rfc3339_key(rfc3339_order_key(value)?, precision)
 }
