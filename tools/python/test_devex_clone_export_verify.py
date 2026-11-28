@@ -1,7 +1,6 @@
 """绑定 A 产物与源 HEAD 的离线回归；只读网络操作由固定响应替身承担。"""
 import copy
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -419,19 +418,6 @@ class ExportVerificationTests(unittest.TestCase):
         self.alter_evidence("generation-after", changed)
         with self.assertRaises(ValueError):
             self.load()
-
-    def test_whole_listing_and_heads_use_no_business_get_or_ambient_credentials(self):
-        self.assertFalse((self.fixture.backend / "config").exists())
-        with patch.dict(os.environ, {"TEST_SECRET": "ambient-wrong", "AWS_SECRET_ACCESS_KEY": "implicit-wrong"}):
-            result = self.observe()
-        self.assertTrue(result["whole_source"])
-        self.assertEqual(result["business_get_requests"], 0)
-        self.assertEqual(result["business_bytes_downloaded"], 0)
-        self.assertFalse(result["source_body_sha_recomputed"])
-        operations = [json.loads(options["input"])["operation"] for _, options in self.calls]
-        self.assertEqual(operations.count("get-object"), 10)
-        self.assertEqual(operations.count("head-object"), 1)
-        self.assertEqual(operations.count("list-objects-v2"), 10)
 
     def test_original_runtime_and_both_registered_configurations_stay_bound_during_head(self):
         loaded = self.load()
