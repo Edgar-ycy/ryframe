@@ -1,5 +1,5 @@
 //! 在启动前持久化精确 intent；内核身份登记前不向生产者提供 stdin 授权。
-use super::super::{inventory, staging};
+use super::super::{inventory, pre_producer_attempt, staging};
 use super::Inputs;
 use crate::utc_timestamp::now_rfc3339;
 use crate::{
@@ -22,13 +22,8 @@ pub(in crate::recovery::source::evidence) const FILES: &[&str] = &[
 pub(super) fn prepare(inputs: &Inputs<'_>, operation: &str) -> Result<Value> {
     inputs.policy("producer-operation", json!({"value":operation}))?;
     common::local_directory(inputs.backend, inputs.directory, "来源生产者 verification")?;
-    if inputs.historical
-        || inputs
-            .directory
-            .file_name()
-            .is_none_or(|name| name != "verification")
-    {
-        return Err("新的来源业务生产者只能在当前验证的 verification 目录启动".into());
+    if inputs.historical || !pre_producer_attempt::is_verification_directory(inputs.directory) {
+        return Err("新的来源业务生产者只能在当前选择的验证目录启动".into());
     }
     for name in FILES {
         if inputs.directory.join(name).try_exists()? {

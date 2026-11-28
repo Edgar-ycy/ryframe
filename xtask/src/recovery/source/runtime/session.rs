@@ -1,7 +1,10 @@
 //! 来源父执行器的真实控制区间；历史事实和当前恢复工具分别绑定，退出不抢锁。
-use super::{environment, images, producer, ready, resources::Resources, running};
+use super::{
+    environment, images, pre_producer_attempt, producer, ready, resources::Resources, running,
+};
 use crate::{
     Result,
+    local_test_path::{LocalTestPathKind, validate_local_test_path},
     recovery::clone::native::{
         bridge::scope::Scope,
         export::transport::Transport,
@@ -24,6 +27,13 @@ use running::builds::held::HeldBuilds;
 #[path = "session/held.rs"]
 mod held;
 
+#[derive(Clone, Copy)]
+pub(in crate::recovery::source) enum Mode<'a> {
+    Verify,
+    Recover,
+    RetryBeforeProducer(&'a Path),
+}
+
 pub(super) struct Session<'a, T> {
     pub backend: &'a Path,
     pub start: Value,
@@ -33,6 +43,7 @@ pub(super) struct Session<'a, T> {
     pub environment: BTreeMap<String, String>,
     pub tool: PathBuf,
     pub recover: bool,
+    pub retry_intent: Option<Value>,
     pub scope: Scope,
     pub transport: &'a T,
     original_environment: BTreeMap<String, String>,
@@ -50,27 +61,50 @@ impl<'a, T: Transport> Session<'a, T> {
         backend: &'a Path,
         start_path: &Path,
         output: &Path,
-        recover: bool,
+        mode: Mode<'_>,
         transport: &'a T,
     ) -> Result<Self> {
-        policy(
-            "paths",
-            json!({"backend":backend,"start":start_path,"output":output}),
-        )?;
+        let recover = matches!(mode, Mode::Recover);
+        let retry = matches!(mode, Mode::RetryBeforeProducer(_));
+        if retry {
+            validate_local_test_path(start_path, backend, LocalTestPathKind::ExistingFile)?;
+            validate_local_test_path(output, backend, LocalTestPathKind::OutputFile)?;
+        } else {
+            policy(
+                "paths",
+                json!({"backend":backend,"start":start_path,"output":output}),
+            )?;
+        }
         let start = common::binding(start_path)?;
         let facts = running::load(backend, &start, true, recover)?;
         let run = PathBuf::from(document::text(&facts["directory"], "来源复制账本")?);
         let generation = PathBuf::from(document::text(&facts["output"], "来源运行代次")?);
-        let directory = generation.join("verification");
+        let directory = if retry {
+            if !super::resources::warm_redis::applies(&facts["request"]) {
+                return Err("仅已登记的暖态来源允许此只读前置失败接续".into());
+            }
+            generation.join(pre_producer_attempt::DIRECTORY)
+        } else {
+            generation.join("verification")
+        };
         if output != directory.join("source-runtime.json")
             || output.try_exists()?
             || recover != directory.try_exists()?
             || recover && !directory.is_dir()
         {
             return Err(
-                "来源验证必须使用同代新 verification；恢复必须保留原失败目录且尚未封口".into(),
+                "来源验证或接续须使用同代对应的新目录；旧恢复须保留原失败目录且尚未封口".into(),
             );
         }
+        let retry_intent = match mode {
+            Mode::RetryBeforeProducer(path) => Some(pre_producer_attempt::prepare(
+                backend,
+                &generation,
+                &start,
+                path,
+            )?),
+            _ => None,
+        };
         let private: BTreeMap<String, String> =
             serde_json::from_value(facts["environment"]["environment"].clone())?;
         let environment = environment::configured(&private)?;
@@ -104,6 +138,7 @@ impl<'a, T: Transport> Session<'a, T> {
             environment,
             tool,
             recover,
+            retry_intent,
             scope,
             transport,
             original_environment,
@@ -157,6 +192,7 @@ impl<'a, T: Transport> Session<'a, T> {
     fn checkpoint_with(&self, load: impl FnOnce() -> Result<Value>) -> Result<()> {
         self.guard.check()?;
         self.owner.verify()?;
+        self.check_predecessor()?;
         if std::env::vars().collect::<BTreeMap<_, _>>() != self.original_environment {
             return Err("来源执行器的控制环境发生变化；保留现场，禁止重放".into());
         }
@@ -169,6 +205,25 @@ impl<'a, T: Transport> Session<'a, T> {
         self.scope.assert_unchanged()?;
         self.owner.verify()?;
         self.guard.check()
+    }
+
+    fn check_predecessor(&self) -> Result<()> {
+        let Some(expected) = &self.retry_intent else {
+            return Ok(());
+        };
+        let generation = self.directory.parent().ok_or("来源接续缺少同代目录")?;
+        pre_producer_attempt::check(self.backend, generation, &self.start, expected)?;
+        if self.directory.try_exists()? {
+            let path = common::common_file(
+                self.backend,
+                &self.directory.join(pre_producer_attempt::INTENT),
+                "来源接续意图",
+            )?;
+            if document::read(&path)? != *expected {
+                return Err("来源接续意图在运行期间变化".into());
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn finish<R>(self, result: Result<R>) -> Result<R> {

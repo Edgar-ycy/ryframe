@@ -290,6 +290,141 @@ fn parses_source_operations_and_validates_native_paths() {
     ));
 }
 
+#[test]
+fn source_verify_before_retry_requires_explicit_write_and_absolute_bound_paths() {
+    let fixture = Fixture::new();
+    let predecessor = write(&fixture.directory, "predecessor.json");
+    let output = fixture
+        .directory
+        .join("generation/verification-retry/source-runtime.json");
+    let mut arguments = strings(&[
+        "check",
+        "recovery",
+        "source",
+        "verify-before-retry",
+        "--source-generation",
+        fixture.files.generation.to_str().unwrap(),
+        "--predecessor",
+        predecessor.to_str().unwrap(),
+        "--output",
+        output.to_str().unwrap(),
+    ]);
+    assert!(
+        parse(arguments.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("--write")
+    );
+    arguments.push("--write".into());
+    let RecoveryCommand::Source(command @ SourceCommand::VerifyBeforeRetry(_)) =
+        parsed_recovery(arguments.clone())
+    else {
+        panic!("source verify-before-retry 没有解析为结构化写入请求")
+    };
+    let SourceCommand::VerifyBeforeRetry(options) = &command else {
+        unreachable!()
+    };
+    assert_eq!(options.source_generation, fixture.files.generation);
+    assert_eq!(options.predecessor, predecessor);
+    assert_eq!(options.output, output);
+    source::validate_command(&command, &root_dir()).unwrap();
+    assert!(!output.parent().unwrap().exists());
+
+    let mut missing = arguments.clone();
+    let predecessor_index = missing
+        .iter()
+        .position(|arg| arg == "--predecessor")
+        .unwrap();
+    drop(missing.drain(predecessor_index..=predecessor_index + 1));
+    assert!(
+        parse(missing)
+            .unwrap_err()
+            .to_string()
+            .contains("--predecessor")
+    );
+
+    let backend = root_dir();
+    for (flag, path) in [
+        (
+            "--source-generation",
+            fixture
+                .files
+                .generation
+                .strip_prefix(&backend)
+                .unwrap()
+                .into(),
+        ),
+        (
+            "--predecessor",
+            predecessor.strip_prefix(&backend).unwrap().into(),
+        ),
+        ("--predecessor", backend.join("Cargo.toml")),
+        ("--output", output.strip_prefix(&backend).unwrap().into()),
+        ("--output", output.with_file_name("retry.json")),
+        (
+            "--output",
+            output
+                .parent()
+                .unwrap()
+                .with_file_name("verification")
+                .join("source-runtime.json"),
+        ),
+    ] {
+        let mut invalid = arguments.clone();
+        let index = invalid.iter().position(|arg| arg == flag).unwrap();
+        invalid[index + 1] = text(&path);
+        assert!(parse(invalid).is_err(), "{flag}");
+    }
+    assert!(!output.parent().unwrap().exists());
+}
+
+#[test]
+fn source_verify_before_retry_plan_has_the_pre_producer_check_and_original_stages() {
+    let prefix = ["check", "recovery", "source", "verify-before-retry"];
+    let mut arguments = strings(&prefix);
+    arguments.push("--plan".into());
+    let RecoveryCommand::Source(command @ SourceCommand::VerifyBeforeRetryPlan) =
+        parsed_recovery(arguments.clone())
+    else {
+        panic!("source verify-before-retry --plan 没有解析为只读计划")
+    };
+    source::validate_command(&command, Path::new("nonexistent-backend")).unwrap();
+    for extra in [
+        ["--write"].as_slice(),
+        ["--predecessor", "no-file"].as_slice(),
+    ] {
+        let mut invalid = arguments.clone();
+        invalid.extend(strings(extra));
+        assert!(parse(invalid).is_err());
+    }
+    for operation in ["verify", "verify-recover"] {
+        assert!(
+            parse(strings(&[
+                "check", "recovery", "source", operation, "--plan"
+            ]))
+            .is_err()
+        );
+    }
+
+    let plan = source::evidence::source_runtime_verify_retry_plan().unwrap();
+    let stages = plan.as_array().unwrap();
+    assert_eq!(
+        stages.first().and_then(serde_json::Value::as_str),
+        Some("pre-producer-prefix")
+    );
+    let before = stages
+        .iter()
+        .position(|stage| stage == "capture-before")
+        .unwrap();
+    let producer = stages.iter().position(|stage| stage == "producer").unwrap();
+    let publish = stages.iter().position(|stage| stage == "publish").unwrap();
+    assert!(before < producer && producer < publish);
+    assert_eq!(
+        stages.last().and_then(serde_json::Value::as_str),
+        Some("checkpoint")
+    );
+}
+
 fn comparison_arguments(fixture: &Fixture) -> Vec<String> {
     let roots = (0..5)
         .map(|index| {

@@ -30,6 +30,10 @@ mod inventory_configuration;
 mod lineage;
 #[path = "evidence/model.rs"]
 mod model;
+#[path = "runtime/pre_producer_attempt.rs"]
+mod pre_producer_attempt;
+#[path = "runtime/pre_producer_prefix.rs"]
+mod pre_producer_prefix;
 #[path = "runtime/producer.rs"]
 mod producer;
 #[path = "runtime/ready.rs"]
@@ -66,6 +70,23 @@ pub(in crate::recovery) use running::history::reboot::{
 
 pub(crate) fn validate_copy_api_environment(args: &Value) -> Result<Value> {
     environment::copy_api(args)
+}
+
+pub(crate) fn source_runtime_verify_retry(
+    backend: &std::path::Path,
+    start: &std::path::Path,
+    predecessor: &std::path::Path,
+    output: &std::path::Path,
+) -> Result<Value> {
+    execution::run_retry(backend, start, predecessor, output)
+}
+
+pub(crate) fn source_runtime_verify_retry_plan() -> Result<Value> {
+    let normal = session::policy("flow", json!({"mode":"verify"}))?;
+    let stages = documents::array(&normal, "来源正式阶段图")?;
+    let mut plan = vec![json!("pre-producer-prefix")];
+    plan.extend_from_slice(stages);
+    Ok(json!(plan))
 }
 
 pub(crate) fn source_rebind_history(

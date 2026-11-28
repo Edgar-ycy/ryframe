@@ -1,6 +1,7 @@
 //! 运行收据的唯一原生只读组合；完整事实、生产者、审计、缓存及双像逐项复核。
 use super::super::{
-    environment, images, model, producer, ready, running, session::policy, staging,
+    environment, images, model, pre_producer_attempt, producer, ready, running, session::policy,
+    staging,
 };
 use super::warm;
 use crate::{
@@ -42,13 +43,7 @@ fn verify_with_tool(
     mode: ProducerTool,
 ) -> Result<Value> {
     let path = common::bound_file(backend, descriptor, "来源运行收据")?;
-    let directory = path
-        .parent()
-        .filter(|path| path.file_name().is_some_and(|name| name == "verification"))
-        .ok_or("来源运行收据必须属于同代 verification")?;
-    if path != directory.join("source-runtime.json") {
-        return Err("来源运行收据文件名无效".into());
-    }
+    let directory = receipt_directory(&path)?;
     let receipt = common::read_bound(backend, descriptor, "来源运行收据")?;
     let recovered = policy(
         "runtime-schema",
@@ -74,6 +69,7 @@ fn verify_with_tool(
         json!({"directory":directory,"generation":facts["output"],
         "receipt":receipt,"lineage":facts["receipt"]["dataset_lineage"]}),
     )?;
+    verify_retry(backend, directory, &receipt)?;
     let intent = &receipt["producer"]["intent"];
     let tool = match mode {
         ProducerTool::Current => PathBuf::from(document::text(
@@ -130,8 +126,39 @@ fn verify_with_tool(
     if matches!(mode, ProducerTool::Published) {
         common::bound_file(backend, intent, "已发布来源原生产者意图")?;
     }
+    verify_retry(backend, directory, &receipt)?;
     Ok(
         json!({"receipt":receipt,"before":before,"after":after,"producer":node["producer"],"lineage":facts["lineage"],"facts":facts}),
+    )
+}
+
+fn receipt_directory(path: &Path) -> Result<&Path> {
+    path.parent()
+        .filter(|directory| {
+            pre_producer_attempt::is_verification_directory(directory)
+                && path
+                    .file_name()
+                    .is_some_and(|name| name == "source-runtime.json")
+        })
+        .ok_or_else(|| "来源运行收据必须是同代已登记验证目录中的 source-runtime.json".into())
+}
+
+fn verify_retry(backend: &Path, directory: &Path, receipt: &Value) -> Result<()> {
+    if !pre_producer_attempt::is_retry_directory(directory) {
+        return Ok(());
+    }
+    let binding = &receipt["retry"];
+    let intent = common::bound_file(backend, binding, "来源接续意图")?;
+    if intent != directory.join(pre_producer_attempt::INTENT) {
+        return Err("来源接续意图必须属于该代重试目录".into());
+    }
+    let generation = directory.parent().ok_or("来源接续缺少同代目录")?;
+    let expected = common::read_bound(backend, binding, "来源接续意图")?;
+    pre_producer_attempt::check(
+        backend,
+        generation,
+        &receipt["source_generation"],
+        &expected,
     )
 }
 

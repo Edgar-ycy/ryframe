@@ -60,8 +60,9 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     let application_root = application_root(&args, &root, &execution)?;
     let run = common::path(&args, "--run-dir")?;
     validate_local_test_path(&run, &root, LocalTestPathKind::ExistingDirectory)?;
-    if run.file_name().and_then(|value| value.to_str()) != Some("verification") {
-        return Err("来源已有数据必须绑定verification目录".into());
+    let directory_name = run.file_name().and_then(|value| value.to_str());
+    if !matches!(directory_name, Some("verification" | "verification-retry")) {
+        return Err("来源已有数据必须绑定同代验证目录".into());
     }
     let operation = args["--operation-id"].as_str();
     let generation = args["--source-generation-sha256"].as_str();
@@ -81,6 +82,9 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         common::Snapshot::read(&root, &lineage_path, 16 * 1024 * 1024, "派生数据血缘")?;
     validate_lineage(&lineage)?;
     let warm = warm_sessions(&root, &run, generation, &lineage_path, &lineage)?;
+    if directory_name == Some("verification-retry") && !warm {
+        return Err("来源前置失败接续的生产者仅支持已登记暖态".into());
+    }
     let contract_path = common::path(&args, "--contract")?;
     let (contract_snapshot, contract) =
         common::Snapshot::read(&root, &contract_path, 16 * 1024 * 1024, "来源OpenAPI契约")?;

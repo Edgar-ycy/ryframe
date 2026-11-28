@@ -3,6 +3,7 @@ use std::{collections::BTreeSet, path::Path};
 
 use serde_json::{Value, json};
 
+use super::pre_producer_attempt;
 use crate::{
     Result,
     recovery::{
@@ -135,6 +136,7 @@ pub(super) fn directory(backend: &Path, output: &Path) -> Result<()> {
         "after",
         "stop-before",
         "verification",
+        pre_producer_attempt::DIRECTORY,
         "recover-before",
         "recover-after",
         "reboot-close",

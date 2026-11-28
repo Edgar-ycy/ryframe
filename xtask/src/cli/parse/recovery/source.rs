@@ -10,7 +10,8 @@ use crate::{
 
 use super::super::super::model::{
     CliError, SOURCE_USAGE, SourceCommand, SourceComparisonCaptureOptions, SourceOperation,
-    SourceVerifyOptions, is_source_runtime_output,
+    SourceVerifyOptions, SourceVerifyRetryOptions, is_source_runtime_output,
+    is_source_runtime_retry_output,
 };
 
 const NAMED: [&str; 15] = [
@@ -59,9 +60,17 @@ pub(super) fn parse(args: &[String]) -> Result<SourceCommand, CliError> {
         };
     }
     let operation = parse_operation(operation)?;
-    let parsed = parse_options(values)?;
+    let parsed = parse_options(operation, values)?;
     if parsed.help {
         return Ok(SourceCommand::Help(Some(operation)));
+    }
+    if parsed.plan {
+        if parsed.write || !parsed.values.is_empty() {
+            return Err(CliError::new(
+                "source verify-before-retry --plan 不接受 --write 或路径参数",
+            ));
+        }
+        return Ok(SourceCommand::VerifyBeforeRetryPlan);
     }
     validate_write(operation, parsed.write)?;
     build_command(operation, &parsed.values)
@@ -71,21 +80,28 @@ struct ParsedOptions<'a> {
     values: BTreeMap<&'static str, &'a str>,
     write: bool,
     help: bool,
+    plan: bool,
 }
 
-fn parse_options(args: &[String]) -> Result<ParsedOptions<'_>, CliError> {
+fn parse_options(
+    operation: SourceOperation,
+    args: &[String],
+) -> Result<ParsedOptions<'_>, CliError> {
     let mut values = BTreeMap::new();
     let mut write = false;
     let mut help = false;
+    let mut plan = false;
     let mut index = 0;
+    let retry = operation == SourceOperation::VerifyBeforeRetry;
     while index < args.len() {
         let option = args[index].as_str();
-        if matches!(option, "--write" | "--help" | "-h") {
-            let target = if option == "--write" {
-                &mut write
-            } else {
-                &mut help
-            };
+        let flag = match option {
+            "--write" => Some(&mut write),
+            "--help" | "-h" => Some(&mut help),
+            "--plan" if retry => Some(&mut plan),
+            _ => None,
+        };
+        if let Some(target) = flag {
             if *target {
                 return Err(CliError::new(format!("{option} 不能重复")));
             }
@@ -93,7 +109,12 @@ fn parse_options(args: &[String]) -> Result<ParsedOptions<'_>, CliError> {
             index += 1;
             continue;
         }
-        let Some(name) = NAMED.iter().copied().find(|name| *name == option) else {
+        let Some(name) = NAMED
+            .iter()
+            .copied()
+            .find(|name| *name == option)
+            .or_else(|| (retry && option == "--predecessor").then_some("--predecessor"))
+        else {
             return Err(CliError::new(format!("未知 source 参数：{option}")));
         };
         let value = args
@@ -110,6 +131,7 @@ fn parse_options(args: &[String]) -> Result<ParsedOptions<'_>, CliError> {
         values,
         write,
         help,
+        plan,
     })
 }
 
@@ -117,6 +139,7 @@ fn parse_operation(value: &str) -> Result<SourceOperation, CliError> {
     match value {
         "verify" => Ok(SourceOperation::Verify),
         "verify-recover" => Ok(SourceOperation::VerifyRecover),
+        "verify-before-retry" => Ok(SourceOperation::VerifyBeforeRetry),
         "comparison-capture" => Ok(SourceOperation::ComparisonCapture),
         "comparison-verify" => Ok(SourceOperation::ComparisonVerify),
         _ => Err(CliError::new(format!(
@@ -148,6 +171,7 @@ fn build_command(
     match operation {
         SourceOperation::Verify => verify(values),
         SourceOperation::VerifyRecover => verify_recover(values),
+        SourceOperation::VerifyBeforeRetry => verify_before_retry(values),
         SourceOperation::ComparisonCapture => comparison_capture(values),
         SourceOperation::ComparisonVerify => comparison_verify(values),
     }
@@ -199,6 +223,38 @@ fn verify_recover(values: &BTreeMap<&str, &str>) -> Result<SourceCommand, CliErr
     validate_local_test_path(parent, &root_dir(), LocalTestPathKind::ExistingDirectory)
         .map_err(|error| CliError::new(format!("来源恢复现场无效：{error}")))?;
     Ok(SourceCommand::VerifyRecover(options))
+}
+
+fn verify_before_retry(values: &BTreeMap<&str, &str>) -> Result<SourceCommand, CliError> {
+    ensure_only(
+        values,
+        &["--source-generation", "--predecessor", "--output"],
+        "verify-before-retry",
+    )?;
+    let root = root_dir();
+    let path = |name, kind, label| {
+        validate_local_test_path(Path::new(required(values, name)?), &root, kind)
+            .map_err(|error| CliError::new(format!("{label}无效：{error}")))
+    };
+    let options = SourceVerifyRetryOptions {
+        source_generation: path(
+            "--source-generation",
+            LocalTestPathKind::ExistingFile,
+            "来源 generation 收据",
+        )?,
+        predecessor: path(
+            "--predecessor",
+            LocalTestPathKind::ExistingFile,
+            "来源前驱文件",
+        )?,
+        output: path("--output", LocalTestPathKind::OutputFile, "来源接续收据")?,
+    };
+    if !is_source_runtime_retry_output(&options.output) {
+        return Err(CliError::new(
+            "来源接续收据必须使用同代 verification-retry/source-runtime.json",
+        ));
+    }
+    Ok(SourceCommand::VerifyBeforeRetry(options))
 }
 
 fn comparison_capture(values: &BTreeMap<&str, &str>) -> Result<SourceCommand, CliError> {

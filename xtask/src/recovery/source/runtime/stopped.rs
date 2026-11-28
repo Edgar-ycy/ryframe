@@ -1,5 +1,7 @@
 //! 来源生产者停止的完整只读核验；不猜测未知启动、不发送信号、不补写任何收据。
-use super::{environment, execution::saved, inventory, producer, ready, running};
+use super::{
+    environment, execution::saved, inventory, pre_producer_attempt, producer, ready, running,
+};
 use crate::{
     Result,
     recovery::clone::native::{digest, json as document, resources::common},
@@ -18,10 +20,13 @@ pub(super) fn request(args: &Value) -> Result<Value> {
 
 pub(super) fn require(backend: &Path, start: &Value) -> Result<Value> {
     let facts = running::load(backend, start, false, true)?;
-    let directory =
-        PathBuf::from(document::text(&facts["output"], "来源运行代次")?).join("verification");
+    let generation = PathBuf::from(document::text(&facts["output"], "来源运行代次")?);
+    let directory = pre_producer_attempt::selected_directory(backend, &generation, start)?;
     match std::fs::symlink_metadata(&directory) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && !pre_producer_attempt::is_retry_directory(&directory) =>
+        {
             return Ok(json!({"status":"not_started","process":null}));
         }
         Err(error) => {
@@ -63,6 +68,7 @@ pub(super) fn require(backend: &Path, start: &Value) -> Result<Value> {
     if entries(backend, &directory)? != names
         || inputs.registered()? != registered
         || running::load(backend, start, false, true)? != facts
+        || pre_producer_attempt::selected_directory(backend, &generation, start)? != directory
     {
         return Err("来源生产者停止核验期间完整历史、登记或证据集合变化".into());
     }

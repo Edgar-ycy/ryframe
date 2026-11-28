@@ -9,7 +9,7 @@ use crate::{
         },
         source::evidence::{
             execution::saved,
-            images,
+            images, pre_producer_attempt,
             running::{
                 self,
                 history::{
@@ -217,7 +217,12 @@ fn before<T: Transport + Sync>(
     let mut baseline = receipt["running"].clone();
     if verifier["status"] == "verified_stopped" {
         let output = window.output()?;
-        let descriptor = common::binding(&output.join("verification/source-runtime.json"))?;
+        let directory = pre_producer_attempt::selected_directory(
+            window.frame.backend,
+            &output,
+            &start["result"],
+        )?;
+        let descriptor = common::binding(&directory.join("source-runtime.json"))?;
         let verified = saved::verify(window.frame.backend, &descriptor, false)?;
         if verified["receipt"]["source_generation"] != start["result"] {
             return Err("回收会话后像没有绑定同一 START".into());

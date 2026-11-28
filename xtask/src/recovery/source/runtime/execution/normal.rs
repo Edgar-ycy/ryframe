@@ -1,6 +1,6 @@
 //! 首次验证按唯一阶段图执行；授权只交给已核验 ready 的本次受管生产者。
 use super::super::{
-    model,
+    model, pre_producer_attempt,
     session::{Session, policy},
 };
 use super::warm;
@@ -60,6 +60,12 @@ fn step<T: Transport + Sync>(
         "prepare" => {
             std::fs::create_dir(&session.directory)?;
             std::fs::create_dir(&audit)?;
+            if let Some(intent) = &session.retry_intent {
+                document::write_new(
+                    &session.directory.join(pre_producer_attempt::INTENT),
+                    intent,
+                )?;
+            }
         }
         "login-before" => {
             (s.old_rows, s.upper_id) = resources.login_before()?;

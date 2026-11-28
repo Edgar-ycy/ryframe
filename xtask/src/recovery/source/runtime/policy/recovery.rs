@@ -223,11 +223,7 @@ pub(super) fn facts(args: &Value) -> Result<Value> {
     let receipt = &args["receipt"];
     let backend = Path::new(documents::text(&args["backend"], "来源后端")?);
     let recovered = receipt.get("recovery").is_some();
-    let mut fields = receipts::RECEIPT.to_vec();
-    if recovered {
-        fields.push("recovery");
-    }
-    documents::exact(receipt, &fields, "来源运行事实收据")?;
+    documents::exact(receipt, &receipts::fields(receipt), "来源运行事实收据")?;
     if !recovered {
         return Ok(json!({"recovered":false,"successor":null}));
     }

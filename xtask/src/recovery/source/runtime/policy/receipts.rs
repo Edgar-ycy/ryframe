@@ -1,5 +1,6 @@
 //! 来源运行收据与原始行证据只读取同代文件；不承担远端写入。
 use super::super::super::inventory;
+use super::super::super::pre_producer_attempt;
 use super::{documents, model};
 use crate::utc_timestamp::now_rfc3339;
 use crate::{Result, recovery::clone::native::resources::common};
@@ -88,6 +89,9 @@ pub(super) fn create(args: &Value) -> Result<Value> {
     if !args["recovery"].is_null() {
         value["recovery"] = args["recovery"].clone();
     }
+    if pre_producer_attempt::is_retry_directory(&directory) {
+        value["retry"] = common::binding(&directory.join(pre_producer_attempt::INTENT))?;
+    }
     Ok(value)
 }
 
@@ -118,17 +122,24 @@ pub(super) fn root_entries(recovered: bool) -> BTreeSet<&'static str> {
     result
 }
 
+pub(super) fn fields(value: &Value) -> Vec<&'static str> {
+    let mut fields = RECEIPT.to_vec();
+    if value.get("recovery").is_some() {
+        fields.push("recovery");
+    }
+    if value.get("retry").is_some() {
+        fields.push("retry");
+    }
+    fields
+}
+
 pub(super) fn schema(args: &Value) -> Result<Value> {
     documents::exact(args, &["backend", "directory", "value"], "来源运行收据参数")?;
     let (backend, directory) = directory(args)?;
     let value = &args["value"];
     let recovered = value.get("recovery").is_some();
     let warm = value["format_version"].as_u64() == Some(4);
-    let mut fields = RECEIPT.to_vec();
-    if recovered {
-        fields.push("recovery");
-    }
-    documents::exact(value, &fields, "来源运行收据")?;
+    documents::exact(value, &fields(value), "来源运行收据")?;
     let actual = crate::recovery::runtime::dataset_authority::reads::entries(&directory)?
         .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
         .collect::<std::io::Result<BTreeSet<_>>>()?;
@@ -157,15 +168,16 @@ pub(super) fn schema(args: &Value) -> Result<Value> {
         ],
         "来源生产者绑定",
     )?;
-    if directory
-        .file_name()
-        .is_none_or(|name| name != "verification")
+    let retry = pre_producer_attempt::is_retry_directory(&directory);
+    if !pre_producer_attempt::is_verification_directory(&directory)
         || !matches!(value["format_version"].as_u64(), Some(3 | 4))
         || value["kind"] != "restore-source-runtime"
         || value["status"] != "source_runtime_verified"
         || value["restore_qualified"] != false
         || actual != expected
         || recovered && !value["recovery"].is_object()
+        || retry != value.get("retry").is_some()
+        || retry && (!warm || recovered || !value["retry"].is_object())
     {
         return Err("来源运行收据版本、状态或证据集合无效".into());
     }

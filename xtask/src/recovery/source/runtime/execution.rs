@@ -1,4 +1,5 @@
 //! 正式来源验证父执行链；远端未知结果只保留证据，不重放生产者或缓存事务。
+pub(super) use super::session::Mode;
 use super::session::Session;
 use crate::{
     Result,
@@ -25,7 +26,23 @@ pub(in crate::recovery::source) fn run(
     output: &Path,
     recover: bool,
 ) -> Result<Value> {
-    run_with(backend, start, output, recover, &SystemTransport)
+    let mode = if recover { Mode::Recover } else { Mode::Verify };
+    run_with(backend, start, output, mode, &SystemTransport)
+}
+
+pub(super) fn run_retry(
+    backend: &Path,
+    start: &Path,
+    predecessor: &Path,
+    output: &Path,
+) -> Result<Value> {
+    run_with(
+        backend,
+        start,
+        output,
+        Mode::RetryBeforeProducer(predecessor),
+        &SystemTransport,
+    )
 }
 
 // 正式入口与验收仅选择资源端口；来源、锁、阶段与发布仍由同一 Session 执行。
@@ -33,17 +50,17 @@ pub(super) fn run_with<T: Transport + Sync>(
     backend: &Path,
     start: &Path,
     output: &Path,
-    recover: bool,
+    mode: Mode<'_>,
     transport: &T,
 ) -> Result<Value> {
-    let session = Session::open(backend, start, output, recover, transport)?;
-    let result = if recover {
+    let session = Session::open(backend, start, output, mode, transport)?;
+    let result = if session.recover {
         recover::run(&session)
     } else {
         normal::run(&session)
     };
     let result = match result {
-        Err(error) if !recover && session.directory.is_dir() => {
+        Err(error) if !session.recover && session.directory.is_dir() => {
             let failed = session.directory.join("failed.json");
             let published = document::write_new(
                 &failed,

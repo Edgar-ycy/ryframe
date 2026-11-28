@@ -2,7 +2,10 @@ use std::path::Path;
 
 use crate::{
     Result,
-    cli::{SOURCE_USAGE, SourceCommand, SourceComparisonCaptureOptions, is_source_runtime_output},
+    cli::{
+        SOURCE_USAGE, SourceCommand, SourceComparisonCaptureOptions, is_source_runtime_output,
+        is_source_runtime_retry_output,
+    },
     local_test_path::{LocalTestPathKind, validate_absolute_path, validate_local_test_path},
 };
 #[path = "source/evidence.rs"]
@@ -25,6 +28,13 @@ pub(super) fn run(command: &SourceCommand, root: &Path) -> Result<()> {
         SourceCommand::VerifyRecover(options) => {
             evidence::execution::run(root, &options.source_generation, &options.output, true)?
         }
+        SourceCommand::VerifyBeforeRetry(options) => evidence::source_runtime_verify_retry(
+            root,
+            &options.source_generation,
+            &options.predecessor,
+            &options.output,
+        )?,
+        SourceCommand::VerifyBeforeRetryPlan => evidence::source_runtime_verify_retry_plan()?,
         SourceCommand::ComparisonCapture(options) => {
             evidence::comparison::run_capture(root, options)?
         }
@@ -72,6 +82,21 @@ pub(crate) fn validate_command(command: &SourceCommand, root: &Path) -> Result<(
                 Err("来源恢复收据必须使用同代 verification/source-runtime.json".into())
             }
         }
+        SourceCommand::VerifyBeforeRetry(options) => {
+            local(
+                &options.source_generation,
+                root,
+                LocalTestPathKind::ExistingFile,
+            )?;
+            local(&options.predecessor, root, LocalTestPathKind::ExistingFile)?;
+            local(&options.output, root, LocalTestPathKind::OutputFile)?;
+            if is_source_runtime_retry_output(&options.output) {
+                Ok(())
+            } else {
+                Err("来源接续收据必须使用同代 verification-retry/source-runtime.json".into())
+            }
+        }
+        SourceCommand::VerifyBeforeRetryPlan => Ok(()),
         SourceCommand::ComparisonCapture(options) => validate_capture(options, root),
         SourceCommand::ComparisonVerify { receipt } => {
             local(receipt, root, LocalTestPathKind::ExistingFile)
