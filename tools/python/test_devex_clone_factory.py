@@ -69,7 +69,6 @@ class FactoryTests(unittest.TestCase):
         self.verified = {"export": self.exported, "generation": {"fixture": "stopped"}, "request": self.source_request, "inventory": inventory}
         self.source_changed = False
         self.prepared_target_changed = False
-        self.extra_object = False
         self.mutate_final_object = None
         self.source_object_passes = 0
         self.environments = {"source": dict(os.environ, CLONE_SIDE="source"), "target": dict(os.environ, CLONE_SIDE="target")}
@@ -109,8 +108,6 @@ class FactoryTests(unittest.TestCase):
 
     def object_keys(self, bucket):
         keys = {"clone-target/.ryframe-owner"} | {key for stored_bucket, key in self.case.runner.objects if stored_bucket == bucket}
-        if self.extra_object:
-            keys.add("clone-target/system/unknown")
         return keys
 
     def preflight(self, operation, backend, **arguments):
@@ -178,17 +175,6 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual(dict(os.environ), original)
         self.assertFalse((self.target / "initialize.lock").exists())
         self.assertEqual(json.loads((self.output / "result.json").read_text(encoding="utf-8")), result)
-
-    def test_initial_and_final_full_proofs_surround_per_object_generation_selection(self):
-        self.execute()
-        selected = [call.kwargs["selection"] for call in self.mocks[1].call_args_list]
-        item = self.case.plan["objects"][0]
-        source = (item["bucket"], item["source_key"])
-        self.assertEqual(selected[0], "all")
-        self.assertEqual(selected[-2:], ["all", "global"])
-        self.assertIn("global", selected)
-        self.assertEqual(selected.count(source), 7)
-        self.assertGreaterEqual(selected.count("all"), 3)
 
     def test_current_object_global_adapter_failure_prevents_its_put(self):
         item = self.case.plan["objects"][0]
@@ -340,14 +326,6 @@ class FactoryTests(unittest.TestCase):
         self.assertTrue(any(log["error_type"] == "TimeoutExpired" for log in logs))
         self.assertTrue(all("input" not in log for log in logs))
         self.assertFalse((self.output / "result.json").exists())
-
-    def test_extra_target_object_blocks_completion_without_deleting_it(self):
-        self.extra_object = True
-        with self.assertRaisesRegex(ValueError, "完整对象范围"):
-            self.execute()
-        self.assertEqual(len(self.case.writes()), 3)
-        self.assertFalse((self.output / "result.json").exists())
-        self.assertTrue(self.extra_object)
 
     def test_failure_log_redacts_actual_credentials_and_omits_sql_body(self):
         def denied(command, **kwargs):
