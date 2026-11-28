@@ -72,7 +72,6 @@ runtime-tokio-native-tls = [
 runtime-tokio-rustls = [
     "sea-orm/runtime-tokio-rustls",
     "sea-schema/runtime-tokio-rustls",
-    "sea-orm-cli?/runtime-tokio-rustls",
 ]
 sqlite-use-returning-for-3_35 = ["sea-orm/sqlite-use-returning-for-3_35"]
 sqlx-all = [
@@ -85,7 +84,6 @@ sqlx-mysql = [
     "sqlx-dep",
     "sea-orm/sqlx-mysql",
     "sea-schema/sqlx-mysql",
-    "sea-orm-cli?/sqlx-mysql",
 ]
 sqlx-postgres = [
     "sqlx-dep",
@@ -138,7 +136,17 @@ default-features = false
 
 [dependencies.sea-orm]
 version = "~2.0.4"
-features = ["schema-sync"]
+default-features = false
+features = [
+    "macros",
+    "schema-sync",
+    "with-json",
+    "with-rust_decimal",
+    "with-uuid",
+    "with-time",
+    "sqlite-use-returning-for-3_35",
+    "stream",
+]
 
 [dependencies.sea-orm-cli]
 version = "~2.0.4"

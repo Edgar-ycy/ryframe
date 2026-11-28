@@ -28,7 +28,6 @@ axum-extra = { version = "0.12.6", default-features = false, features = ["cookie
 cookie = "0.18"
 tokio = { version = "1", default-features = false }
 async-trait = { version = "0.1" }
-chrono = { version = "0.4" }
 jiff = "=0.2.16"
 jiff-cron = "=0.3.0"
 jiff-tzdb = "=0.1.4"
@@ -36,7 +35,6 @@ time = "0.3.55"
 sea-orm = { version = "=2.0.4", default-features = false, features = [
     "runtime-tokio-rustls",
     "macros",
-    "with-chrono",
     "with-json",
     "with-time",
     "sqlx-mysql",
@@ -68,7 +66,7 @@ sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 image = { version = "0.25", default-features = false }
 calamine = { version = "0.38.0" }
 rust_xlsxwriter = { version = "0.100.0" }
-utoipa = { version = "6.0.0", features = ["axum_extras", "chrono", "time"] }
+utoipa = { version = "6.0.0", features = ["axum_extras", "time"] }
 utoipa-swagger-ui = { version = "10.0.2", default-features = false, features = ["vendored"] }
 redis = { version = "1.4", default-features = false, features = ["tokio-rustls-comp", "connection-manager"] }
 

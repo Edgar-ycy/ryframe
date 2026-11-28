@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- SeaORM persistence, migrations, and API contracts use time. The lockfile drops Chrono and the unused Arrow and migration CLI dependencies.
+
 - Backup and recovery receipts and local-date gates now use time while preserving historical formats, leap-second semantics, manifest digests, and expiry rules.
 
 - Tenant provisioning passes a single UTC timestamp as a time value to both authorization and base catalog copying.
