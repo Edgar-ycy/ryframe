@@ -5,13 +5,14 @@ use std::{
     path::PathBuf,
 };
 
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use time::{OffsetDateTime, macros::format_description};
 use url::Url;
 
 use super::{PutRequest, object_url};
 use crate::Result;
+use crate::utc_timestamp::rfc3339_order_key;
 
 pub(super) struct Prepared {
     pub(super) configuration: super::Configuration,
@@ -116,15 +117,8 @@ fn metadata_headers(value: &Value) -> Result<BTreeMap<String, String>> {
         }
     }
     if let Some(text) = optional_ascii(metadata.get("Expires").unwrap(), "Expires")? {
-        let instant = DateTime::parse_from_rfc3339(text)
-            .map_err(|_| "条件创建 Expires 必须是带时区的 RFC3339")?;
-        headers.insert(
-            "expires".into(),
-            instant
-                .with_timezone(&Utc)
-                .format("%a, %d %b %Y %H:%M:%S GMT")
-                .to_string(),
-        );
+        let expires = expires_gmt(text).map_err(|_| "条件创建 Expires 必须是带时区的 RFC3339")?;
+        headers.insert("expires".into(), expires);
     }
     let custom = metadata["Metadata"]
         .as_object()
@@ -149,6 +143,38 @@ fn metadata_headers(value: &Value) -> Result<BTreeMap<String, String>> {
         return Err("条件创建 Metadata 超过 2 KiB；未执行写请求".into());
     }
     Ok(headers)
+}
+
+fn expires_gmt(value: &str) -> Result<String> {
+    const DAY_SECONDS: i64 = 86_400;
+    const SECONDS_PER_CYCLE: i64 = 146_097 * DAY_SECONDS;
+    const FIRST_EXTENDED_YEAR: i64 =
+        time::macros::datetime!(9999-12-31 00:00 UTC).unix_timestamp() + DAY_SECONDS;
+
+    let (seconds, nanos) = rfc3339_order_key(value)?;
+    let extended = (FIRST_EXTENDED_YEAR..FIRST_EXTENDED_YEAR + DAY_SECONDS).contains(&seconds);
+    // 四位年份的偏移最多到次年第一天。平移一个公历周期保留星期、月日和时分秒。
+    let utc =
+        OffsetDateTime::from_unix_timestamp(seconds - i64::from(extended) * SECONDS_PER_CYCLE)?;
+    let date = utc.format(format_description!(
+        "[weekday repr:short], [day] [month repr:short]"
+    ))?;
+    let year = utc.year() + i32::from(extended) * 400;
+    let year = if (0..=9999).contains(&year) {
+        format!("{year:04}")
+    } else {
+        format!("{year:+05}")
+    };
+    let second = if nanos >= 1_000_000_000 {
+        60
+    } else {
+        utc.second()
+    };
+    Ok(format!(
+        "{date} {year} {:02}:{:02}:{second:02} GMT",
+        utc.hour(),
+        utc.minute()
+    ))
 }
 
 fn optional_ascii<'a>(value: &'a Value, field: &str) -> Result<Option<&'a str>> {

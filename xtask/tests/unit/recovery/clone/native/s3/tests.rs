@@ -443,6 +443,73 @@ fn conditional_put_streams_exact_bytes_and_preserves_metadata() {
 }
 
 #[test]
+fn conditional_put_prepares_legacy_expiry_bytes_and_keeps_input_errors() {
+    let temp = tempfile::tempdir_in(std::env::temp_dir()).unwrap();
+    let source = temp.path().join("source.bin");
+    std::fs::write(&source, b"fixture").unwrap();
+    let prepare = |value: serde_json::Value| {
+        let mut request = put_request("http://127.0.0.1:1", &source);
+        request.metadata["Expires"] = value;
+        super::write::prepare(request)
+    };
+
+    for (input, expected) in [
+        (
+            "2030-01-01t08:00:00.123456789987+08:00",
+            "Tue, 01 Jan 2030 00:00:00 GMT",
+        ),
+        (
+            "1970-01-01T00:01:60.25+00:02",
+            "Wed, 31 Dec 1969 23:59:60 GMT",
+        ),
+        (
+            "0000-01-01T00:00:00+01:00",
+            "Fri, 31 Dec -0001 23:00:00 GMT",
+        ),
+        (
+            "9999-12-31T23:59:00-00:01",
+            "Sat, 01 Jan +10000 00:00:00 GMT",
+        ),
+        (
+            "9999-12-31T23:59:60.1234-23:59",
+            "Sat, 01 Jan +10000 23:58:60 GMT",
+        ),
+    ] {
+        let legacy = chrono::DateTime::parse_from_rfc3339(input)
+            .unwrap()
+            .to_utc()
+            .format("%a, %d %b %Y %H:%M:%S GMT")
+            .to_string();
+        assert_eq!(legacy, expected, "{input}");
+        assert_eq!(
+            prepare(json!(input)).unwrap().headers["expires"],
+            expected,
+            "{input}"
+        );
+    }
+
+    assert!(
+        !prepare(serde_json::Value::Null)
+            .unwrap()
+            .headers
+            .contains_key("expires")
+    );
+    for input in ["2030-01-01T08:00:00−01:00", " 2030-01-01T08:00:00Z"] {
+        assert_eq!(
+            prepare(json!(input)).err().unwrap().to_string(),
+            "条件创建 Expires 必须是非空可打印 ASCII 文本"
+        );
+    }
+    assert_eq!(
+        prepare(json!("2030-01-01T08:00:00"))
+            .err()
+            .unwrap()
+            .to_string(),
+        "条件创建 Expires 必须是带时区的 RFC3339"
+    );
+}
+
+#[test]
 fn conditional_put_classifies_known_and_unknown_outcomes_without_retry() {
     let temp = tempfile::tempdir_in(std::env::temp_dir()).unwrap();
     let source = temp.path().join("source.bin");
