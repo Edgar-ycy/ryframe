@@ -27,6 +27,7 @@ fn message_response_preserves_utc_precision_null_and_schema() {
     use ryframe_api::message_presenter::MessageVo;
     use ryframe_application::ports::utc_timestamp::from_chrono;
     use serde_json::json;
+    use time::{OffsetDateTime, UtcOffset};
     use utoipa::PartialSchema;
 
     for (nanoseconds, fraction) in [
@@ -35,9 +36,11 @@ fn message_response_preserves_utc_precision_null_and_schema() {
         (123_400_000, ".123400"),
         (123_456_700, ".123456700"),
     ] {
-        let historical = chrono::DateTime::from_timestamp(-1, nanoseconds).unwrap();
-        let timestamp = from_chrono(historical).unwrap();
-        assert_eq!(timestamp.offset(), time::UtcOffset::UTC);
+        let timestamp = OffsetDateTime::from_unix_timestamp(-1)
+            .unwrap()
+            .replace_nanosecond(nanoseconds)
+            .unwrap();
+        assert_eq!(timestamp.offset(), UtcOffset::UTC);
         assert_eq!(timestamp.unix_timestamp(), -1);
         assert_eq!(timestamp.nanosecond(), nanoseconds);
         let expected = format!("1969-12-31T23:59:59{fraction}Z");
@@ -80,9 +83,9 @@ fn message_response_preserves_utc_precision_null_and_schema() {
             }
         );
     }
-    let leap = chrono::DateTime::from_timestamp(1_483_228_799, 1_123_456_000).unwrap();
+    let leap = "2016-12-31T23:59:60.123456Z".parse().unwrap();
     assert!(from_chrono(leap).is_err());
-    let out_of_range = chrono::DateTime::from_timestamp(253_402_300_800, 0).unwrap();
+    let out_of_range = "9999-12-31T23:59:00-00:01".parse().unwrap();
     assert!(from_chrono(out_of_range).is_err());
 }
 
@@ -185,7 +188,6 @@ fn data_retention_overview_and_preview_preserve_utc_json_and_schema() {
 
 #[test]
 fn tenant_backup_points_preserve_utc_precision_nullability_and_schema() {
-    use chrono::DateTime;
     use ryframe_api::dto::tenant_data_dto::BackupPointView;
     use ryframe_application::{
         ports::tenant_data::TenantDataBackupPointRecord,
@@ -194,7 +196,7 @@ fn tenant_backup_points_preserve_utc_precision_nullability_and_schema() {
     use ryframe_kernel::AppError;
     use serde_json::{Value, from_str, json, to_string, to_value};
 
-    let epoch = DateTime::from_timestamp(0, 0).unwrap();
+    let epoch = "1970-01-01T00:00:00Z".parse().unwrap();
     let mut record = TenantDataBackupPointRecord {
         id: 42,
         scope: "tenant".into(),
@@ -214,16 +216,12 @@ fn tenant_backup_points_preserve_utc_precision_nullability_and_schema() {
         created_at: epoch,
         updated_at: epoch,
     };
-    for (nanos, fraction) in [
-        (0, ""),
-        (120_000_000, ".120"),
-        (123_400_000, ".123400"),
-        (123_456_700, ".123456700"),
-    ] {
-        record.captured_at = DateTime::from_timestamp(-1, nanos).unwrap();
-        record.retention_until = DateTime::from_timestamp(2, nanos).unwrap();
-        record.expires_at = DateTime::from_timestamp(3, nanos);
-        record.last_restore_drill_at = DateTime::from_timestamp(0, nanos);
+    for fraction in ["", ".120", ".123400", ".123456700"] {
+        record.captured_at = format!("1969-12-31T23:59:59{fraction}Z").parse().unwrap();
+        record.retention_until = format!("1970-01-01T00:00:02{fraction}Z").parse().unwrap();
+        record.expires_at = Some(format!("1970-01-01T00:00:03{fraction}Z").parse().unwrap());
+        record.last_restore_drill_at =
+            Some(format!("1970-01-01T00:00:00{fraction}Z").parse().unwrap());
         let old = json!({
             "id": "42",
             "scope": "tenant",
@@ -267,7 +265,7 @@ fn tenant_backup_points_preserve_utc_precision_nullability_and_schema() {
 
     assert_backup_point_time_schema();
 
-    record.last_restore_drill_at = DateTime::from_timestamp(-1, 1_123_456_000);
+    record.last_restore_drill_at = Some("1969-12-31T23:59:60.123456Z".parse().unwrap());
     assert!(matches!(
         ServiceBackupPoint::try_from(record),
         Err(AppError::Internal(message)) if message.contains("last_restore_drill_at")

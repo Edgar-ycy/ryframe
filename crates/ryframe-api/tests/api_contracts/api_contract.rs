@@ -928,11 +928,23 @@ fn config_created_at_preserves_cache_json_and_required_api_schema() {
     use utoipa::PartialSchema;
 
     let offset = UtcOffset::from_hms(8, 0, 0).unwrap();
-    for (nanos, timestamp) in [
-        (0, "1969-12-31T23:59:59Z"),
-        (120_000_000, "1969-12-31T23:59:59.120Z"),
-        (123_400_000, "1969-12-31T23:59:59.123400Z"),
-        (123_456_700, "1969-12-31T23:59:59.123456700Z"),
+    for (nanos, timestamp, previous_export) in [
+        (0, "1969-12-31T23:59:59Z", "1969-12-31T23:59:59+00:00"),
+        (
+            120_000_000,
+            "1969-12-31T23:59:59.120Z",
+            "1969-12-31T23:59:59.120+00:00",
+        ),
+        (
+            123_400_000,
+            "1969-12-31T23:59:59.123400Z",
+            "1969-12-31T23:59:59.123400+00:00",
+        ),
+        (
+            123_456_700,
+            "1969-12-31T23:59:59.123456700Z",
+            "1969-12-31T23:59:59.123456700+00:00",
+        ),
     ] {
         let created_at = OffsetDateTime::from_unix_timestamp(-1)
             .unwrap()
@@ -967,9 +979,6 @@ fn config_created_at_preserves_cache_json_and_required_api_schema() {
         let restored = serde_json::from_value::<Config>(cached_json).unwrap();
         assert_eq!(restored.created_at, created_at.to_offset(UtcOffset::UTC));
         assert_eq!(restored.created_at.offset(), UtcOffset::UTC);
-        let previous_export = chrono::DateTime::from_timestamp(-1, nanos)
-            .unwrap()
-            .to_rfc3339();
         assert_eq!(
             utc_timestamp::format_with_offset(&restored.created_at).unwrap(),
             previous_export
