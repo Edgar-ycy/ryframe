@@ -88,13 +88,7 @@ pub(super) fn reregistration(
     ] {
         missing(backend, &path)?;
     }
-    let tool = crate::recovery::fixture_control::portable_path(&std::env::current_exe()?);
-    crate::recovery::clone::native::seed::source_registration::quiet::require_stopped(
-        backend,
-        run,
-        &owner["identity"],
-        &tool,
-    )?;
+    require_controller_stopped(backend, run, &owner)?;
     if read_controller(run, attempt)? != (controller, owner) {
         return Err("历史收据重登记失败的控制器在复核期间变化".into());
     }
@@ -292,6 +286,16 @@ fn audited(backend: &Path, source: &Value, tree: &str) -> Result<()> {
         return Err("历史失败不属于精确干净的已审计源码树".into());
     }
     Ok(())
+}
+
+fn require_controller_stopped(backend: &Path, run: &Path, owner: &Value) -> Result<()> {
+    let tool = crate::recovery::fixture_control::portable_path(&std::env::current_exe()?);
+    crate::recovery::clone::native::seed::source_registration::quiet::require_stopped(
+        backend,
+        run,
+        &owner["identity"],
+        &tool,
+    )
 }
 
 fn absent_controller(owner: &Value) -> Result<()> {

@@ -322,7 +322,11 @@ pub(in crate::recovery::source::evidence) fn verify(
     if controller["sha256"] != CONTROLLER_SHA {
         return Err("部分输出恢复的原控制器摘要不同".into());
     }
-    absent_controller(&owner)?;
+    #[cfg(windows)]
+    let check_controller = || super::require_controller_stopped(backend, run, &owner);
+    #[cfg(not(windows))]
+    let check_controller = || absent_controller(&owner);
+    check_controller()?;
     let failure = native_failure(backend, run, &controller)?;
     let executable = frozen_executable(&owner)?;
     let output = run.join(format!("g{ATTEMPT:04}"));
@@ -348,7 +352,7 @@ pub(in crate::recovery::source::evidence) fn verify(
         return Err("原控制器、请求或部分输出在核验期间变化".into());
     }
     common::bound_file(backend, &failure, "部分输出的原失败收据")?;
-    absent_controller(&owner)?;
+    check_controller()?;
     Ok(
         json!({"start":digest::plan_hash(start)?,"failure":failure,"controller":controller,
         "source":start["sources"],"tree":TREE,"request":request,"internal_request":internal,
