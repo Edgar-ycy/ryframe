@@ -11,6 +11,7 @@ use crate::{
         target_verify::{evidence_prepare, prepare_state, resume_baseline, tree},
     },
     target_verify_fixture::Fixture,
+    utc_timestamp::now_rfc3339,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -63,8 +64,12 @@ impl<'a> Case<'a> {
             })
             .collect::<serde_json::Map<_, _>>();
         let name = format!("resume-prepare-{id}.intent.json");
-        documents::write_new(&self.target.join(&name),&json!({"format_version":1,"kind":"devex-clone-prepare-resume-intent",
-            "attempt":id,"at":chrono::Utc::now().to_rfc3339(),"request":self.descriptor(),"files_before":before})).unwrap();
+        documents::write_new(
+            &self.target.join(&name),
+            &json!({"format_version":1,"kind":"devex-clone-prepare-resume-intent",
+            "attempt":id,"at":now_rfc3339(),"request":self.descriptor(),"files_before":before}),
+        )
+        .unwrap();
         name
     }
 
@@ -74,13 +79,13 @@ impl<'a> Case<'a> {
 
     fn publish_document(&self) {
         let mut value = documents::read(&self.fixture.target.join("prepare.json")).unwrap();
-        value["prepared_at"] = json!(chrono::Utc::now().to_rfc3339());
+        value["prepared_at"] = json!(now_rfc3339());
         documents::write_new(&self.target.join("prepare.json"), &value).unwrap();
     }
 
     fn confirm(&self, id: &str, intent: &str) {
         documents::write_new(&self.target.join(format!("resume-prepare-{id}.confirmed.json")),&json!({
-            "format_version":1,"kind":"devex-clone-prepare-resume-confirmed","attempt":id,"at":chrono::Utc::now().to_rfc3339(),
+            "format_version":1,"kind":"devex-clone-prepare-resume-confirmed","attempt":id,"at":now_rfc3339(),
             "intent":common::binding(&self.target.join(intent)).unwrap(),"prepare":common::binding(&self.target.join("prepare.json")).unwrap(),
             "request":common::binding(&self.target.join("request.json")).unwrap(),"remote_writes":0})).unwrap();
     }

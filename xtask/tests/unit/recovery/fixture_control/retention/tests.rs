@@ -23,11 +23,13 @@ fn shifted(before: &Value) -> Value {
     after["remaining_seconds"] = json!(before["remaining_seconds"].as_i64().unwrap() - 169 * 3600);
     let shift = |value: &mut Value| {
         for time in value.as_object_mut().unwrap().values_mut() {
-            if !time.is_null() {
-                let instant = chrono::DateTime::parse_from_rfc3339(time.as_str().unwrap()).unwrap()
-                    - chrono::Duration::hours(169);
-                *time = json!(instant.to_rfc3339_opts(chrono::SecondsFormat::Micros, true));
-            }
+            *time = match time.as_str() {
+                Some("2026-09-04T00:00:00.000000Z") => json!("2026-08-27T23:00:00.000000Z"),
+                Some("2026-09-11T00:00:00.000000Z") => json!("2026-09-03T23:00:00.000000Z"),
+                Some("2016-12-31T23:59:60.123456Z") => json!("2016-12-24T23:00:00.123456Z"),
+                None if time.is_null() => Value::Null,
+                _ => panic!("保留期测试夹具存在未登记的固定时间"),
+            };
         }
     };
     for field in ["migration_times", "item_times", "job_times"] {

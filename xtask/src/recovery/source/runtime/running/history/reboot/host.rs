@@ -159,15 +159,6 @@ mod tests {
             // 正运行时长为一 tick 时，最大采集值导出最大合法启动刻度。
             (u64::MAX - 1, "+60056-05-28T05:36:10.955161+00:00"),
         ] {
-            let seconds = i64::try_from(boot / TICKS).unwrap() - 11_644_473_600;
-            let micros = boot % TICKS / 10;
-            let date = chrono::DateTime::from_timestamp(seconds, 0).unwrap();
-            let mut old = date.format("%Y-%m-%dT%H:%M:%S").to_string();
-            if micros != 0 {
-                old.push_str(&format!(".{micros:06}"));
-            }
-            old.push_str("+00:00");
-            assert_eq!(old, expected);
             let proof = recorded(boot + 1, 1).unwrap();
             assert_eq!(proof["boot_time"], expected);
             assert_eq!(verify_recorded(&proof).unwrap(), boot);

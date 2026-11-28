@@ -537,7 +537,6 @@ fn login_audit_preserves_old_bytes_and_binds_each_new_row_identity_time_and_orde
 
 #[test]
 fn login_audit_preserves_legacy_timestamp_grammar_and_window_boundaries() {
-    let legacy = |text: &str| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f");
     let verify = |args: &Value| {
         execute(&serde_json::to_vec(&json!({
             "operation":"login-audit","write":false,"arguments":args,
@@ -572,22 +571,19 @@ fn login_audit_preserves_legacy_timestamp_grammar_and_window_boundaries() {
             &["2016-12-31T23:59:60.15"],
         ),
     ] {
-        let begin = chrono::DateTime::parse_from_rfc3339(start)
-            .unwrap()
-            .naive_utc();
-        let completed = chrono::DateTime::parse_from_rfc3339(end)
-            .unwrap()
-            .naive_utc();
         let mut args = login_request();
         args["started_at"] = json!(start);
         args["completed_at"] = json!(end);
         let rows = args["new_rows"].as_array_mut().unwrap();
         assert_eq!(rows.len(), 11);
         for (row, timestamp) in rows.iter_mut().zip(timestamps.iter().cycle()) {
-            assert!((begin..=completed).contains(&legacy(timestamp).unwrap()));
             row["login_time"] = json!(timestamp);
         }
-        assert_eq!(verify(&args).unwrap()["new_rows"], args["new_rows"]);
+        assert_eq!(
+            verify(&args).unwrap()["new_rows"],
+            args["new_rows"],
+            "{start} 到 {end}"
+        );
     }
 
     let mut args = login_request();
@@ -606,7 +602,6 @@ fn login_audit_preserves_legacy_timestamp_grammar_and_window_boundaries() {
         ("+262142-12-31T23:59:59", true),
         ("-262143-1-1T0:0:0", true),
     ] {
-        assert_eq!(legacy(timestamp).is_ok(), valid_date, "{timestamp}");
         args["new_rows"][0]["login_time"] = json!(timestamp);
         let error = if valid_date {
             "来源验收新增登录日志与本次十一主体不同"

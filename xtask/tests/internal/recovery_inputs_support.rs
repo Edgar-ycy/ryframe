@@ -3,9 +3,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
+
+use crate::utc_timestamp::{rfc3339, rfc3339_micros_z};
 
 type Object = serde_json::Map<String, Value>;
 
@@ -98,11 +100,16 @@ pub fn hash(value: &Value) -> String {
 }
 
 pub fn now() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+    rfc3339_micros_z(OffsetDateTime::now_utc())
 }
 
 pub fn now_seconds() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+    utc_z(OffsetDateTime::now_utc().replace_nanosecond(0).unwrap())
+}
+
+pub fn utc_z(value: OffsetDateTime) -> String {
+    let text = rfc3339(value);
+    format!("{}Z", text.strip_suffix("+00:00").unwrap())
 }
 
 pub fn capture_target_plan(

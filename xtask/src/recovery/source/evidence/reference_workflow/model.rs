@@ -1,10 +1,13 @@
 use std::path::Path;
 
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde_json::{Value, json};
 
 use super::{exact, inputs, native, path, text, unlinked};
-use crate::Result;
+use crate::{
+    Result,
+    recovery::inputs::domain::minimum_backup_retention,
+    utc_timestamp::{UtcOrderKey, now_order_key, rfc3339_from_order_key, rfc3339_order_key},
+};
 
 pub(super) fn manifest(args: &Value) -> Result<Value> {
     exact(args, &["plan", "inventory", "artifacts", "root"])?;
@@ -12,29 +15,32 @@ pub(super) fn manifest(args: &Value) -> Result<Value> {
     let inventory = &args["inventory"];
     super::inventory_shape(plan, inventory)?;
     inputs::inventory::validate(plan, inventory)?;
-    let captured = DateTime::parse_from_rfc3339(text(&inventory["captured_at"])?)?;
-    let completed = DateTime::from_timestamp_micros(Utc::now().timestamp_micros())
-        .ok_or("备份完成时间超出范围")?;
+    let captured = rfc3339_order_key(text(&inventory["captured_at"])?)?;
+    let (seconds, nanos) = now_order_key();
+    let completed = (seconds, nanos - nanos % 1_000);
     if captured > completed {
         return Err("备份采集时间不能晚于备份完成时间".into());
     }
-    let retention = captured
-        .checked_add_signed(Duration::days(7))
-        .ok_or("备份保留时间溢出")?;
+    let retention = minimum_backup_retention(captured)?;
     let mut value = inventory.clone();
     value["id"] = plan["id"].clone();
     // 采用产品 BackupManifest 序列化的 UTC 格式，保持备份与数据库登记值相同。
-    value["completed_at"] = json!(completed.to_rfc3339_opts(SecondsFormat::AutoSi, true));
-    value["retention_until"] = json!(
-        retention
-            .to_utc()
-            .to_rfc3339_opts(SecondsFormat::AutoSi, true)
-    );
+    value["completed_at"] =
+        json!(manifest_utc_text(completed).map_err(|_| "备份完成时间超出范围")?);
+    value["retention_until"] = json!(manifest_utc_text(retention)?);
     value["artifacts"] = args["artifacts"].clone();
     let root = path(&args["root"])?;
     unlinked(root)?;
     inputs::inventory::verify_artifacts(root, &value)?;
     Ok(value)
+}
+
+fn manifest_utc_text(value: UtcOrderKey) -> Result<String> {
+    let utc = rfc3339_from_order_key(value)?;
+    let datetime = utc
+        .strip_suffix("+00:00")
+        .ok_or("备份清单时间缺少 UTC 偏移")?;
+    Ok(format!("{datetime}Z"))
 }
 
 pub(super) fn resources(args: &Value) -> Result<Value> {
@@ -154,4 +160,25 @@ pub(super) fn backup_inventory(
     }
     inventory.insert("id".into(), plan["id"].clone());
     Ok(Value::Object(inventory))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reference_manifest_preserves_autosi_utc_output() -> Result<()> {
+        let leap = rfc3339_order_key("2016-12-31T23:59:60.123456Z")?;
+        assert_eq!(manifest_utc_text(leap)?, "2016-12-31T23:59:60.123456Z");
+        assert_eq!(
+            manifest_utc_text(minimum_backup_retention(leap)?)?,
+            "2017-01-07T23:59:59.123456Z"
+        );
+        let year_end = rfc3339_order_key("9999-12-31T23:59:59.900Z")?;
+        assert_eq!(
+            manifest_utc_text(minimum_backup_retention(year_end)?)?,
+            "+10000-01-07T23:59:59.900Z"
+        );
+        Ok(())
+    }
 }

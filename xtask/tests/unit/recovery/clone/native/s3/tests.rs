@@ -440,11 +440,6 @@ fn response_metadata_preserves_legacy_http_dates_and_utc_bytes() {
         ("2 Jan 2000 03:04 m(note)", "2000-01-02T03:04:00+00:00"),
         ("2 Jan 2000 03:04 eDt", "2000-01-02T07:04:00+00:00"),
     ] {
-        let old = chrono::DateTime::parse_from_rfc2822(input)
-            .unwrap()
-            .to_utc()
-            .to_rfc3339();
-        assert_eq!(old, expected, "{input}");
         headers.insert("last-modified", input.parse().unwrap());
         headers.insert("expires", input.parse().unwrap());
         let result = response::metadata(&headers).unwrap();
@@ -477,10 +472,6 @@ fn response_metadata_keeps_legacy_http_date_and_header_rejections() {
         "31 Dec +10000 00:00 GMT",
         "31 Dec 262142 23:59:59 -0001",
     ] {
-        assert!(
-            chrono::DateTime::parse_from_rfc2822(input).is_err(),
-            "{input}"
-        );
         headers.insert("expires", input.parse().unwrap());
         assert_eq!(
             response::metadata(&headers).unwrap_err().to_string(),
@@ -573,12 +564,6 @@ fn conditional_put_prepares_legacy_expiry_bytes_and_keeps_input_errors() {
             "Sat, 01 Jan +10000 23:58:60 GMT",
         ),
     ] {
-        let legacy = chrono::DateTime::parse_from_rfc3339(input)
-            .unwrap()
-            .to_utc()
-            .format("%a, %d %b %Y %H:%M:%S GMT")
-            .to_string();
-        assert_eq!(legacy, expected, "{input}");
         assert_eq!(
             prepare(json!(input)).unwrap().headers["expires"],
             expected,

@@ -1,12 +1,12 @@
 use std::{fs, path::PathBuf};
 
-use chrono::{DateTime, Duration, SecondsFormat, Timelike, Utc};
 use serde_json::{Value, json};
+use time::{Duration, OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
 use super::cli::RestoreInputSide;
 use super::recovery_inputs_fixture::Fixture;
-use super::recovery_inputs_support::{binding, capture_target_plan, read_value};
-use crate::recovery::inputs::product;
+use super::recovery_inputs_support::{binding, capture_target_plan, read_value, utc_z};
+use crate::{recovery::inputs::product, utc_timestamp::rfc3339};
 
 #[test]
 fn independent_b1_product_rejects_wrong_side_or_envelope_before_reading_arm() {
@@ -134,27 +134,26 @@ fn saved_product_plan_rejects_substituted_fields_and_database_order() {
 fn saved_product_plan_requires_the_exact_serialized_utc_fault_time() {
     let fixture = Fixture::new();
     let mut plan = fixture.product_value.clone();
-    let anchor = DateTime::parse_from_rfc3339(plan["fault_at"].as_str().unwrap())
+    let anchor = OffsetDateTime::parse(plan["fault_at"].as_str().unwrap(), &Rfc3339)
         .unwrap()
-        .with_timezone(&Utc)
+        .to_offset(UtcOffset::UTC)
         - Duration::seconds(1);
-    let whole = anchor.with_nanosecond(0).unwrap();
-    let millis = whole + Duration::milliseconds(100);
-    let micros = whole + Duration::microseconds(123_450);
-    for (fault, precision) in [
-        (whole, SecondsFormat::Secs),
-        (millis, SecondsFormat::Millis),
-        (micros, SecondsFormat::Micros),
+    let whole = anchor.replace_nanosecond(0).unwrap();
+    let whole_z = whole.format(&Rfc3339).unwrap();
+    let second = whole_z.strip_suffix('Z').unwrap();
+    for fault in [
+        whole_z.clone(),
+        format!("{second}.100Z"),
+        format!("{second}.123450Z"),
     ] {
-        let encoded = json!(fault.to_rfc3339_opts(precision, true));
+        let encoded = json!(fault);
         plan["fault_at"] = encoded.clone();
         let output = capture(&fixture, &plan).unwrap();
         assert_eq!(output["product_plan"]["fault_at"], encoded);
     }
 
-    let second = whole.format("%Y-%m-%dT%H:%M:%S");
     for (fault, diagnostic) in [
-        (whole.to_rfc3339_opts(SecondsFormat::Secs, false), "UTC Z"),
+        (rfc3339(whole), "UTC Z"),
         (format!("{second}.1Z"), "Rust 原生"),
         (format!("{second}.100000Z"), "Rust 原生"),
         (format!("{second}.000Z"), "Rust 原生"),
@@ -174,13 +173,13 @@ fn saved_product_plan_rechecks_the_exact_recovery_point() {
     let mut receipt = read_value(&fixture.backup_receipt);
     let manifest_path = PathBuf::from(receipt["result"]["manifest"]["path"].as_str().unwrap());
     let mut manifest = read_value(&manifest_path);
-    let original = DateTime::parse_from_rfc3339(manifest["captured_at"].as_str().unwrap())
+    let original = OffsetDateTime::parse(manifest["captured_at"].as_str().unwrap(), &Rfc3339)
         .unwrap()
-        .with_timezone(&Utc);
+        .to_offset(UtcOffset::UTC);
     // 两个端点均落在过去，单独区分备份采集与 24 小时边界。
     let captured = original - Duration::hours(25);
-    manifest["captured_at"] = json!(captured.to_rfc3339_opts(SecondsFormat::AutoSi, true));
-    manifest["quiesced_at"] = json!(captured.to_rfc3339_opts(SecondsFormat::AutoSi, true));
+    manifest["captured_at"] = json!(utc_z(captured));
+    manifest["quiesced_at"] = json!(utc_z(captured));
     fs::write(
         &manifest_path,
         serde_json::to_vec_pretty(&manifest).unwrap(),
@@ -196,14 +195,14 @@ fn saved_product_plan_rechecks_the_exact_recovery_point() {
     let boundary = captured + Duration::hours(24);
     let mut plan = fixture.product_value.clone();
     for valid in [captured, boundary] {
-        plan["fault_at"] = json!(valid.to_rfc3339_opts(SecondsFormat::AutoSi, true));
+        plan["fault_at"] = json!(utc_z(valid));
         assert_eq!(capture(&fixture, &plan).unwrap()["product_plan"], plan);
     }
     for invalid in [
         captured - Duration::microseconds(1),
         boundary + Duration::microseconds(1),
     ] {
-        plan["fault_at"] = json!(invalid.to_rfc3339_opts(SecondsFormat::AutoSi, true));
+        plan["fault_at"] = json!(utc_z(invalid));
         assert!(
             capture(&fixture, &plan)
                 .unwrap_err()
@@ -211,8 +210,8 @@ fn saved_product_plan_rechecks_the_exact_recovery_point() {
                 .contains("24 小时")
         );
     }
-    manifest["captured_at"] = json!(original.to_rfc3339_opts(SecondsFormat::AutoSi, true));
-    manifest["quiesced_at"] = json!(original.to_rfc3339_opts(SecondsFormat::AutoSi, true));
+    manifest["captured_at"] = json!(utc_z(original));
+    manifest["quiesced_at"] = json!(utc_z(original));
     fs::write(
         &manifest_path,
         serde_json::to_vec_pretty(&manifest).unwrap(),
@@ -224,8 +223,10 @@ fn saved_product_plan_rechecks_the_exact_recovery_point() {
         serde_json::to_vec_pretty(&receipt).unwrap(),
     )
     .unwrap();
-    plan["fault_at"] =
-        json!((Utc::now() + Duration::minutes(1)).to_rfc3339_opts(SecondsFormat::Secs, true));
+    let future = (OffsetDateTime::now_utc() + Duration::minutes(1))
+        .replace_nanosecond(0)
+        .unwrap();
+    plan["fault_at"] = json!(utc_z(future));
     assert!(
         capture(&fixture, &plan)
             .unwrap_err()

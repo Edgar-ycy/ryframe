@@ -11,7 +11,7 @@ use super::cli::{
 };
 use super::recovery::inputs::{product, product_record::product_hash, reference};
 use crate::clone_arm_storage::arm_storage_bindings;
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use time::{Duration, OffsetDateTime};
 
 static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
 
@@ -870,7 +870,10 @@ fn write_backup(
 ) -> PathBuf {
     fs::create_dir_all(work_dir.join("backup").join("databases")).unwrap();
     let artifacts = write_backup_artifacts(plan, work_dir);
-    let completed = DateTime::from_timestamp_micros(Utc::now().timestamp_micros()).unwrap();
+    let now = OffsetDateTime::now_utc();
+    let completed = now
+        .replace_nanosecond(now.nanosecond() / 1_000 * 1_000)
+        .unwrap();
     let captured = completed - Duration::seconds(30);
     let started = captured + Duration::seconds(1);
     let retention = captured + Duration::days(7);
@@ -898,14 +901,14 @@ fn write_backup(
         "id": plan["id"],
         "scope_id": plan["source"]["scope_id"],
         "source_sha": "a".repeat(40),
-        "captured_at": captured.to_rfc3339_opts(SecondsFormat::AutoSi, true),
-        "quiesced_at": captured.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+        "captured_at": utc_z(captured),
+        "quiesced_at": utc_z(captured),
         "control_schema_fingerprint": "b".repeat(16),
         "tenant_schema_fingerprint": "c".repeat(64),
         "databases": databases,
         "objects": objects,
-        "completed_at": completed.to_rfc3339_opts(SecondsFormat::AutoSi, true),
-        "retention_until": retention.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+        "completed_at": utc_z(completed),
+        "retention_until": utc_z(retention),
         "artifacts": artifacts,
     });
     let manifest_path = work_dir.join("backup").join("manifest.json");
@@ -925,9 +928,9 @@ fn write_backup(
         &json!({
             "command": "backup",
             "plan_sha256": hash(plan),
-            "started_at": started.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+            "started_at": utc_z(started),
             "status": "completed",
-            "completed_at": completed.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+            "completed_at": utc_z(completed),
             "result": {
                 "format_version": 2,
                 "kind": "restore-reference-backup",
@@ -985,5 +988,5 @@ pub(crate) fn product_options(
 
 use super::recovery_inputs_support::{
     binding, capture_target_plan, file_sha, hash, now, now_seconds, object_ownership, observations,
-    read_value, review_binding, write_backup_artifacts, write_value,
+    read_value, review_binding, utc_z, write_backup_artifacts, write_value,
 };

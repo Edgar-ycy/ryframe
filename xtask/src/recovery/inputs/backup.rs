@@ -1,15 +1,17 @@
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Duration, FixedOffset};
 use serde_json::{Value, json};
 
 use super::{
     document::{Document, digest, exact, integer, object, text},
-    domain::{timestamp, validate_local_optional, validate_plan},
+    domain::{
+        minimum_backup_retention, timestamp, timestamp_micros, validate_local_optional,
+        validate_plan,
+    },
     inventory::{self, HeldArtifacts},
     source,
 };
-use crate::Result;
+use crate::{Result, utc_timestamp::UtcOrderKey};
 
 pub(crate) fn verify_frozen_source(backend: &Path, backup: &Backup) -> Result<()> {
     let result = &backup.result;
@@ -208,28 +210,26 @@ pub(super) fn validate(
 
 fn validate_manifest_times(
     manifest: &Value,
-    started: DateTime<FixedOffset>,
-    finished: DateTime<FixedOffset>,
+    started: UtcOrderKey,
+    finished: UtcOrderKey,
 ) -> Result<()> {
     let captured = timestamp(&manifest["captured_at"], "备份清单采集时间")?;
     let completed = timestamp(&manifest["completed_at"], "备份清单完成时间")?;
     let retention = timestamp(&manifest["retention_until"], "备份清单保留时间")?;
     if [completed, retention]
         .iter()
-        .any(|time| !time.timestamp_subsec_nanos().is_multiple_of(1_000))
+        .any(|time| !time.1.is_multiple_of(1_000))
     {
         return Err("备份清单时间必须符合微秒精度".into());
     }
     // 清单按微秒截断，开始收据保留原始纳秒。
     if completed < captured
-        || completed.timestamp_micros() < started.timestamp_micros()
+        || timestamp_micros(completed) < timestamp_micros(started)
         || completed > finished
     {
         return Err("备份清单采集、完成及收据时间顺序无效".into());
     }
-    let minimum = captured
-        .checked_add_signed(Duration::days(7))
-        .ok_or("备份保留时间溢出")?;
+    let minimum = minimum_backup_retention(captured)?;
     if retention < minimum {
         return Err("备份清单必须至少保留采集后的 7 天".into());
     }
@@ -306,4 +306,49 @@ pub(crate) fn validate_source_identity(
     projection.assert_unchanged(backend, &request)?;
     generation.assert_unchanged()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_retention_preserves_leap_second_shift_from_a_non_utc_offset() -> Result<()> {
+        let mut manifest = json!({
+            "captured_at": "2017-01-01T05:29:60.123456+05:30",
+            "completed_at": "2017-01-01T00:00:01Z",
+            "retention_until": "2017-01-07T23:59:59.123456Z",
+        });
+        let started = timestamp(&json!("2016-12-31T23:59:59Z"), "备份收据开始时间")?;
+        let finished = timestamp(&manifest["completed_at"], "备份收据完成时间")?;
+        validate_manifest_times(&manifest, started, finished)?;
+        manifest["retention_until"] = json!("2017-01-07T23:59:59.123455Z");
+        assert_eq!(
+            validate_manifest_times(&manifest, started, finished)
+                .unwrap_err()
+                .to_string(),
+            "备份清单必须至少保留采集后的 7 天"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn backup_completion_compares_truncated_microseconds_before_epoch() -> Result<()> {
+        let manifest = json!({
+            "captured_at": "1969-12-31T23:59:59.999998Z",
+            "completed_at": "1969-12-31T23:59:59.999999Z",
+            "retention_until": "1970-01-08T00:00:00Z",
+        });
+        let started = timestamp(&json!("1969-12-31T23:59:59.999999999Z"), "备份收据开始时间")?;
+        let finished = timestamp(&json!("1970-01-01T00:00:00Z"), "备份收据完成时间")?;
+        assert_eq!(timestamp_micros(started), -1);
+        validate_manifest_times(&manifest, started, finished)?;
+        assert_eq!(
+            validate_manifest_times(&manifest, finished, finished)
+                .unwrap_err()
+                .to_string(),
+            "备份清单采集、完成及收据时间顺序无效"
+        );
+        Ok(())
+    }
 }

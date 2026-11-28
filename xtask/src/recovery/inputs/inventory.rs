@@ -25,9 +25,7 @@ pub(crate) fn validate(plan: &Value, inventory: &Value) -> Result<()> {
         inventory.get("captured_at").ok_or("备份清单缺少采集时间")?,
         "备份采集时间",
     )?;
-    if quiesced > captured
-        || !quiesced.timestamp_subsec_nanos().is_multiple_of(1_000)
-        || !captured.timestamp_subsec_nanos().is_multiple_of(1_000)
+    if quiesced > captured || !quiesced.1.is_multiple_of(1_000) || !captured.1.is_multiple_of(1_000)
     {
         return Err("备份停机与采集时间必须有序且符合微秒精度".into());
     }

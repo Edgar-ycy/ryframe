@@ -267,8 +267,6 @@ mod tests {
             ("0000-01-01T00:00:00+01:00", (-62_167_222_800, 0)),
             ("9999-12-31T23:59:59-01:00", (253_402_304_399, 0)),
         ] {
-            let old = chrono::DateTime::parse_from_rfc3339(text).unwrap();
-            assert_eq!((old.timestamp(), old.timestamp_subsec_nanos()), expected);
             assert_eq!(rfc3339_order_key(text).unwrap(), expected);
         }
         let ordered = [
@@ -288,10 +286,6 @@ mod tests {
             "1970-01-01T00:00:00−01:60",
             "1970−01-01T00:00:00Z",
         ] {
-            assert!(
-                chrono::DateTime::parse_from_rfc3339(invalid).is_err(),
-                "{invalid}"
-            );
             assert!(rfc3339_order_key(invalid).is_err(), "{invalid}");
         }
     }
@@ -332,11 +326,6 @@ mod tests {
                 "+10000-01-01T23:58:60.123400+00:00",
             ),
         ] {
-            let old = chrono::DateTime::parse_from_rfc3339(input)
-                .unwrap()
-                .to_utc()
-                .to_rfc3339();
-            assert_eq!(old, expected, "{input}");
             assert_eq!(normalize_rfc3339_utc(input).unwrap(), expected, "{input}");
         }
         assert!(normalize_rfc3339_utc("1970-01-01T00:00:00").is_err());
@@ -363,15 +352,6 @@ mod tests {
                 "+10000-01-01T00:00:60.010000+00:00",
             ),
         ] {
-            let old = chrono::DateTime::parse_from_rfc3339(input)
-                .unwrap()
-                .to_utc();
-            let precision = if old.timestamp_subsec_micros() == 0 {
-                chrono::SecondsFormat::Secs
-            } else {
-                chrono::SecondsFormat::Micros
-            };
-            assert_eq!(old.to_rfc3339_opts(precision, false), expected, "{input}");
             assert_eq!(
                 normalize_rfc3339_seconds_or_micros(input).unwrap(),
                 expected,
@@ -382,24 +362,40 @@ mod tests {
 
     #[test]
     fn mysql_datetime_preserves_chrono_order_and_fixed_microsecond_bytes() {
-        for (input, expected) in [
-            ("0000-02-29 23:59:60", "0000-02-29 23:59:60.000000"),
-            ("0001-01-01 00:00:00", "0001-01-01 00:00:00.000000"),
-            ("1969-12-31 23:59:59.9", "1969-12-31 23:59:59.900000"),
-            ("1969-12-31 23:59:60.01", "1969-12-31 23:59:60.010000"),
-            ("1970-01-01 00:00:00.0001", "1970-01-01 00:00:00.000100"),
-            ("9999-12-31 23:59:60.999999", "9999-12-31 23:59:60.999999"),
+        for (input, expected_key, expected) in [
+            (
+                "0000-02-29 23:59:60",
+                (-62162035201, 1000000000),
+                "0000-02-29 23:59:60.000000",
+            ),
+            (
+                "0001-01-01 00:00:00",
+                (-62135596800, 0),
+                "0001-01-01 00:00:00.000000",
+            ),
+            (
+                "1969-12-31 23:59:59.9",
+                (-1, 900000000),
+                "1969-12-31 23:59:59.900000",
+            ),
+            (
+                "1969-12-31 23:59:60.01",
+                (-1, 1010000000),
+                "1969-12-31 23:59:60.010000",
+            ),
+            (
+                "1970-01-01 00:00:00.0001",
+                (0, 100000),
+                "1970-01-01 00:00:00.000100",
+            ),
+            (
+                "9999-12-31 23:59:60.999999",
+                (253402300799, 1999999000),
+                "9999-12-31 23:59:60.999999",
+            ),
         ] {
-            let old = chrono::NaiveDateTime::parse_from_str(input, "%Y-%m-%d %H:%M:%S%.f").unwrap();
             let canonical = mysql_datetime_key(input).unwrap();
-            assert_eq!(
-                canonical,
-                (
-                    old.and_utc().timestamp(),
-                    old.and_utc().timestamp_subsec_nanos()
-                )
-            );
-            assert_eq!(old.format("%Y-%m-%d %H:%M:%S%.6f").to_string(), expected);
+            assert_eq!(canonical, expected_key);
             assert_eq!(mysql_datetime_micros(canonical).unwrap(), expected);
         }
         for invalid in [

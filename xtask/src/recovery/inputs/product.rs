@@ -1,23 +1,27 @@
 use std::path::Path;
 
-use chrono::{DateTime, Duration, SecondsFormat, Timelike, Utc};
 use serde_json::{Value, json};
 
 use super::{
     backup::Backup,
     chain::{self, Chain},
     document::{self, Document, array, exact, text},
-    domain::{canonical_endpoint, identifier, product_fields, scope_identifier, timestamp},
+    domain::{
+        canonical_endpoint, elapsed_nanos, identifier, product_fields, scope_identifier, timestamp,
+    },
     independent_b1::Verified,
-    reference,
+    product_fault_time, reference,
 };
 use crate::{
-    Result, cli::ProductInputOptions, recovery::runtime::dataset_authority::reads::Window,
+    Result,
+    cli::ProductInputOptions,
+    recovery::runtime::dataset_authority::reads::Window,
+    utc_timestamp::{UtcOrderKey, now_order_key},
 };
 
 pub(crate) fn build(backend: &Path, options: &ProductInputOptions) -> Result<Value> {
     identifier(&options.id)?;
-    let fault = parse_fault_time(&options.fault_at)?;
+    let fault = product_fault_time::parse(&options.fault_at)?;
     let reference = document::read(&options.reference_plan, backend, "参考计划")?;
     if reference::is_independent_b1(&reference.value) {
         let window = Window::direct()?;
@@ -51,7 +55,7 @@ fn build_independent_b1(
     backend: &Path,
     options: &ProductInputOptions,
     reference_file: &Document,
-    fault: DateTime<Utc>,
+    fault: UtcOrderKey,
 ) -> Result<Value> {
     let evidence = Verified::load(
         backend,
@@ -97,7 +101,7 @@ fn validate_projection(
     identifier(text(&plan["backup_id"], "产品备份 ID")?)?;
     scope_identifier(text(&plan["scope_id"], "产品 scope")?)?;
     let fault_at = text(&plan["fault_at"], "产品故障时间")?;
-    validate_recovery_point(backup, parse_fault_time(fault_at)?)?;
+    validate_recovery_point(backup, product_fault_time::parse(fault_at)?)?;
     for database in array(&plan["databases"], "产品数据库")? {
         exact(
             database,
@@ -181,24 +185,12 @@ fn project_inputs(
     }))
 }
 
-fn parse_fault_time(value: &str) -> Result<DateTime<Utc>> {
-    if !value.ends_with('Z') {
-        return Err("恢复故障时间必须使用 UTC Z 格式".into());
-    }
-    let fault = value
-        .parse::<DateTime<Utc>>()
-        .map_err(|_| "恢复故障时间不是有效 UTC 时间")?;
-    if fault.nanosecond() % 1_000 != 0
-        || fault.to_rfc3339_opts(SecondsFormat::AutoSi, true) != value
+fn validate_recovery_point(backup: &Backup, fault: UtcOrderKey) -> Result<()> {
+    let captured = timestamp(&backup.manifest["captured_at"], "备份采集时间")?;
+    if fault < captured
+        || fault > now_order_key()
+        || elapsed_nanos(captured, fault) > 24 * 60 * 60 * 1_000_000_000
     {
-        return Err("产品恢复故障时间必须使用 Rust 原生 UTC Z 格式及秒、毫秒或微秒精度".into());
-    }
-    Ok(fault)
-}
-
-fn validate_recovery_point(backup: &Backup, fault: DateTime<Utc>) -> Result<()> {
-    let captured = timestamp(&backup.manifest["captured_at"], "备份采集时间")?.with_timezone(&Utc);
-    if fault < captured || fault > Utc::now() || fault - captured > Duration::hours(24) {
         return Err("恢复故障时间必须位于实际备份采集后 24 小时内且不能在未来".into());
     }
     Ok(())
@@ -209,6 +201,28 @@ mod tests {
     use super::*;
     use crate::recovery::inputs::{comparison, independent_b1::require_same_export};
     use crate::recovery_inputs_fixture::Fixture;
+
+    #[test]
+    fn product_recovery_window_preserves_the_legacy_utc_leap_second_boundary() -> Result<()> {
+        let backup = Backup {
+            result: Value::Null,
+            manifest: json!({"captured_at": "2017-01-01T05:29:60.250+05:30"}),
+        };
+        validate_recovery_point(
+            &backup,
+            product_fault_time::parse("2017-01-02T00:00:00.250Z")?,
+        )?;
+        assert_eq!(
+            validate_recovery_point(
+                &backup,
+                product_fault_time::parse("2017-01-02T00:00:00.250001Z")?
+            )
+            .unwrap_err()
+            .to_string(),
+            "恢复故障时间必须位于实际备份采集后 24 小时内且不能在未来"
+        );
+        Ok(())
+    }
 
     #[test]
     fn independent_b1_product_rejects_a_rebound_export_with_identical_content() -> Result<()> {

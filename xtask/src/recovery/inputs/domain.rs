@@ -5,7 +5,6 @@ use std::{
     time::Duration,
 };
 
-use chrono::{DateTime, FixedOffset};
 use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -16,7 +15,10 @@ use crate::{
     local_test_path::{
         LocalTestPathKind, validate_external_existing_file, validate_local_test_path,
     },
+    utc_timestamp::{UtcOrderKey, rfc3339_order_key},
 };
+
+const NANOS_PER_SECOND: u32 = 1_000_000_000;
 
 pub(crate) const BUCKETS: [&str; 5] =
     ["uploads", "avatar", "exports", "imports", "config-packages"];
@@ -55,9 +57,41 @@ pub(crate) fn scope_identifier(value: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn timestamp(value: &Value, label: &str) -> Result<DateTime<FixedOffset>> {
+pub(crate) fn timestamp(value: &Value, label: &str) -> Result<UtcOrderKey> {
     let value = text(value, label)?;
-    DateTime::parse_from_rfc3339(value).map_err(|_| format!("{label}不是有效时间或缺少时区").into())
+    rfc3339_order_key(value).map_err(|_| format!("{label}不是有效时间或缺少时区").into())
+}
+
+pub(in crate::recovery) fn timestamp_micros((seconds, nanos): UtcOrderKey) -> i64 {
+    seconds * 1_000_000 + i64::from(nanos / 1_000)
+}
+
+pub(in crate::recovery) fn minimum_backup_retention(
+    (seconds, nanos): UtcOrderKey,
+) -> Result<UtcOrderKey> {
+    let seconds = seconds.checked_add(604_800).ok_or("备份保留时间溢出")?;
+    // 七天平移只保留闰秒的小数部分。
+    Ok((seconds, nanos % NANOS_PER_SECOND))
+}
+
+pub(in crate::recovery) fn elapsed_nanos(
+    (earlier_seconds, earlier_nanos): UtcOrderKey,
+    (later_seconds, later_nanos): UtcOrderKey,
+) -> i128 {
+    const SECONDS_PER_DAY: i64 = 86_400;
+
+    // 旧减法分别计算 UTC 日期差和日内时间差，只在后一项补偿闰秒。
+    let earlier_time = earlier_seconds.rem_euclid(SECONDS_PER_DAY);
+    let later_time = later_seconds.rem_euclid(SECONDS_PER_DAY);
+    let leap_adjustment = if later_time > earlier_time && earlier_nanos >= NANOS_PER_SECOND {
+        1
+    } else if later_time < earlier_time && later_nanos >= NANOS_PER_SECOND {
+        -1
+    } else {
+        0
+    };
+    let seconds = i128::from(later_seconds) - i128::from(earlier_seconds) + leap_adjustment;
+    seconds * i128::from(NANOS_PER_SECOND) + i128::from(later_nanos) - i128::from(earlier_nanos)
 }
 
 pub(crate) fn hash_40(value: &Value, label: &str) -> Result<String> {

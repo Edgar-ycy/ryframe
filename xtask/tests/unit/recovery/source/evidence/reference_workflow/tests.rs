@@ -1,10 +1,22 @@
 use std::{fs, path::PathBuf};
 
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use time::{Duration, OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
 use super::*;
+use crate::utc_timestamp::{now_rfc3339, rfc3339};
+
+fn fixture_micros(value: OffsetDateTime) -> OffsetDateTime {
+    value
+        .replace_nanosecond(value.nanosecond() / 1_000 * 1_000)
+        .unwrap()
+}
+
+fn fixture_utc_z(value: OffsetDateTime) -> String {
+    let formatted = rfc3339(value);
+    format!("{}Z", formatted.strip_suffix("+00:00").unwrap())
+}
 
 pub(super) fn temporary() -> tempfile::TempDir {
     let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -149,9 +161,7 @@ impl Fixture {
         formalize(&mut plan, directory.path());
         files::work(&json!({"plan":plan}), true).unwrap();
         fs::create_dir(&root).unwrap();
-        let observed = DateTime::from_timestamp_micros(Utc::now().timestamp_micros())
-            .unwrap()
-            .to_rfc3339_opts(SecondsFormat::AutoSi, true);
+        let observed = fixture_utc_z(fixture_micros(OffsetDateTime::now_utc()));
         let mut manifest = json!({"id":"restore-case","scope_id":"source","source_sha":"a".repeat(40),
             "quiesced_at":observed,"captured_at":observed,
             "control_schema_fingerprint":"a".repeat(16),"tenant_schema_fingerprint":"b".repeat(64),
@@ -593,29 +603,37 @@ fn resource_preflight_checks_all_artifacts_before_returning_ordered_tasks() {
     );
 }
 
+fn expected_manifest_utc(value: OffsetDateTime) -> String {
+    let instant = value.to_offset(UtcOffset::UTC);
+    let clock = instant
+        .format(time::macros::format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second]"
+        ))
+        .unwrap();
+    match instant.nanosecond() {
+        0 => format!("{clock}Z"),
+        nanos if nanos.is_multiple_of(1_000_000) => format!("{clock}.{:03}Z", nanos / 1_000_000),
+        nanos => format!("{clock}.{:06}Z", nanos / 1_000),
+    }
+}
+
 #[test]
 fn retention_uses_capture_time() {
     let fixture = Fixture::new();
     let mut inventory = fixture.manifest.clone();
-    let captured =
-        DateTime::from_timestamp_micros((Utc::now() - Duration::days(2)).timestamp_micros())
-            .unwrap();
-    let captured_text = json!(captured.to_rfc3339_opts(SecondsFormat::AutoSi, true));
+    let captured = fixture_micros(OffsetDateTime::now_utc() - Duration::days(2));
+    let captured_text = json!(fixture_utc_z(captured));
     inventory["quiesced_at"] = captured_text.clone();
     inventory["captured_at"] = captured_text;
     let value = model::manifest(&json!({"plan":fixture.plan,"inventory":inventory,"artifacts":fixture.manifest["artifacts"],"root":fixture.root})).unwrap();
     assert_eq!(
         value["retention_until"],
-        (captured + Duration::days(7)).to_rfc3339_opts(SecondsFormat::AutoSi, true)
+        expected_manifest_utc(captured + Duration::days(7))
     );
-    let completed = DateTime::parse_from_rfc3339(value["completed_at"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        value["completed_at"],
-        completed
-            .to_utc()
-            .to_rfc3339_opts(SecondsFormat::AutoSi, true)
-    );
-    assert!(completed.timestamp_subsec_nanos().is_multiple_of(1_000));
+    let completed =
+        OffsetDateTime::parse(value["completed_at"].as_str().unwrap(), &Rfc3339).unwrap();
+    assert!(completed.nanosecond().is_multiple_of(1_000));
+    assert_eq!(value["completed_at"], expected_manifest_utc(completed));
 }
 
 #[test]
@@ -714,7 +732,7 @@ fn product_hash_has_native_field_order_and_record_rejects_changed_embedded_input
         "f".repeat(40)
     );
     assert_eq!(hash, hex::encode(Sha256::digest(serialized.as_bytes())));
-    let record = json!({"plan":product,"plan_hash":hash,"status":"running","started_at":Utc::now().to_rfc3339(),
+    let record = json!({"plan":product,"plan_hash":hash,"status":"running","started_at":now_rfc3339(),
         "data_verified_at":null,"completed_at":null,"recovered_at":captured,"failure":null});
     let args = json!({"plan":fixture.plan,"manifest":fixture.manifest,"record":record,"product_plan":product});
     proof::record(&args).unwrap();
@@ -809,13 +827,6 @@ fn record_window_preserves_chrono_boundaries_and_leap_seconds() {
             false,
         ),
     ] {
-        let elapsed = DateTime::parse_from_rfc3339(now)
-            .unwrap()
-            .signed_duration_since(DateTime::parse_from_rfc3339(started).unwrap());
-        assert_eq!(
-            (Duration::zero()..=Duration::hours(1)).contains(&elapsed),
-            accepted
-        );
         let result = proof::verify_record_window(
             rfc3339_order_key(started).unwrap(),
             rfc3339_order_key(now).unwrap(),

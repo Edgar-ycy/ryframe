@@ -3,9 +3,9 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 
 use super::{exact, inputs, native, text};
-use crate::Result;
 pub(super) use crate::recovery::inputs::product_record::product_hash;
 use crate::utc_timestamp::{UtcOrderKey, now_order_key, rfc3339_order_key};
+use crate::{Result, recovery::inputs::domain::elapsed_nanos};
 
 pub(in crate::recovery) fn backup_source(args: &Value) -> Result<Value> {
     exact(
@@ -102,27 +102,8 @@ pub(super) fn record(args: &Value) -> Result<Value> {
     Ok(Value::Bool(true))
 }
 
-pub(super) fn verify_record_window(
-    (started_seconds, started_nanos): UtcOrderKey,
-    (now_seconds, now_nanos): UtcOrderKey,
-) -> Result<()> {
-    const SECONDS_PER_DAY: i64 = 86_400;
-    const NANOS_PER_SECOND: u32 = 1_000_000_000;
-
-    // 旧减法分别计算 UTC 日期差和日内时间差，只在后一项补偿闰秒。
-    let started_time = started_seconds.rem_euclid(SECONDS_PER_DAY);
-    let now_time = now_seconds.rem_euclid(SECONDS_PER_DAY);
-    let leap_adjustment = if now_time > started_time && started_nanos >= NANOS_PER_SECOND {
-        1
-    } else if now_time < started_time && now_nanos >= NANOS_PER_SECOND {
-        -1
-    } else {
-        0
-    };
-    let seconds = i128::from(now_seconds) - i128::from(started_seconds) + leap_adjustment;
-    let elapsed_nanos =
-        seconds * i128::from(NANOS_PER_SECOND) + i128::from(now_nanos) - i128::from(started_nanos);
-    if !(0..=3600 * i128::from(NANOS_PER_SECOND)).contains(&elapsed_nanos) {
+pub(super) fn verify_record_window(started: UtcOrderKey, now: UtcOrderKey) -> Result<()> {
+    if !(0..=60 * 60 * 1_000_000_000).contains(&elapsed_nanos(started, now)) {
         return Err("恢复操作尚未开始、时钟回退或已超过60分钟".into());
     }
     Ok(())

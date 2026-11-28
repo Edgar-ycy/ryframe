@@ -1,5 +1,5 @@
 //! 独立 B1 数据绑定必须接续同一已完成外部恢复和原产品运行记录。
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -7,7 +7,7 @@ use super::{BindingsInputOptions, Result, require_bindings};
 use crate::recovery::{
     inputs::{
         document::{self, Document, exact},
-        domain::timestamp,
+        domain::{elapsed_nanos, timestamp},
         independent_b1::Verified,
         product_record::product_hash,
         target_plan::{evidence::Frame, independent},
@@ -113,11 +113,13 @@ pub(in crate::recovery) fn verify_advance(
     let captured = timestamp(&manifest["captured_at"], "原清单采集时间")?;
     if [started, verified, recovered]
         .into_iter()
-        .any(|value| !value.timestamp_subsec_nanos().is_multiple_of(1_000))
+        .any(|value| !value.1.is_multiple_of(1_000))
         || recovered != captured
         || recovered > started
         || verified < started
-        || (verified - started).to_std()? > Duration::from_secs(3600)
+        || u128::try_from(elapsed_nanos(started, verified))
+            .map_err(|_| "Source duration value is out of range for the target type")?
+            > 60 * 60 * 1_000_000_000
     {
         return Err("独立 B1 数据核验时间、恢复点或六十分钟期限无效".into());
     }
@@ -127,6 +129,37 @@ pub(in crate::recovery) fn verify_advance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn independent_data_binding_preserves_leap_second_window_and_negative_duration() -> Result<()> {
+        let started = "2017-01-01T05:29:60.250+05:30";
+        let recovered = "2016-12-31T23:59:59Z";
+        let manifest = json!({"captured_at": recovered});
+        let running = json!({
+            "plan": {"id": "independent-b1"}, "plan_hash": "a".repeat(64), "status": "running",
+            "started_at": started, "recovered_at": recovered, "data_verified_at": null,
+            "completed_at": null, "failure": null,
+        });
+        let mut current = running.clone();
+        current["status"] = json!("data_verified");
+        current["data_verified_at"] = json!("2017-01-01T01:00:00.250Z");
+        verify_advance(&running, &current, &manifest)?;
+        current["data_verified_at"] = json!("2017-01-01T01:00:00.250001Z");
+        assert_eq!(
+            verify_advance(&running, &current, &manifest)
+                .unwrap_err()
+                .to_string(),
+            "独立 B1 数据核验时间、恢复点或六十分钟期限无效"
+        );
+        current["data_verified_at"] = json!("2017-01-01T00:00:00.000001Z");
+        assert_eq!(
+            verify_advance(&running, &current, &manifest)
+                .unwrap_err()
+                .to_string(),
+            "Source duration value is out of range for the target type"
+        );
+        Ok(())
+    }
 
     #[test]
     fn independent_data_binding_checks_the_same_record_and_database_clock() {

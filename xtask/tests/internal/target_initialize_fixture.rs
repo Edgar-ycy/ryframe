@@ -227,7 +227,7 @@ impl<'a> Resources<'a> {
         }
         if spec.args.first().is_some_and(|v| v == "execute") {
             assert!(self.fixture.target.join("reset.intent.json").is_file());
-            let now = chrono::Utc::now().to_rfc3339();
+            let now = crate::utc_timestamp::now_rfc3339();
             for (name, bytes) in &self.reset_files {
                 let mut value: Value = serde_json::from_slice(bytes)?;
                 reset_times(&mut value, &now);
