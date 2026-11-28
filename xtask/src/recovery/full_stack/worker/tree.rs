@@ -87,13 +87,28 @@ pub(super) fn running(
     }
     Ok(tree)
 }
+fn tree_record(op: &Operation, supervisor: &Value, monitor: &Value, product: &Value) -> Value {
+    json!({
+        "format_version": 2,
+        "kind": "full-stack-process-tree",
+        "runtime_directory": op.directory(),
+        "role": op.role.name(),
+        "scope_id": op.request["scope_id"],
+        "operation_id": op.owner["operation_id"],
+        "supervisor": supervisor,
+        "monitor": monitor,
+        "process": product,
+        "group_id": supervisor["pid"],
+    })
+}
+
 pub(super) fn register(
     op: &Operation,
     supervisor: &Value,
     monitor: &Value,
     product: &Value,
 ) -> Result<Value> {
-    let tree = json!({"format_version":2,"kind":"full-stack-process-tree","runtime_directory":op.directory(),"role":op.role.name(),"scope_id":op.request["scope_id"],"operation_id":op.owner["operation_id"],"supervisor":supervisor,"monitor":monitor,"process":product,"group_id":supervisor["pid"]});
+    let tree = tree_record(op, supervisor, monitor, product);
     // 新操作只覆盖已确认关闭的上一代；调用者已持有控制锁并核验完整回收。
     json::write_replace(
         &op.directory().join(format!("{}-tree.json", op.role.name())),
@@ -307,6 +322,6 @@ pub(super) fn startup_cleanup(op: &Operation, supervisor: &Value) -> Result<()> 
     {
         return Err("启动成员证据不属于当前授权".into());
     }
-    let tree = json!({"runtime_directory":op.directory(),"operation_id":op.owner["operation_id"],"role":op.role.name(),"scope_id":op.request["scope_id"],"supervisor":supervisor,"monitor":ready["monitor"],"process":supervisor});
+    let tree = tree_record(op, supervisor, &ready["monitor"], supervisor);
     closure(&tree, Duration::from_secs(10), false).map(|_| ())
 }
