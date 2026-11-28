@@ -466,7 +466,6 @@ impl Source {
         for producer in &self.producers {
             crate::recovery::clone::native::seed::source_registration::quiet::require_stopped(
                 stage.request.backend,
-                stage.request.run_dir,
                 producer,
                 &self.tool,
             )?;

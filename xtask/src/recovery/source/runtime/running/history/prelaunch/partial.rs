@@ -323,7 +323,7 @@ pub(in crate::recovery::source::evidence) fn verify(
         return Err("部分输出恢复的原控制器摘要不同".into());
     }
     #[cfg(windows)]
-    let check_controller = || super::require_controller_stopped(backend, run, &owner);
+    let check_controller = || super::require_controller_stopped(backend, &owner);
     #[cfg(not(windows))]
     let check_controller = || absent_controller(&owner);
     check_controller()?;

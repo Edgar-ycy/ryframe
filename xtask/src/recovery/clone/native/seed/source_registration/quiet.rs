@@ -40,12 +40,7 @@ impl std::fmt::Display for CimUnavailable {
 
 impl std::error::Error for CimUnavailable {}
 
-pub(crate) fn require_stopped(
-    backend: &Path,
-    run: &Path,
-    expected: &Value,
-    tool: &Path,
-) -> Result<()> {
+pub(crate) fn require_stopped(backend: &Path, expected: &Value, tool: &Path) -> Result<()> {
     verify_with(
         expected,
         &mut |pid| match identity::process(pid) {
@@ -56,7 +51,7 @@ pub(crate) fn require_stopped(
             }
             Err(error) => Err(error),
         },
-        &mut |pid| observation::cim(backend, run, pid, tool),
+        &mut |pid| observation::cim(backend, pid, tool),
     )
 }
 

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::timing::{self, Creation};
 use crate::{
     Result,
-    local_test_path::{LocalTestPathKind, validate_absolute_path, validate_local_test_path},
+    local_test_path::{LocalTestPathKind, validate_absolute_path},
     recovery::clone::native::json as document,
 };
 
@@ -16,14 +16,13 @@ pub(crate) enum CimObservation {
     QueryFailed { code: Option<i32> },
 }
 
-pub(crate) fn cim(backend: &Path, run: &Path, pid: u32, tool: &Path) -> Result<CimObservation> {
-    validate_local_test_path(run, backend, LocalTestPathKind::ExistingDirectory)?;
+pub(crate) fn cim(backend: &Path, pid: u32, tool: &Path) -> Result<CimObservation> {
     validate_absolute_path(tool, LocalTestPathKind::ExistingFile)?;
     if pid <= 1 {
         return Err("CIM 观察必须指定大于 1 的 PID".into());
     }
     let request = serde_json::to_vec(&json!({
-        "format_version":1,"kind":"ryframe-seed-evidence","run_dir":run,
+        "format_version":1,"kind":"ryframe-seed-evidence",
         "operation":"process-time","arguments":{"pid":pid}
     }))?;
     let output = crate::process::command_output_with_input_timeout(

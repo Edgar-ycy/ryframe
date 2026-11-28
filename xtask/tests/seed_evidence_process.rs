@@ -133,6 +133,59 @@ fn real_process_rejects_duplicate_oversize_extra_argv_and_unowned_registration_w
 }
 
 #[test]
+fn process_time_accepts_only_a_local_pid_and_other_operations_still_require_a_run() {
+    let fixture = Fixture::new();
+    let before = fs::read(fixture.run.join("state.json")).unwrap();
+    let pid = std::process::id();
+    let query = json!({"format_version":1,"kind":"ryframe-seed-evidence",
+        "operation":"process-time","arguments":{"pid":pid}});
+    let output = invoke(&serde_json::to_vec(&query).unwrap(), &[]);
+    assert!(output.status.success(), "{:?}", output.status);
+    assert!(output.stderr.is_empty());
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["ok"], true);
+    let result = &value["result"];
+    #[cfg(windows)]
+    match result["status"].as_str() {
+        Some("observed") => {
+            let rows = result["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["ProcessId"], pid);
+            assert!(rows[0]["CreationDate"].as_str().is_some());
+        }
+        Some("query_failed") => assert_eq!(result["category"], "CimQueryFailed"),
+        _ => panic!("有效本机 PID 应进入 CIM 观察"),
+    }
+    #[cfg(not(windows))]
+    assert_eq!(
+        result,
+        &json!({"status":"unsupported","category":"CimUnsupported"})
+    );
+
+    rejected(&invoke(
+        &fixture.request("process-time", json!({"pid":pid})),
+        &[],
+    ));
+    for arguments in [
+        json!({}),
+        json!({"pid":1}),
+        json!({"pid":u64::from(u32::MAX) + 1}),
+        json!({"pid":pid,"namespace":"foreign"}),
+        json!({"pid":pid,"permissions":"elevated"}),
+    ] {
+        let mut invalid = query.clone();
+        invalid["arguments"] = arguments;
+        rejected(&invoke(&serde_json::to_vec(&invalid).unwrap(), &[]));
+    }
+    let mut unbound = query;
+    unbound["operation"] = json!("registration");
+    unbound["arguments"] = json!({"cleanup":false});
+    rejected(&invoke(&serde_json::to_vec(&unbound).unwrap(), &[]));
+    assert_eq!(before, fs::read(fixture.run.join("state.json")).unwrap());
+    assert!(!fixture.run.join("run.lock").exists());
+}
+
+#[test]
 fn generation_guard_reads_bound_snapshot_and_never_publishes_or_replays() {
     let fixture = Fixture::new();
     let backend = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();

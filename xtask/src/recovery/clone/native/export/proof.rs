@@ -238,7 +238,6 @@ fn producers(
     for producer in &result {
         super::super::seed::source_registration::quiet::require_stopped(
             &context.backend,
-            &context.run_dir,
             &producer["identity"],
             &crate::recovery::fixture_control::portable_path(&std::env::current_exe()?),
         )?;

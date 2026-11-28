@@ -100,8 +100,7 @@ impl SourceRegisterRunner {
                 let tool_path = Path::new(document::text(&tool["path"], "协调器工具")?);
                 let mut observe = |expected: &Value| {
                     window.checkpoint()?;
-                    let result =
-                        quiet::require_stopped(&self.backend, request.run_dir, expected, tool_path);
+                    let result = quiet::require_stopped(&self.backend, expected, tool_path);
                     preserve(result, window.checkpoint(), "quiet 后置核验")
                 };
                 let result = materialize::materialize(

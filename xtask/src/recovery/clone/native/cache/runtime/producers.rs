@@ -24,7 +24,7 @@ pub(super) fn stopped(runtime: &mut Native<'_>) -> Result<Value> {
     }
     let manifest = document::read(&run.join("manifest.json"))?;
     let source = common::read_bound(backend, &manifest["source_request"], "缓存来源请求")?;
-    source_stopped(backend, run, &source)?;
+    source_stopped(backend, &source)?;
     let initial = common::bound_file(backend, &manifest["initialized"], "缓存目标初始化")?;
     let (_, target) = match runtime.owner {
         Some(owner)
@@ -42,7 +42,7 @@ pub(super) fn stopped(runtime: &mut Native<'_>) -> Result<Value> {
     Ok(Value::Null)
 }
 
-fn source_stopped(backend: &Path, run: &Path, source: &Value) -> Result<()> {
+fn source_stopped(backend: &Path, source: &Value) -> Result<()> {
     let mut processes = BTreeMap::new();
     for (role, descriptor) in document::object(&source["processes"], "源角色收据")? {
         let receipt = common::read_bound(backend, descriptor, "源角色收据")?;
@@ -59,7 +59,6 @@ fn source_stopped(backend: &Path, run: &Path, source: &Value) -> Result<()> {
     for producer in producers {
         crate::recovery::clone::native::seed::source_registration::quiet::require_stopped(
             backend,
-            run,
             &producer["identity"],
             &tool,
         )?;

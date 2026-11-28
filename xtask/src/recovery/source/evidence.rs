@@ -289,7 +289,6 @@ fn recorded_process_stopped(args: &Value) -> Result<Value> {
     let tool = crate::recovery::fixture_control::portable_path(&std::env::current_exe()?);
     super::super::clone::native::seed::source_registration::quiet::require_stopped(
         &backend,
-        &backend.join(".local-tests"),
         &args["identity"],
         &tool,
     )?;

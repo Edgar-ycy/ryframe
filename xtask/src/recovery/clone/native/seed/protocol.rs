@@ -58,33 +58,29 @@ pub(crate) fn execute(backend: &Path, bytes: &[u8]) -> Result<Value> {
         return Err("seed 证据请求为空或超过64KiB".into());
     }
     let request = document::parse_fragment(std::str::from_utf8(bytes)?, "seed 证据协议")?;
-    document::exact(
-        &request,
+    let operation = request["operation"].as_str();
+    let fields: &[&str] = if operation == Some("process-time") {
+        &["format_version", "kind", "operation", "arguments"]
+    } else {
         &[
             "format_version",
             "kind",
             "run_dir",
             "operation",
             "arguments",
-        ],
-        "seed 证据协议",
-    )?;
+        ]
+    };
+    document::exact(&request, fields, "seed 证据协议")?;
     if request["format_version"].as_u64() != Some(1) || request["kind"] != "ryframe-seed-evidence" {
         return Err("seed 证据协议版本或类型无效".into());
     }
+    let args = &request["arguments"];
+    if operation == Some("process-time") {
+        return process_time(args);
+    }
     let run = Path::new(document::text(&request["run_dir"], "seed run")?);
     validate_local_test_path(run, backend, LocalTestPathKind::ExistingDirectory)?;
-    let args = &request["arguments"];
-    match request["operation"].as_str() {
-        Some("process-time") => {
-            document::exact(args, &["pid"], "本机进程创建时间参数")?;
-            let pid = args["pid"]
-                .as_u64()
-                .and_then(|pid| u32::try_from(pid).ok())
-                .filter(|pid| *pid > 1)
-                .ok_or("本机进程查询必须指定大于 1 的 u32 PID")?;
-            super::source_registration::quiet::cim::query(pid)
-        }
+    match operation {
         Some("close-rebind-guard") => guards::dispatch(backend, run, args),
         Some("generation-guard") => super::generation::dispatch(backend, run, args),
         Some("department-guard") => super::super::department::dispatch(backend, run, args),
@@ -129,11 +125,21 @@ pub(crate) fn execute(backend: &Path, bytes: &[u8]) -> Result<Value> {
             proof.assert_unchanged(backend, false)?;
             Ok(result)
         }
-        Some("handoff" | "stopped" | "restart") => {
-            runtime(backend, run, request["operation"].as_str().unwrap(), args)
+        Some(operation @ ("handoff" | "stopped" | "restart")) => {
+            runtime(backend, run, operation, args)
         }
         _ => Err("未知 seed 证据操作".into()),
     }
+}
+
+fn process_time(args: &Value) -> Result<Value> {
+    document::exact(args, &["pid"], "本机进程创建时间参数")?;
+    let pid = args["pid"]
+        .as_u64()
+        .and_then(|pid| u32::try_from(pid).ok())
+        .filter(|pid| *pid > 1)
+        .ok_or("本机进程查询必须指定大于 1 的 u32 PID")?;
+    super::source_registration::quiet::cim::query(pid)
 }
 
 fn runtime(backend: &Path, run: &Path, operation: &str, args: &Value) -> Result<Value> {
