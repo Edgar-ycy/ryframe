@@ -178,7 +178,16 @@ fn native_get_signs_conditions_and_streams_exact_bytes() {
     let temp = tempfile::tempdir_in(std::env::temp_dir()).unwrap();
     let destination = temp.path().join("object.bin");
     let body = vec![42; 131_072];
-    let (endpoint, received, task) = server(object_response(body.len() as u64, &body));
+    let mut response = object_response(body.len() as u64, &body);
+    let header_end = response
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .unwrap();
+    drop(response.splice(
+        header_end..header_end,
+        b"\r\nExpires: 1 Jan 00 00:00 -0030".iter().copied(),
+    ));
+    let (endpoint, received, task) = server(response);
     let result = execute(Request {
         configuration: config(&endpoint),
         bucket: "uploads".into(),
@@ -202,6 +211,7 @@ fn native_get_signs_conditions_and_streams_exact_bytes() {
     assert_eq!(std::fs::read(destination).unwrap(), body);
     assert_eq!(result["Metadata"]["custom"], "raw-value");
     assert_eq!(result["LastModified"], "2026-10-22T01:02:03+00:00");
+    assert_eq!(result["Expires"], "2000-01-01T00:30:00+00:00");
 }
 
 #[test]
@@ -403,6 +413,94 @@ fn versioning_and_duplicate_identity_headers_fail_closed() {
     let error = response::metadata(&headers).unwrap_err().to_string();
     assert!(error.contains("未知对象策略"));
     assert!(!error.contains("sensitive-policy-value"));
+}
+
+#[test]
+fn response_metadata_preserves_legacy_http_dates_and_utc_bytes() {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("content-type", "application/octet-stream".parse().unwrap());
+    headers.insert("content-length", "0".parse().unwrap());
+    headers.insert("etag", "fixture".parse().unwrap());
+    for (input, expected) in [
+        ("1 Jan 00 00:00 -0030", "2000-01-01T00:30:00+00:00"),
+        ("31 Dec 49 23:45 +0030", "2049-12-31T23:15:00+00:00"),
+        ("1 Jan 50 00:00 UT", "1950-01-01T00:00:00+00:00"),
+        ("1\tJan 009 01 : 02 :03 GMT", "1909-01-01T01:02:03+00:00"),
+        (
+            r"01 Jan 0654 00:00 GMT(outer (inner\)) tail)",
+            "0654-01-01T00:00:00+00:00",
+        ),
+        ("Sat, 01 Jan 0000 00:30 +0100", "-0001-12-31T23:30:00+00:00"),
+        ("31 Dec 9999 23:59:60 -2359", "+10000-01-01T23:58:60+00:00"),
+        ("1 Jan 10000 15:30:60 gMt", "+10000-01-01T15:30:60+00:00"),
+        (
+            "31 Dec 262142 23:59:59 +0000",
+            "+262142-12-31T23:59:59+00:00",
+        ),
+        ("2 Jan 2000 03:04 m(note)", "2000-01-02T03:04:00+00:00"),
+        ("2 Jan 2000 03:04 eDt", "2000-01-02T07:04:00+00:00"),
+    ] {
+        let old = chrono::DateTime::parse_from_rfc2822(input)
+            .unwrap()
+            .to_utc()
+            .to_rfc3339();
+        assert_eq!(old, expected, "{input}");
+        headers.insert("last-modified", input.parse().unwrap());
+        headers.insert("expires", input.parse().unwrap());
+        let result = response::metadata(&headers).unwrap();
+        assert_eq!(result["LastModified"], expected, "{input}");
+        assert_eq!(result["Expires"], expected, "{input}");
+    }
+}
+
+#[test]
+fn response_metadata_keeps_legacy_http_date_and_header_rejections() {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("content-type", "application/octet-stream".parse().unwrap());
+    headers.insert("content-length", "0".parse().unwrap());
+    headers.insert("etag", "fixture".parse().unwrap());
+    headers.insert("last-modified", "1 Jan 2000 00:00 GMT".parse().unwrap());
+
+    for input in [
+        "Fri, 01 Jan 0000 00:30 +0100",
+        "Sat , 01 Jan 0000 00:30 +0100",
+        "01 Jan 2026 01:02: 03 GMT",
+        "1 (inside) Jan 2026 01:02 GMT",
+        "1 Jan 2026 01:02 GMT\t",
+        "1 Jan 2026 01:02 GMT (unclosed",
+        "1 Jan 2026 01:02 GMT (closed) ",
+        "1 Jan 26 00:00 +2400",
+        "1 Jan 26 00:00 +0060",
+        "1 Jan 26 00:00 +00:00",
+        "1 Jan 26 00:00 UTC",
+        "1 Jan 26 00:00 J",
+        "31 Dec +10000 00:00 GMT",
+        "31 Dec 262142 23:59:59 -0001",
+    ] {
+        assert!(
+            chrono::DateTime::parse_from_rfc2822(input).is_err(),
+            "{input}"
+        );
+        headers.insert("expires", input.parse().unwrap());
+        assert_eq!(
+            response::metadata(&headers).unwrap_err().to_string(),
+            "S3 时间响应头无效",
+            "{input}"
+        );
+    }
+    headers.insert(
+        "expires",
+        reqwest::header::HeaderValue::from_bytes(b"\xff").unwrap(),
+    );
+    assert_eq!(
+        response::metadata(&headers).unwrap_err().to_string(),
+        "S3 响应头不是有效文本"
+    );
+    headers.append("expires", "1 Jan 2000 00:00 GMT".parse().unwrap());
+    assert_eq!(
+        response::metadata(&headers).unwrap_err().to_string(),
+        "S3 响应包含重复的关键头，无法确定对象身份"
+    );
 }
 
 #[test]

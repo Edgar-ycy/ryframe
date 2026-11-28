@@ -12,6 +12,9 @@ enum Precision {
 
 pub(crate) type UtcOrderKey = (i64, u32);
 
+pub(crate) const YEARS_PER_CYCLE: i32 = 400;
+pub(crate) const SECONDS_PER_CYCLE: i64 = 146_097 * 86_400;
+
 pub(crate) fn rfc3339(value: OffsetDateTime) -> String {
     encode(value, Precision::AutoSi, "+00:00")
 }
@@ -88,6 +91,10 @@ pub(crate) fn normalize_rfc3339_seconds_or_micros(value: &str) -> crate::Result<
     normalize_rfc3339(value, Precision::SecondsOrMicros)
 }
 
+pub(crate) fn rfc3339_from_order_key(value: UtcOrderKey) -> crate::Result<String> {
+    encode_rfc3339_key(value, Precision::AutoSi)
+}
+
 fn normalize_rfc3339(value: &str, precision: Precision) -> crate::Result<String> {
     encode_rfc3339_key(rfc3339_order_key(value)?, precision)
 }
@@ -97,34 +104,40 @@ fn encode_rfc3339_key(
     precision: Precision,
 ) -> crate::Result<String> {
     const NANOS_PER_SECOND: u32 = 1_000_000_000;
-    const DAY_SECONDS: i64 = time::Duration::days(1).whole_seconds();
-    const FIRST_EXTENDED_YEAR: i64 =
-        time::macros::datetime!(9999-12-31 00:00 UTC).unix_timestamp() + DAY_SECONDS;
+    const YEAR_ZERO: i64 = time::macros::datetime!(0000-01-01 00:00 UTC).unix_timestamp();
 
     let leap_second = nanos >= NANOS_PER_SECOND;
-    let extended_year = (FIRST_EXTENDED_YEAR..FIRST_EXTENDED_YEAR + DAY_SECONDS).contains(&seconds);
-    // 四位年份及合法偏移最多跨到下一年的第一天，借用前一天的相同 UTC 时分秒输出。
-    let represented_seconds = if extended_year {
-        seconds - DAY_SECONDS
-    } else {
-        seconds
+    let (instant, year_shift) = match OffsetDateTime::from_unix_timestamp(seconds) {
+        Ok(instant) => (instant, 0),
+        Err(_) => {
+            // 使用一个公历周期内的同一月日，再恢复实际 UTC 年份。
+            let elapsed = seconds
+                .checked_sub(YEAR_ZERO)
+                .ok_or("UTC 时间超出表示范围")?;
+            let years = i32::try_from(elapsed.div_euclid(SECONDS_PER_CYCLE))?
+                .checked_mul(YEARS_PER_CYCLE)
+                .ok_or("UTC 年份超出表示范围")?;
+            let in_cycle = YEAR_ZERO + elapsed.rem_euclid(SECONDS_PER_CYCLE);
+            (OffsetDateTime::from_unix_timestamp(in_cycle)?, years)
+        }
     };
-    let instant = OffsetDateTime::from_unix_timestamp(represented_seconds)?
-        .replace_nanosecond(nanos % NANOS_PER_SECOND)?;
+    let instant = instant.replace_nanosecond(nanos % NANOS_PER_SECOND)?;
     let precision = match (precision, leap_second) {
         // 旧对象证据将闰秒的子秒部分计为至少一百万微秒，始终输出六位。
         (Precision::SecondsOrMicros, true) => Precision::Micros,
         (precision, _) => precision,
     };
     let mut output = encode(instant, precision, "+00:00");
-    if leap_second || extended_year {
+    if leap_second {
         let separator = output.find('T').ok_or("UTC 时间缺少固定分隔符")?;
-        if leap_second {
-            output.replace_range(separator + 7..separator + 9, "60");
-        }
-        if extended_year {
-            output.replace_range(..separator, "+10000-01-01");
-        }
+        output.replace_range(separator + 7..separator + 9, "60");
+    }
+    if year_shift != 0 {
+        let calendar_year = instant
+            .year()
+            .checked_add(year_shift)
+            .ok_or("UTC 年份超出表示范围")?;
+        output.replace_range(..4, &year(calendar_year));
     }
     Ok(output)
 }

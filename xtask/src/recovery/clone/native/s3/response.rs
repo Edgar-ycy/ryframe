@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use super::Operation;
 use crate::Result;
 
+mod http_date;
+
 pub(super) fn metadata(headers: &HeaderMap) -> Result<Value> {
     check_headers(headers)?;
     let mut result = serde_json::Map::new();
@@ -58,9 +60,7 @@ pub(super) fn metadata(headers: &HeaderMap) -> Result<Value> {
     }
     for (header, field) in [("last-modified", "LastModified"), ("expires", "Expires")] {
         if let Some(value) = text(headers, header)? {
-            let date =
-                chrono::DateTime::parse_from_rfc2822(value).map_err(|_| "S3 时间响应头无效")?;
-            result.insert(field.into(), json!(date.to_utc().to_rfc3339()));
+            result.insert(field.into(), json!(http_date::utc(value)?));
         }
     }
     let mut metadata = BTreeMap::new();
