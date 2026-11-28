@@ -63,12 +63,9 @@ pub(in crate::recovery::source::evidence) fn closed(
                 [] => Ok(archive),
                 [(record, value), rest @ ..] => {
                     let archive = read_followup(backend, run, attempts, record, value, &archive)?;
-                    match rest {
-                        [(record, value)] => {
-                            read_dual(backend, run, attempts, record, value, &archive)
-                        }
-                        _ => Ok(archive),
-                    }
+                    rest.iter().try_fold(archive, |archive, (record, value)| {
+                        read_dual(backend, run, attempts, record, value, &archive)
+                    })
                 }
             }
         }
@@ -83,6 +80,12 @@ fn api_followup(rest: &[(&Value, Value)]) -> bool {
         [(_, api), (_, dual)] => {
             api["status"] == api_only::STATUS && dual["status"] == dual_closed::STATUS
         }
+        [(_, api), (first, dual), (next, second)] => {
+            api["status"] == api_only::STATUS
+                && dual["status"] == dual_closed::STATUS
+                && second["status"] == dual_closed::STATUS
+                && dual_closed::registered_followup(first, next)
+        }
         _ => false,
     }
 }
@@ -93,7 +96,7 @@ mod tests {
     use serde_json::{Value, json};
 
     #[test]
-    fn dual_start_closure_extends_the_api_closure_once() {
+    fn dual_start_closure_accepts_only_the_registered_order() {
         let api = json!({"status":api_only::STATUS});
         let dual = json!({"status":dual_closed::STATUS});
         let row = Value::Null;
@@ -103,9 +106,27 @@ mod tests {
         assert!(!api_followup(&[(&row, dual.clone())]));
         assert!(!api_followup(&[(&row, dual.clone()), (&row, api.clone())]));
         assert!(!api_followup(&[
-            (&row, api),
+            (&row, api.clone()),
             (&row, dual.clone()),
-            (&row, dual)
+            (&row, dual.clone())
+        ]));
+        let first = json!({"number":94});
+        let second = json!({"number":96});
+        assert!(api_followup(&[
+            (&row, api.clone()),
+            (&first, dual.clone()),
+            (&second, dual.clone())
+        ]));
+        assert!(!api_followup(&[
+            (&row, api.clone()),
+            (&second, dual.clone()),
+            (&first, dual.clone())
+        ]));
+        assert!(!api_followup(&[
+            (&row, api),
+            (&first, dual.clone()),
+            (&second, dual.clone()),
+            (&second, dual)
         ]));
     }
 }

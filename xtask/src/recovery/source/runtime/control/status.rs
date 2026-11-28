@@ -51,7 +51,7 @@ fn archived(backend: &Path, run: &Path, attempts: &[Value]) -> Result<Value> {
         let receipt = &archive["receipt"];
         if receipt["status"] == history::prelaunch::dual_closed::STATUS {
             let proof = &receipt["failure_proof"];
-            history::prelaunch::dual_closed::require_stopped(backend, proof)?;
+            history::prelaunch::dual_closed::require_stopped(backend, &archive["start"], proof)?;
             let mut observed = serde_json::Map::new();
             for role in ["api", "worker"] {
                 let stopped = &proof["roles"][role];

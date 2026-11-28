@@ -21,7 +21,7 @@ use std::{collections::BTreeMap, path::Path};
 pub(super) fn applies(run: &Path, prefix: &[Value]) -> bool {
     dual_closed::candidate(prefix)
         || (run.ends_with(Path::new("wkc61111h-p2-r1-continuous-20261111-r1").join("clone-run"))
-            && prefix.last().is_some_and(|row| row["number"] == 93))
+            && prefix.last().is_some_and(dual_closed::reserved_start))
 }
 
 pub(super) fn preflight(
@@ -34,7 +34,7 @@ pub(super) fn preflight(
     let request = common::binding(request)?;
     let archive = prelaunch::closed(backend, run, prefix)?;
     let original = dual_closed::load(backend, run, prefix, number, &request, &archive)?;
-    dual_closed::require_stopped(backend, &original.proof)?;
+    dual_closed::require_stopped(backend, &original.start, &original.proof)?;
     Ok(())
 }
 
@@ -87,7 +87,7 @@ fn live_checkpoint(
     facts: &Value,
 ) -> Result<()> {
     frame.checkpoint()?;
-    dual_closed::require_stopped(frame.backend, &original.proof)?;
+    dual_closed::require_stopped(frame.backend, &original.start, &original.proof)?;
     let source = &facts["source"];
     let request = &facts["request"];
     let config = Path::new(document::text(
