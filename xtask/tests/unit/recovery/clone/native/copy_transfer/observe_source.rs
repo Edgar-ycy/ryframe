@@ -12,6 +12,9 @@ use crate::recovery::clone::native::export::{
     transport::{CommandOutput, CommandSpec},
 };
 
+#[path = "observe_source_timeout.rs"]
+mod timeout;
+
 const SCOPE: &str = "fixture-source";
 const ENDPOINT: &str = "http://127.0.0.1:29600";
 const REGION: &str = "us-east-1";
@@ -25,6 +28,7 @@ struct Fixture {
     root: tempfile::TempDir,
     work: std::path::PathBuf,
     directory: std::path::PathBuf,
+    endpoint: String,
     configuration: Value,
     export: Value,
     captures: BTreeMap<String, BTreeMap<String, Value>>,
@@ -32,11 +36,15 @@ struct Fixture {
 
 impl Fixture {
     fn new(objects: usize) -> Self {
+        Self::with_endpoint(objects, ENDPOINT)
+    }
+
+    fn with_endpoint(objects: usize, endpoint: &str) -> Self {
         let root = tempfile::tempdir_in(crate::workspace::root_dir()).unwrap();
         let config = root.path().join(".local-tests/config");
         fs::create_dir_all(&config).unwrap();
         fs::write(config.join("app.test.toml"), format!(
-            "[object_storage]\nendpoint={ENDPOINT:?}\nregion={REGION:?}\naccess_key=\"private-fixture-access\"\nsecret_key=\"private-fixture-secret\"\n"
+            "[object_storage]\nendpoint={endpoint:?}\nregion={REGION:?}\naccess_key=\"private-fixture-access\"\nsecret_key=\"private-fixture-secret\"\n"
         )).unwrap();
         let configuration =
             app_configuration::configuration_value(root.path(), &config, "test").unwrap();
@@ -65,6 +73,7 @@ impl Fixture {
             root,
             work,
             directory,
+            endpoint: endpoint.to_owned(),
             configuration,
             export,
             captures,
@@ -79,7 +88,7 @@ impl Fixture {
             export: &self.export,
             captures: &self.captures,
             scope: SCOPE,
-            endpoint: ENDPOINT,
+            endpoint: &self.endpoint,
             region: REGION,
             configuration: &self.configuration,
         }
