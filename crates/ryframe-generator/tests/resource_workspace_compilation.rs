@@ -12,6 +12,8 @@ use ryframe_generator::{
 
 #[path = "resource_contracts/business_compilation.rs"]
 mod business_compilation;
+#[path = "support/frontend_git.rs"]
+mod frontend_git;
 #[path = "resource_contracts/frontend_workspace.rs"]
 mod frontend_workspace;
 #[path = "generation_pipeline/fixture.rs"]

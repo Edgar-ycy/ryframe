@@ -4,6 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::frontend_git::register_frontend_git;
+
 pub(super) struct Candidate {
     pub(super) path: PathBuf,
     original: SourceSnapshot,
@@ -23,6 +25,10 @@ impl Candidate {
         let directory = tempfile::tempdir_in(cache).map_err(message)?;
         let path = directory.path().join("frontend");
         original.copy_to(&path)?;
+        register_frontend_git(&original.root, &path);
+        if !original.changes(&path)?.is_empty() {
+            return Err("已登记 Git 索引的前端测试夹具与原始快照不同".into());
+        }
         println!("→ 真实两表反向导入继续核验候选契约和前端页面");
         Ok(Some(Self {
             path,

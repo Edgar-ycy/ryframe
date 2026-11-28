@@ -2,6 +2,8 @@
 mod conflict_fixture;
 #[path = "generation_pipeline/fixture.rs"]
 mod fixture;
+#[path = "support/frontend_git.rs"]
+mod frontend_git;
 #[path = "support/resource_workspace.rs"]
 mod resource_workspace_control;
 #[path = "../src/command/staging/snapshot.rs"]

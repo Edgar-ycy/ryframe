@@ -1,6 +1,8 @@
 use ryframe_generator::import::{inspect_existing_table, plan_import_models};
 use sea_orm::TransactionTrait;
 
+#[path = "support/frontend_git.rs"]
+mod frontend_git;
 #[path = "support/resource_workspace.rs"]
 mod resource_workspace_control;
 
