@@ -183,7 +183,13 @@ async fn assert_complete_inventory(
             BackupDatabaseKind::Tenant
         }
     );
-    let mut expected_preserved = vec!["ryframe_resource_ownership", "seaql_tenant_data_migrations"];
+    let mut expected_preserved = vec![
+        "ryframe_resource_ownership",
+        "seaql_tenant_data_migrations",
+        "biz_data_scope_owner",
+        "biz_data_scope_dept",
+        "biz_data_scope_projection",
+    ];
     if combined {
         expected_preserved.extend([
             "seaql_migrations",
