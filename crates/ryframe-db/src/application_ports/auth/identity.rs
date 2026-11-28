@@ -1,7 +1,5 @@
 use std::sync::Arc;
 
-use ryframe_kernel::AppResult;
-
 use crate::{
     ControlDatabaseCluster, DeptRepository, PermissionRepository, Repository, RoleRepository,
     TenantRepository, UserRepository,

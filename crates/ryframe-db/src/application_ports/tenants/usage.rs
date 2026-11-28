@@ -8,7 +8,6 @@ use crate::{
 use ryframe_application::ports::tenants::{
     TenantCapacityRecord, TenantUsageAggregateRecord, TenantUsageFilter, TenantUsagePersistencePort,
 };
-use ryframe_kernel::AppResult;
 use time::OffsetDateTime;
 
 pub fn port(database: ControlDatabaseCluster) -> Arc<dyn TenantUsagePersistencePort> {
