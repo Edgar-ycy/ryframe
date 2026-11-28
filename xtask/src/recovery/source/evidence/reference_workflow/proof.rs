@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, FixedOffset, Utc};
 use serde_json::{Value, json};
 
 use super::{exact, inputs, native, text};
 use crate::Result;
 pub(super) use crate::recovery::inputs::product_record::product_hash;
+use crate::utc_timestamp::{UtcOrderKey, now_order_key, rfc3339_order_key};
 
 pub(in crate::recovery) fn backup_source(args: &Value) -> Result<Value> {
     exact(
@@ -57,9 +57,9 @@ pub(in crate::recovery) fn backup_source(args: &Value) -> Result<Value> {
         &inventory["captured_at"],
     ]
     .into_iter()
-    .map(|value| DateTime::parse_from_rfc3339(text(value)?).map_err(Into::into))
+    .map(|value| rfc3339_order_key(text(value)?))
     .collect::<Result<Vec<_>>>()?;
-    if times.windows(2).any(|pair| pair[0] > pair[1]) || times[3] > Utc::now() {
+    if times.windows(2).any(|pair| pair[0] > pair[1]) || times[3] > now_order_key() {
         return Err("同代源验证、实际停止观察和正式库存采集时间顺序不成立".into());
     }
     Ok(json!({"source_export":identity,"source_generation":args["descriptor"]}))
@@ -98,11 +98,34 @@ pub(super) fn record(args: &Value) -> Result<Value> {
         &args["record"],
         &args["product_plan"],
     )?;
-    let elapsed = Utc::now().signed_duration_since(started);
-    if elapsed < chrono::Duration::zero() || elapsed > chrono::Duration::hours(1) {
+    verify_record_window(started, now_order_key())?;
+    Ok(Value::Bool(true))
+}
+
+pub(super) fn verify_record_window(
+    (started_seconds, started_nanos): UtcOrderKey,
+    (now_seconds, now_nanos): UtcOrderKey,
+) -> Result<()> {
+    const SECONDS_PER_DAY: i64 = 86_400;
+    const NANOS_PER_SECOND: u32 = 1_000_000_000;
+
+    // 旧减法分别计算 UTC 日期差和日内时间差，只在后一项补偿闰秒。
+    let started_time = started_seconds.rem_euclid(SECONDS_PER_DAY);
+    let now_time = now_seconds.rem_euclid(SECONDS_PER_DAY);
+    let leap_adjustment = if now_time > started_time && started_nanos >= NANOS_PER_SECOND {
+        1
+    } else if now_time < started_time && now_nanos >= NANOS_PER_SECOND {
+        -1
+    } else {
+        0
+    };
+    let seconds = i128::from(now_seconds) - i128::from(started_seconds) + leap_adjustment;
+    let elapsed_nanos =
+        seconds * i128::from(NANOS_PER_SECOND) + i128::from(now_nanos) - i128::from(started_nanos);
+    if !(0..=3600 * i128::from(NANOS_PER_SECOND)).contains(&elapsed_nanos) {
         return Err("恢复操作尚未开始、时钟回退或已超过60分钟".into());
     }
-    Ok(Value::Bool(true))
+    Ok(())
 }
 
 pub(super) fn running_record(
@@ -110,7 +133,7 @@ pub(super) fn running_record(
     manifest: &Value,
     record: &Value,
     product_plan: &Value,
-) -> Result<DateTime<FixedOffset>> {
+) -> Result<UtcOrderKey> {
     exact(
         record,
         &[
@@ -170,9 +193,9 @@ pub(super) fn running_record(
     {
         return Err("还原必须绑定restore-begin的运行中记录和相同精确目标".into());
     }
-    let started = DateTime::parse_from_rfc3339(text(&record["started_at"])?)?;
-    let recovered = DateTime::parse_from_rfc3339(text(&record["recovered_at"])?)?;
-    let captured = DateTime::parse_from_rfc3339(text(&manifest["captured_at"])?)?;
+    let started = rfc3339_order_key(text(&record["started_at"])?)?;
+    let recovered = rfc3339_order_key(text(&record["recovered_at"])?)?;
+    let captured = rfc3339_order_key(text(&manifest["captured_at"])?)?;
     if recovered != captured || recovered > started {
         return Err("恢复记录的恢复点与同一备份清单不一致".into());
     }

@@ -774,6 +774,57 @@ fn product_hash_has_native_field_order_and_record_rejects_changed_embedded_input
 }
 
 #[test]
+fn record_window_preserves_chrono_boundaries_and_leap_seconds() {
+    use crate::utc_timestamp::rfc3339_order_key;
+
+    for (started, now, accepted) in [
+        ("2017-01-01T00:00:00Z", "2017-01-01T00:00:00Z", true),
+        (
+            "2017-01-01T00:00:00.000000001Z",
+            "2017-01-01T00:00:00Z",
+            false,
+        ),
+        ("2017-01-01T00:00:00Z", "2017-01-01T01:00:00Z", true),
+        (
+            "2017-01-01T00:00:00Z",
+            "2017-01-01T01:00:00.000000001Z",
+            false,
+        ),
+        ("2016-12-31T22:59:60.250Z", "2016-12-31T23:59:59.250Z", true),
+        (
+            "2016-12-31T22:59:60.250Z",
+            "2016-12-31T23:59:59.500Z",
+            false,
+        ),
+        ("2016-12-31T23:29:60.250Z", "2017-01-01T00:29:59.500Z", true),
+        ("2016-12-31T23:29:59.500Z", "2017-01-01T00:29:60.250Z", true),
+        (
+            "2016-12-31T23:59:60.250Z",
+            "2017-01-01T02:00:00.250+01:00",
+            true,
+        ),
+        (
+            "2016-12-31T23:59:60.250Z",
+            "2017-01-01T01:00:00.250000001Z",
+            false,
+        ),
+    ] {
+        let elapsed = DateTime::parse_from_rfc3339(now)
+            .unwrap()
+            .signed_duration_since(DateTime::parse_from_rfc3339(started).unwrap());
+        assert_eq!(
+            (Duration::zero()..=Duration::hours(1)).contains(&elapsed),
+            accepted
+        );
+        let result = proof::verify_record_window(
+            rfc3339_order_key(started).unwrap(),
+            rfc3339_order_key(now).unwrap(),
+        );
+        assert_eq!(result.is_ok(), accepted, "{started} 到 {now}");
+    }
+}
+
+#[test]
 fn backup_source_requires_same_inventory_build_configuration_generation_and_ordered_times() {
     let fixture = Fixture::new();
     let descriptor =
