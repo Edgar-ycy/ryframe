@@ -33,16 +33,13 @@ pub(super) fn build_package_blocking(
         .map_err(|error| AppError::Internal(format!("配置资源序列化失败: {error}")))?;
     let counts = resources.counts();
     let item_count = counts.total()?;
-    // 归档清单沿用已发布的生成时间编码，清单字节参与整包摘要。
-    let generated_at =
-        chrono::DateTime::from_timestamp(generated_at.unix_timestamp(), generated_at.nanosecond())
-            .ok_or_else(|| AppError::Internal("配置包清单的生成时间超出 UTC 范围".into()))?;
     let manifest = TenantConfigPackageManifest {
         schema: TENANT_CONFIG_PACKAGE_SCHEMA.to_owned(),
         source_app_version,
         source_tenant_key,
         source_tenant_name,
-        generated_at,
+        // 归档清单沿用旧的 UTC 编码，清单字节参与整包摘要。
+        generated_at: generated_at.into(),
         resource_counts: counts,
         item_count,
         resources_sha256: sha256_hex(&canonical_resources),
@@ -228,7 +225,43 @@ fn validate_uncompressed_size(
 mod tests {
     use super::*;
     use crate::ports::tenant_config::{TenantConfigArchiveContents, TenantConfigArchivePort};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
     use time::macros::datetime;
+
+    const GENERATED_AT: &str = "2026-11-06T21:59:59.123400Z";
+    const GENERATED_MANIFEST: &str = concat!(
+        r#"{"schema":"ryframe.tenant-config/v2","#,
+        r#""source_app_version":"0.13.1","source_tenant_key":"tenant-source","#,
+        r#""source_tenant_name":"来源租户","generated_at":"2026-11-06T21:59:59.123400Z","#,
+        r#""resource_counts":{"departments":0,"posts":0,"dict_types":0,"dict_data":0,"configs":0,"#,
+        r#""permissions":0,"menus":0,"roles":0,"role_permissions":0,"role_custom_departments":0},"#,
+        r#""item_count":0,"resources_sha256":"075bdca3c8f5f55dbe8380ac21510f8f133df0c4601fb98b3d96ba1966afa70c","#,
+        r#""required_capabilities":[],"required_permissions":{"count":0,"#,
+        r#""sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},"required_page_routes":{"count":0,"#,
+        r#""sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}"#,
+    );
+    const RESOURCES: &str = concat!(
+        r#"{"departments":[],"posts":[],"dict_types":[],"dict_data":[],"#,
+        r#""configs":[],"permissions":[],"menus":[],"roles":[]}"#,
+    );
+    const LEGACY_GENERATED_AT: &str = "-10000-02-29T08:15:60.123456 +08::00";
+    const LEGACY_ARCHIVE_SHA: &str =
+        "c1585613c8edd8cd14edd80def87b87b01e5a52d52dd56975147a92d5dc30d8b";
+    // 固定 ZIP 依次包含旧 manifest.json 与原 resources.json。
+    const LEGACY_ARCHIVE: &str = concat!(
+        "UEsDBBQAAAAIAABgfF1pjwDHeQEAAMsCAAANAAAAbWFuaWZlc3QuanNvbrWQS44TMRCGr4JqSyfYbrtj",
+        "+xzsRiOr7C5nWkw/sN0jRVH2LLkAYoU4AhIHCtdASbdIBtbs6q+/Hl/VEXJ4oh7BQjrEhD1tCw04lE0Y",
+        "h9jt370IqCCPcwrkcJrcC6XcjQNYYFteb/nNXfrcBzqAhXXIYv1TM2BPYOH85dv55+df37+eP/2ACvY0",
+        "UMJCrcMCFjacMcY2TGyEec+05co2bMtFLVXz5i3T1jIGFSRaZ4dxHkoGe4SWJkylp6tkFUxjXqO2C8WV",
+        "w0R3ssWCV7VcvLZQ6rt8uXTRPQ3zEqXxmW6R+7vwmgxzLmPvXnOcKugK9QvnUruiZ5efUKjm8tSd8m3A",
+        "OuioolKtJ11rhkFwxVnUkdd1G1mQDePRG+3r1jQeuWkajLhj4fqQj3OXqHUBJ/Tdc1e6C/DD4531ivoI",
+        "N6Q/IFR7FqQURsfAA5cGo48yaGOa6I2QYockOclGGm9qGVAaZQz3O62E10rB6X4d7smlcS4XkP+07vQb",
+        "UEsDBBQAAAAIAABgfF2qf7u3SQAAAHAAAAAOAAAAcmVzb3VyY2VzLmpzb26rVkpJLUgsKslNzSspVrKK",
+        "jtVRKsgvhjFTMpNL4ksqC1KR+SmJJYkQbnJ+XlpmOkxbalFuZnFxZn4eVCA3Na8UyizKz4EYUQsAUEsB",
+        "AhQAFAAAAAgAAGB8XWmPAMd5AQAAywIAAA0AAAAAAAAAAAAAAAAAAAAAAG1hbmlmZXN0Lmpzb25QSwEC",
+        "FAAUAAAACAAAYHxdqn+7t0kAAABwAAAADgAAAAAAAAAAAAAAAACkAQAAcmVzb3VyY2VzLmpzb25QSwUG",
+        "AAAAAAIAAgB3AAAAGQIAAAAA",
+    );
 
     struct ManifestBytes;
 
@@ -248,13 +281,23 @@ mod tests {
 
         fn parse(
             &self,
-            _: &[u8],
-            _: &str,
-            _: &str,
-            _: usize,
-            _: u64,
+            data: &[u8],
+            manifest_name: &str,
+            resources_name: &str,
+            max_uncompressed_bytes: usize,
+            max_compression_ratio: u64,
         ) -> AppResult<TenantConfigArchiveContents> {
-            Err(AppError::Internal("该用例只检查生成时的归档字节".into()))
+            assert_eq!(sha256_hex(data), LEGACY_ARCHIVE_SHA);
+            assert_eq!(manifest_name, MANIFEST_FILE_NAME);
+            assert_eq!(resources_name, RESOURCES_FILE_NAME);
+            assert_eq!(max_uncompressed_bytes, 64 * 1024);
+            assert_eq!(max_compression_ratio, MAX_COMPRESSION_RATIO);
+            Ok(TenantConfigArchiveContents {
+                manifest: GENERATED_MANIFEST
+                    .replace(GENERATED_AT, LEGACY_GENERATED_AT)
+                    .into_bytes(),
+                resources: RESOURCES.as_bytes().to_vec(),
+            })
         }
     }
 
@@ -273,13 +316,26 @@ mod tests {
             TenantConfigPackageLimits::new(64 * 1024, 64 * 1024, 16).unwrap(),
         )
         .unwrap();
-        let mut expected_manifest = generated.manifest.clone();
-        expected_manifest.generated_at =
-            chrono::DateTime::parse_from_rfc3339("2026-11-06T21:59:59.123400Z")
-                .unwrap()
-                .to_utc();
-        let expected = serde_json::to_vec(&expected_manifest).unwrap();
-        assert_eq!(generated.data, expected);
-        assert_eq!(generated.package_sha256, sha256_hex(&expected));
+        assert_eq!(generated.data.as_slice(), GENERATED_MANIFEST.as_bytes());
+        assert_eq!(
+            generated.package_sha256,
+            "44e5b642461eaaa0918396523e0a43c2e5558d1dd5207aceebdb5e2233fdfe3d"
+        );
+    }
+
+    #[test]
+    fn imported_package_keeps_legacy_generated_at_and_original_zip_digest() {
+        let data = STANDARD.decode(LEGACY_ARCHIVE).unwrap();
+        let parsed = parse_package_blocking(
+            &ManifestBytes,
+            &data,
+            TenantConfigPackageLimits::new(64 * 1024, 64 * 1024, 16).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(parsed.package_sha256, LEGACY_ARCHIVE_SHA);
+        assert_eq!(
+            serde_json::to_value(parsed.manifest.generated_at).unwrap(),
+            "-10000-02-29T00:15:60.123456Z"
+        );
     }
 }

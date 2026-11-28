@@ -1,6 +1,7 @@
-use chrono::{DateTime, Utc};
 use ryframe_kernel::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
+
+use crate::ports::utc_timestamp::UtcTimestamp;
 
 use super::super::super::product::CapabilityRequirement;
 
@@ -59,7 +60,7 @@ pub struct TenantConfigPackageManifest {
     pub source_app_version: String,
     pub source_tenant_key: String,
     pub source_tenant_name: String,
-    pub generated_at: DateTime<Utc>,
+    pub generated_at: UtcTimestamp,
     pub resource_counts: TenantConfigResourceCounts,
     pub item_count: usize,
     pub resources_sha256: String,
