@@ -6,10 +6,9 @@ from pathlib import Path
 import subprocess
 
 from devex_clone_model import local_path
-from devex_provenance import worktree_fingerprint
 from restore_build import _native as native_build, file_digest, source_snapshot
 from source_fingerprints import checked_source, reusable_artifact_source
-from source_inventory import _native as native_source
+from source_inventory import _native as native_source, worktree_fingerprint
 
 TOOLS = {"reset": ("bin-reset", "ryframe-reset"), "migrate": ("bin-migrate", "ryframe-migrate"),
          "tenant-data": ("bin-tenant-data", "ryframe-tenant-data")}

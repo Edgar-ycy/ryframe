@@ -88,6 +88,7 @@ fn alias(target: &Path, path: &Path) {
 fn git_observation_binds_raw_patch_untracked_bytes_index_modes_and_deleted_files() {
     let fixture = Fixture::new();
     let root = &fixture.0;
+    fs::write(root.join("a-first.txt"), b"second").unwrap();
     let value = fixture.observe("snapshot");
     let patch = git(root, &["diff", "--binary", "HEAD"]);
     assert_eq!(value["patch"], json!(patch));
@@ -95,10 +96,12 @@ fn git_observation_binds_raw_patch_untracked_bytes_index_modes_and_deleted_files
         value["snapshot"]["patch_sha256"],
         hex::encode(Sha256::digest(&patch))
     );
-    assert_eq!(value["snapshot"]["files"][0]["path"], "新增 文件.txt");
     assert_eq!(
-        value["snapshot"]["files"][0]["sha256"],
-        hex::encode(Sha256::digest(b"first"))
+        value["snapshot"]["files"],
+        json!([
+            {"path":"a-first.txt","sha256":hex::encode(Sha256::digest(b"second"))},
+            {"path":"新增 文件.txt","sha256":hex::encode(Sha256::digest(b"first"))}
+        ])
     );
     let snapshot = fixture.observe("source-snapshot");
     assert_eq!(snapshot["clean"], false);
@@ -114,6 +117,8 @@ fn git_observation_binds_raw_patch_untracked_bytes_index_modes_and_deleted_files
     for bytes in [
         head.as_bytes(),
         diff.as_slice(),
+        b"a-first.txt",
+        b"second",
         "新增 文件.txt".as_bytes(),
         b"first",
     ] {
@@ -142,9 +147,10 @@ fn git_observation_binds_raw_patch_untracked_bytes_index_modes_and_deleted_files
         super::super::inventory_value(&super::super::capture(&relative).unwrap()),
         inventory
     );
-    assert_eq!(inventory["files"].as_array().unwrap().len(), 2);
+    assert_eq!(inventory["files"].as_array().unwrap().len(), 3);
     assert_eq!(inventory["files"][0]["path"], "Cargo.toml");
-    assert_eq!(inventory["files"][1]["path"], "新增 文件.txt");
+    assert_eq!(inventory["files"][1]["path"], "a-first.txt");
+    assert_eq!(inventory["files"][2]["path"], "新增 文件.txt");
     assert_eq!(
         inventory["guard"]["index_sha256"],
         hex::encode(Sha256::digest(git(root, &["ls-files", "--stage", "-z"])))

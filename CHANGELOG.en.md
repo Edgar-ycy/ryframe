@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Worktree fingerprint verification uses the existing Rust source-inventory entry. The duplicate Python algorithm is removed, with real Git regressions retaining multi-file order, length framing, and content-drift coverage.
+
 - SeaORM persistence, migrations, and API contracts use time. The lockfile drops Chrono and the unused Arrow and migration CLI dependencies.
 
 - Backup and recovery receipts and local-date gates now use time while preserving historical formats, leap-second semantics, manifest digests, and expiry rules.

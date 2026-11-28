@@ -2,40 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from pathlib import Path
 
 from restore_build import source_snapshot
 from source_fingerprints import build_source, checked_source, reusable_artifact_source
-from source_inventory import git
-
-
-def worktree_fingerprint(root: Path, commit: str) -> str:
-    # 与 xtask metadata::worktree_fingerprint 使用完全相同的 Git 参数及长度前缀。
-    digest = hashlib.sha256()
-
-    def update(value: bytes) -> None:
-        digest.update(len(value).to_bytes(8, "little"))
-        digest.update(value)
-
-    update(commit.encode())
-    update(git(root, "diff", "--binary", "--no-ext-diff", "HEAD", "--", "."))
-    for raw in git(root, "ls-files", "--others", "--exclude-standard", "-z").split(b"\0"):
-        if not raw:
-            continue
-        relative = Path(raw.decode("utf-8"))
-        path = root / relative
-        if (
-            relative.is_absolute()
-            or ".." in relative.parts
-            or path.is_symlink()
-            or not path.resolve(strict=True).is_relative_to(root.resolve())
-        ):
-            raise ValueError("源码包含越界的未跟踪路径")
-        update(raw)
-        update(path.read_bytes())
-    return "sha256:" + digest.hexdigest()
+from source_inventory import worktree_fingerprint
 
 
 def verify_source(root: Path, receipt: dict, fingerprint: str) -> dict:
