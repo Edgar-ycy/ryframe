@@ -233,6 +233,90 @@ fn live_claim_and_release_require_registered_controller_and_exact_guard() {
 }
 
 #[test]
+fn failed_owner_publication_preserves_unidentified_copy_lock() {
+    use std::{
+        collections::BTreeSet,
+        io::{self, Write},
+    };
+
+    for role in [Role::Target, Role::Ledger] {
+        let fixture = Fixture::new(false);
+        let owner = fixture.register().unwrap();
+        let lock = owner.lock_path(role);
+        let owner_path = lock.join("owner.json");
+        let guard = ProcessGuard::acquire_named(lock.parent().unwrap(), role.guard_name()).unwrap();
+        let ledger = fixture.copy.join("ledger");
+        let directories = [
+            fixture.copy.as_path(),
+            fixture.target.as_path(),
+            ledger.as_path(),
+        ];
+        let members = |directory: &Path| {
+            fs::read_dir(directory)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|entry| entry.as_path() != lock)
+                .collect::<BTreeSet<_>>()
+        };
+        let before_members = directories.map(members);
+        let bindings = [
+            fixture.copy.join("session.json"),
+            PathBuf::from(fixture.owner_binding["path"].as_str().unwrap()),
+            PathBuf::from(owner.binding()["path"].as_str().unwrap()),
+        ];
+        let before_bindings = bindings.each_ref().map(|path| fs::read(path).unwrap());
+        assert!(!lock.exists());
+
+        let mut created = None;
+        let error = owner
+            .claim_lock_with(role, &guard, |path, record| {
+                assert_eq!(path, owner_path.as_path());
+                let (device, inode) = lock_identity(lock).unwrap().unwrap();
+                created = Some((device, inode));
+                assert_eq!(record["device"], device);
+                assert_eq!(record["inode"], inode);
+                assert_eq!(record["role"], role.name());
+                assert_eq!(&record["owner_receipt"], owner.binding());
+                assert!(fs::read_dir(lock).unwrap().next().is_none());
+                publication::publish_with(
+                    path,
+                    record,
+                    |file, bytes| {
+                        file.write_all(&bytes[..7])?;
+                        assert_eq!(file.metadata()?.len(), 7);
+                        Err(io::Error::new(
+                            io::ErrorKind::Interrupted,
+                            "复制锁归属写入中断",
+                        ))
+                    },
+                    |_| panic!("归属写入失败后不得同步"),
+                )
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("写入临时文件失败"));
+        let cause = error.source().unwrap().downcast_ref::<io::Error>().unwrap();
+        assert_eq!(cause.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(cause.to_string(), "复制锁归属写入中断");
+        let created = created.unwrap();
+
+        let assert_unchanged = || {
+            assert_eq!(lock_identity(lock).unwrap(), Some(created));
+            assert!(!owner_path.exists());
+            assert!(fs::read_dir(lock).unwrap().next().is_none());
+            assert_eq!(directories.map(members), before_members);
+            assert_eq!(
+                bindings.each_ref().map(|path| fs::read(path).unwrap()),
+                before_bindings
+            );
+            owner.check().unwrap();
+        };
+        assert_unchanged();
+        assert!(owner.claim_lock(role, &guard).is_err());
+        assert_unchanged();
+    }
+}
+
+#[test]
 fn release_rollback_restores_exact_bytes_and_refuses_to_replace_members() {
     let fixture = Fixture::new(false);
     let owner = fixture.register().unwrap();

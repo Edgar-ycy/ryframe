@@ -205,6 +205,15 @@ impl Owner {
     }
 
     pub(crate) fn claim_lock(&self, role: Role, guard: &ProcessGuard) -> Result<Value> {
+        self.claim_lock_with(role, guard, publication::publish)
+    }
+
+    fn claim_lock_with(
+        &self,
+        role: Role,
+        guard: &ProcessGuard,
+        publish: impl FnOnce(&Path, &Value) -> Result<()>,
+    ) -> Result<Value> {
         self.check_guard(role, guard)?;
         self.check_current_controller()?;
         self.check()?;
@@ -220,7 +229,7 @@ impl Owner {
         {
             return Err("新复制锁目录身份或成员变化，保留现场".into());
         }
-        publication::publish(&path.join("owner.json"), &record)?;
+        publish(&path.join("owner.json"), &record)?;
         self.check_live_lock(role, guard, &record)?;
         Ok(record)
     }
