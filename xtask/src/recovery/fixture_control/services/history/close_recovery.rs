@@ -4,7 +4,8 @@ use crate::recovery::{
     clone::native::resources::common, monitoring::execution::ProtectedInputs,
     runtime::dataset_authority::reads::history as history_reads,
 };
-use std::time::UNIX_EPOCH;
+use crate::utc_timestamp::{UtcOrderKey, rfc3339_order_key};
+use std::time::{Duration, UNIX_EPOCH};
 
 const WINDOWS_REDIS_FILES: &[&str] = &[
     "request.json",
@@ -98,19 +99,20 @@ fn records(
         )?;
         0
     };
-    let before = chrono::DateTime::parse_from_rfc3339(text(failed, "started_at")?)?;
-    let after = chrono::DateTime::parse_from_rfc3339(text(failed, "finished_at")?)?;
+    let before = rfc3339_order_key(text(failed, "started_at")?)?;
+    let after = rfc3339_order_key(text(failed, "finished_at")?)?;
     let modified = history_reads::modified(&exit_path)?;
-    let modified_utc: chrono::DateTime<chrono::Utc> = modified.into();
+    let modified_since_epoch = modified.duration_since(UNIX_EPOCH)?;
+    let modified_key = unix_order_key(modified_since_epoch)?;
     let prior_exit = returncode != 0;
     if prior_exit {
         check(
-            modified_utc < before && before < after,
+            modified_key < before && before < after,
             "Windows Redis 非零退出证据必须早于原失败 close",
         )?;
     } else {
         check(
-            before <= modified_utc && modified_utc <= after && before < after,
+            before <= modified_key && modified_key <= after && before < after,
             "Redis正常退出证据不在原失败close因果时间内",
         )?;
     }
@@ -125,7 +127,7 @@ fn records(
     }
     let mut result = json!({"failed_attempt":failed["number"],"failed_controller":controller(run,failed)?,"failed_sources":failed["sources"],
         "request":binding(&request_path)?,"runtime":binding(&runtime_path)?,"exit":binding(&exit_path)?,
-        "exit_modified_unix_ns":modified.duration_since(UNIX_EPOCH)?.as_nanos().to_string(),"rustfs_tree":binding(&tree_path)?,"redis_files":redis_files(redis,windows)?});
+        "exit_modified_unix_ns":modified_since_epoch.as_nanos().to_string(),"rustfs_tree":binding(&tree_path)?,"redis_files":redis_files(redis,windows)?});
     if prior_exit {
         result["prior_windows_redis_exit"] =
             prior_windows_redis_exit(rustfs, &tree, returncode, before)?;
@@ -143,7 +145,7 @@ fn prior_windows_redis_exit(
     rustfs: &Path,
     tree: &Value,
     returncode: i32,
-    close_started: chrono::DateTime<chrono::FixedOffset>,
+    close_started: UtcOrderKey,
 ) -> Result<Value> {
     let operation = text(tree, "operation_id")?;
     let path = rustfs.join(format!("rustfs-members-{operation}-stopped.json"));
@@ -153,15 +155,19 @@ fn prior_windows_redis_exit(
     )?;
     let receipt = binding(&path)?;
     let modified = history_reads::modified(&path)?;
-    let modified_utc: chrono::DateTime<chrono::Utc> = modified.into();
+    let modified_since_epoch = modified.duration_since(UNIX_EPOCH)?;
     check(
-        modified_utc < close_started
+        unix_order_key(modified_since_epoch)? < close_started
             && binding(&path)? == receipt
             && history_reads::modified(&path)? == modified,
         "Windows Redis 非零退出只允许使用早于原失败 close 的同一 RustFS 成员收据",
     )?;
     Ok(json!({"returncode":returncode,"rustfs_members":receipt,
-        "rustfs_members_modified_unix_ns":modified.duration_since(UNIX_EPOCH)?.as_nanos().to_string()}))
+        "rustfs_members_modified_unix_ns":modified_since_epoch.as_nanos().to_string()}))
+}
+
+fn unix_order_key(duration: Duration) -> Result<UtcOrderKey> {
+    Ok((i64::try_from(duration.as_secs())?, duration.subsec_nanos()))
 }
 
 fn windows_exit(
