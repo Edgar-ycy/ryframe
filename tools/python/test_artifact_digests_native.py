@@ -147,10 +147,6 @@ class NativeDigestTests(unittest.TestCase):
         with patch.object(frozen, "_plain_digest", wraps=frozen._plain_digest) as read:
             invoke(self.value)
             self.assertEqual([call.args[0] for call in read.call_args_list], [self.path, self.path])
-        with frozen.protect_files([self.value]):
-            with patch.object(frozen, "_plain_digest", wraps=frozen._plain_digest) as read:
-                invoke(self.value)
-                self.assertEqual([call.args[0] for call in read.call_args_list], [self.path, self.path])
 
     def test_exception_releases_all_handles(self):
         other = self.directory / "second.exe"
@@ -221,23 +217,6 @@ class NativeDigestTests(unittest.TestCase):
             with self.subTest(values=values), self.assertRaises(ValueError), frozen.protect_binaries(values):
                 pass
         self.writable(payload)
-
-    def test_generic_guard_blocks_a_b_a_and_same_byte_path_replacement(self):
-        payload = self.root / "credential.txt"
-        payload.write_bytes(b"A-private-value")
-        original = payload.read_bytes()
-        binding = {"path": str(payload), "sha256": hashlib.sha256(original).hexdigest()}
-        replacement = self.root / "replacement.txt"
-        replacement.write_bytes(original)
-        with frozen.protect_files([binding]):
-            with self.assertRaises(OSError):
-                payload.write_bytes(b"B-private-value")
-            with self.assertRaises(OSError):
-                os.replace(replacement, payload)
-            self.assertEqual(payload.read_bytes(), original)
-            self.assertEqual(file_digest(payload)["sha256"], binding["sha256"])
-        payload.write_bytes(b"B-private-value")
-        payload.write_bytes(original)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""保护明确登记的 Windows 文件；阶段摘要只复用持有不可写句柄的文件。"""
+"""保护明确登记的 Windows PE；阶段摘要只复用持有不可写句柄的文件。"""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -51,25 +51,7 @@ def _binary_path(path: Path) -> Path:
     return resolved
 
 
-def _regular_path(path: Path) -> Path:
-    if (
-        not path.is_absolute()
-        or not re.fullmatch(r"[a-zA-Z]:", path.drive)
-        or ":" in str(path)[2:]
-        or any(
-            item.is_symlink()
-            or getattr(item.lstat(), "st_file_attributes", 0) & 0x400
-            for item in (path, *path.parents)
-        )
-    ):
-        raise ValueError("阶段保护只接受无链接的本机绝对文件路径")
-    resolved = path.resolve(strict=True)
-    if not resolved.is_file():
-        raise ValueError("阶段保护对象必须是普通文件")
-    return resolved
-
-
-def _bindings(values: list[dict], *, binary: bool) -> dict:
+def _bindings(values: list[dict]) -> dict:
     if not isinstance(values, list) or not values:
         raise ValueError("阶段二进制必须是非空的明确登记集合")
     result = {}
@@ -78,7 +60,7 @@ def _bindings(values: list[dict], *, binary: bool) -> dict:
                 or not isinstance(value["path"], str) or not isinstance(value["sha256"], str)
                 or not re.fullmatch(r"[a-f0-9]{64}", value["sha256"])):
             raise ValueError("阶段二进制须绑定明确路径和 SHA-256")
-        path = (_binary_path if binary else _regular_path)(Path(value["path"]))
+        path = _binary_path(Path(value["path"]))
         key = os.path.normcase(str(path))
         if key in result and result[key][1] != value["sha256"]:
             raise ValueError("同一二进制路径登记了不同摘要")
@@ -148,8 +130,7 @@ def _release(files) -> BaseException | None:
 
 
 class _Protected:
-    def __init__(self, path: Path, expected: str, *, binary: bool):
-        self.binary = binary
+    def __init__(self, path: Path, expected: str):
         self.path, self.kernel, self.handle = path, _kernel(), None
         before = _plain_digest(path)
         if before["sha256"] != expected:
@@ -157,20 +138,19 @@ class _Protected:
         self.handle = _open(self.kernel, path)
         try:
             self.identity = _identity(self.kernel, self.handle)
-            if binary:
-                with path.open("rb") as stream:
-                    if stream.read(2) != b"MZ":
-                        raise ValueError("登记文件不是 Windows 二进制")
-                    stream.seek(0x3C)
-                    header = stream.read(4)
-                    if len(header) != 4:
-                        raise ValueError("Windows 二进制头不完整")
-                    offset = struct.unpack("<I", header)[0]
-                    if not 64 <= offset <= before["bytes"] - 4:
-                        raise ValueError("Windows 二进制头位置无效")
-                    stream.seek(offset)
-                    if stream.read(4) != b"PE\0\0":
-                        raise ValueError("登记文件缺少真实 PE 标识")
+            with path.open("rb") as stream:
+                if stream.read(2) != b"MZ":
+                    raise ValueError("登记文件不是 Windows 二进制")
+                stream.seek(0x3C)
+                header = stream.read(4)
+                if len(header) != 4:
+                    raise ValueError("Windows 二进制头不完整")
+                offset = struct.unpack("<I", header)[0]
+                if not 64 <= offset <= before["bytes"] - 4:
+                    raise ValueError("Windows 二进制头位置无效")
+                stream.seek(offset)
+                if stream.read(4) != b"PE\0\0":
+                    raise ValueError("登记文件缺少真实 PE 标识")
             self.value = _plain_digest(path)
             if self.value != before:
                 raise ValueError("获取保护句柄期间二进制内容变化")
@@ -182,8 +162,7 @@ class _Protected:
             raise
 
     def check(self) -> None:
-        validator = _binary_path if self.binary else _regular_path
-        if self.handle is None or validator(self.path) != self.path:
+        if self.handle is None or _binary_path(self.path) != self.path:
             raise ValueError("文件保护句柄已释放或路径变化")
         if _identity(self.kernel, self.handle) != self.identity:
             raise ValueError("持有文件句柄的身份变化")
@@ -224,12 +203,13 @@ def file_digest(path: Path) -> dict:
 
 
 @contextmanager
-def _protect(bindings: list[dict], *, binary: bool):
+def protect_binaries(bindings: list[dict]):
+    """保护明确登记的 Windows PE；阶段外和非 Windows 不复用摘要。"""
     global _ACTIVE
     if not _WINDOWS:
         yield
         return
-    values = _bindings(bindings, binary=binary)
+    values = _bindings(bindings)
     with _LOCK:
         if _ACTIVE is not None:
             contained = all(
@@ -238,9 +218,8 @@ def _protect(bindings: list[dict], *, binary: bool):
             if (
                 _ACTIVE["thread"] != threading.get_ident()
                 or not contained
-                or _ACTIVE["binary"] is not binary
             ):
-                raise ValueError("嵌套文件保护必须属于同一控制器、模式和登记集合")
+                raise ValueError("嵌套文件保护必须属于同一控制器和登记集合")
             for item in _ACTIVE["files"].values():
                 item.check()
             nested = True
@@ -249,7 +228,7 @@ def _protect(bindings: list[dict], *, binary: bool):
             protected = {}
             try:
                 for key, (path, expected) in values.items():
-                    protected[key] = _Protected(path, expected, binary=binary)
+                    protected[key] = _Protected(path, expected)
             except BaseException as error:
                 cleanup = _release(protected.values())
                 if cleanup is not None:
@@ -258,7 +237,6 @@ def _protect(bindings: list[dict], *, binary: bool):
             _ACTIVE = {
                 "thread": threading.get_ident(),
                 "bindings": values,
-                "binary": binary,
                 "files": protected,
             }
     primary = None
@@ -293,10 +271,10 @@ def protect_binary_invocation(binding: dict):
     if not _WINDOWS:
         yield
         return
-    key, (path, expected) = next(iter(_bindings([binding], binary=True).items()))
+    key, (path, expected) = next(iter(_bindings([binding]).items()))
     protected = None
     with _LOCK:
-        if (_ACTIVE is not None and _ACTIVE["binary"]
+        if (_ACTIVE is not None
                 and _ACTIVE["thread"] == threading.get_ident() and key in _ACTIVE["bindings"]):
             if _ACTIVE["bindings"][key] != (path, expected):
                 raise ValueError("同一二进制路径登记了不同摘要")
@@ -304,7 +282,7 @@ def protect_binary_invocation(binding: dict):
             protected.check()
     owned = protected is None
     if owned:
-        protected = _Protected(path, expected, binary=True)
+        protected = _Protected(path, expected)
     primary = None
     try:
         yield
@@ -325,17 +303,3 @@ def protect_binary_invocation(binding: dict):
             if primary is None:
                 raise cleanup
             primary.add_note(f"单次工具保护收尾同时失败：{type(cleanup).__name__}")
-
-
-@contextmanager
-def protect_binaries(bindings: list[dict]):
-    """保护明确登记的 Windows PE；阶段外和非 Windows 不复用摘要。"""
-    with _protect(bindings, binary=True):
-        yield
-
-
-@contextmanager
-def protect_files(bindings: list[dict]):
-    """在 Windows 上锁住已登记普通文件，阻止阶段中的写入、替换与删除。"""
-    with _protect(bindings, binary=False):
-        yield
