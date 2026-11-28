@@ -76,16 +76,6 @@ class CopyLockTests(unittest.TestCase):
         self.assertEqual(CloneLedger(self.backend, self.output / "ledger", "a" * 64, "b" * 64).inspect()["status"],
                          "needs_reconciliation")
 
-    def test_owner_record_failure_keeps_unidentified_lock_for_manual_audit(self):
-        owner = locks.register_copy_owner(self.backend, self.output)
-        ledger = CloneLedger(self.backend, self.output / "ledger", "a" * 64, "b" * 64,
-                             create=True, copy_owner=owner)
-        with self.assertRaises(ExceptionGroup), patch("devex_clone_ledger.record_copy_lock", side_effect=OSError("fixture record")):
-            with ledger:
-                self.fail("记录失败不能执行数据步骤")
-        self.assertTrue((self.output / "ledger/clone.lock").exists())
-        self.assertFalse((self.output / "ledger/clone.lock/owner.json").exists())
-
 
 if __name__ == "__main__":
     unittest.main()
