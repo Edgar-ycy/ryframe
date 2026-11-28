@@ -6,7 +6,17 @@ use super::{
     request::endpoint,
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use crate::{recovery::clone::native::source, workspace::frontend_script};
+
+const LEGACY_TOOL: &str = "scripts/devex-homepage.mjs";
+const CURRENT_TOOL: &str = "scripts/devex-homepage.ts";
+const TOOL_LIMIT: u64 = 1024 * 1024;
 
 pub(crate) fn visitors(config: &Value) -> NativeResult<Vec<Value>> {
     let cycles = config["contract"]["cycles"]
@@ -28,6 +38,46 @@ pub(crate) fn visitors(config: &Value) -> NativeResult<Vec<Value>> {
     configuration::identities(config, "homepage", "homepage", cycles)
 }
 
+pub(super) fn bound_tool(
+    root: &Path,
+    expected_worktree_fingerprint: &str,
+) -> NativeResult<(PathBuf, Vec<u8>)> {
+    let missing = || Failure::new("frontend_homepage_tool_missing");
+    let changed = || Failure::new("frontend_homepage_tool_changed");
+    let unbound = || Failure::new("frontend_homepage_tool_unbound");
+    let tool = frontend_script(root, LEGACY_TOOL, CURRENT_TOOL).map_err(|_| missing())?;
+    let inventory = source::capture(root).map_err(|_| unbound())?;
+    if inventory.source.worktree_fingerprint != expected_worktree_fingerprint {
+        return Err(changed());
+    }
+    let relative = if tool == root.join(LEGACY_TOOL) {
+        LEGACY_TOOL
+    } else {
+        CURRENT_TOOL
+    };
+    let record = inventory
+        .files
+        .iter()
+        .find(|file| file.path == relative)
+        .ok_or_else(unbound)?;
+    if inventory
+        .source
+        .snapshot
+        .files
+        .iter()
+        .any(|file| file.path == relative)
+    {
+        return Err(unbound());
+    }
+    let bytes = artifacts::read(&tool, TOOL_LIMIT).map_err(|_| missing())?;
+    if artifacts::sha(&bytes) != record.sha256
+        || frontend_script(root, LEGACY_TOOL, CURRENT_TOOL).map_err(|_| changed())? != tool
+    {
+        return Err(changed());
+    }
+    Ok((tool, bytes))
+}
+
 /// 浏览器操作由前端工具承担；后端不复制或内嵌可执行 JS。
 pub(crate) async fn measure(
     config: &Value,
@@ -36,10 +86,7 @@ pub(crate) async fn measure(
     cancel: &Cancellation,
 ) -> NativeResult<Measurement> {
     let identities = visitors(config)?;
-    let tool = input.runner_frontend.join("scripts/devex-homepage.mjs");
-    // 缺失外部工具时保留失败，不退回旧后端浏览器实现。
-    let before = artifacts::read(&tool, 1024 * 1024)
-        .map_err(|_| Failure::new("frontend_homepage_tool_missing"))?;
+    let (tool, before) = bound_tool(&input.runner_frontend, &input.runner_frontend_fingerprint)?;
     let node = crate::process::resolved_executable(&input.driver, "node")
         .map_err(|_| Failure::new("frontend_node_configuration"))?;
     let timeout_ms = config["contract"]["timeout_ms"]
@@ -71,7 +118,9 @@ pub(crate) async fn measure(
         cancel,
     )
     .await?;
-    if artifacts::read(&tool, 1024 * 1024)? != before {
+    let selected = frontend_script(&input.runner_frontend, LEGACY_TOOL, CURRENT_TOOL)
+        .map_err(|_| Failure::new("frontend_homepage_tool_changed"))?;
+    if selected != tool || artifacts::read(&tool, TOOL_LIMIT)? != before {
         return Err(Failure::new("frontend_homepage_tool_changed"));
     }
     let measurement = validate(&response, cycles, &input.cache, &identities)?;

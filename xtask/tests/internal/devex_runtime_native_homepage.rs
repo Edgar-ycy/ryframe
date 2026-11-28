@@ -290,6 +290,78 @@ fn homepage_warm_cycles_require_primed_hits_only_when_successful() {
 }
 
 #[test]
+fn homepage_tool_requires_one_git_bound_entry_and_matching_worktree_fingerprint() {
+    use crate::recovery::clone::native::source;
+
+    let temp = tempfile::Builder::new()
+        .prefix("homepage runner ")
+        .tempdir()
+        .unwrap();
+    let root = temp.path();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(root)
+            .args([
+                "-c",
+                "user.name=RyFrame fixture",
+                "-c",
+                "user.email=fixture@example.test",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let fingerprint = || source::capture(root).unwrap().source.worktree_fingerprint;
+    let verify = |relative, bytes: &[u8]| {
+        let (path, actual) = homepage::bound_tool(root, &fingerprint()).unwrap();
+        assert_eq!(path, root.join(relative));
+        assert_eq!(actual, bytes);
+    };
+    let failure = |expected: &str| homepage::bound_tool(root, expected).unwrap_err().category;
+    let legacy = "scripts/devex-homepage.mjs";
+    let current = "scripts/devex-homepage.ts";
+    git(&["init", "--quiet"]);
+    fs::create_dir(root.join("scripts")).unwrap();
+    fs::write(root.join(legacy), b"legacy").unwrap();
+    git(&["add", "--", legacy]);
+    git(&["commit", "--quiet", "-m", "legacy tool"]);
+    verify(legacy, b"legacy");
+    let frozen = fingerprint();
+
+    git(&["mv", "--", legacy, current]);
+    fs::write(root.join(current), b"native").unwrap();
+    git(&["add", "--", current]);
+    git(&["commit", "--quiet", "-m", "current tool"]);
+    verify(current, b"native");
+    assert_eq!(failure(&frozen), "frontend_homepage_tool_changed");
+    let bound = fingerprint();
+    fs::write(root.join(current), b"mutate").unwrap();
+    assert_eq!(failure(&bound), "frontend_homepage_tool_changed");
+    fs::write(root.join(current), b"native").unwrap();
+
+    fs::write(root.join(legacy), b"shadow").unwrap();
+    assert_eq!(failure(&fingerprint()), "frontend_homepage_tool_missing");
+    fs::remove_file(root.join(legacy)).unwrap();
+    git(&["rm", "--quiet", "--", current]);
+    git(&["commit", "--quiet", "-m", "remove tool"]);
+    fs::create_dir_all(root.join("scripts")).unwrap();
+    fs::write(root.join(current), b"unregistered").unwrap();
+    let inventory = source::capture(root).unwrap();
+    assert!(inventory.files.iter().any(|file| file.path == current));
+    assert_eq!(
+        failure(&inventory.source.worktree_fingerprint),
+        "frontend_homepage_tool_unbound"
+    );
+}
+
+#[test]
 fn missing_frontend_browser_tool_fails_without_falling_back_to_backend_javascript() {
     asynchronous(async {
         let temp = tempfile::tempdir().unwrap();
