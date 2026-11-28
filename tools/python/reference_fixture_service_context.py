@@ -7,10 +7,6 @@ from rate_limit_client import load_app_table
 from fixture_service_client import _invoke
 
 
-def service_run(review: dict) -> Path:
-    return Path(_invoke("service-run", {"review": review}))
-
-
 def application_settings(bootstrap: dict, execution: Path) -> dict:
     """从原生已核验收据明确绑定的配置目录读取应用值。"""
     return load_app_table(execution, {"APP_ENV": "test"}, config_dir=Path(bootstrap["config_dir"]))

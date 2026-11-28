@@ -1,8 +1,10 @@
 //! 只读私有协议的真实进程边界，不启动数据库、缓存或对象服务。
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
+    fs,
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -20,8 +22,17 @@ fn invoke(payload: &[u8], extra: &[&str]) -> std::process::Output {
 }
 
 fn request(operation: &str, arguments: Value) -> Vec<u8> {
+    request_for(
+        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(),
+        operation,
+        arguments,
+    )
+}
+
+fn request_for(backend: &Path, operation: &str, arguments: Value) -> Vec<u8> {
     serde_json::to_vec(&json!({"format_version":1,"operation":operation,
-        "backend":PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap(),"arguments":arguments})).unwrap()
+        "backend":backend,"arguments":arguments}))
+    .unwrap()
 }
 
 fn test_directory() -> tempfile::TempDir {
@@ -114,28 +125,60 @@ fn service_registration_and_observation_reject_escaped_or_unknown_inputs_private
 
 #[test]
 fn service_path_projection_runs_without_python_and_rejects_unknown_fields() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .to_path_buf();
-    let review = json!({"future_root":root.join(".local-tests/reference-fixture/future"),"scopes":{"seed":{"backend_dir":root}}});
-    let output = invoke(&request("service-run", json!({"review":review})), &[]);
+    let fixture = test_directory();
+    let root = fixture.path();
+    fs::write(root.join("existing.txt"), b"existing fixture evidence").unwrap();
+    let snapshot = || {
+        fs::read_dir(root)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                assert!(entry.file_type().unwrap().is_file());
+                (entry.file_name(), fs::read(entry.path()).unwrap())
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let before = snapshot();
+    let future = root
+        .join(".local-tests")
+        .join("reference-fixture")
+        .join("future");
+    let review = json!({"future_root":future,"scopes":{"seed":{"backend_dir":root}}});
+    let project = |args| invoke(&request_for(root, "service-run", args), &[]);
+
+    let output = project(json!({"review":review}));
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     let response = serde_json::from_slice::<Value>(&output.stdout).unwrap();
     assert_eq!(
         PathBuf::from(response["result"].as_str().unwrap()),
-        root.join(".local-tests/reference-fixture/future/service-run")
+        future.join("service-run")
     );
-    let output = invoke(
-        &request(
-            "service-run",
-            json!({"review":review,"private":"private-marker"}),
-        ),
-        &[],
-    );
+    assert_eq!(snapshot(), before);
+
+    for path in [root.join("outside"), future.join("nested")] {
+        let mut invalid = review.clone();
+        invalid["future_root"] = json!(path);
+        let output = project(json!({"review":invalid}));
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stderr.is_empty());
+        let response = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["error"]["code"], "invalid_fixture_history");
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("future_root")
+        );
+        assert_eq!(snapshot(), before);
+    }
+
+    let output = project(json!({"review":review,"private":"private-marker"}));
     assert_eq!(output.status.code(), Some(2));
+    assert!(output.stderr.is_empty());
     assert!(!String::from_utf8_lossy(&output.stdout).contains("private-marker"));
+    assert_eq!(snapshot(), before);
 }
 
 #[test]

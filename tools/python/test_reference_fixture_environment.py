@@ -14,7 +14,6 @@ from workspace_directory import WorkspaceDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import reference_fixture_environment as environment
 from devex_clone_target_binding import REVIEW_FILE_TOOLS, validate_review
-from reference_fixture_service_context import service_run
 from restore_build import file_digest
 from restore_reference_plan import plan_hash
 from source_inventory import snapshot
@@ -92,7 +91,7 @@ class ReferenceFixtureEnvironmentTests(unittest.TestCase):
         ready["tools"].pop("redis_python", None)
         ready["services"]["rustfs"].update(
             scope_id="services-" + ready["scopes"]["seed"]["scope_id"],
-            process_receipt=str(service_run(ready) / "rustfs/process.json"))
+            process_receipt=str(Path(ready["future_root"]) / "service-run/rustfs/process.json"))
         ready["preflight"] = {"format_version": 1, "kind": "reference-fixture-tool-preflight",
                               "status": "verified", "supersedes": environment.bound(predecessor),
                               "tools": observed}
@@ -209,17 +208,6 @@ class ReferenceFixtureEnvironmentTests(unittest.TestCase):
         extra = copy.deepcopy(self.review)
         extra["tools"]["legacy-wrapper"] = {"path": "unused", "sha256": "f" * 64}
         validate_review(extra)
-
-    def test_service_run_rejects_roots_outside_the_business_fixture(self):
-        self.assertEqual(
-            service_run(self.review),
-            Path(self.review["future_root"]) / "service-run",
-        )
-        for value in (str(self.root / "outside"), str(Path(self.review["future_root"]) / "nested")):
-            with self.subTest(value=value):
-                invalid = dict(self.review, future_root=value)
-                with self.assertRaisesRegex(ValueError, "future_root"):
-                    service_run(invalid)
 
     def test_missing_binding_fails_before_any_process(self):
         import reference_fixture_environment_native as native
