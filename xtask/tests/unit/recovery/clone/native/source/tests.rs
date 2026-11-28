@@ -222,6 +222,11 @@ fn frontend_domains_keep_documents_tools_and_unknown_product_inputs() {
             .unwrap()
             .contains(&json!("config/tools.json"))
     );
+
+    assert_frontend_path_digest_changes(&value, &domains);
+}
+
+fn assert_frontend_path_digest_changes(value: &Value, domains: &Value) {
     for path in [
         "playwright.generated.config.ts",
         "tsconfig.test.json",
