@@ -188,12 +188,16 @@ fn stable_b0_paired_runtime_plan_binds_both_products_and_the_shared_runner_argum
 
 #[test]
 fn runtime_preflight_separates_product_from_versioned_runner_frontend() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-        "target/runtime-frontend-preflight-{}",
-        std::process::id()
-    ));
+    let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    fs::create_dir_all(&parent).unwrap();
+    let root = tempfile::Builder::new()
+        .prefix("runtime-frontend-preflight-")
+        .tempdir_in(parent)
+        .unwrap();
+    let root = root.path();
     let product = root.join("product");
-    let runner = root.join("runner");
+    let runner = root.join("ryframe-vue3");
+    let configured_runner = product.join("../ryframe-vue3");
     fs::create_dir_all(&product).unwrap();
     fs::create_dir_all(runner.join("node_modules")).unwrap();
     fs::write(product.join("package.json"), "{}\n").unwrap();
@@ -208,19 +212,38 @@ fn runtime_preflight_separates_product_from_versioned_runner_frontend() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("browser-login-budget.mjs"));
-    for relative in [
-        "scripts/browser-login-budget.mjs",
-        "scripts/browser-login-budget-model.mjs",
-        "scripts/browser-login-ledger.mjs",
-    ] {
-        let path = runner.join(relative);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, "// fixture\n").unwrap();
+    assert!(error.contains("browser-login-budget.ts"));
+    let scripts = runner.join("scripts");
+    fs::create_dir(&scripts).unwrap();
+    let names = [
+        "browser-login-budget",
+        "browser-login-budget-model",
+        "browser-login-ledger",
+    ];
+    for extension in ["mjs", "ts"] {
+        for name in names {
+            fs::write(scripts.join(format!("{name}.{extension}")), "// fixture\n").unwrap();
+        }
+        require_runtime_frontend_layout(&product, &runner, &options).unwrap();
+        require_runtime_frontend_layout(&product, &configured_runner, &options).unwrap();
+        for name in names {
+            fs::remove_file(scripts.join(format!("{name}.{extension}"))).unwrap();
+        }
     }
-    require_runtime_frontend_layout(&product, &runner, &options).unwrap();
+    for name in &names[..2] {
+        fs::write(scripts.join(format!("{name}.ts")), "// fixture\n").unwrap();
+    }
+    let error = require_runtime_frontend_layout(&product, &runner, &options).unwrap_err();
+    assert!(error.to_string().contains("browser-login-ledger.ts"));
+    fs::write(scripts.join("browser-login-ledger.mjs"), "// fixture\n").unwrap();
+    let error = require_runtime_frontend_layout(&product, &runner, &options).unwrap_err();
+    assert!(error.to_string().contains("同一后缀"));
+    fs::write(scripts.join("browser-login-budget.mjs"), "// fixture\n").unwrap();
+    let error = require_runtime_frontend_layout(&product, &runner, &options).unwrap_err();
+    assert!(error.to_string().contains("两个入口"));
     assert!(!product.join("node_modules").exists());
     assert!(!product.join("scripts/browser-login-budget.mjs").exists());
-    fs::remove_dir_all(root).unwrap();
+    assert!(!product.join("scripts/browser-login-budget.ts").exists());
 }
 
 #[test]

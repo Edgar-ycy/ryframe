@@ -2,7 +2,11 @@ use std::{fs, path::Path, process::Command};
 
 use serde::Deserialize;
 
-use crate::Result;
+use crate::{
+    Result,
+    check::consumer_context::selected_frontend_directory,
+    workspace::{frontend_script, root_dir},
+};
 
 use super::{
     metadata::corepack_executable,
@@ -303,26 +307,35 @@ pub(crate) fn require_runtime_frontend_files(
     frontend_root: &Path,
     options: &DevexRunOptions,
 ) -> Result<()> {
-    const FILES: &[&str] = &[
+    let frontend_root = selected_frontend_directory(&root_dir(), frontend_root)?;
+    let script = |legacy, current| {
+        frontend_script(&frontend_root, legacy, current).map_err(|error| {
+            format!(
+                "suite `{}` 的前端共享登录预算文件无效：{error}",
+                options.suite.as_str()
+            )
+        })
+    };
+    let budget = script(
         "scripts/browser-login-budget.mjs",
+        "scripts/browser-login-budget.ts",
+    )?;
+    let model = script(
         "scripts/browser-login-budget-model.mjs",
+        "scripts/browser-login-budget-model.ts",
+    )?;
+    let ledger = script(
         "scripts/browser-login-ledger.mjs",
-    ];
-    let missing = FILES
-        .iter()
-        .filter(|relative| !frontend_root.join(relative).is_file())
-        .copied()
-        .collect::<Vec<_>>();
-    if missing.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "suite `{}` 缺少前端共享登录预算文件：{}",
-            options.suite.as_str(),
-            missing.join("、")
+        "scripts/browser-login-ledger.ts",
+    )?;
+    if budget.extension() != model.extension() || budget.extension() != ledger.extension() {
+        return Err(format!(
+            "suite `{}` 的三个前端共享登录预算文件必须使用同一后缀",
+            options.suite.as_str()
         )
-        .into())
+        .into());
     }
+    Ok(())
 }
 
 fn require_frontend_manifest(

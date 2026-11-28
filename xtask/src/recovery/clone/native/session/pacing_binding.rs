@@ -10,7 +10,11 @@ use crate::{
         validate_local_test_path,
     },
     recovery::clone::native::{json as document, target_verify::input::request::external_file},
+    workspace::frontend_script,
 };
+
+const MODULE_ERROR: &str =
+    "复制后 pacing 前端模块绑定无效或已漂移；核对显式 frontend_root 与 SHA-256，不执行或重放";
 
 pub(crate) fn request(args: &Value) -> Result<Value> {
     document::exact(
@@ -35,14 +39,34 @@ pub(crate) fn request(args: &Value) -> Result<Value> {
         "复制后 pacing 文件绑定",
     )?;
     let state = path(&pacing["bindings"]["login_budget_state"])?;
-    let module = frontend.join("scripts/browser-login-budget.mjs");
+    let mut original = None;
     for _ in 0..2 {
         verify_paths(&backend, &directory, &frontend, &state)?;
+        let module = login_budget_module(&frontend)?;
+        if original
+            .as_ref()
+            .is_some_and(|previous| previous != &module)
+        {
+            return Err(MODULE_ERROR.into());
+        }
         external_file(&json!({"path":module,"sha256":pacing["login_budget_module_sha256"]}))
-            .map_err(|_| "复制后 pacing 前端模块绑定无效或已漂移；核对显式 frontend_root 与 SHA-256，不执行或重放")?;
+            .map_err(|_| MODULE_ERROR)?;
+        original = Some(module);
     }
     verify_paths(&backend, &directory, &frontend, &state)?;
+    if original != Some(login_budget_module(&frontend)?) {
+        return Err(MODULE_ERROR.into());
+    }
     Ok(Value::Null)
+}
+
+fn login_budget_module(frontend: &Path) -> Result<PathBuf> {
+    frontend_script(
+        frontend,
+        "scripts/browser-login-budget.mjs",
+        "scripts/browser-login-budget.ts",
+    )
+    .map_err(|_| MODULE_ERROR.into())
 }
 
 fn path(value: &Value) -> Result<PathBuf> {
@@ -97,6 +121,10 @@ mod tests {
 
     impl Fixture {
         fn new() -> Self {
+            Self::with_extension("mjs")
+        }
+
+        fn with_extension(extension: &str) -> Self {
             let parent = crate::workspace::root_dir().join(".local-tests");
             fs::create_dir_all(&parent).unwrap();
             let temporary = tempfile::Builder::new()
@@ -107,7 +135,7 @@ mod tests {
             let backend = root.join("backend");
             let directory = backend.join(".local-tests/run one");
             let frontend = root.join("frontends/独立 前端");
-            let module = frontend.join("scripts/browser-login-budget.mjs");
+            let module = frontend.join(format!("scripts/browser-login-budget.{extension}"));
             fs::create_dir_all(&directory).unwrap();
             fs::create_dir_all(module.parent().unwrap()).unwrap();
             fs::write(&module, b"module-original").unwrap();
@@ -134,29 +162,48 @@ mod tests {
 
     #[test]
     fn explicit_nonadjacent_frontend_is_read_only_with_absent_or_existing_budget() {
-        let fixture = Fixture::new();
-        assert_ne!(
-            fixture.frontend,
-            fixture.backend.parent().unwrap().join("ryframe-vue3")
-        );
-        assert_eq!(request(&fixture.args).unwrap(), Value::Null);
-        assert!(!fixture.directory.join("post-copy").exists());
-        let state = fixture.directory.join("post-copy/login-budget.json");
-        fs::create_dir(state.parent().unwrap()).unwrap();
-        fs::write(&state, b"existing-budget").unwrap();
-        assert_eq!(request(&fixture.args).unwrap(), Value::Null);
-        assert_eq!(fs::read(&state).unwrap(), b"existing-budget");
-        assert_eq!(fs::read_dir(state.parent().unwrap()).unwrap().count(), 1);
-        assert_eq!(fs::read(&fixture.module).unwrap(), b"module-original");
+        for extension in ["mjs", "ts"] {
+            let fixture = Fixture::with_extension(extension);
+            assert_ne!(
+                fixture.frontend,
+                fixture.backend.parent().unwrap().join("ryframe-vue3")
+            );
+            assert!(!fixture.frontend.join(".git").exists());
+            assert_eq!(request(&fixture.args).unwrap(), Value::Null);
+            assert!(!fixture.directory.join("post-copy").exists());
+            let state = fixture.directory.join("post-copy/login-budget.json");
+            fs::create_dir(state.parent().unwrap()).unwrap();
+            fs::write(&state, b"existing-budget").unwrap();
+            assert_eq!(request(&fixture.args).unwrap(), Value::Null);
+            assert_eq!(fs::read(&state).unwrap(), b"existing-budget");
+            assert_eq!(fs::read_dir(state.parent().unwrap()).unwrap().count(), 1);
+            assert_eq!(fs::read(&fixture.module).unwrap(), b"module-original");
+        }
     }
 
     #[test]
     fn same_length_module_drift_rejects_without_creating_state() {
+        for extension in ["mjs", "ts"] {
+            let fixture = Fixture::with_extension(extension);
+            let changed = vec![b'x'; fs::metadata(&fixture.module).unwrap().len() as usize];
+            fs::write(&fixture.module, &changed).unwrap();
+            fixture.rejected(&fixture.args);
+            assert_eq!(fs::read(&fixture.module).unwrap(), changed);
+        }
+    }
+
+    #[test]
+    fn missing_duplicate_or_non_file_module_rejects_without_using_an_alternate() {
         let fixture = Fixture::new();
-        let changed = vec![b'x'; fs::metadata(&fixture.module).unwrap().len() as usize];
-        fs::write(&fixture.module, &changed).unwrap();
+        let duplicate = fixture.module.with_extension("ts");
+        fs::write(&duplicate, b"module-original").unwrap();
         fixture.rejected(&fixture.args);
-        assert_eq!(fs::read(&fixture.module).unwrap(), changed);
+        fs::remove_file(&duplicate).unwrap();
+        fs::create_dir(&duplicate).unwrap();
+        fixture.rejected(&fixture.args);
+        fs::remove_dir(&duplicate).unwrap();
+        fs::remove_file(&fixture.module).unwrap();
+        fixture.rejected(&fixture.args);
     }
 
     #[test]

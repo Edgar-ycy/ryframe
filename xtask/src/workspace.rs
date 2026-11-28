@@ -1,9 +1,13 @@
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
-use crate::Result;
+use crate::{
+    Result,
+    local_test_path::{LocalTestPathKind, validate_absolute_path},
+};
 
 /// 返回后端 Cargo Workspace 根目录。
 pub(crate) fn root_dir() -> PathBuf {
@@ -24,6 +28,34 @@ pub(crate) fn root_dir() -> PathBuf {
 pub(crate) fn default_frontend_dir() -> Result<PathBuf> {
     let root = root_dir();
     Ok(ryframe_config::ToolSettings::load(&root)?.frontend_dir(&root))
+}
+
+/// 从显式前端根核对同一脚本的两条登记路径，只允许其中一个普通文件存在。
+pub(crate) fn frontend_script(
+    root: &Path,
+    legacy: &'static str,
+    current: &'static str,
+) -> Result<PathBuf> {
+    validate_absolute_path(root, LocalTestPathKind::ExistingDirectory)?;
+    let entry = |relative: &str| -> Result<Option<PathBuf>> {
+        let path = root.join(relative);
+        match fs::symlink_metadata(&path) {
+            Ok(_) => Ok(Some(validate_absolute_path(
+                &path,
+                LocalTestPathKind::ExistingFile,
+            )?)),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                validate_absolute_path(&path, LocalTestPathKind::OutputFile)?;
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
+        }
+    };
+    match (entry(legacy)?, entry(current)?) {
+        (Some(path), None) | (None, Some(path)) => Ok(path),
+        (None, None) => Err(format!("前端脚本缺少入口：{legacy} 或 {current}").into()),
+        (Some(_), Some(_)) => Err(format!("前端脚本存在两个入口：{legacy} 和 {current}").into()),
+    }
 }
 
 /// 删除显式隔离根目录内的单个子目录，并拒绝越界或根目录目标。
