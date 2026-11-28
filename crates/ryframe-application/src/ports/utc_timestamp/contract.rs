@@ -417,6 +417,7 @@ mod tests {
         for (input, error) in [
             ("2016-12-31T23:59:60.123456Z", "时间不能精确表示闰秒"),
             ("+10000-01-01T00:00:00Z", super::super::OUT_OF_RANGE),
+            ("9999-12-31T23:59:00-00:01", super::super::OUT_OF_RANGE),
         ] {
             assert!(from_text(input).as_offset_date_time().is_none());
             let mut invalid = value.clone();

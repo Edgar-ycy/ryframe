@@ -25,7 +25,6 @@ fn generated_post_router_composes_with_manual_export_extension() {
 #[test]
 fn message_response_preserves_utc_precision_null_and_schema() {
     use ryframe_api::message_presenter::MessageVo;
-    use ryframe_application::ports::utc_timestamp::from_chrono;
     use serde_json::json;
     use time::{OffsetDateTime, UtcOffset};
     use utoipa::PartialSchema;
@@ -83,10 +82,6 @@ fn message_response_preserves_utc_precision_null_and_schema() {
             }
         );
     }
-    let leap = "2016-12-31T23:59:60.123456Z".parse().unwrap();
-    assert!(from_chrono(leap).is_err());
-    let out_of_range = "9999-12-31T23:59:00-00:01".parse().unwrap();
-    assert!(from_chrono(out_of_range).is_err());
 }
 
 #[test]
