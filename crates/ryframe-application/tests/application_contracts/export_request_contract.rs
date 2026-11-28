@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use ryframe_application::{ports::export::*, system::operations::*};
 use ryframe_kernel::*;
 
@@ -107,10 +106,7 @@ mod filters {
     fn log_filters_preserve_legacy_selection_bytes_and_request_fingerprints() {
         for fraction in ["", ".120", ".123400", ".123456700"] {
             let input = format!("1970-01-01T07:59:59{fraction}+08:00");
-            let legacy_time = DateTime::parse_from_rfc3339(&input)
-                .unwrap()
-                .with_timezone(&Utc);
-            let timestamp = serde_json::to_string(&legacy_time).unwrap();
+            let timestamp = format!(r#""1969-12-31T23:59:59{fraction}Z""#);
             let operation = OperLogExportFilter::new(
                 Some("operator".into()),
                 Some("1".into()),
@@ -126,9 +122,10 @@ mod filters {
             )
             .unwrap();
 
-            for (selection, name, begin, end, permission) in [
+            for (selection, resource, name, begin, end, permission) in [
                 (
                     ExportSelection::OperLogs(operation),
+                    "operlogs",
                     "oper_name",
                     timestamp.as_str(),
                     "null",
@@ -136,13 +133,13 @@ mod filters {
                 ),
                 (
                     ExportSelection::LoginLogs(login),
+                    "loginlogs",
                     "user_name",
                     "null",
                     timestamp.as_str(),
                     "system:logininfor:export",
                 ),
             ] {
-                let resource = selection.resource();
                 let legacy = format!(
                     r#"{{"resource":"{resource}","filter":{{"{name}":"operator","status":"1","begin_time":{begin},"end_time":{end}}}}}"#
                 );
@@ -396,7 +393,8 @@ mod types {
             let input = format!("2026-08-20T13:00:00{fraction}+01:00");
             let instant = OffsetDateTime::parse(&input, &Rfc3339).unwrap();
             let request = snapshot_request(instant);
-            let legacy = legacy_snapshot_bytes(&request);
+            let legacy =
+                legacy_snapshot_bytes(&request, &format!("2026-08-20T12:00:00{fraction}Z"));
             assert_eq!(serde_json::to_vec(&request).unwrap(), legacy);
             let restored: StoredExportRequest = serde_json::from_slice(&legacy).unwrap();
             assert_eq!(restored.snapshot_at.offset(), UtcOffset::UTC);
@@ -457,26 +455,42 @@ mod types {
         }
     }
 
-    fn legacy_snapshot_bytes(request: &StoredExportRequest) -> Vec<u8> {
+    fn legacy_snapshot_bytes(request: &StoredExportRequest, snapshot_at: &str) -> Vec<u8> {
         #[derive(Serialize)]
         struct LegacySnapshot<'a> {
             request_version: u16,
-            selection: &'a ExportSelection,
+            selection: LegacySelection,
             authorization_fingerprint: &'a str,
-            snapshot_at: DateTime<Utc>,
+            snapshot_at: &'a str,
             upper_id: i64,
             matched_rows: u64,
         }
 
+        #[derive(Serialize)]
+        struct LegacySelection {
+            resource: &'static str,
+            filter: LegacyRoleFilter,
+        }
+
+        #[derive(Serialize)]
+        struct LegacyRoleFilter {
+            name: &'static str,
+            code: Option<&'static str>,
+            status: &'static str,
+        }
+
         serde_json::to_vec(&LegacySnapshot {
             request_version: request.request_version,
-            selection: &request.selection,
+            selection: LegacySelection {
+                resource: "roles",
+                filter: LegacyRoleFilter {
+                    name: "ops",
+                    code: None,
+                    status: "0",
+                },
+            },
             authorization_fingerprint: &request.authorization_fingerprint,
-            snapshot_at: DateTime::from_timestamp(
-                request.snapshot_at.unix_timestamp(),
-                request.snapshot_at.nanosecond(),
-            )
-            .unwrap(),
+            snapshot_at,
             upper_id: request.upper_id,
             matched_rows: request.matched_rows,
         })
