@@ -1,5 +1,6 @@
-use chrono::{DateTime, Utc};
+use crate::ports::utc_timestamp::{UtcTimestamp, contract_offset};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 /// 外部工具完成一致性备份后提交的清单；不包含凭据或数据库连接串。
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -8,10 +9,12 @@ pub struct BackupManifest {
     pub id: String,
     pub scope_id: String,
     pub source_sha: String,
-    pub quiesced_at: DateTime<Utc>,
-    pub captured_at: DateTime<Utc>,
-    pub completed_at: DateTime<Utc>,
-    pub retention_until: DateTime<Utc>,
+    pub quiesced_at: UtcTimestamp,
+    #[serde(with = "contract_offset")]
+    pub captured_at: OffsetDateTime,
+    pub completed_at: UtcTimestamp,
+    #[serde(with = "contract_offset")]
+    pub retention_until: OffsetDateTime,
     pub control_schema_fingerprint: String,
     pub tenant_schema_fingerprint: String,
     pub databases: Vec<DatabaseBackup>,

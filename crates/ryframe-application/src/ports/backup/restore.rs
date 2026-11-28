@@ -1,7 +1,8 @@
-use chrono::{DateTime, Duration, Utc};
+use crate::ports::utc_timestamp::{UtcTimestamp, contract_offset};
 use ryframe_kernel::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use time::{Duration, OffsetDateTime};
 
 use super::{BackupTableDigest, backup_content_hash, has_storage_timestamp_precision};
 
@@ -12,7 +13,7 @@ pub struct RestorePlan {
     pub id: String,
     pub backup_id: String,
     pub scope_id: String,
-    pub fault_at: DateTime<Utc>,
+    pub fault_at: UtcTimestamp,
     pub databases: Vec<RestoreDatabase>,
     pub object_endpoint: String,
     pub object_prefix: String,
@@ -119,10 +120,13 @@ pub struct RestoreRecord {
     pub plan: RestorePlan,
     pub plan_hash: String,
     pub status: RestoreStatus,
-    pub started_at: DateTime<Utc>,
-    pub data_verified_at: Option<DateTime<Utc>>,
-    pub completed_at: Option<DateTime<Utc>>,
-    pub recovered_at: DateTime<Utc>,
+    #[serde(with = "contract_offset")]
+    pub started_at: OffsetDateTime,
+    pub data_verified_at: Option<UtcTimestamp>,
+    #[serde(default, with = "contract_offset::option")]
+    pub completed_at: Option<OffsetDateTime>,
+    #[serde(with = "contract_offset")]
+    pub recovered_at: OffsetDateTime,
     pub failure: Option<String>,
 }
 
@@ -169,12 +173,13 @@ pub fn validate_restore_advance(expected: &RestoreRecord, next: &RestoreRecord) 
 
 /// 校验任意已持久化恢复记录的摘要、状态与时间投影。
 pub fn validate_restore_record(record: &RestoreRecord) -> AppResult<()> {
+    let started = UtcTimestamp::from(record.started_at);
     let timestamps = [
         Some(record.plan.fault_at),
-        Some(record.started_at),
+        Some(started),
         record.data_verified_at,
-        record.completed_at,
-        Some(record.recovered_at),
+        record.completed_at.map(UtcTimestamp::from),
+        Some(UtcTimestamp::from(record.recovered_at)),
     ];
     if timestamps
         .into_iter()
@@ -188,13 +193,13 @@ pub fn validate_restore_record(record: &RestoreRecord) -> AppResult<()> {
         ));
     }
     let verified = record.data_verified_at.is_some_and(|verified| {
-        verified >= record.started_at && verified - record.started_at <= Duration::hours(1)
+        verified >= started && verified.signed_duration_since(started) <= Duration::hours(1)
     });
     let verified_or_absent = record.data_verified_at.is_none() || verified;
     let completed_after = |minimum| {
         record
             .completed_at
-            .is_some_and(|completed| completed >= minimum)
+            .is_some_and(|completed| UtcTimestamp::from(completed) >= minimum)
     };
     let failure = record
         .failure
@@ -219,7 +224,7 @@ pub fn validate_restore_record(record: &RestoreRecord) -> AppResult<()> {
         }
         RestoreStatus::Failed => {
             verified_or_absent
-                && completed_after(record.data_verified_at.unwrap_or(record.started_at))
+                && completed_after(record.data_verified_at.unwrap_or(started))
                 && failure
         }
     };
@@ -251,8 +256,8 @@ pub struct RestoreBusinessProof {
     pub target_plan_sha256: String,
     pub source_generation_sha256: String,
     pub dataset_lineage_sha256: String,
-    pub started_at: DateTime<Utc>,
-    pub completed_at: DateTime<Utc>,
+    pub started_at: UtcTimestamp,
+    pub completed_at: UtcTimestamp,
     pub scenarios: Vec<RestoreScenarioResult>,
     pub unexpected_console_messages: u64,
     pub unexpected_network_failures: u64,

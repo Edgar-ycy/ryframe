@@ -1,7 +1,7 @@
 use crate::{
     DbResultExt,
     entities::tenant::data_backup_point,
-    repositories::{RegisterTenantDataBackupPoint, TenantDataRepository, utc_time_from_chrono},
+    repositories::{RegisterTenantDataBackupPoint, TenantDataRepository},
 };
 use ryframe_application::ports::backup::{BackupDatabaseKind, BackupRecord, DatabaseBackup};
 use ryframe_kernel::{AppError, AppResult};
@@ -41,7 +41,7 @@ pub(super) async fn save<C: ConnectionTrait>(db: &C, record: &BackupRecord) -> A
         } else {
             let id = crate::next_id()?;
             repository
-                .insert_backup(db, registration_command(record, target, reference, id)?)
+                .insert_backup(db, registration_command(record, target, reference, id))
                 .await?;
         }
     }
@@ -59,7 +59,7 @@ pub(super) async fn lock_projection<C: ConnectionTrait>(
         .lock_backup_by_provider_ref(db, &reference)
         .await?
         .ok_or_else(|| AppError::Database("备份点权威投影不可读".into()))?;
-    let expected = registration_command(record, target, reference, existing.id)?;
+    let expected = registration_command(record, target, reference, existing.id);
     validate_projection(&existing, &expected)?;
     Ok((existing, expected))
 }
@@ -69,32 +69,28 @@ fn registration_command(
     target: &DatabaseBackup,
     reference: String,
     id: i64,
-) -> AppResult<RegisterTenantDataBackupPoint> {
+) -> RegisterTenantDataBackupPoint {
+    let manifest = &record.manifest;
     let placement = (!target.shared)
         .then(|| target.placements.first())
         .flatten();
-    let captured_at =
-        utc_time_from_chrono(record.manifest.captured_at).db_context("备份点采集时间")?;
-    let retention_until =
-        utc_time_from_chrono(record.manifest.retention_until).db_context("备份点保留期限")?;
-    let now = utc_time_from_chrono(record.checked_at).db_context("备份点校验时间")?;
-    Ok(RegisterTenantDataBackupPoint {
+    RegisterTenantDataBackupPoint {
         id,
         scope: if target.shared { "shard" } else { "tenant" }.into(),
         tenant_id: placement.map(|item| item.tenant_id.clone()),
         target_key: target.key.clone(),
         placement_generation: placement.map(|item| item.generation),
-        schema_fingerprint: record.manifest.tenant_schema_fingerprint.clone(),
+        schema_fingerprint: manifest.tenant_schema_fingerprint.clone(),
         provider_ref: reference,
-        captured_at,
+        captured_at: manifest.captured_at,
         checksum: Some(record.manifest_hash.clone()),
         validation_status: if record.valid { "valid" } else { "invalid" }.into(),
         validation_detail: record.failure.clone(),
-        retention_until,
-        expires_at: Some(retention_until),
+        retention_until: manifest.retention_until,
+        expires_at: Some(manifest.retention_until),
         created_by: None,
-        now,
-    })
+        now: record.checked_at,
+    }
 }
 
 fn validate_projection(
@@ -123,19 +119,19 @@ fn validate_projection(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{DateTime, Duration};
     use ryframe_application::ports::backup::{BackupManifest, BackupPlacement};
+    use time::{Duration, OffsetDateTime};
 
     fn record(valid: bool, failure: Option<&str>) -> BackupRecord {
-        let now = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
         BackupRecord {
             manifest: BackupManifest {
                 id: "backup-1".into(),
                 scope_id: "source".into(),
                 source_sha: "a".repeat(40),
-                quiesced_at: now - Duration::hours(2),
+                quiesced_at: (now - Duration::hours(2)).into(),
                 captured_at: now - Duration::hours(1),
-                completed_at: now - Duration::minutes(1),
+                completed_at: (now - Duration::minutes(1)).into(),
                 retention_until: now + Duration::days(7),
                 control_schema_fingerprint: "b".repeat(16),
                 tenant_schema_fingerprint: "c".repeat(64),
@@ -176,8 +172,7 @@ mod tests {
             &target(true),
             "backup-set:backup-1:target-1".into(),
             42,
-        )
-        .unwrap();
+        );
         assert_eq!(invalid.validation_status, "invalid");
         assert_eq!(invalid.validation_detail.as_deref(), Some("校验和错误"));
         assert_eq!((invalid.scope.as_str(), invalid.tenant_id), ("shard", None));
@@ -187,8 +182,7 @@ mod tests {
             &target(false),
             "backup-set:backup-1:target-1".into(),
             43,
-        )
-        .unwrap();
+        );
         assert_eq!(valid.validation_status, "valid");
         assert_eq!(valid.validation_detail, None);
         assert_eq!(valid.scope, "tenant");
@@ -203,8 +197,7 @@ mod tests {
             &target(true),
             "backup-set:backup-1:target-1".into(),
             42,
-        )
-        .unwrap();
+        );
         let mut model = data_backup_point::Model {
             id: command.id,
             scope: command.scope.clone(),

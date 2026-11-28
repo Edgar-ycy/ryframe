@@ -2,10 +2,9 @@ use super::{
     ControlDatabaseCluster, application_ports, execute, install_test_database_id_generator,
     require_count, run_mysql_test,
 };
-use chrono::{DateTime, Duration, Utc};
 use ryframe_application::ports::backup::*;
 use sea_orm::{IsolationLevel, TransactionTrait};
-use time::{OffsetDateTime, UtcOffset, macros::offset};
+use time::{Duration, OffsetDateTime, UtcOffset, macros::offset};
 
 #[path = "backup/restore_safety.rs"]
 mod restore_safety;
@@ -20,10 +19,8 @@ fn check(condition: bool, message: &str) -> Result<(), String> {
     }
 }
 
-fn health_observation(value: DateTime<Utc>) -> OffsetDateTime {
-    ryframe_application::ports::utc_timestamp::from_chrono(value)
-        .expect("备份健康测试时刻必须可表示为 UTC")
-        .to_offset(offset!(+05:30))
+fn health_observation(value: OffsetDateTime) -> OffsetDateTime {
+    value.to_offset(offset!(+05:30))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -33,7 +30,7 @@ async fn backup_transactions_health_and_restore_states_use_real_mysql() {
         ryframe_db::migration::up(&database, Some(&super::bootstrap_hashes())).await.map_err(|error| error.to_string())?;
         let repository = application_ports::backup::port(ControlDatabaseCluster::single(database.clone()));
         let now = verify_database_clock(repository.as_ref(), &database).await?;
-        let now = DateTime::from_timestamp(now.timestamp(), 123_456_000).ok_or("数据库时间无效")?;
+        let now = now.replace_nanosecond(123_456_000).map_err(|error| error.to_string())?;
         let record = record(now);
         let transaction = repository.begin().await.map_err(|error| error.to_string())?;
         transaction.save_backup(&record).await.map_err(|error| error.to_string())?;
@@ -55,14 +52,15 @@ async fn backup_transactions_health_and_restore_states_use_real_mysql() {
         check_restores(repository.as_ref(), &database, &record, now).await?;
         check_registration_concurrency(repository.as_ref(), &database, now).await?;
         require_count(&database, "SELECT COUNT(*) AS value FROM sys_tenant_data_backup_point WHERE last_restore_drill_at IS NOT NULL", 1).await?;
-        check_projection_corruption(repository.as_ref(), &database, now).await
+        check_projection_corruption(repository.as_ref(), &database, now).await?;
+        check_legacy_json_roundtrip(repository.as_ref(), now).await
     }).await;
 }
 
 async fn verify_database_clock(
     repository: &dyn BackupRepository,
     database: &sea_orm::DatabaseConnection,
-) -> Result<DateTime<Utc>, String> {
+) -> Result<OffsetDateTime, String> {
     let before = ryframe_db::repositories::database_utc_now_time(database)
         .await
         .map_err(|error| error.to_string())?;
@@ -73,15 +71,91 @@ async fn verify_database_clock(
     let after = ryframe_db::repositories::database_utc_now_time(database)
         .await
         .map_err(|error| error.to_string())?;
-    let value =
-        DateTime::from_timestamp(now.unix_timestamp(), now.nanosecond()).ok_or("数据库时间无效")?;
     check(
         now.offset() == UtcOffset::UTC
             && now.nanosecond().is_multiple_of(1_000)
             && (before..=after).contains(&now),
         "备份仓储时钟必须落在数据库 UTC 微秒读数之间",
     )?;
-    Ok(value)
+    Ok(now)
+}
+
+async fn check_legacy_json_roundtrip(
+    repository: &dyn BackupRepository,
+    now: OffsetDateTime,
+) -> Result<(), String> {
+    // 摘要基于旧 Chrono 合同的规范 JSON 字节预先计算，不用待测序列化生成期望值。
+    const MANIFEST: &str = concat!(
+        r#"{"id":"backup-legacy-utc","#,
+        r#""scope_id":"legacy-utc","#,
+        r#""source_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","#,
+        r#""quiesced_at":"-10000-01-01T00:00:00Z","#,
+        r#""captured_at":"2016-12-31T23:59:59.123456Z","#,
+        r#""completed_at":"2016-12-31T23:59:60.123456Z","#,
+        r#""retention_until":"9999-01-01T00:00:00Z","#,
+        r#""control_schema_fingerprint":"1111111111111111","#,
+        r#""tenant_schema_fingerprint":"2222222222222222222222222222222222222222222222222222222222222222","#,
+        r#""databases":[{"key":"shared-control","kind":"control","server_uuid":"source-server","database":"source_database","#,
+        r#""shared":false,"placements":[],"tables":[{"table":"business_records","rows":1,"#,
+        r#""sha256":"3333333333333333333333333333333333333333333333333333333333333333"}]}],"#,
+        r#""objects":[],"artifacts":[{"resource":"db:shared-control","relative_path":"source.sql","bytes":1,"#,
+        r#""sha256":"4444444444444444444444444444444444444444444444444444444444444444"}]}"#,
+    );
+    const PLAN: &str = concat!(
+        r#"{"id":"restore-legacy-utc","#,
+        r#""backup_id":"backup-legacy-utc","#,
+        r#""scope_id":"legacy-isolated","#,
+        r#""fault_at":"2016-12-31T23:59:60.654321Z","#,
+        r#""databases":[{"source_key":"shared-control","target_key":"isolated-control","#,
+        r#""server_uuid":"target-server","database":"target_database"}],"#,
+        r#""object_endpoint":"http://127.0.0.1:19000","#,
+        r#""object_prefix":"legacy-isolated/","#,
+        r#""api_ready_url":"http://127.0.0.1:18080/readyz","#,
+        r#""worker_ready_url":"http://127.0.0.1:19091/readyz","#,
+        r#""frontend_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#,
+    );
+    let backup = BackupRecord {
+        manifest: serde_json::from_str(MANIFEST).map_err(|error| error.to_string())?,
+        manifest_hash: "92d5a23cd590ecd4cceacf63931950c3170b002f5d879e1e6376941d92e2380b".into(),
+        valid: true,
+        checked_at: now,
+        failure: None,
+    };
+    let restore = RestoreRecord {
+        plan: serde_json::from_str(PLAN).map_err(|error| error.to_string())?,
+        plan_hash: "e36cb0cd23fed456fa4b6553a5470ffe6ed455ee6da8609fbef8bd5c24944ec0".into(),
+        status: RestoreStatus::Running,
+        started_at: now,
+        data_verified_at: None,
+        completed_at: None,
+        recovered_at: backup.manifest.captured_at,
+        failure: None,
+    };
+    let transaction = repository
+        .begin()
+        .await
+        .map_err(|error| error.to_string())?;
+    let stored_backup = transaction
+        .save_backup(&backup)
+        .await
+        .map_err(|error| error.to_string())?;
+    let stored_restore = transaction
+        .create_restore(&restore)
+        .await
+        .map_err(|error| error.to_string())?;
+    check(
+        stored_backup == backup
+            && stored_restore == restore
+            && serde_json::to_string(&stored_backup.manifest).map_err(|error| error.to_string())?
+                == MANIFEST
+            && serde_json::to_string(&stored_restore.plan).map_err(|error| error.to_string())?
+                == PLAN,
+        "旧闰秒或扩展年份经过 MySQL 权威读回后，原规范字节或摘要发生变化",
+    )?;
+    transaction
+        .commit()
+        .await
+        .map_err(|error| error.to_string())
 }
 
 async fn save(repository: &dyn BackupRepository, record: &BackupRecord) -> Result<(), String> {
@@ -103,7 +177,7 @@ async fn check_health(
     repository: &dyn BackupRepository,
     database: &sea_orm::DatabaseConnection,
     record: &BackupRecord,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), String> {
     let required = repository
         .required_resources()
@@ -114,10 +188,7 @@ async fn check_health(
         "初始化控制库必须登记控制目标及五个对象桶",
     )?;
     let scope = &record.manifest.scope_id;
-    let captured = record.manifest.captured_at;
-    let expected_capture = OffsetDateTime::from_unix_timestamp(captured.timestamp())
-        .and_then(|time| time.replace_nanosecond(captured.timestamp_subsec_nanos()))
-        .map_err(|error| error.to_string())?;
+    let expected_capture = record.manifest.captured_at;
     let health = repository
         .health(scope, &required, health_observation(now))
         .await
@@ -177,7 +248,7 @@ async fn check_restores(
     repository: &dyn BackupRepository,
     database: &sea_orm::DatabaseConnection,
     backup: &BackupRecord,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), String> {
     let required = backup.manifest.resource_keys();
     check_overdue_restore(repository, backup, &required, now).await?;
@@ -194,7 +265,7 @@ async fn check_overdue_restore(
     repository: &dyn BackupRepository,
     backup: &BackupRecord,
     required: &[String],
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), String> {
     let overdue = restore_record(
         backup,
@@ -216,7 +287,7 @@ async fn check_overdue_restore(
 async fn check_restore_create_wait(
     repository: &dyn BackupRepository,
     backup: &BackupRecord,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), String> {
     let concurrent = restore_record(
         backup,
@@ -275,7 +346,7 @@ async fn check_restore_projection_rollback(
     repository: &dyn BackupRepository,
     database: &sea_orm::DatabaseConnection,
     backup: &BackupRecord,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), String> {
     let rollback_running = restore_record(
         backup,
@@ -286,7 +357,7 @@ async fn check_restore_projection_rollback(
     persist_create(repository, &rollback_running).await?;
     let mut rollback_verified = rollback_running.clone();
     rollback_verified.status = RestoreStatus::DataVerified;
-    rollback_verified.data_verified_at = Some(now - Duration::seconds(5));
+    rollback_verified.data_verified_at = Some((now - Duration::seconds(5)).into());
     let rollback_verified =
         persist_advance(repository, &rollback_running, &rollback_verified).await?;
     execute(
@@ -332,7 +403,7 @@ async fn check_restore_projection_rollback(
 async fn check_restore_success_and_cas(
     repository: &dyn BackupRepository,
     backup: &BackupRecord,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), String> {
     let running = restore_record(backup, "restore-success", now, now - Duration::seconds(60));
     let created = persist_create(repository, &running).await?;
@@ -361,7 +432,7 @@ async fn check_restore_success_and_cas(
     stale.started_at -= Duration::seconds(1);
     let mut stale_next = stale.clone();
     stale_next.status = RestoreStatus::DataVerified;
-    stale_next.data_verified_at = Some(now - Duration::seconds(30));
+    stale_next.data_verified_at = Some((now - Duration::seconds(30)).into());
     let error = persist_advance(repository, &stale, &stale_next)
         .await
         .unwrap_err();
@@ -369,7 +440,7 @@ async fn check_restore_success_and_cas(
 
     let mut verified = running.clone();
     verified.status = RestoreStatus::DataVerified;
-    verified.data_verified_at = Some(now - Duration::seconds(30));
+    verified.data_verified_at = Some((now - Duration::seconds(30)).into());
     let verified = persist_advance(repository, &running, &verified).await?;
     let mut succeeded = verified.clone();
     succeeded.status = RestoreStatus::Succeeded;
@@ -411,7 +482,7 @@ async fn check_failed_restore_and_health(
     repository: &dyn BackupRepository,
     backup: &BackupRecord,
     required: &[String],
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), String> {
     let running_failure =
         restore_record(backup, "restore-failure", now, now - Duration::seconds(90));
@@ -455,7 +526,7 @@ async fn check_restore_drill_monotonic(
     repository: &dyn BackupRepository,
     database: &sea_orm::DatabaseConnection,
     backup: &BackupRecord,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), String> {
     let running = restore_record(
         backup,
@@ -466,7 +537,7 @@ async fn check_restore_drill_monotonic(
     persist_create(repository, &running).await?;
     let mut verified = running.clone();
     verified.status = RestoreStatus::DataVerified;
-    verified.data_verified_at = Some(now - Duration::seconds(60));
+    verified.data_verified_at = Some((now - Duration::seconds(60)).into());
     let verified = persist_advance(repository, &running, &verified).await?;
     let mut succeeded = verified.clone();
     succeeded.status = RestoreStatus::Succeeded;
@@ -478,7 +549,10 @@ async fn check_restore_drill_monotonic(
             "SELECT COUNT(*) AS value FROM sys_tenant_data_backup_point \
              WHERE provider_ref = 'backup-set:backup-integration:shared-control' \
              AND last_restore_drill_at = '{}'",
-            now.format("%Y-%m-%d %H:%M:%S%.6f")
+            now.format(time::macros::format_description!(
+                "[year]-[month]-[day] [hour]:[minute]:[second].[subsecond digits:6]"
+            ))
+            .unwrap()
         ),
         1,
     )
@@ -528,7 +602,7 @@ async fn persist_advance(
 async fn check_registration_concurrency(
     repository: &dyn BackupRepository,
     database: &sea_orm::DatabaseConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), String> {
     for (name, isolation) in [
         ("read-committed", IsolationLevel::ReadCommitted),
@@ -732,7 +806,7 @@ async fn assert_exact_backup_projection(
 async fn check_revalidation_order(
     repository: &dyn BackupRepository,
     database: &sea_orm::DatabaseConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), String> {
     let mut invalid = record_with_id(now, "backup-revalidation-order");
     invalid.checked_at = now - Duration::seconds(2);
@@ -767,14 +841,14 @@ async fn check_revalidation_order(
 fn restore_record(
     backup: &BackupRecord,
     id: &str,
-    fault_at: DateTime<Utc>,
-    started_at: DateTime<Utc>,
+    fault_at: OffsetDateTime,
+    started_at: OffsetDateTime,
 ) -> RestoreRecord {
     let plan = RestorePlan {
         id: id.into(),
         backup_id: backup.manifest.id.clone(),
         scope_id: "isolated-restored".into(),
-        fault_at,
+        fault_at: fault_at.into(),
         databases: vec![RestoreDatabase {
             source_key: "shared-control".into(),
             target_key: "isolated-control".into(),
@@ -802,7 +876,7 @@ fn restore_record(
 async fn check_projection_corruption(
     repository: &dyn BackupRepository,
     database: &sea_orm::DatabaseConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), String> {
     let mut health_candidate = record_with_id(now, "backup-health-corrupt");
     health_candidate.manifest.scope_id = "corrupt-scope".into();
@@ -870,15 +944,15 @@ async fn check_projection_corruption(
     )
 }
 
-fn record(now: DateTime<Utc>) -> BackupRecord {
+fn record(now: OffsetDateTime) -> BackupRecord {
     let captured = now - Duration::hours(24);
     let manifest = BackupManifest {
         id: "backup-integration".into(),
         scope_id: "integration-scope".into(),
         source_sha: "a".repeat(40),
-        quiesced_at: captured,
+        quiesced_at: captured.into(),
         captured_at: captured,
-        completed_at: captured + Duration::minutes(1),
+        completed_at: (captured + Duration::minutes(1)).into(),
         retention_until: now + Duration::days(7),
         control_schema_fingerprint: "control".into(),
         tenant_schema_fingerprint: "tenant".into(),
@@ -910,7 +984,7 @@ fn record(now: DateTime<Utc>) -> BackupRecord {
     }
 }
 
-fn record_with_id(now: DateTime<Utc>, id: &str) -> BackupRecord {
+fn record_with_id(now: OffsetDateTime, id: &str) -> BackupRecord {
     let mut record = record(now);
     record.manifest.id = id.into();
     record.manifest_hash = backup_content_hash(&record.manifest).expect("测试清单必须可计算摘要");

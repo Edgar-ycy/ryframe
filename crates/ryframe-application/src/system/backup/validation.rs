@@ -1,7 +1,8 @@
 use crate::ports::backup::*;
-use chrono::{DateTime, Duration, Utc};
+use crate::ports::utc_timestamp::UtcTimestamp;
 use ryframe_kernel::{AppError, AppResult};
 use std::collections::BTreeSet;
+use time::{Duration, OffsetDateTime};
 
 fn require(condition: bool, message: &str) -> AppResult<()> {
     if condition {
@@ -38,7 +39,7 @@ fn hex(value: &str, size: usize) -> bool {
 pub fn validate_backup_manifest(
     manifest: &BackupManifest,
     required: &[String],
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> AppResult<()> {
     require(
         identifier(&manifest.id, 64) && scope_identifier(&manifest.scope_id),
@@ -50,25 +51,26 @@ pub fn validate_backup_manifest(
             && hex(&manifest.tenant_schema_fingerprint, 64),
         "schema 指纹格式无效",
     )?;
+    let captured = UtcTimestamp::from(manifest.captured_at);
     require(
         [
             manifest.quiesced_at,
-            manifest.captured_at,
+            captured,
             manifest.completed_at,
-            manifest.retention_until,
+            UtcTimestamp::from(manifest.retention_until),
         ]
         .into_iter()
         .all(has_storage_timestamp_precision),
         "备份时间必须使用微秒精度",
     )?;
     require(
-        manifest.quiesced_at <= manifest.captured_at
-            && manifest.captured_at <= manifest.completed_at
-            && manifest.completed_at <= now,
+        manifest.quiesced_at <= captured
+            && captured <= manifest.completed_at
+            && manifest.completed_at <= UtcTimestamp::from(now),
         "暂停写入、采集、备份完成与当前时间的顺序无效",
     )?;
     require(
-        manifest.retention_until >= manifest.captured_at + Duration::days(7)
+        manifest.retention_until - manifest.captured_at >= Duration::days(7)
             && manifest.retention_until > now,
         "外部备份必须仍有效，并至少保留采集后的 7 天",
     )?;
@@ -110,9 +112,10 @@ pub fn validate_backup_record(record: &BackupRecord) -> AppResult<()> {
         record.manifest_hash == backup_content_hash(&record.manifest)?,
         "备份记录的清单摘要无效",
     )?;
+    let checked_at = UtcTimestamp::from(record.checked_at);
     require(
-        has_storage_timestamp_precision(record.checked_at)
-            && record.checked_at >= record.manifest.completed_at
+        has_storage_timestamp_precision(checked_at)
+            && checked_at >= record.manifest.completed_at
             && record.checked_at < record.manifest.retention_until,
         "备份校验时间精度或有效期无效",
     )?;
@@ -214,7 +217,7 @@ fn validate_artifacts(artifacts: &[BackupArtifact], required: &BTreeSet<String>)
 pub fn validate_restore_plan(
     backup: &BackupRecord,
     plan: &RestorePlan,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> AppResult<()> {
     require(
         identifier(&plan.id, 64)
@@ -232,10 +235,11 @@ pub fn validate_restore_plan(
         has_storage_timestamp_precision(plan.fault_at),
         "恢复故障时间必须使用微秒精度",
     )?;
+    let captured = UtcTimestamp::from(backup.manifest.captured_at);
     require(
-        plan.fault_at >= backup.manifest.captured_at
-            && plan.fault_at <= now
-            && plan.fault_at - backup.manifest.captured_at <= Duration::hours(24),
+        plan.fault_at >= captured
+            && plan.fault_at <= UtcTimestamp::from(now)
+            && plan.fault_at.signed_duration_since(captured) <= Duration::hours(24),
         "备份恢复点不满足故障前 24 小时目标",
     )?;
     require(hex(&plan.frontend_sha, 40), "恢复验收需要精确前端 SHA")?;
@@ -303,7 +307,7 @@ pub fn validate_restore_proof(
     backup: &BackupRecord,
     record: &RestoreRecord,
     proof: &RestoreBusinessProof,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> AppResult<()> {
     require(
         record.status == RestoreStatus::DataVerified
@@ -334,7 +338,7 @@ pub fn validate_restore_proof(
             .data_verified_at
             .is_some_and(|time| proof.started_at >= time)
             && proof.completed_at >= proof.started_at
-            && proof.completed_at <= now,
+            && proof.completed_at <= UtcTimestamp::from(now),
         "业务验收必须在数据验证之后完成",
     )?;
     require(

@@ -10,6 +10,7 @@ use std::{
     thread,
     time::Duration,
 };
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 #[derive(Clone, Copy)]
 struct StubResponse {
@@ -152,13 +153,13 @@ fn read_request_path(stream: &mut TcpStream) -> String {
 }
 
 fn restore_record(api_ready_url: String, worker_ready_url: String) -> RestoreRecord {
-    let timestamp = "2027-01-15T08:00:00Z".parse().unwrap();
+    let timestamp = OffsetDateTime::parse("2027-01-15T08:00:00Z", &Rfc3339).unwrap();
     RestoreRecord {
         plan: RestorePlan {
             id: "runtime-drill".into(),
             backup_id: "runtime-backup".into(),
             scope_id: "restored".into(),
-            fault_at: timestamp,
+            fault_at: timestamp.into(),
             databases: Vec::new(),
             object_endpoint: "local".into(),
             object_prefix: "restored/".into(),
@@ -169,7 +170,7 @@ fn restore_record(api_ready_url: String, worker_ready_url: String) -> RestoreRec
         plan_hash: "b".repeat(64),
         status: RestoreStatus::DataVerified,
         started_at: timestamp,
-        data_verified_at: Some(timestamp),
+        data_verified_at: Some(timestamp.into()),
         completed_at: None,
         recovered_at: timestamp,
         failure: None,
@@ -177,7 +178,7 @@ fn restore_record(api_ready_url: String, worker_ready_url: String) -> RestoreRec
 }
 
 fn proof() -> RestoreBusinessProof {
-    let timestamp = "2027-01-15T08:00:00Z".parse().unwrap();
+    let timestamp = OffsetDateTime::parse("2027-01-15T08:00:00Z", &Rfc3339).unwrap();
     RestoreBusinessProof {
         restore_id: "runtime-drill".into(),
         plan_hash: "b".repeat(64),
@@ -195,8 +196,8 @@ fn proof() -> RestoreBusinessProof {
         target_plan_sha256: "e".repeat(64),
         source_generation_sha256: "a".repeat(64),
         dataset_lineage_sha256: "b".repeat(64),
-        started_at: timestamp,
-        completed_at: timestamp,
+        started_at: timestamp.into(),
+        completed_at: timestamp.into(),
         scenarios: Vec::new(),
         unexpected_console_messages: 0,
         unexpected_network_failures: 0,

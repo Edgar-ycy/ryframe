@@ -1,11 +1,11 @@
 use crate::DbResultExt;
-use chrono::{DateTime, Utc};
 use ryframe_application::ports::backup::*;
 use ryframe_application::system::operations::validate_backup_record;
 use ryframe_kernel::{AppError, AppResult};
 use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement};
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
+use time::OffsetDateTime;
 
 mod health;
 mod restore_state;
@@ -43,9 +43,9 @@ struct BackupRow {
     id: String,
     scope_id: String,
     manifest_hash: String,
-    captured_at: DateTime<Utc>,
-    retention_until: DateTime<Utc>,
-    checked_at: DateTime<Utc>,
+    captured_at: OffsetDateTime,
+    retention_until: OffsetDateTime,
+    checked_at: OffsetDateTime,
     valid: bool,
     payload: serde_json::Value,
 }
@@ -259,7 +259,7 @@ pub async fn advance_restore<C: ConnectionTrait>(
 pub(super) async fn update_drill_time<C: ConnectionTrait>(
     db: &C,
     backup_id: &str,
-    completed: Option<DateTime<Utc>>,
+    completed: Option<OffsetDateTime>,
 ) -> AppResult<()> {
     let completed =
         completed.ok_or_else(|| AppError::Validation("成功恢复演练缺少完成时间".into()))?;
@@ -283,8 +283,6 @@ pub(super) async fn update_drill_time<C: ConnectionTrait>(
                 "恢复演练绑定的备份点校验状态不一致".into(),
             ));
         }
-        let completed = crate::repositories::utc_time_from_chrono(completed)
-            .db_context("备份点演练完成时间")?;
         let result = db
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::MySql,

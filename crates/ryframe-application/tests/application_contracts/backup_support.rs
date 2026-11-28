@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration};
+use ryframe_application::ports::utc_timestamp::UtcTimestamp;
 use ryframe_application::{
     ports::backup::*,
     system::operations::{
@@ -13,7 +13,11 @@ use std::{
         atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
     },
 };
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
+
+pub fn shift_regular_timestamp(timestamp: UtcTimestamp, duration: Duration) -> UtcTimestamp {
+    (timestamp.as_offset_date_time().unwrap() + duration).into()
+}
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 #[derive(Default)]
@@ -112,7 +116,7 @@ impl BackupTransaction for Transaction {
                 .cloned()
         }
         .ok_or_else(|| AppError::NotFound("恢复演练绑定的备份集不存在".into()))?;
-        let now = DateTime::from_timestamp(self.clock.load(Ordering::SeqCst), 0).unwrap();
+        let now = OffsetDateTime::from_unix_timestamp(self.clock.load(Ordering::SeqCst)).unwrap();
         validate_restore_plan(&backup, &record.plan, now)?;
         if record.recovered_at != backup.manifest.captured_at {
             return Err(AppError::Validation(
@@ -262,14 +266,14 @@ pub fn fixture() -> (BackupService, Arc<Repository>, Arc<Verification>) {
 }
 
 pub fn manifest() -> BackupManifest {
-    let now = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+    let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
     let mut manifest = BackupManifest {
         id: "backup-1".into(),
         scope_id: "source".into(),
         source_sha: "a".repeat(40),
-        quiesced_at: now - Duration::hours(2),
+        quiesced_at: (now - Duration::hours(2)).into(),
         captured_at: now - Duration::hours(1),
-        completed_at: now - Duration::minutes(5),
+        completed_at: (now - Duration::minutes(5)).into(),
         retention_until: now + Duration::days(7),
         control_schema_fingerprint: "a".repeat(16),
         tenant_schema_fingerprint: "b".repeat(64),
@@ -315,7 +319,9 @@ pub fn plan() -> RestorePlan {
         id: "drill-1".into(),
         backup_id: "backup-1".into(),
         scope_id: "restore-1".into(),
-        fault_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+        fault_at: OffsetDateTime::from_unix_timestamp(1_700_000_000)
+            .unwrap()
+            .into(),
         databases: vec![RestoreDatabase {
             source_key: "shared-control".into(),
             target_key: "shared-control".into(),

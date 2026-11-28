@@ -1,6 +1,6 @@
 //! 外部备份登记、隔离恢复验证与运行状态端口。
 
-use chrono::{DateTime, Utc};
+use crate::ports::utc_timestamp::{UtcTimestamp, contract_offset};
 use ryframe_kernel::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -21,8 +21,8 @@ pub fn backup_content_hash(value: &impl Serialize) -> AppResult<String> {
     Ok(hex::encode(Sha256::digest(bytes)))
 }
 
-pub(crate) fn has_storage_timestamp_precision(value: DateTime<Utc>) -> bool {
-    value.timestamp_subsec_nanos().is_multiple_of(1_000)
+pub(crate) fn has_storage_timestamp_precision(value: UtcTimestamp) -> bool {
+    value.nanosecond().is_multiple_of(1_000)
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -31,7 +31,8 @@ pub struct BackupRecord {
     pub manifest: BackupManifest,
     pub manifest_hash: String,
     pub valid: bool,
-    pub checked_at: DateTime<Utc>,
+    #[serde(with = "contract_offset")]
+    pub checked_at: OffsetDateTime,
     pub failure: Option<String>,
 }
 

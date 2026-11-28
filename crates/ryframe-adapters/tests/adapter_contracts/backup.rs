@@ -5,18 +5,21 @@ use ryframe_adapters::{
 use ryframe_application::{ports::backup::*, system::operations::BACKUP_OBJECT_BUCKETS};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
-#[cfg(feature = "monitoring")]
-use time::OffsetDateTime;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 fn manifest() -> BackupManifest {
     BackupManifest {
         id: "backup".into(),
         scope_id: "source".into(),
         source_sha: "a".repeat(40),
-        quiesced_at: "2026-01-01T00:00:00Z".parse().unwrap(),
-        captured_at: "2026-01-01T00:00:01Z".parse().unwrap(),
-        completed_at: "2026-01-01T00:00:02Z".parse().unwrap(),
-        retention_until: "2026-01-08T00:00:00Z".parse().unwrap(),
+        quiesced_at: OffsetDateTime::parse("2026-01-01T00:00:00Z", &Rfc3339)
+            .unwrap()
+            .into(),
+        captured_at: OffsetDateTime::parse("2026-01-01T00:00:01Z", &Rfc3339).unwrap(),
+        completed_at: OffsetDateTime::parse("2026-01-01T00:00:02Z", &Rfc3339)
+            .unwrap()
+            .into(),
+        retention_until: OffsetDateTime::parse("2026-01-08T00:00:00Z", &Rfc3339).unwrap(),
         control_schema_fingerprint: "a".repeat(16),
         tenant_schema_fingerprint: "b".repeat(64),
         databases: vec![],
@@ -271,7 +274,9 @@ fn restore_plan() -> RestorePlan {
         id: "drill".into(),
         backup_id: "backup".into(),
         scope_id: "restored".into(),
-        fault_at: "2026-01-01T00:00:03Z".parse().unwrap(),
+        fault_at: OffsetDateTime::parse("2026-01-01T00:00:03Z", &Rfc3339)
+            .unwrap()
+            .into(),
         databases: vec![],
         object_endpoint: "local".into(),
         object_prefix: "restored/".into(),

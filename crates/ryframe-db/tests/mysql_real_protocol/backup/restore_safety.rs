@@ -4,7 +4,7 @@ pub(super) async fn check_restore_rejects_corrupt_point(
     repository: &dyn BackupRepository,
     database: &sea_orm::DatabaseConnection,
     backup: &BackupRecord,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), String> {
     let running = restore_record(
         backup,
@@ -15,7 +15,7 @@ pub(super) async fn check_restore_rejects_corrupt_point(
     persist_create(repository, &running).await?;
     let mut verified = running.clone();
     verified.status = RestoreStatus::DataVerified;
-    verified.data_verified_at = Some(now - Duration::seconds(5));
+    verified.data_verified_at = Some((now - Duration::seconds(5)).into());
     let verified = persist_advance(repository, &running, &verified).await?;
     let mut succeeded = verified.clone();
     succeeded.status = RestoreStatus::Succeeded;
@@ -78,7 +78,7 @@ pub(super) async fn check_restore_rejects_invalid_backup(
     repository: &dyn BackupRepository,
     database: &sea_orm::DatabaseConnection,
     backup: &BackupRecord,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), String> {
     let running = restore_record(
         backup,
@@ -89,7 +89,7 @@ pub(super) async fn check_restore_rejects_invalid_backup(
     persist_create(repository, &running).await?;
     let mut verified = running.clone();
     verified.status = RestoreStatus::DataVerified;
-    verified.data_verified_at = Some(now - Duration::seconds(5));
+    verified.data_verified_at = Some((now - Duration::seconds(5)).into());
     let verified = persist_advance(repository, &running, &verified).await?;
     let mut invalid = backup.clone();
     invalid.checked_at = now + Duration::microseconds(1);
@@ -147,7 +147,7 @@ async fn expect_rejected_advance(
 async fn close_verified_restore(
     repository: &dyn BackupRepository,
     verified: &RestoreRecord,
-    completed_at: DateTime<Utc>,
+    completed_at: OffsetDateTime,
     failure: &str,
 ) -> Result<(), String> {
     let mut failed = verified.clone();

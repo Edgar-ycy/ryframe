@@ -6,6 +6,9 @@ use time::{
     OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339, macros::format_description,
 };
 
+mod contract;
+pub use contract::{UtcTimestamp, contract_offset};
+
 const OUT_OF_RANGE: &str = "时间超出 UTC 表示范围";
 
 /// 将 Chrono UTC 时刻精确转换为当前 UTC 表示。

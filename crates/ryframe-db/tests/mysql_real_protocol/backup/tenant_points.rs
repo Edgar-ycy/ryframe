@@ -1,4 +1,4 @@
-use super::{BackupRecord, DateTime, Utc, check, health_observation};
+use super::{BackupRecord, check, health_observation};
 use ryframe_application::ports::tenant_data::TenantDataBackupPointRecord;
 use ryframe_db::{
     next_id,
@@ -7,7 +7,7 @@ use ryframe_db::{
     },
 };
 use sea_orm::DatabaseConnection;
-use time::{Duration, UtcOffset};
+use time::{Duration, OffsetDateTime, UtcOffset};
 
 pub(super) async fn check_registration_readback(
     database: &DatabaseConnection,
@@ -150,7 +150,7 @@ async fn check_qualification(
 
 pub(super) async fn check_drill_readback(
     database: &DatabaseConnection,
-    expected: DateTime<Utc>,
+    expected: OffsetDateTime,
 ) -> Result<(), String> {
     let point = TenantDataRepository
         .backup_by_provider_ref(database, "backup-set:backup-integration:shared-control")

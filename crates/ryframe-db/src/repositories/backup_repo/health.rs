@@ -1,5 +1,4 @@
 use crate::DbResultExt;
-use chrono::{DateTime, Utc};
 use ryframe_application::ports::backup::{BackupHealth, RestoreStatus};
 use ryframe_kernel::{AppError, AppResult};
 use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement};
@@ -80,13 +79,18 @@ pub async fn backup_health<C: ConnectionTrait>(
             .ok_or_else(|| {
                 ryframe_kernel::AppError::Database("恢复健康记录在读取期间消失".into())
             })?;
-        health.last_restore_completed = record.completed_at.map(health_timestamp).transpose()?;
+        health.last_restore_completed = record.completed_at;
         health.last_restore_succeeded = record.status == RestoreStatus::Succeeded;
         health.restore_duration_seconds = record
             .completed_at
-            .map(|time| (time - record.started_at).num_seconds());
-        health.recovery_point_age_seconds =
-            Some((record.plan.fault_at - record.recovered_at).num_seconds());
+            .map(|time| (time - record.started_at).whole_seconds());
+        health.recovery_point_age_seconds = Some(
+            record
+                .plan
+                .fault_at
+                .signed_duration_since(record.recovered_at.into())
+                .whole_seconds(),
+        );
     }
     let active = ActiveRestores::find_by_statement(Statement::from_sql_and_values(DbBackend::MySql,
         "SELECT CAST(COUNT(*) AS SIGNED) AS running, \
@@ -129,8 +133,8 @@ async fn validate_healthy_candidates<C: ConnectionTrait>(
         let records = super::validated_backups(db, &batch).await?;
         for (id, record) in records {
             if record.manifest.scope_id != scope_id
-                || health_timestamp(record.manifest.retention_until)? <= now
-                || health_timestamp(record.manifest.captured_at)? < oldest
+                || record.manifest.retention_until <= now
+                || record.manifest.captured_at < oldest
                 || valid_ids.contains(&id) && !record.valid
             {
                 return Err(AppError::Validation("健康候选备份状态已变化".into()));
@@ -175,17 +179,6 @@ fn aggregate_resources(
     (health, oldest_capture)
 }
 
-fn health_timestamp(value: DateTime<Utc>) -> AppResult<OffsetDateTime> {
-    let nanos = value.timestamp_subsec_nanos();
-    if nanos >= 1_000_000_000 {
-        return Err(AppError::Database(
-            "备份健康时间包含 MySQL 不支持的闰秒".into(),
-        ));
-    }
-    ryframe_application::ports::utc_timestamp::from_chrono(value)
-        .map_err(|_| AppError::Database("备份健康时间超出 UTC 表示范围".into()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,7 +186,7 @@ mod tests {
 
     #[test]
     fn health_uses_oldest_actual_capture_and_keeps_failure_categories() {
-        let captured = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+        let captured = OffsetDateTime::from_unix_timestamp_nanos(-876_544_000).unwrap();
         let time = PrimitiveDateTime::new(captured.date(), captured.time());
         let required = ["a", "b", "missing", "invalid", "expired"].map(String::from);
         let row = |key: &str, valid, invalid, expired| ResourceHealth {
@@ -223,20 +216,5 @@ mod tests {
             ),
             (5, 1, 1, 1)
         );
-    }
-
-    #[test]
-    fn health_projection_preserves_fraction_and_rejects_unrepresentable_times() {
-        let before_epoch = DateTime::from_timestamp(-1, 123_456_000).unwrap();
-        assert_eq!(
-            health_timestamp(before_epoch)
-                .unwrap()
-                .unix_timestamp_nanos(),
-            -876_544_000
-        );
-        let leap = DateTime::from_timestamp(59, 1_000_000_000).unwrap();
-        assert!(health_timestamp(leap).is_err());
-        let outside_range = DateTime::from_timestamp(253_402_300_800, 0).unwrap();
-        assert!(health_timestamp(outside_range).is_err());
     }
 }

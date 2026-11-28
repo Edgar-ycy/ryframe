@@ -6,15 +6,16 @@ use ryframe_application::ports::backup::{
 use ryframe_application::system::operations::validate_restore_plan;
 use ryframe_kernel::{AppError, AppResult};
 use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement};
+use time::OffsetDateTime;
 
 #[derive(FromQueryResult)]
 struct RestoreRow {
     backup_id: String,
     scope_id: String,
     status: String,
-    started_at: chrono::DateTime<chrono::Utc>,
-    completed_at: Option<chrono::DateTime<chrono::Utc>>,
-    recovered_at: chrono::DateTime<chrono::Utc>,
+    started_at: OffsetDateTime,
+    completed_at: Option<OffsetDateTime>,
+    recovered_at: OffsetDateTime,
     payload: serde_json::Value,
 }
 
@@ -91,8 +92,6 @@ async fn validate_backup_for_restore<C: ConnectionTrait>(
         .await?
         .ok_or_else(|| AppError::NotFound("恢复演练绑定的备份集不存在".into()))?;
     let now = crate::repositories::database_utc_now_time(db).await?;
-    let now = chrono::DateTime::from_timestamp(now.unix_timestamp(), now.nanosecond())
-        .ok_or_else(|| AppError::Database("备份与恢复记录时间无法精确表示为 UTC".into()))?;
     validate_restore_plan(&backup, &record.plan, now)?;
     if record.recovered_at != backup.manifest.captured_at {
         return Err(AppError::Validation(

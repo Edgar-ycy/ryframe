@@ -1,9 +1,10 @@
 //! 外部备份与恢复演练用例。恢复计时从登记开始，包含外部恢复及业务验收。
 
 use crate::ports::backup::*;
-use chrono::{DateTime, Utc};
+use crate::ports::utc_timestamp::UtcTimestamp;
 use ryframe_kernel::{AppError, AppResult};
 use std::sync::Arc;
+use time::Duration;
 
 mod validation;
 pub use validation::{
@@ -48,7 +49,7 @@ impl BackupService {
         manifest: BackupManifest,
         required: &[String],
     ) -> AppResult<BackupRecord> {
-        let now = self.database_record_time().await?;
+        let now = self.repository.database_now().await?;
         validate_backup_manifest(&manifest, required, now)?;
         let manifest_hash = backup_content_hash(&manifest)?;
         let verification = self.artifacts.artifacts(&manifest).await;
@@ -56,7 +57,7 @@ impl BackupService {
             manifest,
             manifest_hash,
             valid: verification.is_ok(),
-            checked_at: self.database_record_time().await?,
+            checked_at: self.repository.database_now().await?,
             failure: verification.as_ref().err().map(failure_detail),
         };
         validate_backup_manifest(&record.manifest, required, record.checked_at)?;
@@ -81,7 +82,7 @@ impl BackupService {
         plan: RestorePlan,
         preimage: &RestoreTargetPreimage,
     ) -> AppResult<RestoreRecord> {
-        let now = self.database_record_time().await?;
+        let now = self.repository.database_now().await?;
         let backup = self.require_backup(&plan.backup_id).await?;
         validate_restore_plan(&backup, &plan, now)?;
         let plan_hash = backup_content_hash(&plan)?;
@@ -145,7 +146,7 @@ impl BackupService {
             ));
         }
         let backup = self.require_backup(&record.plan.backup_id).await?;
-        let now = self.database_record_time().await?;
+        let now = self.repository.database_now().await?;
         let result = match validate_restore_proof(&backup, &record, proof, now) {
             Ok(()) => self.runtime.restored_runtime(&record, proof).await,
             Err(error) => Err(error),
@@ -160,16 +161,19 @@ impl BackupService {
         next: RestoreStatus,
         result: AppResult<()>,
     ) -> AppResult<RestoreRecord> {
-        let now = self.database_record_time().await?;
-        let timing = if now < previous.data_verified_at.unwrap_or(previous.started_at)
-            || now - previous.started_at > chrono::Duration::hours(1)
-        {
-            Err(AppError::Validation(
-                "恢复演练超过 60 分钟或时钟发生回退".into(),
-            ))
-        } else {
-            Ok(())
-        };
+        let now = self.repository.database_now().await?;
+        let timestamp = UtcTimestamp::from(now);
+        let earliest_completion = previous
+            .data_verified_at
+            .unwrap_or_else(|| UtcTimestamp::from(previous.started_at));
+        let timing =
+            if timestamp < earliest_completion || now - previous.started_at > Duration::hours(1) {
+                Err(AppError::Validation(
+                    "恢复演练超过 60 分钟或时钟发生回退".into(),
+                ))
+            } else {
+                Ok(())
+            };
         let result = timing.and(result);
         let mut record = previous.clone();
         record.status = if result.is_ok() {
@@ -179,22 +183,22 @@ impl BackupService {
         };
         record.failure = result.as_ref().err().map(failure_detail);
         if record.status == RestoreStatus::DataVerified {
-            record.data_verified_at = Some(now);
+            record.data_verified_at = Some(timestamp);
         } else {
-            record.completed_at =
-                Some(now.max(record.data_verified_at.unwrap_or(record.started_at)));
+            record.completed_at = Some(
+                timestamp
+                    .max(earliest_completion)
+                    .as_offset_date_time()
+                    .ok_or_else(|| {
+                        AppError::Database("备份与恢复记录时间无法精确表示为 UTC".into())
+                    })?,
+            );
         }
         let transaction = self.repository.begin().await?;
         let record = transaction.advance_restore(&previous, &record).await?;
         transaction.commit().await?;
         result?;
         Ok(record)
-    }
-
-    async fn database_record_time(&self) -> AppResult<DateTime<Utc>> {
-        let now = self.repository.database_now().await?;
-        DateTime::from_timestamp(now.unix_timestamp(), now.nanosecond())
-            .ok_or_else(|| AppError::Database("备份与恢复记录时间无法精确表示为 UTC".into()))
     }
 
     async fn require_backup(&self, id: &str) -> AppResult<BackupRecord> {

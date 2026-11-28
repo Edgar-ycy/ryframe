@@ -1,16 +1,16 @@
 use super::backup_support::*;
-use chrono::{DateTime, Duration};
 use ryframe_application::{
-    ports::backup::*,
+    ports::{backup::*, utc_timestamp::UtcTimestamp},
     system::operations::{validate_backup_manifest, validate_backup_record, validate_restore_plan},
 };
 use ryframe_kernel::{AppError, AppResult};
 use std::sync::atomic::Ordering;
+use time::{Duration, OffsetDateTime};
 
 fn data_verified_record(record: &RestoreRecord) -> RestoreRecord {
     let mut next = record.clone();
     next.status = RestoreStatus::DataVerified;
-    next.data_verified_at = Some(record.started_at + Duration::seconds(1));
+    next.data_verified_at = Some((record.started_at + Duration::seconds(1)).into());
     next
 }
 
@@ -58,7 +58,7 @@ async fn registration_and_restore_success_have_separate_evidence_and_timing() {
     assert_eq!(completed.status, RestoreStatus::Succeeded);
     assert_restore_identity(&completed, &running);
     assert_eq!(
-        (completed.completed_at.unwrap() - completed.started_at).num_seconds(),
+        (completed.completed_at.unwrap() - completed.started_at).whole_seconds(),
         600
     );
     assert_eq!(completed.recovered_at, manifest.captured_at);
@@ -244,7 +244,7 @@ async fn first_restore_create_revalidates_parent_and_recovery_point() {
         .insert(manifest.id.clone(), backup.clone());
     let original_now = repository.clock.load(Ordering::SeqCst);
     repository.clock.store(
-        backup.manifest.retention_until.timestamp(),
+        backup.manifest.retention_until.unix_timestamp(),
         Ordering::SeqCst,
     );
     let candidate = restore_with_id(&running, "restore-expired-parent");
@@ -332,9 +332,12 @@ async fn persistence_contract_rejects_malformed_restore_record_shapes() {
         .unwrap();
     let mut changed_verified_at = verified.clone();
     changed_verified_at.status = RestoreStatus::Succeeded;
-    changed_verified_at.data_verified_at =
-        Some(verified.data_verified_at.unwrap() + Duration::seconds(1));
-    changed_verified_at.completed_at = changed_verified_at.data_verified_at;
+    changed_verified_at.data_verified_at = verified
+        .data_verified_at
+        .map(|time| shift_regular_timestamp(time, Duration::seconds(1)));
+    changed_verified_at.completed_at = changed_verified_at
+        .data_verified_at
+        .map(|time| time.as_offset_date_time().unwrap());
     assert!(matches!(
         persist_restore_advance(repository.as_ref(), &verified, &changed_verified_at).await,
         Err(AppError::Conflict(_))
@@ -381,18 +384,21 @@ fn malformed_running_advances(running: &RestoreRecord) -> Vec<RestoreRecord> {
     let mut imprecise_time = data_verified_record(running);
     imprecise_time.data_verified_at = imprecise_time
         .data_verified_at
-        .map(|timestamp| timestamp + Duration::nanoseconds(1));
+        .map(|timestamp| shift_regular_timestamp(timestamp, Duration::nanoseconds(1)));
     let mut completed = data_verified_record(running);
-    completed.completed_at = completed.data_verified_at;
+    completed.completed_at = completed
+        .data_verified_at
+        .map(|time| time.as_offset_date_time().unwrap());
     let mut failure = data_verified_record(running);
     failure.failure = Some("数据已验证状态不能带失败".into());
     let mut overdue = data_verified_record(running);
     overdue.data_verified_at =
-        Some(running.started_at + Duration::hours(1) + Duration::nanoseconds(1));
+        Some((running.started_at + Duration::hours(1) + Duration::nanoseconds(1)).into());
     let mut failed_after_verification = running.clone();
     failed_after_verification.status = RestoreStatus::Failed;
-    failed_after_verification.data_verified_at = Some(running.started_at + Duration::seconds(1));
-    failed_after_verification.completed_at = failed_after_verification.data_verified_at;
+    let verification_time = running.started_at + Duration::seconds(1);
+    failed_after_verification.data_verified_at = Some(verification_time.into());
+    failed_after_verification.completed_at = Some(verification_time);
     failed_after_verification.failure = Some("数据验证前失败".into());
     vec![
         missing_time,
@@ -405,7 +411,11 @@ fn malformed_running_advances(running: &RestoreRecord) -> Vec<RestoreRecord> {
 }
 
 fn malformed_verified_advances(verified: &RestoreRecord) -> Vec<RestoreRecord> {
-    let verified_at = verified.data_verified_at.unwrap();
+    let verified_at = verified
+        .data_verified_at
+        .unwrap()
+        .as_offset_date_time()
+        .unwrap();
     let mut missing_completion = verified.clone();
     missing_completion.status = RestoreStatus::Succeeded;
     let mut early_completion = verified.clone();
@@ -438,7 +448,7 @@ fn malformed_verified_advances(verified: &RestoreRecord) -> Vec<RestoreRecord> {
 
 #[test]
 fn backup_and_restore_inputs_reject_sub_microsecond_timestamps() {
-    let current = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+    let current = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
     let valid = manifest();
     let required = valid.resource_keys();
     let mut precise = valid.clone();
@@ -447,13 +457,13 @@ fn backup_and_restore_inputs_reject_sub_microsecond_timestamps() {
 
     let mut invalid_times = Vec::new();
     let mut invalid = valid.clone();
-    invalid.quiesced_at += Duration::nanoseconds(1);
+    invalid.quiesced_at = shift_regular_timestamp(invalid.quiesced_at, Duration::nanoseconds(1));
     invalid_times.push(invalid);
     let mut invalid = valid.clone();
     invalid.captured_at += Duration::nanoseconds(1);
     invalid_times.push(invalid);
     let mut invalid = valid.clone();
-    invalid.completed_at += Duration::nanoseconds(1);
+    invalid.completed_at = shift_regular_timestamp(invalid.completed_at, Duration::nanoseconds(1));
     invalid_times.push(invalid);
     let mut invalid = valid.clone();
     invalid.retention_until += Duration::nanoseconds(1);
@@ -473,24 +483,120 @@ fn backup_and_restore_inputs_reject_sub_microsecond_timestamps() {
         failure: None,
     };
     let mut precise = plan();
-    precise.fault_at -= Duration::microseconds(123);
+    precise.fault_at = shift_regular_timestamp(precise.fault_at, -Duration::microseconds(123));
     assert!(validate_restore_plan(&backup, &precise, current).is_ok());
     let mut boundary = plan();
-    boundary.fault_at = backup.manifest.captured_at + Duration::hours(24);
-    let later = boundary.fault_at + Duration::seconds(1);
+    let fault_at = backup.manifest.captured_at + Duration::hours(24);
+    boundary.fault_at = fault_at.into();
+    let later = fault_at + Duration::seconds(1);
     validate_restore_plan(&backup, &boundary, later).unwrap();
-    boundary.fault_at += Duration::microseconds(1);
+    boundary.fault_at = (fault_at + Duration::microseconds(1)).into();
     assert!(matches!(
         validate_restore_plan(&backup, &boundary, later),
         Err(AppError::Validation(message)) if message.contains("24 小时")
     ));
 
     let mut restore = plan();
-    restore.fault_at += Duration::nanoseconds(1);
+    restore.fault_at = shift_regular_timestamp(restore.fault_at, Duration::nanoseconds(1));
     assert!(matches!(
         validate_restore_plan(&backup, &restore, current),
         Err(AppError::Validation(_))
     ));
+}
+
+#[tokio::test]
+async fn legacy_backup_and_restore_hashes_keep_extended_years_and_leap_boundaries() {
+    let historical =
+        |text: &str| serde_json::from_value::<UtcTimestamp>(serde_json::json!(text)).unwrap();
+    let now = OffsetDateTime::from_unix_timestamp(1_483_228_800).unwrap();
+    let leap = historical("2016-12-31T23:59:60Z");
+    let late_leap = historical("2016-12-31T23:59:60.000001Z");
+    let mut manifest = manifest();
+    manifest.quiesced_at = historical("-10000-01-01T00:00:00Z");
+    manifest.captured_at = now - Duration::days(1);
+    manifest.completed_at = leap;
+    manifest.retention_until = manifest.captured_at + Duration::days(7);
+    validate_backup_manifest(&manifest, &manifest.resource_keys(), now).unwrap();
+    let manifest_hash = backup_content_hash(&manifest).unwrap();
+    assert_eq!(
+        manifest_hash,
+        "6d2581d75339ef657c9d2d3e5e23ec9cd1fd420638ef17482c2b1f2e653fc260"
+    );
+    let backup = BackupRecord {
+        manifest,
+        manifest_hash,
+        valid: true,
+        checked_at: now,
+        failure: None,
+    };
+    let json = serde_json::to_vec(&backup).unwrap();
+    let decoded: BackupRecord = serde_json::from_slice(&json).unwrap();
+    assert_eq!(decoded, backup);
+    validate_backup_record(&decoded).unwrap();
+
+    let mut plan = plan();
+    plan.fault_at = leap;
+    validate_restore_plan(&backup, &plan, now).unwrap();
+    let plan_hash = backup_content_hash(&plan).unwrap();
+    assert_eq!(
+        plan_hash,
+        "8bbe6835fc0d4f1b4cabf00760196cc0a7f427230a65c53ce90c43b1affe9086"
+    );
+    let record = RestoreRecord {
+        plan,
+        plan_hash,
+        status: RestoreStatus::DataVerified,
+        started_at: now - Duration::hours(1),
+        data_verified_at: Some(leap),
+        completed_at: None,
+        recovered_at: backup.manifest.captured_at,
+        failure: None,
+    };
+    let mut json = serde_json::to_value(&record).unwrap();
+    assert_eq!(json["data_verified_at"], "2016-12-31T23:59:60Z");
+    assert!(
+        json.as_object_mut()
+            .unwrap()
+            .remove("completed_at")
+            .unwrap()
+            .is_null()
+    );
+    let decoded: RestoreRecord = serde_json::from_value(json).unwrap();
+    assert_eq!(decoded, record);
+    validate_restore_record(&decoded).unwrap();
+
+    let mut late_plan = record.plan.clone();
+    late_plan.fault_at = late_leap;
+    assert!(matches!(
+        validate_restore_plan(&backup, &late_plan, now),
+        Err(AppError::Validation(message)) if message.contains("24 小时")
+    ));
+    let mut late_record = record.clone();
+    late_record.data_verified_at = Some(late_leap);
+    assert!(matches!(
+        validate_restore_record(&late_record),
+        Err(AppError::Validation(_))
+    ));
+
+    let (service, repository, _) = fixture();
+    repository
+        .clock
+        .store(now.unix_timestamp() - 1, Ordering::SeqCst);
+    {
+        let mut records = repository.records.lock().await;
+        records.backups.insert(backup.manifest.id.clone(), backup);
+        records
+            .restores
+            .insert(record.plan.id.clone(), record.clone());
+    }
+    assert!(matches!(
+        service.finish_restore(&record.plan.id, &proof(&record)).await,
+        Err(AppError::Database(message)) if message.contains("无法精确表示为 UTC")
+    ));
+    assert_eq!(
+        repository.restore(&record.plan.id).await.unwrap(),
+        Some(record)
+    );
 }
 
 #[test]
@@ -498,7 +604,7 @@ fn backup_records_bind_hash_status_and_persisted_time() {
     let manifest = manifest();
     let mut record = BackupRecord {
         manifest_hash: backup_content_hash(&manifest).unwrap(),
-        checked_at: manifest.completed_at,
+        checked_at: manifest.completed_at.as_offset_date_time().unwrap(),
         manifest,
         valid: true,
         failure: None,
@@ -513,7 +619,12 @@ fn backup_records_bind_hash_status_and_persisted_time() {
     candidate.checked_at += Duration::nanoseconds(1);
     invalid.push(candidate);
     let mut candidate = record.clone();
-    candidate.checked_at = candidate.manifest.completed_at - Duration::microseconds(1);
+    candidate.checked_at = candidate
+        .manifest
+        .completed_at
+        .as_offset_date_time()
+        .unwrap()
+        - Duration::microseconds(1);
     invalid.push(candidate);
     let mut candidate = record.clone();
     candidate.checked_at = candidate.manifest.retention_until;
@@ -583,7 +694,9 @@ async fn corrupted_authoritative_records_fail_before_external_verification() {
 
     let verified = data_verified_record(&running);
     let mut malformed_verified = verified.clone();
-    malformed_verified.completed_at = malformed_verified.data_verified_at;
+    malformed_verified.completed_at = malformed_verified
+        .data_verified_at
+        .map(|time| time.as_offset_date_time().unwrap());
     repository
         .records
         .lock()
@@ -620,7 +733,10 @@ async fn clock_rollback_after_data_verification_is_persisted_as_failure() {
     assert!(error.message().contains("时钟发生回退"));
     let failed = repository.restore(&running.plan.id).await.unwrap().unwrap();
     assert_eq!(failed.status, RestoreStatus::Failed);
-    assert_eq!(failed.completed_at, failed.data_verified_at);
+    assert_eq!(
+        failed.completed_at.map(UtcTimestamp::from),
+        failed.data_verified_at
+    );
 }
 
 #[tokio::test]
@@ -759,7 +875,7 @@ async fn identifiers_cannot_replace_existing_backup_or_restore_plans() {
 #[test]
 fn backup_restore_and_scope_identifiers_follow_the_formal_contract() {
     let original = manifest();
-    let now = original.completed_at + Duration::minutes(5);
+    let now = original.completed_at.as_offset_date_time().unwrap() + Duration::minutes(5);
     let required = original.resource_keys();
 
     for id in ["a".to_owned(), format!("a{}", "_".repeat(63))] {
@@ -839,7 +955,6 @@ fn backup_restore_and_scope_identifiers_follow_the_formal_contract() {
 async fn ranges_timestamps_and_source_resource_reuse_fail_closed() {
     let (_, repository, _) = fixture();
     let now = repository.database_now().await.unwrap();
-    let now = DateTime::from_timestamp(now.unix_timestamp(), now.nanosecond()).unwrap();
     let original = manifest();
     for case in 0..6 {
         let mut manifest = original.clone();
@@ -851,7 +966,7 @@ async fn ranges_timestamps_and_source_resource_reuse_fail_closed() {
                 manifest.artifacts[0].relative_path = "../outside.sql".into();
             }
             2 => {
-                manifest.completed_at = now + Duration::seconds(1);
+                manifest.completed_at = (now + Duration::seconds(1)).into();
             }
             3 => {
                 manifest.retention_until = now + Duration::hours(1);
