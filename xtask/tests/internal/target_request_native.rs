@@ -1,7 +1,9 @@
 use std::{
     collections::BTreeMap,
     fs,
+    io::Write,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
 };
 
 use serde_json::{Value, json};
@@ -289,6 +291,67 @@ fn request_rejects_review_digest_and_readiness_drift() {
     fixture.seal_review();
     fs::write(fixture.local.join("review.json"), b"{}").unwrap();
     assert!(fixture.validate().is_err());
+}
+
+#[test]
+fn native_review_requires_all_four_tools_and_accepts_a_historical_extra_tool() {
+    let fixture = Fixture::new();
+    let verify = |review: &Value| {
+        let request = json!({"format_version":1,"operation":"review","backend":fixture.backend,
+            "arguments":{"review":review}});
+        let mut child = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .arg("__target-binding")
+            .env("PATH", "")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&serde_json::to_vec(&request).unwrap())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.stderr.is_empty());
+        let response = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+        (output.status.code(), response)
+    };
+    let accepted = (
+        Some(0),
+        json!({"ok":true,"result":{"status":"review_verified"}}),
+    );
+    assert_eq!(verify(&fixture.review), accepted);
+
+    for role in ["mysql", "mysqldump", "rustfs", "redis_server"] {
+        let mut invalid = fixture.review.clone();
+        invalid["tools"]
+            .as_object_mut()
+            .unwrap()
+            .remove(role)
+            .unwrap();
+        let (code, response) = verify(&invalid);
+        assert_eq!(code, Some(1), "{role}");
+        assert_eq!(response["ok"], false, "{role}");
+        assert_eq!(
+            response["error"]["category"], "TargetEvidenceRejected",
+            "{role}"
+        );
+        assert_eq!(response["error"]["remote_writes"], 0, "{role}");
+        assert_eq!(response["error"]["automatic_retry"], false, "{role}");
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("工具"),
+            "{role}"
+        );
+    }
+
+    let mut historical = fixture.review.clone();
+    historical["tools"]["legacy-wrapper"] = json!({"path":"unused","sha256":"f".repeat(64)});
+    assert_eq!(verify(&historical), accepted);
 }
 
 #[test]

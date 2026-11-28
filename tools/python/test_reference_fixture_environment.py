@@ -13,7 +13,7 @@ from workspace_directory import WorkspaceDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import reference_fixture_environment as environment
-from devex_clone_target_binding import REVIEW_FILE_TOOLS, validate_review
+from devex_clone_target_binding import REVIEW_FILE_TOOLS
 from restore_build import file_digest
 from restore_reference_plan import plan_hash
 from source_inventory import snapshot
@@ -197,17 +197,6 @@ class ReferenceFixtureEnvironmentTests(unittest.TestCase):
         invalid["preflight"]["tools"]["native_tool"] = copy.deepcopy(invalid["tools"]["native_tool"])
         with self.assertRaises(ValueError):
             environment._preflight_binding(invalid)
-
-    def test_review_requires_mysqldump_but_accepts_historical_extra_tools(self):
-        for name in (*REVIEW_FILE_TOOLS, "redis_server"):
-            with self.subTest(missing=name):
-                value = copy.deepcopy(self.review)
-                del value["tools"][name]
-                with self.assertRaisesRegex(ValueError, "工具"):
-                    validate_review(value)
-        extra = copy.deepcopy(self.review)
-        extra["tools"]["legacy-wrapper"] = {"path": "unused", "sha256": "f" * 64}
-        validate_review(extra)
 
     def test_missing_binding_fails_before_any_process(self):
         import reference_fixture_environment_native as native

@@ -211,10 +211,6 @@ def _native(operation: str, backend: Path, **arguments) -> dict:
     return response["result"]
 
 
-def validate_review(review: dict) -> None:
-    _native("review", Path(__file__).resolve().parents[2], review=review)
-
-
 def external_file(value: dict) -> None:
     _native("external-file", Path(__file__).resolve().parents[2], descriptor=value)
 
