@@ -1,6 +1,6 @@
 //! 来源运行策略与固定授权缓存事务。通过现有生产者证据入口分派，不引入新的环境或命令入口。
 use super::super::documents;
-use crate::Result;
+use crate::{Result, recovery::inputs::source_runtime};
 use serde_json::Value;
 #[path = "policy/audit.rs"]
 mod audit;
@@ -87,11 +87,8 @@ pub(super) fn request(args: &Value) -> Result<Value> {
         }
         Some("receipt-fields") => {
             documents::exact(input, &["recovered"], "来源运行字段参数")?;
-            let mut fields = receipts::RECEIPT.to_vec();
-            if documents::boolean(&input["recovered"], "来源恢复标志")? {
-                fields.push("recovery");
-            }
-            Ok(serde_json::json!(fields))
+            let recovered = documents::boolean(&input["recovered"], "来源恢复标志")?;
+            Ok(serde_json::json!(source_runtime::fields(recovered, false)))
         }
         Some("flow") => flow::plan(input),
         _ => Err("来源运行策略操作无效".into()),

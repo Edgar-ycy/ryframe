@@ -25,6 +25,7 @@ pub(crate) mod publish;
 pub(crate) mod reference;
 pub(crate) mod reference_configuration;
 mod source;
+pub(crate) mod source_runtime;
 pub(crate) mod target;
 pub(crate) mod target_plan;
 

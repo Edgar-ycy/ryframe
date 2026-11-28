@@ -3,32 +3,16 @@ use super::super::super::inventory;
 use super::super::super::pre_producer_attempt;
 use super::{documents, model};
 use crate::utc_timestamp::now_rfc3339;
-use crate::{Result, recovery::clone::native::resources::common};
+use crate::{
+    Result,
+    recovery::{clone::native::resources::common, inputs::source_runtime},
+};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
 
-pub(super) const RECEIPT: &[&str] = &[
-    "format_version",
-    "kind",
-    "status",
-    "source_generation",
-    "dataset_lineage",
-    "before",
-    "after",
-    "producer",
-    "verification",
-    "login_audit",
-    "cache_cleanup",
-    "evidence",
-    "write_effects",
-    "started_at",
-    "verified_at",
-    "remote_writes",
-    "restore_qualified",
-];
 const PRODUCER: &[(&str, &str)] = &[
     ("intent", "source-producer-intent.json"),
     ("process", "source-producer.json"),
@@ -122,24 +106,17 @@ pub(super) fn root_entries(recovered: bool) -> BTreeSet<&'static str> {
     result
 }
 
-pub(super) fn fields(value: &Value) -> Vec<&'static str> {
-    let mut fields = RECEIPT.to_vec();
-    if value.get("recovery").is_some() {
-        fields.push("recovery");
-    }
-    if value.get("retry").is_some() {
-        fields.push("retry");
-    }
-    fields
-}
-
 pub(super) fn schema(args: &Value) -> Result<Value> {
     documents::exact(args, &["backend", "directory", "value"], "来源运行收据参数")?;
     let (backend, directory) = directory(args)?;
     let value = &args["value"];
     let recovered = value.get("recovery").is_some();
     let warm = value["format_version"].as_u64() == Some(4);
-    documents::exact(value, &fields(value), "来源运行收据")?;
+    documents::exact(
+        value,
+        &source_runtime::fields(recovered, value.get("retry").is_some()),
+        "来源运行收据",
+    )?;
     let actual = crate::recovery::runtime::dataset_authority::reads::entries(&directory)?
         .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
         .collect::<std::io::Result<BTreeSet<_>>>()?;

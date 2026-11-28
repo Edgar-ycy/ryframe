@@ -481,14 +481,63 @@ fn extract_lineage(backend: &std::path::Path, backup: &Value) -> Result<Value> {
 
 fn lineage_directory_bytes(
     root: &std::path::Path,
-) -> std::collections::BTreeMap<std::ffi::OsString, Vec<u8>> {
-    std::fs::read_dir(root)
-        .unwrap()
-        .map(|entry| {
-            let entry = entry.unwrap();
-            (entry.file_name(), std::fs::read(entry.path()).unwrap())
-        })
-        .collect()
+) -> std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>> {
+    let mut files = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(root).unwrap() {
+        let entry = entry.unwrap();
+        let name = std::path::PathBuf::from(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            files.insert(name.clone(), None);
+            for (relative, bytes) in lineage_directory_bytes(&entry.path()) {
+                files.insert(name.join(relative), bytes);
+            }
+        } else {
+            files.insert(name, Some(std::fs::read(entry.path()).unwrap()));
+        }
+    }
+    files
+}
+
+fn retry_lineage_chain(backend: &std::path::Path, root: &std::path::Path) -> Value {
+    lineage_chain(backend, root, None);
+    let stop = strict::read(&root.join("stop.json")).unwrap();
+    let directory = root.join("verification-retry");
+    std::fs::create_dir_all(directory.join("audit")).unwrap();
+    let intent = write_lineage_receipt(
+        backend,
+        &directory
+            .join("audit")
+            .join("source-verification-retry-intent.json"),
+        &json!({"format_version":1,"kind":"restore-source-verification-retry-intent",
+            "source_generation":stop["start"]}),
+    );
+    let mut runtime = strict::read(&root.join("source-runtime.json")).unwrap();
+    runtime["format_version"] = json!(4);
+    runtime["retry"] = intent;
+    retry_lineage_backup(
+        backend,
+        root,
+        &runtime,
+        &directory.join("source-runtime.json"),
+    )
+}
+
+fn retry_lineage_backup(
+    backend: &std::path::Path,
+    root: &std::path::Path,
+    runtime: &Value,
+    runtime_path: &std::path::Path,
+) -> Value {
+    use crate::recovery::inputs::document;
+
+    std::fs::write(runtime_path, serde_json::to_vec(runtime).unwrap()).unwrap();
+    let runtime = document::read(runtime_path, backend, "测试接续运行验收").unwrap();
+    let mut stop = strict::read(&root.join("stop.json")).unwrap();
+    stop["source_runtime"] = document::binding(&runtime);
+    let path = root.join("retry-stop.json");
+    std::fs::write(&path, serde_json::to_vec(&stop).unwrap()).unwrap();
+    let stop = document::binding(&document::read(&path, backend, "测试接续停止代次").unwrap());
+    json!({"source_generation":stop,"source_export":{"source_generation":stop}})
 }
 
 #[test]
@@ -629,6 +678,130 @@ fn lineage_refuses_modified_bytes_after_binding_even_with_the_same_length() {
     let error = extract_lineage(&backend, &backup).unwrap_err().to_string();
     assert!(error.contains("与登记描述不一致"), "{error}");
     assert_eq!(lineage_directory_bytes(root), before);
+}
+
+#[test]
+fn lineage_accepts_bound_retry_intent_without_writes() {
+    use crate::recovery::inputs::document;
+
+    let backend = crate::workspace::root_dir();
+    let directory = fixture();
+    let root = directory.path();
+    let backup = retry_lineage_chain(&backend, root);
+    let lineage = document::read(&root.join("lineage.json"), &backend, "测试数据血缘").unwrap();
+    let before = lineage_directory_bytes(root);
+    assert_eq!(
+        extract_lineage(&backend, &backup).unwrap(),
+        json!({"source_generation":backup["source_generation"],
+            "dataset_lineage":document::binding(&lineage)})
+    );
+    assert_eq!(lineage_directory_bytes(root), before);
+}
+
+#[test]
+fn lineage_refuses_retry_intent_digest_location_start_and_missing_evidence() {
+    use crate::recovery::inputs::document;
+
+    let backend = crate::workspace::root_dir();
+    for fault in ["digest", "location", "start", "missing", "absent", "null"] {
+        let directory = fixture();
+        let root = directory.path();
+        retry_lineage_chain(&backend, root);
+        let retry = root.join("verification-retry");
+        let runtime_path = retry.join("source-runtime.json");
+        let intent_path = retry
+            .join("audit")
+            .join("source-verification-retry-intent.json");
+        let mut runtime = strict::read(&runtime_path).unwrap();
+        let expected = match fault {
+            "digest" => {
+                runtime["retry"]["sha256"] = json!("0".repeat(64));
+                Some("与登记描述不一致")
+            }
+            "location" => {
+                runtime["retry"] = write_lineage_receipt(
+                    &backend,
+                    &root.join("other-intent.json"),
+                    &strict::read(&intent_path).unwrap(),
+                );
+                Some("接续意图不属于")
+            }
+            "start" => {
+                let mut intent = strict::read(&intent_path).unwrap();
+                intent["source_generation"] = write_lineage_receipt(
+                    &backend,
+                    &root.join("other-start.json"),
+                    &strict::read(&root.join("start.json")).unwrap(),
+                );
+                std::fs::write(&intent_path, serde_json::to_vec(&intent).unwrap()).unwrap();
+                runtime["retry"] = document::binding(
+                    &document::read(&intent_path, &backend, "测试错误 START 意图").unwrap(),
+                );
+                Some("接续意图不属于")
+            }
+            "missing" => {
+                std::fs::remove_file(&intent_path).unwrap();
+                None
+            }
+            "absent" => {
+                runtime.as_object_mut().unwrap().remove("retry");
+                Some("接续运行验收必须")
+            }
+            "null" => {
+                runtime["retry"] = Value::Null;
+                Some("接续运行验收必须")
+            }
+            _ => unreachable!(),
+        };
+        let backup = retry_lineage_backup(&backend, root, &runtime, &runtime_path);
+        let before = lineage_directory_bytes(root);
+        let error = extract_lineage(&backend, &backup).unwrap_err().to_string();
+        if let Some(expected) = expected {
+            assert!(error.contains(expected), "{fault}: {error}");
+        }
+        assert_eq!(lineage_directory_bytes(root), before, "{fault}");
+    }
+}
+
+#[test]
+fn lineage_refuses_incompatible_retry_modes_and_runtime_paths() {
+    let backend = crate::workspace::root_dir();
+    for fault in [
+        "version",
+        "recovery",
+        "kind",
+        "status",
+        "qualified",
+        "name",
+        "directory",
+    ] {
+        let directory = fixture();
+        let root = directory.path();
+        retry_lineage_chain(&backend, root);
+        let mut path = root.join("verification-retry").join("source-runtime.json");
+        let mut runtime = strict::read(&path).unwrap();
+        match fault {
+            "version" => runtime["format_version"] = json!(3),
+            "recovery" => {
+                runtime["recovery"] = write_lineage_receipt(
+                    &backend,
+                    &root.join("recovery.json"),
+                    &json!({"recovered":true}),
+                );
+            }
+            "kind" => runtime["kind"] = json!("other-runtime"),
+            "status" => runtime["status"] = json!("pending"),
+            "qualified" => runtime["restore_qualified"] = json!(true),
+            "name" => path.set_file_name("other-runtime.json"),
+            "directory" => path = root.join("source-runtime.json"),
+            _ => unreachable!(),
+        }
+        let backup = retry_lineage_backup(&backend, root, &runtime, &path);
+        let before = lineage_directory_bytes(root);
+        let error = extract_lineage(&backend, &backup).unwrap_err().to_string();
+        assert!(error.contains("接续运行验收必须"), "{fault}: {error}");
+        assert_eq!(lineage_directory_bytes(root), before, "{fault}");
+    }
 }
 
 // 启动登记选取的参考计划可以与共享备份的原参考计划属于不同侧。

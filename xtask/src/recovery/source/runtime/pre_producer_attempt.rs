@@ -12,8 +12,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) const DIRECTORY: &str = "verification-retry";
-pub(super) const INTENT: &str = "audit/source-verification-retry-intent.json";
+pub(super) use crate::recovery::inputs::source_runtime::{
+    RETRY_DIRECTORY as DIRECTORY, RETRY_INTENT as INTENT,
+};
 const ORIGINAL: &str = "verification";
 const START_SHA: &str = "050860e4ce8c88756b45e9d129a41df31d8903ddea7b1ef6ac6bb67c1f753acc";
 const OBSERVER: &str = "20261128-h-source-runtime-verify-g0097-r1";

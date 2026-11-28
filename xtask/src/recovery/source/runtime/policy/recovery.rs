@@ -1,7 +1,10 @@
 //! 同代失败前缀与未知缓存写入恢复；不重放生产者或删除远端资源。
 use super::super::super::{cache, inventory};
 use super::{documents, model, receipts};
-use crate::{Result, recovery::clone::native::resources::common};
+use crate::{
+    Result,
+    recovery::{clone::native::resources::common, inputs::source_runtime},
+};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
 
@@ -223,7 +226,11 @@ pub(super) fn facts(args: &Value) -> Result<Value> {
     let receipt = &args["receipt"];
     let backend = Path::new(documents::text(&args["backend"], "来源后端")?);
     let recovered = receipt.get("recovery").is_some();
-    documents::exact(receipt, &receipts::fields(receipt), "来源运行事实收据")?;
+    documents::exact(
+        receipt,
+        &source_runtime::fields(recovered, receipt.get("retry").is_some()),
+        "来源运行事实收据",
+    )?;
     if !recovered {
         return Ok(json!({"recovered":false,"successor":null}));
     }

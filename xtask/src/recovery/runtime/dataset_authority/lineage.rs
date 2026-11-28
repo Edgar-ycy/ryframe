@@ -7,7 +7,7 @@ use crate::{
             json as strict,
             seed::generation::coordinator::receipts::{RESULT_FIELDS, START_FIELDS},
         },
-        inputs::document,
+        inputs::{document, source_runtime},
     },
 };
 use serde_json::{Value, json};
@@ -20,30 +20,16 @@ pub(super) fn extract(inputs: &mut Inputs, backup: &Value) -> Result<Value> {
     let runtime = inputs.bound(&value["source_runtime"])?;
     let lineage = inputs.bound(&value["dataset_lineage"])?;
     strict::exact(&start.value, START_FIELDS, "备份启动代次")?;
-    let mut fields = vec![
-        "format_version",
-        "kind",
-        "status",
-        "source_generation",
-        "dataset_lineage",
-        "before",
-        "after",
-        "producer",
-        "verification",
-        "login_audit",
-        "cache_cleanup",
-        "evidence",
-        "write_effects",
-        "started_at",
-        "verified_at",
-        "remote_writes",
-        "restore_qualified",
-    ];
-    if runtime.value.get("recovery").is_some() {
-        fields.push("recovery");
+    let recovered = runtime.value.get("recovery").is_some();
+    if recovered {
         inputs.bound(&runtime.value["recovery"])?;
     }
-    strict::exact(&runtime.value, &fields, "备份来源运行验收")?;
+    strict::exact(
+        &runtime.value,
+        &source_runtime::fields(recovered, runtime.value.get("retry").is_some()),
+        "备份来源运行验收",
+    )?;
+    verify_retry(inputs, &runtime, &start)?;
     check(
         backup["source_export"]["source_generation"] == document::binding(&stop)
             && value["status"] == "seed_source_generation_published"
@@ -56,5 +42,36 @@ pub(super) fn extract(inputs: &mut Inputs, backup: &Value) -> Result<Value> {
     )?;
     Ok(
         json!({"source_generation":document::binding(&stop), "dataset_lineage":document::binding(&lineage)}),
+    )
+}
+
+fn verify_retry(
+    inputs: &mut Inputs,
+    runtime: &document::Document,
+    start: &document::Document,
+) -> Result<()> {
+    let directory = runtime.path.parent().ok_or("来源运行收据缺少父目录")?;
+    let retry_directory = directory
+        .file_name()
+        .is_some_and(|name| name == source_runtime::RETRY_DIRECTORY);
+    if runtime.value.get("retry").is_none() && !retry_directory {
+        return Ok(());
+    }
+    check(
+        retry_directory
+            && runtime.path == directory.join("source-runtime.json")
+            && runtime.value["format_version"] == 4
+            && runtime.value["kind"] == "restore-source-runtime"
+            && runtime.value["status"] == "source_runtime_verified"
+            && runtime.value["restore_qualified"] == false
+            && runtime.value.get("recovery").is_none()
+            && runtime.value["retry"].is_object(),
+        "备份来源接续运行验收必须是无 recovery 的已验证暖 v4，并绑定同代接续收据路径",
+    )?;
+    let intent = inputs.bound(&runtime.value["retry"])?;
+    check(
+        intent.path == directory.join(source_runtime::RETRY_INTENT)
+            && intent.value["source_generation"] == document::binding(start),
+        "备份来源接续意图不属于同一验证目录或 START",
     )
 }
