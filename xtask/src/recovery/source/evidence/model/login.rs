@@ -1,15 +1,76 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::{Value, json};
+use time::{Date, Month};
 
 use super::{documents, subject_identity};
 use crate::Result;
+use crate::utc_timestamp::{UtcOrderKey, rfc3339_order_key};
 
-fn instant(value: &Value) -> Result<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value.as_str().ok_or("来源验收时间必须带时区")?)
-        .map(|value| value.with_timezone(&Utc))
+fn instant(value: &Value) -> Result<UtcOrderKey> {
+    rfc3339_order_key(value.as_str().ok_or("来源验收时间必须带时区")?)
         .map_err(|_| "来源验收时间必须是有效的带时区时间".into())
+}
+
+fn login_time_key(value: &str) -> Option<UtcOrderKey> {
+    const YEARS_PER_CYCLE: i32 = 400;
+    const SECONDS_PER_CYCLE: i64 = 146_097 * 86_400;
+
+    let value = value.trim_start();
+    let (year, rest) = match value.as_bytes().first() {
+        Some(b'-') => {
+            let (year, rest) = digits(&value[1..], usize::MAX)?;
+            (-year, rest)
+        }
+        Some(b'+') => digits(&value[1..], usize::MAX)?,
+        _ => digits(value, 4)?,
+    };
+    if !(-262_143..=262_142).contains(&year) {
+        return None;
+    }
+    let (month, rest) = time_field(rest, '-')?;
+    let (day, rest) = time_field(rest, '-')?;
+    let (hour, rest) = time_field(rest, 'T')?;
+    let (minute, rest) = time_field(rest, ':')?;
+    let (second, fraction) = time_field(rest, ':')?;
+    let nanos = match fraction.strip_prefix('.') {
+        Some(fraction) if !fraction.is_empty() && fraction.bytes().all(|b| b.is_ascii_digit()) => {
+            let width = fraction.len().min(9);
+            fraction[..width].parse::<u32>().ok()? * 10_u32.pow(9 - width as u32)
+        }
+        None if fraction.is_empty() => 0,
+        _ => return None,
+    };
+
+    // 在一个公历周期内校验年月日，再按整周期秒数还原旧解析器支持的扩展年份。
+    let date = Date::from_calendar_date(
+        year.rem_euclid(YEARS_PER_CYCLE),
+        Month::try_from(month).ok()?,
+        day,
+    )
+    .ok()?;
+    let leap = second == 60;
+    let clock = date
+        .with_hms(hour, minute, if leap { 59 } else { second })
+        .ok()?;
+    let seconds = clock.assume_utc().unix_timestamp()
+        + i64::from(year.div_euclid(YEARS_PER_CYCLE)) * SECONDS_PER_CYCLE;
+    Some((seconds, nanos + u32::from(leap) * 1_000_000_000))
+}
+
+fn time_field(value: &str, separator: char) -> Option<(u8, &str)> {
+    let (number, rest) = digits(value.strip_prefix(separator)?.trim_start(), 2)?;
+    Some((u8::try_from(number).ok()?, rest))
+}
+
+fn digits(value: &str, maximum: usize) -> Option<(i32, &str)> {
+    let width = value
+        .bytes()
+        .take(maximum)
+        .take_while(u8::is_ascii_digit)
+        .count();
+    let (number, rest) = value.split_at(width);
+    Some((number.parse().ok()?, rest))
 }
 
 pub(in crate::recovery::source::evidence) fn login_audit(args: &Value) -> Result<Value> {
@@ -92,12 +153,10 @@ pub(in crate::recovery::source::evidence) fn login_audit(args: &Value) -> Result
         let id = id_text.parse::<u64>().map_err(|_| "来源登录日志主键无效")?;
         let tenant = row["tenant_id"].as_str().ok_or("来源登录日志租户无效")?;
         let (username, address) = expected.get(tenant).ok_or("来源登录日志未知租户")?;
-        let logged = NaiveDateTime::parse_from_str(
-            row["login_time"].as_str().ok_or("来源登录日志时间无效")?,
-            "%Y-%m-%dT%H:%M:%S%.f",
-        )
-        .map_err(|_| "来源登录日志时间无效")?
-        .and_utc();
+        let logged = row["login_time"]
+            .as_str()
+            .and_then(login_time_key)
+            .ok_or("来源登录日志时间无效")?;
         if id <= previous
             || !seen.insert(tenant)
             || &row["user_name"] != *username

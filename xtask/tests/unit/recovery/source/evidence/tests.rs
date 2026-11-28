@@ -536,6 +536,88 @@ fn login_audit_preserves_old_bytes_and_binds_each_new_row_identity_time_and_orde
 }
 
 #[test]
+fn login_audit_preserves_legacy_timestamp_grammar_and_window_boundaries() {
+    let legacy = |text: &str| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f");
+    let verify = |args: &Value| {
+        execute(&serde_json::to_vec(&json!({
+            "operation":"login-audit","write":false,"arguments":args,
+        }))?)
+    };
+    let ordinary = [
+        "2026-9-12T1:0:1",
+        "\u{2003}2026-\u{2003}9-12T 1: 0: 1.1",
+        "+00000002026-09-12T01:00:01.123456789987",
+        "2026-09-12T01:00:01.9999999999",
+        "2026-09-12T01:00:01.000000",
+    ];
+    for (start, end, timestamps) in [
+        (
+            "2026-09-12T01:00:01Z",
+            "2026-09-12T01:00:01.999999999Z",
+            ordinary.as_slice(),
+        ),
+        (
+            "9999-12-31T22:59:59.999999999-01:00",
+            "9999-12-31T23:00:00.123456789-01:00",
+            &["+10000-1-1T0:0:0.123456789987"],
+        ),
+        (
+            "0000-01-01T00:00:00+01:00",
+            "0000-01-01T00:00:01+01:00",
+            &["-1-12-31T23:0:0.5"],
+        ),
+        (
+            "2016-12-31T23:59:60.1Z",
+            "2016-12-31T23:59:60.2Z",
+            &["2016-12-31T23:59:60.15"],
+        ),
+    ] {
+        let begin = chrono::DateTime::parse_from_rfc3339(start)
+            .unwrap()
+            .naive_utc();
+        let completed = chrono::DateTime::parse_from_rfc3339(end)
+            .unwrap()
+            .naive_utc();
+        let mut args = login_request();
+        args["started_at"] = json!(start);
+        args["completed_at"] = json!(end);
+        let rows = args["new_rows"].as_array_mut().unwrap();
+        assert_eq!(rows.len(), 11);
+        for (row, timestamp) in rows.iter_mut().zip(timestamps.iter().cycle()) {
+            assert!((begin..=completed).contains(&legacy(timestamp).unwrap()));
+            row["login_time"] = json!(timestamp);
+        }
+        assert_eq!(verify(&args).unwrap()["new_rows"], args["new_rows"]);
+    }
+
+    let mut args = login_request();
+    for (timestamp, valid_date) in [
+        ("2026-09-12t01:00:01", false),
+        ("2026-09-12 01:00:01", false),
+        ("2026-09-12T01:00:01 ", false),
+        ("2026-09-12T01:00:01Z", false),
+        ("2026-09-12T01:00:01.", false),
+        ("2026-09-12T24:00:01", false),
+        ("2026-09-12T01:00:61", false),
+        ("10000-01-01T00:00:00", false),
+        ("+10000-02-30T00:00:00", false),
+        ("+262143-01-01T00:00:00", false),
+        ("-262144-12-31T00:00:00", false),
+        ("+262142-12-31T23:59:59", true),
+        ("-262143-1-1T0:0:0", true),
+    ] {
+        assert_eq!(legacy(timestamp).is_ok(), valid_date, "{timestamp}");
+        args["new_rows"][0]["login_time"] = json!(timestamp);
+        let error = if valid_date {
+            "来源验收新增登录日志与本次十一主体不同"
+        } else {
+            "来源登录日志时间无效"
+        };
+        assert_eq!(verify(&args).unwrap_err().to_string(), error, "{timestamp}");
+    }
+}
+
+#[test]
 fn source_evidence_protocol_rejects_duplicates_unknown_fields_and_nonstandard_values() {
     for bytes in [
         b"{\"operation\":\"cache-plan\",\"operation\":\"result\",\"arguments\":{}}".as_slice(),
