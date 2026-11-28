@@ -17,6 +17,9 @@ use crate::{
 
 use super::model::{BaselineContract, PairedArm};
 
+#[path = "targeted_source/windows_frontend.rs"]
+mod windows_frontend;
+
 const MANIFEST_LIMIT: u64 = 64 * 1024;
 const RESOURCE: &str = "catalog/resources/post.toml";
 const OPENAPI: &str = "openapi/openapi.json";
@@ -40,6 +43,8 @@ const FRONTEND_PATHS: &[&str] = &[
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TargetedPair {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) format_version: Option<u16>,
     pub(super) b0: TargetedArm,
     pub(super) b1: TargetedArm,
     pub(super) steps: Vec<String>,
@@ -108,7 +113,8 @@ struct FrontendSource {
 
 impl TargetedPair {
     pub(super) fn valid_report_shape(&self) -> bool {
-        is_hex(&self.manifest_sha256, 64)
+        windows_frontend::valid_version(self)
+            && is_hex(&self.manifest_sha256, 64)
             && !self.steps.is_empty()
             && self.steps.iter().all(|step| !step.trim().is_empty())
             && [&self.b0, &self.b1]
@@ -131,18 +137,19 @@ impl TargetedPair {
         let bytes = read_manifest(path)?;
         let manifest: Manifest = serde_json::from_slice(&bytes)?;
         manifest.verify()?;
+        let version = manifest.format_version;
         let Arms { b0, b1 } = manifest.arms;
 
         let adaptation = BaselineContract::StableReadinessB0CommonToolchainV1
             .registered_frontend_adaptation()
             .ok_or("资源门禁缺少已登记的 B0 前端适配")?;
         if b0.backend.base != BaselineContract::STABLE_READINESS_B0_ADAPTER_COMMIT
-            || b0.frontend.base != adaptation.commit
+            || !windows_frontend::matches_baseline(version, &b0.frontend.base, &adaptation.commit)
         {
             return Err("资源门禁 B0 父提交与已登记适配不一致".into());
         }
-        let (b0, steps) = b0.verify(baseline, "B0")?;
-        let (b1, candidate_steps) = b1.verify(candidate, "B1")?;
+        let (b0, steps) = b0.verify(baseline, "B0", version)?;
+        let (b1, candidate_steps) = b1.verify(candidate, "B1", version)?;
         if steps != candidate_steps {
             return Err("资源门禁两侧定向步骤不一致".into());
         }
@@ -150,6 +157,7 @@ impl TargetedPair {
             return Err("核验期间资源门禁来源收据已变化".into());
         }
         Ok(Self {
+            format_version: (version == 2).then_some(2),
             b0,
             b1,
             steps,
@@ -160,7 +168,7 @@ impl TargetedPair {
 
 impl Manifest {
     fn verify(&self) -> Result<()> {
-        if self.format_version != 1
+        if !matches!(self.format_version, 1 | 2)
             || self.scenario != "post resource.labels.en"
             || self.before != BEFORE
             || self.after != AFTER
@@ -179,12 +187,17 @@ impl ArmReceipt {
         self,
         (backend, frontend): (&Path, &Path),
         label: &str,
+        version: u16,
     ) -> Result<(TargetedArm, Vec<String>)> {
         if !is_hex(&self.openapi_sha256, 64) || !is_hex(&self.source_receipt_sha256, 64) {
             return Err(format!("{label} 资源门禁 OpenAPI 或来源收据摘要无效").into());
         }
         self.backend.verify(backend, BACKEND_PATHS)?;
-        self.frontend.verify(frontend, FRONTEND_PATHS)?;
+        self.frontend
+            .verify(frontend, windows_frontend::paths(version))?;
+        if version == 2 {
+            windows_frontend::verify(&self, frontend, label)?;
+        }
         verify_label(backend, &self.backend)?;
         self.verify_openapi(backend, frontend, false)?;
         self.verify_openapi(backend, frontend, true)?;

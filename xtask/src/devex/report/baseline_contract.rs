@@ -131,7 +131,7 @@ pub(super) fn validate_source_binding(metadata: &RunMetadata) -> Result<()> {
             || provenance
                 .frontend_adaptation
                 .as_ref()
-                .is_none_or(|adaptation| pair.b0.frontend_base != adaptation.commit)
+                .is_none_or(|adaptation| !pair.matches_baseline_frontend(&adaptation.commit))
             || !valid_clean_source(&metadata.backend, &arm.backend_head)
             || !valid_clean_source(frontend, &arm.frontend_head)
         {
