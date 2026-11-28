@@ -257,9 +257,9 @@ pub mod contract_offset {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Utc};
     use serde_json::json;
     use sha2::{Digest, Sha256};
+    use std::cmp::Ordering;
 
     use super::*;
 
@@ -275,8 +275,6 @@ mod tests {
             "-10000-02-29T08:15:31.123456789987 +08::\u{2003}00",
             "+9999-12-31T23:00:00-0100",
         ];
-        let old =
-            inputs.map(|input| serde_json::from_value::<DateTime<Utc>>(json!(input)).unwrap());
         let current = inputs.map(from_text);
         let expected = concat!(
             r#"["2026-11-28T20:02:03.250Z","2016-12-31T23:59:60.123456Z","#,
@@ -284,7 +282,6 @@ mod tests {
         );
         let current_bytes = serde_json::to_vec(&current).unwrap();
         assert_eq!(current_bytes, expected.as_bytes());
-        assert_eq!(current_bytes, serde_json::to_vec(&old).unwrap());
         assert_eq!(
             hex::encode(Sha256::digest(&current_bytes)),
             "cdf2e9e87366b2931cdc7873c5d48e9caf7424459d40d30f735a001ff25a1e38"
@@ -293,28 +290,47 @@ mod tests {
 
     #[test]
     fn backup_timestamp_matches_legacy_relaxed_syntax_and_utc_range() {
-        for input in [
-            "\u{2003}7 -\t1 -\t2  3 : 4 : 5 z\u{2003}",
-            "+00000002000-2-29T0:0:0.0000001 Z",
-            "0000-01-01T00:00:00+23:59",
-            "-262143-01-01T23:59:59+23:59",
-            "+262142-12-31T00:00:59-23:59",
-            "-262143-01-01T00:00:00Z",
-            "+262142-12-31T23:59:60.123456Z",
-            "2016-12-31T23:59:60Z",
-            "2016-12-31T23:59:60.1Z",
-            "2016-12-31T23:59:60.000000001Z",
+        for (input, expected_utc, expected_nanos) in [
+            (
+                "\u{2003}7 -\t1 -\t2  3 : 4 : 5 z\u{2003}",
+                "0007-01-02T03:04:05Z",
+                0,
+            ),
+            (
+                "+00000002000-2-29T0:0:0.0000001 Z",
+                "2000-02-29T00:00:00.000000100Z",
+                100,
+            ),
+            ("0000-01-01T00:00:00+23:59", "-0001-12-31T00:01:00Z", 0),
+            ("-262143-01-01T23:59:59+23:59", "-262143-01-01T00:00:59Z", 0),
+            ("+262142-12-31T00:00:59-23:59", "+262142-12-31T23:59:59Z", 0),
+            ("-262143-01-01T00:00:00Z", "-262143-01-01T00:00:00Z", 0),
+            (
+                "+262142-12-31T23:59:60.123456Z",
+                "+262142-12-31T23:59:60.123456Z",
+                1_123_456_000,
+            ),
+            (
+                "2016-12-31T23:59:60Z",
+                "2016-12-31T23:59:60Z",
+                1_000_000_000,
+            ),
+            (
+                "2016-12-31T23:59:60.1Z",
+                "2016-12-31T23:59:60.100Z",
+                1_100_000_000,
+            ),
+            (
+                "2016-12-31T23:59:60.000000001Z",
+                "2016-12-31T23:59:60.000000001Z",
+                1_000_000_001,
+            ),
         ] {
-            let old = serde_json::from_value::<DateTime<Utc>>(json!(input)).unwrap();
             let current = from_text(input);
-            assert_eq!(
-                current.nanosecond(),
-                old.timestamp_subsec_nanos(),
-                "{input}"
-            );
+            assert_eq!(current.nanosecond(), expected_nanos, "{input}");
             assert_eq!(
                 serde_json::to_value(current).unwrap(),
-                json!(old),
+                json!(expected_utc),
                 "{input}"
             );
             assert_eq!(
@@ -343,10 +359,6 @@ mod tests {
             json!(42),
         ] {
             assert!(
-                serde_json::from_value::<DateTime<Utc>>(input.clone()).is_err(),
-                "{input}"
-            );
-            assert!(
                 serde_json::from_value::<UtcTimestamp>(input.clone()).is_err(),
                 "{input}"
             );
@@ -355,7 +367,7 @@ mod tests {
 
     #[test]
     fn backup_timestamp_preserves_legacy_order_and_signed_duration() {
-        let samples = [
+        let samples: [&str; 11] = [
             "-262143-01-01T00:00:00Z",
             "1969-12-31T23:59:59.999999999Z",
             "1970-01-01T00:00:00Z",
@@ -368,21 +380,39 @@ mod tests {
             "2017-01-01T01:29:59.500+01:00",
             "+262142-12-31T23:59:60.123456Z",
         ];
-        let old =
-            samples.map(|input| serde_json::from_value::<DateTime<Utc>>(json!(input)).unwrap());
+        // 用旧矩阵逐格的顺序值、竖线、带符号纳秒及一个换行，分别计算每行的 SHA-256。
+        let expected_rows: [&str; 11] = [
+            "9d400bbbcfd22349f12d0ff95afd0524b0c9366a481d78a0d371d0a33fd82058",
+            "531097e8f3f6af19d21af2a91773a89ab1b786b3af4d693218dab339087afc9d",
+            "d51b7a581abf8b74ff2b76167a00066a67723fde52781c8f25c6fbfaf9938ad4",
+            "86864d28d5f38e26e9e4567ee173a58f570c0ba2e94822b605623260f6266935",
+            "cd7283296e458b27640c4d4e1acf835660c30886c4c62b8fe206309b85721ef1",
+            "42b47b5fa8d3ccf7bbe1a36188b3b09f72eaf94ea80f0da1baf9c6dd5d594714",
+            "e44756e0b5640624acb452a76d6e92a48d316005c3cbff4e368ffe4b390551c0",
+            "b1677c3b540fb250613775ed39cfa259c88624a9d9121190a40c3717c78257d6",
+            "52510ca21ddc3ad74af1587d40a31e93229eb55cec86782b170b8c863578e176",
+            "e44756e0b5640624acb452a76d6e92a48d316005c3cbff4e368ffe4b390551c0",
+            "6fde665260e8c6b8bd118202c26c77d2c1a66eb4ab0b10e757a24d5f72a65add",
+        ];
         let current = samples.map(from_text);
-        for (&a, old_a) in current.iter().zip(old) {
-            for (&b, old_b) in current.iter().zip(old) {
-                assert_eq!(a.cmp(&b), old_a.cmp(&old_b), "{a:?} {b:?}");
-                let expected = old_a.signed_duration_since(old_b);
-                let nanos = i128::from(expected.num_seconds()) * i128::from(NANOS_PER_SECOND)
-                    + i128::from(expected.subsec_nanos());
-                assert_eq!(
-                    a.signed_duration_since(b).whole_nanoseconds(),
-                    nanos,
-                    "{a:?} {b:?}"
-                );
+        for (index, (&left, expected)) in current.iter().zip(expected_rows).enumerate() {
+            let mut digest = Sha256::new();
+            for &right in &current {
+                let order = match left.cmp(&right) {
+                    Ordering::Less => -1,
+                    Ordering::Equal => 0,
+                    Ordering::Greater => 1,
+                };
+                let signed_ns = left.signed_duration_since(right).whole_nanoseconds();
+                digest.update(format!("{order}|{signed_ns}\n").as_bytes());
             }
+            assert_eq!(
+                hex::encode(digest.finalize()),
+                expected,
+                "时间比较矩阵第 {} 行，左操作数为 {}",
+                index + 1,
+                samples[index]
+            );
         }
     }
 
