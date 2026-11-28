@@ -49,9 +49,3 @@ def validated_recorded_review_tools(review: dict) -> dict:
 
 def validate_preflight_successor(previous: dict, review: dict) -> None:
     environment_native("preflight-successor", {"previous": previous, "review": review})
-
-
-def plan(backend: Path, review_path: Path, execution_source_path: Path, maintenance_path: Path, side: str = "seed") -> dict:
-    return environment_native("plan", {"backend": str(backend.resolve(strict=True)),
-        "review": str(review_path), "execution_source": str(execution_source_path),
-        "maintenance_build": str(maintenance_path), "side": side})

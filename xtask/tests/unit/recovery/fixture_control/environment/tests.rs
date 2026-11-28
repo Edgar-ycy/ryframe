@@ -258,15 +258,21 @@ fn plan_is_readonly_hashes_exact_inputs_and_rejects_every_input_drift() {
         .unwrap()
         .to_owned();
     let fixture = crate::recovery::fixture_control::source_pair::execution::tests::Fixture::new();
-    let (root, plan) = published_plan(&fixture);
-    let execution = std::path::PathBuf::from(plan["execution_backend"].as_str().unwrap());
+    let (root, absolute_plan) = published_plan(&fixture);
+    let execution = std::path::PathBuf::from(absolute_plan["execution_backend"].as_str().unwrap());
     let reference = execution.join(".local-tests").join("reference-fixture");
     std::fs::create_dir_all(&reference).unwrap();
-    let args = json!({"backend":backend,"review":root.join("review.json").strip_prefix(&backend).unwrap(),
-        "execution_source":fixture.output.join("execution-source.json"),"maintenance_build":root.join("maintenance_build.json"),"side":"seed"});
-    let (code, response) = request("plan", args.clone());
-    assert_eq!(code, 0, "{response}");
-    let plan = response["result"].clone();
+    let [review, execution_source, maintenance_build] = [
+        root.join("review.json"),
+        fixture.output.join("execution-source.json"),
+        root.join("maintenance_build.json"),
+    ]
+    .map(|path| path.strip_prefix(&backend).unwrap().to_owned());
+    let args = json!({"backend":backend,"review":review,"execution_source":execution_source,
+        "maintenance_build":maintenance_build,"side":"seed"});
+    let plan = selected_plan(&args, "seed");
+    assert_eq!(plan, absolute_plan);
+    selected_plan(&args, "base");
     let mut unsigned = plan.clone();
     unsigned.as_object_mut().unwrap().remove("sha256");
     assert_eq!(plan["sha256"], digest::plan_hash(&unsigned).unwrap());
@@ -341,6 +347,19 @@ fn plan_is_readonly_hashes_exact_inputs_and_rejects_every_input_drift() {
     assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
     assert!(!reference.join("run-r1").exists());
     assert!(std::fs::read_dir(&reference).unwrap().next().is_none());
+}
+
+fn selected_plan(args: &Value, side: &str) -> Value {
+    let mut args = args.clone();
+    args["side"] = json!(side);
+    let (code, response) = request("plan", args);
+    assert_eq!(code, 0, "{response}");
+    let plan = &response["result"];
+    assert_eq!(plan["side"], json!(side));
+    assert_eq!(plan["scope_id"], json!(format!("fixture-{side}")));
+    assert_eq!(plan["historical_data_used"], json!(false));
+    assert_eq!(plan["remote_writes"], json!(0));
+    plan.clone()
 }
 
 fn assert_reviewed_output_layout(

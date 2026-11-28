@@ -153,16 +153,6 @@ class ReferenceFixtureEnvironmentTests(unittest.TestCase):
         self.maintenance = {"format_version": 1, "kind": "devex-clone-tool-build", "resources_modified": False, "artifacts":
                             {key: {"executable": str(self.tools["mysql"])} for key in ("reset", "migrate", "tenant-data")}}
 
-    def test_plan_is_read_only_and_excludes_historical_data(self):
-        publish_execution_fixture(self)
-        result = environment.plan(self.backend, self.write("review.json", self.review), self.execution_source, self.write("build.json", self.maintenance))
-        self.assertFalse(result["historical_data_used"])
-        self.assertEqual(result["remote_writes"], 0)
-        self.assertEqual(result["side"], "seed")
-        base = environment.plan(self.backend, self.write("base-review.json", self.review), self.execution_source,
-                                self.write("base-build.json", self.maintenance), "base")
-        self.assertEqual((base["side"], base["scope_id"]), ("base", "fixture-base"))
-
     def test_public_plan_receives_the_exact_native_binding_and_writes_nothing(self):
         publish_execution_fixture(self)
         from rate_limit_tool import tool_binding, verified_tool
@@ -180,14 +170,6 @@ class ReferenceFixtureEnvironmentTests(unittest.TestCase):
         self.assertEqual(len(lines), 1, completed.stdout.decode("utf-8", errors="replace"))
         self.assertEqual(json.loads(lines[0]), {"status": "planned", "services_started": False, "remote_writes": 0})
         self.assertEqual(before, {str(path.relative_to(self.root)): path.read_bytes() for path in self.root.rglob("*") if path.is_file()})
-
-    def test_plan_accepts_project_relative_evidence_paths(self):
-        publish_execution_fixture(self)
-        review = self.write("review.json", self.review)
-        fixture = self.execution_source
-        maintenance = self.write("build.json", self.maintenance)
-        result = environment.plan(self.backend, review.relative_to(self.backend), fixture.relative_to(self.backend), maintenance.relative_to(self.backend))
-        self.assertEqual(result["scope_id"], "fixture-seed")
 
     def test_current_and_recorded_review_tool_validation(self):
         predecessor = self.write("pending-tools.json", self.review)
