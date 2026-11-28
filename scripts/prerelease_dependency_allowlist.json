@@ -1,14 +1,4 @@
 {
   "schema": 1,
-  "entries": [
-    {
-      "ecosystem": "cargo",
-      "name": "sea-orm-arrow",
-      "version": "2.0.0-rc.5",
-      "source": "Cargo.lock",
-      "review_after": "2026-12-21",
-      "reason": "2026-11-21 复审。官方 crates.io 索引仅列出 RC 版本。实际执行 cargo tree --workspace --locked --offline --target all --edges features --invert sea-orm-arrow 未发现激活路径，SeaORM 2.0.4 的可选 Arrow 集成仍只记录在 Cargo.lock。",
-      "evidence": "https://raw.githubusercontent.com/rust-lang/crates.io-index/master/se/a-/sea-orm-arrow"
-    }
-  ]
+  "entries": []
 }
