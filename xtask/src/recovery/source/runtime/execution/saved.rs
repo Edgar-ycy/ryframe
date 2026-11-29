@@ -6,7 +6,10 @@ use super::super::{
 use super::warm;
 use crate::{
     Result,
-    recovery::clone::native::{json as document, resources::common, source},
+    recovery::{
+        clone::native::{json as document, resources::common, source},
+        inputs::source_runtime,
+    },
 };
 use serde_json::{Value, json};
 use std::{
@@ -18,6 +21,94 @@ use std::{
 enum ProducerTool {
     Current,
     Published,
+}
+
+pub(in crate::recovery::source::evidence) fn preflight_stop(
+    backend: &Path,
+    receipt: &Path,
+    start: &Value,
+) -> Result<()> {
+    preflight_stop_with_tool(backend, receipt, start, &std::env::current_exe()?)
+}
+
+fn preflight_stop_with_tool(
+    backend: &Path,
+    path: &Path,
+    start: &Value,
+    current: &Path,
+) -> Result<()> {
+    let descriptor = common::binding(path)?;
+    let receipt = common::read_bound(backend, &descriptor, "停止预检来源运行收据")?;
+    let directory = receipt_directory(path)?;
+    document::exact(
+        &receipt,
+        &source_runtime::fields(
+            receipt.get("recovery").is_some(),
+            receipt.get("retry").is_some(),
+        ),
+        "停止预检来源运行收据",
+    )?;
+    let start_path = common::bound_file(backend, start, "停止预检来源 START")?;
+    let results = start_path
+        .parent()
+        .filter(|path| path.file_name().is_some_and(|name| name == "results"))
+        .ok_or("停止预检 START 必须属于原账本 results")?;
+    let number = start_path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.parse::<u64>().ok())
+        .filter(|number| *number > 0)
+        .ok_or("停止预检 START 序号无效")?;
+    let generation = results.parent().ok_or("停止预检缺少原账本")?;
+    let retry = pre_producer_attempt::is_retry_directory(directory);
+    if !matches!(receipt["format_version"].as_u64(), Some(3 | 4))
+        || receipt["kind"] != "restore-source-runtime"
+        || receipt["status"] != "source_runtime_verified"
+        || receipt["restore_qualified"] != false
+        || receipt["source_generation"] != *start
+        || directory.parent() != Some(generation.join(format!("g{number:04}")).as_path())
+        || retry != receipt.get("retry").is_some()
+        || retry
+            && (receipt["format_version"] != 4
+                || receipt.get("recovery").is_some()
+                || !receipt["retry"].is_object())
+    {
+        return Err("停止预检必须绑定同一 START 已验证的来源运行收据及原代次目录".into());
+    }
+    let binding = &receipt["producer"]["intent"];
+    let tool = published_tool(backend, directory, binding)?;
+    let intent = common::read_bound(backend, binding, "停止预检原生产者意图")?;
+    let current: Value = serde_json::from_str(
+        &crate::rate_limit::tool_binding(current)?.ok_or("停止预检不能绑定当前原生工具")?,
+    )?;
+    if tool != Path::new(document::text(&current["path"], "停止预检当前工具路径")?)
+        || intent["source_generation"] != *start
+    {
+        return Err("停止预检必须使用同一 START 的原生产者工具路径".into());
+    }
+    preflight_tool_bytes(backend, directory, &intent["staging"], &tool, &current)?;
+    common::bound_file(backend, &descriptor, "停止预检来源运行收据")?;
+    Ok(())
+}
+
+fn preflight_tool_bytes(
+    backend: &Path,
+    directory: &Path,
+    binding: &Value,
+    tool: &Path,
+    current: &Value,
+) -> Result<()> {
+    let path = common::bound_file(backend, binding, "停止预检原生产者 staging")?;
+    let manifest = common::read_bound(backend, binding, "停止预检原生产者 staging")?;
+    if path != directory.join("source-tools").join("manifest.json")
+        || manifest["format_version"] != 2
+        || manifest["kind"] != "restore-source-native-staging"
+        || manifest["runtime_modules"]
+            != json!([{"path":tool,"bytes":current["bytes"],"sha256":current["sha256"]}])
+    {
+        return Err("停止预检原生产者 staging 或工具字节与原登记不同".into());
+    }
+    Ok(())
 }
 
 pub(in crate::recovery::source::evidence) fn verify(
@@ -257,6 +348,165 @@ fn cleanup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct StopFixture {
+        _temporary: tempfile::TempDir,
+        backend: PathBuf,
+        root: PathBuf,
+        directory: PathBuf,
+        tool: PathBuf,
+        start: Value,
+        receipt: PathBuf,
+    }
+
+    fn stop_fixture() -> StopFixture {
+        let backend = crate::workspace::root_dir();
+        let local = backend.join(".local-tests");
+        std::fs::create_dir_all(&local).unwrap();
+        let temporary = tempfile::tempdir_in(local).unwrap();
+        let root = crate::recovery::fixture_control::portable_path(
+            &temporary.path().canonicalize().unwrap(),
+        );
+        let directory = root.join("g0001").join("verification");
+        std::fs::create_dir_all(directory.join("source-tools")).unwrap();
+        std::fs::create_dir(root.join("results")).unwrap();
+        let tool = root.join("original-xtask.exe");
+        std::fs::write(&tool, b"same tool").unwrap();
+        let start_path = root.join("results").join("0001.json");
+        document::write_new(
+            &start_path,
+            &json!({"status":"seed_source_generation_running"}),
+        )
+        .unwrap();
+        let start = common::binding(&start_path).unwrap();
+        let manifest = directory.join("source-tools").join("manifest.json");
+        document::write_new(&manifest, &json!({"format_version":2,
+            "kind":"restore-source-native-staging","runtime_modules":[common::binding(&tool).unwrap()]}))
+            .unwrap();
+        let intent = directory.join("source-producer-intent.json");
+        document::write_new(
+            &intent,
+            &json!({"format_version":2,
+            "kind":"restore-source-producer-intent","executable":tool,
+            "source_generation":start,"staging":common::binding(&manifest).unwrap()}),
+        )
+        .unwrap();
+        let receipt = directory.join("source-runtime.json");
+        document::write_new(&receipt, &json!({
+            "format_version":4,"kind":"restore-source-runtime","status":"source_runtime_verified",
+            "source_generation":start,"dataset_lineage":null,"before":null,"after":null,
+            "producer":{"intent":common::binding(&intent).unwrap()},"verification":null,
+            "login_audit":null,"cache_cleanup":null,"evidence":null,"write_effects":null,
+            "started_at":null,"verified_at":null,"remote_writes":0,"restore_qualified":false,
+        })).unwrap();
+        StopFixture {
+            _temporary: temporary,
+            backend,
+            root,
+            directory,
+            tool,
+            start,
+            receipt,
+        }
+    }
+
+    fn fixture_bytes(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+        let mut files = BTreeMap::new();
+        for entry in std::fs::read_dir(root).unwrap() {
+            let entry = entry.unwrap();
+            let name = PathBuf::from(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                files.insert(name.clone(), None);
+                for (relative, bytes) in fixture_bytes(&entry.path()) {
+                    files.insert(name.join(relative), bytes);
+                }
+            } else {
+                files.insert(name, Some(std::fs::read(entry.path()).unwrap()));
+            }
+        }
+        files
+    }
+
+    #[test]
+    fn stop_preflight_accepts_only_the_bound_current_tool_without_writes() {
+        let fixture = stop_fixture();
+        let before = fixture_bytes(&fixture.root);
+        preflight_stop_with_tool(
+            &fixture.backend,
+            &fixture.receipt,
+            &fixture.start,
+            &fixture.tool,
+        )
+        .unwrap();
+        assert_eq!(fixture_bytes(&fixture.root), before);
+    }
+
+    #[test]
+    fn stop_preflight_rejects_foreign_start_tool_and_missing_intent_without_writes() {
+        for fault in [
+            "start",
+            "tool-path",
+            "tool-bytes",
+            "intent",
+            "directory",
+            "staging",
+        ] {
+            let fixture = stop_fixture();
+            let mut start = fixture.start.clone();
+            let mut tool = fixture.tool.clone();
+            let mut receipt = fixture.receipt.clone();
+            let expected = match fault {
+                "start" => {
+                    let path = fixture.root.join("results").join("0002.json");
+                    std::fs::copy(fixture.root.join("results").join("0001.json"), &path).unwrap();
+                    start = common::binding(&path).unwrap();
+                    Some("同一 START 已验证")
+                }
+                "tool-path" => {
+                    tool = fixture.root.join("other-xtask.exe");
+                    std::fs::copy(&fixture.tool, &tool).unwrap();
+                    assert_eq!(
+                        common::binding(&tool).unwrap()["sha256"],
+                        common::binding(&fixture.tool).unwrap()["sha256"]
+                    );
+                    Some("原生产者工具路径")
+                }
+                "tool-bytes" => {
+                    std::fs::write(&fixture.tool, b"evil tool").unwrap();
+                    Some("工具字节与原登记不同")
+                }
+                "intent" => {
+                    std::fs::remove_file(fixture.directory.join("source-producer-intent.json"))
+                        .unwrap();
+                    None
+                }
+                "directory" => {
+                    let directory = fixture.root.join("other");
+                    std::fs::create_dir(&directory).unwrap();
+                    receipt = directory.join("source-runtime.json");
+                    std::fs::copy(&fixture.receipt, &receipt).unwrap();
+                    Some("已登记验证目录")
+                }
+                "staging" => {
+                    std::fs::write(
+                        fixture.directory.join("source-tools").join("manifest.json"),
+                        b"{}",
+                    )
+                    .unwrap();
+                    None
+                }
+                _ => unreachable!(),
+            };
+            let before = fixture_bytes(&fixture.root);
+            let error = preflight_stop_with_tool(&fixture.backend, &receipt, &start, &tool)
+                .unwrap_err()
+                .to_string();
+            if let Some(expected) = expected {
+                assert!(error.contains(expected), "{fault}: {error}");
+            }
+            assert_eq!(fixture_bytes(&fixture.root), before, "{fault}");
+        }
+    }
 
     #[test]
     fn published_tool_selects_only_the_bound_same_generation_intent() {

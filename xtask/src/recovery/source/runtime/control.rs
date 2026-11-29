@@ -116,7 +116,7 @@ impl StageRunner for GenerationRunner {
         if self.mode == "source-generation-start" {
             start::preflight(&self.backend, run, state::attempts(&saved)?, &self.receipt)?;
         } else if self.mode == "source-generation-stop" {
-            preflight_stop(&self.backend, run, &saved)?;
+            preflight_stop(&self.backend, run, &saved, &self.receipt)?;
         } else {
             recover::preflight(&self.backend, run, &saved, &self.receipt)?;
         }
@@ -156,7 +156,7 @@ impl StageRunner for GenerationRunner {
     }
 }
 
-fn preflight_stop(backend: &Path, run: &Path, saved: &Value) -> Result<()> {
+fn preflight_stop(backend: &Path, run: &Path, saved: &Value, receipt: &Path) -> Result<()> {
     let attempts = state::attempts(saved)?;
     let starts = super::running::history::starts(backend, run, attempts)?;
     let [start] = starts.as_slice() else {
@@ -178,5 +178,5 @@ fn preflight_stop(backend: &Path, run: &Path, saved: &Value) -> Result<()> {
     {
         return Err("源代次 stop 只能执行一次；失败只能精确回收，禁止重放".into());
     }
-    Ok(())
+    super::execution::saved::preflight_stop(backend, receipt, &start["result"])
 }
