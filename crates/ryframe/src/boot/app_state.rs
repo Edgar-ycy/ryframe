@@ -267,6 +267,7 @@ pub fn assemble(assembly: AppStateAssembly) -> ryframe_api::AppState {
     let redis_connected = redis_client.is_some();
 
     ryframe_api::AppState {
+        build_commit: crate::BUILD_COMMIT,
         auth,
         monitor,
         settings: settings.clone(),

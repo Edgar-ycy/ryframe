@@ -1,5 +1,11 @@
 //! RyFrame 组合根库，集中暴露进程装配与受控维护能力。
 
+mod build_source {
+    include!(concat!(env!("OUT_DIR"), "/build_source.rs"));
+}
+
+pub use build_source::BUILD_COMMIT;
+
 #[cfg(feature = "bin-api")]
 pub mod app;
 #[cfg(any(feature = "bin-api", feature = "bin-worker"))]

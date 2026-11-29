@@ -19,7 +19,7 @@ use super::proof_binding::{ArtifactSource, GitSource, VerifierBinding};
 const MAX_EVIDENCE_BYTES: u64 = 16 * 1024 * 1024;
 const VERIFIER_TIMEOUT: Duration = Duration::from_secs(300);
 fn compiled_source_sha() -> Option<&'static str> {
-    (ryframe_kernel::BUILD_COMMIT != "development").then_some(ryframe_kernel::BUILD_COMMIT)
+    (ryframe::BUILD_COMMIT != "development").then_some(ryframe::BUILD_COMMIT)
 }
 
 pub struct EvidencePaths<'a> {

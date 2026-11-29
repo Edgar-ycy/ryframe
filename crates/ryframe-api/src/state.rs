@@ -86,6 +86,7 @@ pub struct AppServices {
 
 #[derive(Clone)]
 pub struct AppState {
+    pub build_commit: &'static str,
     pub auth: AuthState,
     pub monitor: MonitorState,
     pub settings: Arc<HttpRuntimeSettings>,

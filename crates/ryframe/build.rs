@@ -10,7 +10,7 @@ const DEVELOPMENT: &str = "development";
 
 fn main() {
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo 必须提供输出目录"));
-    let always_check = output.join("kernel-build-source-always-check");
+    let always_check = output.join("product-build-source-always-check");
     match fs::symlink_metadata(&always_check) {
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => panic!(
@@ -31,7 +31,7 @@ fn main() {
     let workspace = manifest
         .parent()
         .and_then(std::path::Path::parent)
-        .expect("ryframe-kernel 必须位于 Workspace crates 目录");
+        .expect("ryframe 必须位于 Workspace crates 目录");
     let source_directory = workspace.join(".local-tests/build");
     fs::create_dir_all(&source_directory).unwrap_or_else(|error| {
         panic!(

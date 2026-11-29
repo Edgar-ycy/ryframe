@@ -30,7 +30,7 @@ async fn otlp_exporter_flushes_over_a_real_https_endpoint() {
         .timeout(std::time::Duration::from_secs(config.export_timeout_secs))
         .build()
         .expect("创建 OTLP HTTPS 测试客户端");
-    let guard = init_tracer_provider_with_http_client(config, Some(http_client));
+    let guard = init_tracer_provider_with_http_client(config, "development", Some(http_client));
     let guard = ScopedClient {
         client: guard,
         configuration: snapshot,

@@ -101,7 +101,7 @@ pub fn init(config: &AppConfig) -> Result<(LoggerGuard, TelemetryGuard), AppErro
     let sqlx_filter = FilterFn::new(|meta| meta.target() != "sqlx::query");
 
     // 初始化链路追踪（在 subscriber 构建之前）
-    let telemetry_guard = init_tracer_provider(&config.telemetry);
+    let telemetry_guard = init_tracer_provider(&config.telemetry, crate::BUILD_COMMIT);
     ryframe_application::install_trace_context_port(Arc::new(OpenTelemetryTraceContext))?;
     let otel_layer =
         telemetry_guard.tracing_layer(ryframe_application::HTTP_REQUEST_LOG_SPAN_TARGET);

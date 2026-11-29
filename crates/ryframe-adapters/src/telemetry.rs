@@ -121,8 +121,11 @@ impl Drop for TelemetryGuard {
 ///
 /// 返回 TelemetryGuard，必须在程序运行期间保持存活。
 /// 通过 `guard.tracing_layer(local_span_target)` 获取 Layer 注册到 subscriber。
-pub fn init_tracer_provider(config: &TelemetryConfig) -> TelemetryGuard {
-    init_tracer_provider_with_http_client(config, None)
+pub fn init_tracer_provider(
+    config: &TelemetryConfig,
+    build_commit: &'static str,
+) -> TelemetryGuard {
+    init_tracer_provider_with_http_client(config, build_commit, None)
 }
 
 /// 使用可选的显式 HTTP 客户端初始化追踪导出器。
@@ -131,6 +134,7 @@ pub fn init_tracer_provider(config: &TelemetryConfig) -> TelemetryGuard {
 /// 隔离 HTTPS 验证可以传入按同一安全策略构造的 reqwest 客户端。
 pub fn init_tracer_provider_with_http_client(
     config: &TelemetryConfig,
+    build_commit: &'static str,
     http_client: Option<reqwest::Client>,
 ) -> TelemetryGuard {
     if !config.enabled {
@@ -179,7 +183,7 @@ pub fn init_tracer_provider_with_http_client(
         }
     };
 
-    let guard = build_telemetry_guard(config, exporter, TELEMETRY_SHUTDOWN_TIMEOUT);
+    let guard = build_telemetry_guard(config, build_commit, exporter, TELEMETRY_SHUTDOWN_TIMEOUT);
     let tracer_provider = guard
         .tracer_provider
         .as_ref()
@@ -198,6 +202,7 @@ pub fn init_tracer_provider_with_http_client(
 
 fn build_telemetry_guard<E>(
     config: &TelemetryConfig,
+    build_commit: &'static str,
     exporter: E,
     shutdown_timeout: Duration,
 ) -> TelemetryGuard
@@ -232,7 +237,7 @@ where
             max_attributes_per_event: config.span_limits.max_attributes_per_event,
             max_attributes_per_link: config.span_limits.max_attributes_per_link,
         })
-        .with_resource(telemetry_resource(config))
+        .with_resource(telemetry_resource(config, build_commit))
         .build();
 
     let tracer = tracer_provider.tracer(config.service_name.clone());
@@ -283,7 +288,7 @@ where
     }
 }
 
-fn telemetry_resource(config: &TelemetryConfig) -> Resource {
+fn telemetry_resource(config: &TelemetryConfig, build_commit: &'static str) -> Resource {
     Resource::builder_empty()
         .with_detector(Box::new(TelemetryResourceDetector))
         .with_attributes(
@@ -301,7 +306,7 @@ fn telemetry_resource(config: &TelemetryConfig) -> Resource {
                 opentelemetry_semantic_conventions::resource::SERVICE_VERSION,
                 env!("CARGO_PKG_VERSION"),
             ),
-            KeyValue::new("vcs.ref.head.revision", ryframe_kernel::BUILD_COMMIT),
+            KeyValue::new("vcs.ref.head.revision", build_commit),
         ])
         .build()
 }

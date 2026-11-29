@@ -2,7 +2,7 @@
 
 use super::*;
 use opentelemetry::{
-    KeyValue,
+    Key, KeyValue, Value,
     trace::{Span as _, Tracer as _},
 };
 use std::{
@@ -24,6 +24,7 @@ const PROBE: &str = "telemetry::file_only_tests::environment_probe";
 const SUCCESS: &str = "RYFRAME_FILE_ONLY_PROBE_COMPLETED";
 const ENV_SECRET: &str = "ryframe_env_secret_c394b01e7f62413c";
 const SERVICE: &str = "ryframe_file_service_2fb2e034d3ca";
+const BUILD_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 const SPAN: &str = "ryframe_file_span_734ce01e2f59";
 const FIRST: &str = "file_first_attribute_78cbd29e";
 const SECOND: &str = "file_second_attribute_b35ef98c";
@@ -241,7 +242,11 @@ async fn environment_probe() {
         },
         ..TelemetryConfig::default()
     };
-    let guard = init_tracer_provider(&config);
+    assert_eq!(
+        telemetry_resource(&config, BUILD_SHA).get(&Key::new("vcs.ref.head.revision")),
+        Some(Value::from(BUILD_SHA)),
+    );
+    let guard = init_tracer_provider(&config, BUILD_SHA);
     let tracer = guard
         .tracer
         .as_ref()
@@ -455,6 +460,8 @@ fn verify_request(request: &CapturedRequest) {
     for marker in [
         "service.name",
         SERVICE,
+        "vcs.ref.head.revision",
+        BUILD_SHA,
         "file.marker",
         "configured",
         SPAN,
