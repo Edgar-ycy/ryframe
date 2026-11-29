@@ -107,10 +107,14 @@ impl<'a> Frame<'a> {
     }
 
     #[cfg(windows)]
-    pub(super) fn checkpoint_with_held_products(&self, products: &Inputs) -> Result<()> {
+    pub(super) fn checkpoint_with_held_scope(
+        &self,
+        scope: &Scope,
+        products: &Inputs,
+    ) -> Result<()> {
         self.check_live()?;
         self.check_source()?;
-        self.scope.assert_full_sources_with_held_products(products)
+        scope.assert_unchanged_with_held_products(products)
     }
 
     pub(super) fn checkpoint_full(&self) -> Result<()> {

@@ -1,4 +1,6 @@
-//! STOP 仅在完整像采集区间持有原静态构建，保留实时角色和储存观察。
+//! STOP 仅在完整像采集区间持有原源码和构建，保留实时角色和存储观察。
+use std::path::Path;
+
 use serde_json::Value;
 
 use super::{Window, common, document, images, running};
@@ -64,11 +66,21 @@ pub(super) fn capture<T: Transport + Sync>(
         Ok(())
     };
     let full_frame = || window.frame.checkpoint();
-    let held_checkpoint =
-        || checkpoint(&|| window.frame.checkpoint_with_held_products(held.inputs()));
     let result = checkpoint(&full_frame).and_then(|()| {
         let output = window.output()?.join(phase);
-        window.capture_with(&output, &held_checkpoint)
+        let execution = Path::new(document::text(&request["execution_backend"], "来源执行根")?);
+        let scope = window.frame.scope.hold_for_capture(execution)?;
+        let held_checkpoint = || {
+            checkpoint(&|| {
+                window
+                    .frame
+                    .checkpoint_with_held_scope(&scope, held.inputs())
+            })
+        };
+        let captured = window.capture_with(&output, &scope, &held_checkpoint);
+        let result = combine(captured, scope.assert_unchanged_full());
+        drop(scope);
+        result
     });
     let result = combine(result, held.finish(backend, request));
     let result = combine(result, window.checkpoint());

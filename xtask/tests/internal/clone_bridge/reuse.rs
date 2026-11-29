@@ -273,7 +273,7 @@ fn held_scope_reuses_only_exactly_held_product_artifacts() {
     let audit = fixture.local.join("held-product-audit.json");
     bridge::write(&fixture.root, &build, &inventory, &audit).unwrap();
     let binding = json!({"path":audit,"sha256":digest::file(&audit).unwrap().sha256});
-    let mut scope = bridge::scope::Scope::load(&coordinator.root, &[binding], &[]).unwrap();
+    let scope = bridge::scope::Scope::load(&coordinator.root, &[binding], &[]).unwrap();
     let receipt = read_json(&build);
     let api = Path::new(receipt["artifacts"]["api"]["executable"].as_str().unwrap());
     let worker = Path::new(
@@ -290,52 +290,67 @@ fn held_scope_reuses_only_exactly_held_product_artifacts() {
         .unwrap_err();
     assert!(error.to_string().contains("原源码窗口"));
 
-    scope
-        .assert_full_sources_with_held_products(&inputs)
-        .unwrap();
-    assert!(fs::write(api, vec![b'x'; api_before.len()]).is_err());
-    assert_eq!(fs::read(api).unwrap(), api_before);
-    for (root, diagnostic) in [
-        (&fixture.root, "构建审计未绑定本轮完整执行来源"),
-        (&coordinator.root, "阶段结束时完整源码变化"),
-    ] {
-        let source = root.join("tools/python/check.py");
-        let original = fs::read(&source).unwrap();
-        fs::write(&source, b"changed tracked source\n").unwrap();
-        let error = scope
-            .assert_full_sources_with_held_products(&inputs)
-            .unwrap_err();
+    let tracked = [
+        fixture.root.join("tools/python/check.py"),
+        coordinator.root.join("tools/python/check.py"),
+    ];
+    for (source, diagnostic) in tracked
+        .iter()
+        .zip(["构建审计未绑定本轮完整执行来源", "阶段结束时完整源码变化"])
+    {
+        let original = fs::read(source).unwrap();
+        fs::write(source, b"changed tracked source\n").unwrap();
+        let error = scope.assert_unchanged().unwrap_err();
         assert!(error.to_string().contains(diagnostic));
-        fs::write(&source, original).unwrap();
-        scope
-            .assert_full_sources_with_held_products(&inputs)
-            .unwrap();
+        assert!(scope.hold_for_capture(&fixture.root).is_err());
+        fs::write(source, original).unwrap();
+        scope.assert_unchanged().unwrap();
     }
 
-    fs::write(worker, &changed_worker).unwrap();
-    let error = scope
-        .assert_full_sources_with_held_products(&inputs)
-        .unwrap_err();
-    assert!(error.to_string().contains("恢复二进制文件与构建收据不一致"));
-    fs::write(worker, &worker_before).unwrap();
-    scope
-        .assert_full_sources_with_held_products(&inputs)
+    let capture = scope.hold_for_capture(&fixture.root).unwrap();
+    capture.assert_unchanged_full().unwrap();
+    capture
+        .assert_unchanged_with_held_products(&inputs)
         .unwrap();
-
-    scope.hold_windows_sources(&[]).unwrap();
-    scope.assert_unchanged_full().unwrap();
-    scope.assert_unchanged_with_held_products(&inputs).unwrap();
+    for source in &tracked {
+        let original = fs::read(source).unwrap();
+        assert!(fs::write(source, b"cannot change the held tree\n").is_err());
+        assert_eq!(fs::read(source).unwrap(), original);
+    }
     assert!(fs::write(api, vec![b'x'; api_before.len()]).is_err());
     assert_eq!(fs::read(api).unwrap(), api_before);
 
     fs::write(worker, &changed_worker).unwrap();
-    let error = scope
+    let error = capture
         .assert_unchanged_with_held_products(&inputs)
         .unwrap_err();
     assert!(error.to_string().contains("恢复二进制文件与构建收据不一致"));
     fs::write(worker, &worker_before).unwrap();
-    scope.assert_unchanged_with_held_products(&inputs).unwrap();
-    scope.assert_unchanged_full().unwrap();
+    let member = fixture.root.join("new-member.txt");
+    fs::write(&member, b"new file").unwrap();
+    assert!(
+        capture
+            .assert_unchanged_with_held_products(&inputs)
+            .is_err()
+    );
+    assert!(capture.assert_unchanged_full().is_err());
+    fs::remove_file(&member).unwrap();
+    capture
+        .assert_unchanged_with_held_products(&inputs)
+        .unwrap();
+    capture.assert_unchanged_full().unwrap();
+    drop(capture);
+
+    for source in &tracked {
+        let original = fs::read(source).unwrap();
+        fs::write(source, original).unwrap();
+    }
+    scope.assert_unchanged().unwrap();
+
+    let unregistered = bridge::scope::Scope::load(&coordinator.root, &[], &[]).unwrap();
+    let capture = unregistered.hold_for_capture(&fixture.root).unwrap();
+    assert!(fs::write(&tracked[0], b"the explicit execution root is held\n").is_err());
+    capture.assert_unchanged_full().unwrap();
 }
 
 #[cfg(windows)]

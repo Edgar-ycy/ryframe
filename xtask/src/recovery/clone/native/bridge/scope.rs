@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, btree_map::Entry};
 mod registration;
 
 #[derive(PartialEq, Eq)]
+#[cfg_attr(windows, derive(Clone))]
 struct Registered {
     receipt_hash: String,
     build_path: PathBuf,
@@ -163,19 +164,7 @@ impl Scope {
         if let Some(held) = &self.held {
             return self.check_held_registrations(held, digest::file);
         }
-        self.check_full_sources(digest::file)
-    }
-
-    #[cfg(windows)]
-    pub(crate) fn assert_full_sources_with_held_products(&self, products: &Inputs) -> Result<()> {
-        self.check_full_sources(|path| products.file_digest(path))
-    }
-
-    fn check_full_sources(
-        &self,
-        product_digest: impl Fn(&Path) -> Result<digest::FileDigest>,
-    ) -> Result<()> {
-        self.check_registrations(capture_matches, product_digest)?;
+        self.check_registrations(capture_matches, digest::file)?;
         if source::capture(&self.root)? != self.current {
             return Err("阶段结束时完整源码变化，不能发布成功结果".into());
         }
@@ -213,6 +202,19 @@ impl Scope {
             held.verify_full()?;
         }
         self.assert_unchanged()
+    }
+
+    /// 为单次采集独立持有本窗口审计的根和指定执行根。
+    #[cfg(windows)]
+    pub(crate) fn hold_for_capture(&self, execution: &Path) -> Result<Self> {
+        let mut scope = Self {
+            root: self.root.clone(),
+            current: self.current.clone(),
+            entries: self.entries.clone(),
+            held: None,
+        };
+        scope.hold_windows_sources(&[execution])?;
+        Ok(scope)
     }
 
     /// 在原审计结束后持有协调根、非继承审计根及明确的独立执行根。
