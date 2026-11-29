@@ -84,3 +84,52 @@ fn windows_error_mapping_and_exit_race_preserve_permission_type() {
     let failed = confirm_live_observation::<u8>(Err(denied()), Err("等待失败".into())).unwrap_err();
     assert!(is_access_denied(failed.as_ref()));
 }
+
+fn proc_stat_fixture(comm: &[u8], creation: &[u8]) -> Vec<u8> {
+    let mut stat = b"42 (".to_vec();
+    stat.extend_from_slice(comm);
+    stat.extend_from_slice(b") R");
+    // 第3字段为状态，随后显式提供第4至21字段，第22字段独立传入。
+    for field in 4..=21 {
+        stat.extend_from_slice(format!(" {field}").as_bytes());
+    }
+    stat.push(b' ');
+    stat.extend_from_slice(creation);
+    stat.extend_from_slice(b" 23 24\n");
+    stat
+}
+
+#[test]
+fn proc_start_time_uses_field_22_after_the_last_comm_delimiter() {
+    for comm in [
+        b"worker".as_slice(),
+        b"worker (old) closing)) name".as_slice(),
+        b"worker (\xff nested) \xfe) name".as_slice(),
+    ] {
+        let stat = proc_stat_fixture(comm, b"0012345678901234");
+        assert_eq!(proc_start_time(&stat).unwrap(), "0012345678901234");
+    }
+}
+
+#[test]
+fn proc_start_time_rejects_missing_invalid_creation_and_non_utf8_tail() {
+    assert!(proc_start_time(b"42 worker R 4 5 6").is_err());
+    assert!(
+        proc_start_time(b"42 (worker) R 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21").is_err()
+    );
+    for creation in [
+        b"unknown".as_slice(),
+        b"12x3".as_slice(),
+        b"-123".as_slice(),
+        "１２３".as_bytes(),
+    ] {
+        assert!(proc_start_time(&proc_stat_fixture(b"worker", creation)).is_err());
+    }
+    let original = proc_stat_fixture(b"worker", b"0012345678901234");
+    let tail = original.iter().rposition(|byte| *byte == b')').unwrap() + 1;
+    for position in tail..original.len() {
+        let mut stat = original.clone();
+        stat[position] = 0xff;
+        assert!(proc_start_time(&stat).is_err(), "尾部字节位置：{position}");
+    }
+}

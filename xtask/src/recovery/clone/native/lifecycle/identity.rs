@@ -199,19 +199,33 @@ pub(crate) fn confirm_live_observation<T>(
     }
 }
 
+#[cfg(any(unix, test))]
+fn proc_start_time(stat: &[u8]) -> Result<&str> {
+    let end = stat
+        .iter()
+        .rposition(|byte| *byte == b')')
+        .ok_or("进程状态格式无效")?;
+    // comm 不要求 UTF-8；最后一个右括号之后才是内核输出的状态与数值字段。
+    let tail = std::str::from_utf8(&stat[end + 1..]).map_err(|_| "进程状态格式无效")?;
+    let started = tail
+        .split_ascii_whitespace()
+        .nth(19)
+        .ok_or("进程状态缺少创建身份")?;
+    if !started.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("进程状态创建身份不是 ASCII 数字".into());
+    }
+    Ok(started)
+}
+
 #[cfg(unix)]
 fn platform(pid: u32) -> Result<Option<Value>> {
     let root = Path::new("/proc").join(pid.to_string());
-    let stat = match std::fs::read_to_string(root.join("stat")) {
+    let stat = match std::fs::read(root.join("stat")) {
         Ok(value) => value,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("无法读取进程 {pid} 状态：{error}").into()),
     };
-    let fields = stat
-        .rsplit_once(')')
-        .map(|(_, value)| value.split_whitespace().collect::<Vec<_>>())
-        .ok_or("进程状态格式无效")?;
-    let started = fields.get(19).ok_or("进程状态缺少创建身份")?;
+    let started = proc_start_time(&stat)?;
     let executable = match std::fs::read_link(root.join("exe")) {
         Ok(value) => value,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
