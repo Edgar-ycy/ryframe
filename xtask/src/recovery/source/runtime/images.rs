@@ -31,7 +31,7 @@ mod objects;
 pub(in crate::recovery) use objects::saved::request as saved_object_captures;
 pub(in crate::recovery) use objects::{inspect as inspect_object, result as object_capture_result};
 #[path = "images/schema.rs"]
-mod schema;
+pub(super) mod schema;
 
 const FIELDS: &[&str] = &[
     "format_version",
@@ -176,14 +176,11 @@ fn verify_schema_files(backend: &Path, directory: &Path, value: &Value) -> Resul
     let mut expected = Vec::new();
     for phase in ["before", "after"] {
         for item in document::array(&value["image"]["schema"], "来源 schema")? {
-            let path = directory.join(format!(
-                "schema-{phase}-{}.json",
-                document::text(&item["key"], "schema key")?
-            ));
+            let key = document::text(&item["key"], "schema key")?;
+            let path = directory.join(format!("schema-{phase}-{key}.json"));
             let descriptor = common::binding(&path)?;
-            if common::read_bound(backend, &descriptor, "schema 原始证据")?
-                != json!({"key":item["key"],"columns":item["columns"]})
-            {
+            let observed = schema::read_receipt(backend, &path, key, &descriptor)?;
+            if serde_json::to_value(observed)? != *item {
                 return Err("source-generation schema 与完整原始像不同".into());
             }
             expected.push(descriptor);

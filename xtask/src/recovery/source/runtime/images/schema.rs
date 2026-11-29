@@ -13,9 +13,41 @@ use crate::{
         digest,
         export::{database::Models, inventory},
         json as document,
+        lifecycle::manifest,
         resources::common,
     },
 };
+
+#[derive(serde::Serialize)]
+pub(in crate::recovery::source::evidence) struct Vector {
+    key: String,
+    columns: Value,
+    sha256: String,
+}
+
+pub(in crate::recovery::source::evidence) fn read_receipt(
+    backend: &Path,
+    expected_path: &Path,
+    expected_key: &str,
+    descriptor: &Value,
+) -> Result<Vector> {
+    let label = "schema 原始证据";
+    if descriptor["path"] != manifest::path_text(expected_path, label)? {
+        return Err("schema 原始证据必须属于指定目标文件".into());
+    }
+    let mut raw = common::read_bound(backend, descriptor, label)?;
+    document::exact(&raw, &["key", "columns"], label)?;
+    if raw["key"] != expected_key {
+        return Err("source-generation schema 与完整原始像不同".into());
+    }
+    let columns = raw["columns"].take();
+    document::object(&columns, label)?;
+    Ok(Vector {
+        key: expected_key.to_owned(),
+        sha256: digest::plan_hash(&columns)?,
+        columns,
+    })
+}
 
 pub(super) fn models(execution: &Path) -> Result<Models> {
     let loaded = catalog::load_ordered(execution, true)?;
@@ -147,4 +179,60 @@ fn read_relative(
         &json!({"path":path,"bytes":descriptor["bytes"],"sha256":descriptor["sha256"]}),
         "逻辑库存原始输出",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn schema_receipt_readback_binds_raw_bytes_path_and_complete_image() {
+        let work = tempfile::tempdir_in(crate::workspace::root_dir()).unwrap();
+        let backend =
+            crate::recovery::fixture_control::portable_path(&work.path().canonicalize().unwrap());
+        let directory = backend.join(".local-tests/image");
+        fs::create_dir_all(&directory).unwrap();
+        let before = directory.join("schema-before-shared.json");
+        let after = directory.join("schema-after-shared.json");
+        let original = json!({"key":"shared","columns":{"biz_post":{"id":"BIGINT"}}});
+        document::write_new(&before, &original).unwrap();
+        fs::write(&after, serde_json::to_vec_pretty(&original).unwrap()).unwrap();
+        let before_binding = common::binding(&before).unwrap();
+        let after_binding = common::binding(&after).unwrap();
+        let mut entry = original.clone();
+        entry["sha256"] = json!(digest::plan_hash(&original["columns"]).unwrap());
+        let mut image =
+            json!({"image":{"schema":[entry]},"schema_evidence":[before_binding, after_binding]});
+        super::super::verify_schema_files(&backend, &directory, &image).unwrap();
+        assert!(read_receipt(&backend, &before, "shared", &image["schema_evidence"][1]).is_err());
+        assert!(
+            read_receipt(
+                &backend,
+                &before,
+                "dedicated-a",
+                &image["schema_evidence"][0]
+            )
+            .is_err()
+        );
+
+        let drift = json!({"key":"shared","columns":{"biz_post":{"id":"TEXT"}}});
+        fs::write(&before, serde_json::to_vec(&drift).unwrap()).unwrap();
+        assert!(read_receipt(&backend, &before, "shared", &image["schema_evidence"][0]).is_err());
+        image["schema_evidence"][0] = common::binding(&before).unwrap();
+        assert!(super::super::verify_schema_files(&backend, &directory, &image).is_err());
+
+        let mut extra = original;
+        extra["unexpected"] = json!(true);
+        fs::write(&before, serde_json::to_vec(&extra).unwrap()).unwrap();
+        assert!(
+            read_receipt(
+                &backend,
+                &before,
+                "shared",
+                &common::binding(&before).unwrap()
+            )
+            .is_err()
+        );
+    }
 }
