@@ -666,8 +666,10 @@ fn sleeper() -> std::process::Child {
     ]);
     #[cfg(unix)]
     let mut command = {
+        use std::os::unix::process::CommandExt;
+
         let mut command = Command::new("/bin/sleep");
-        command.arg("30");
+        command.arg("30").process_group(0);
         command
     };
     command

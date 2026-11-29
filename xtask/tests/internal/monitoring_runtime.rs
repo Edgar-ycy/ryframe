@@ -403,14 +403,15 @@ fn native_webhook_serves_readiness_appends_json_and_rejects_other_media() {
         port,
         events: events.clone(),
     };
-    let mut child = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .arg("__monitoring-webhook")
-        .arg(protocol.encode().unwrap())
+    let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+    command
+        .args(["__monitoring-webhook", &protocol.encode().unwrap()])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn().unwrap();
     let identity = super::recovery::clone::native::resources::common::process_identity(child.id())
         .unwrap()
         .unwrap();
