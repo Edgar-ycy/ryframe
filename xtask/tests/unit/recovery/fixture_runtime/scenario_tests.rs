@@ -475,10 +475,16 @@ fn binding_rejects_unregistered_outputs_review_drift_and_occupied_frontend_port(
     assert!(f.execute("browser").is_err());
     assert!(!f.outputs()["intent"].exists());
     let mut f = Fixture::new("dev");
-    drop(f.frontend_reservation.take());
-    let listener =
-        std::net::TcpListener::bind(f.frontend_url.strip_prefix("http://").unwrap()).unwrap();
-    assert!(f.execute("bind").is_err());
+    let listener = f.frontend_reservation.take().unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let error = f.execute("bind").unwrap_err().to_string();
+    assert!(error.starts_with(&format!("资源端口 {port} 仍被占用或无法核验：")));
+    assert!(
+        !f.runtime
+            .join("browser-binding-run-a.json")
+            .try_exists()
+            .unwrap()
+    );
     drop(listener);
 
     for endpoint in [
