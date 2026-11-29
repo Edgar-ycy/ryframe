@@ -7,7 +7,7 @@ fn origin(fixture: &Fixture) -> (Context, Value) {
     let owner = json!({"format_version":1,"identity":{"pid":100,"started":"fixture",
         "executable":fixture.local.join("controller.exe")},"directory":fixture.run,
         "manifest_sha256":binding(&fixture.run.join("manifest.json"))["sha256"]});
-    fs::create_dir(fixture.run.join("run.lock")).unwrap();
+    fs::create_dir_all(fixture.run.join("run.lock")).unwrap();
     write_json(&fixture.run.join("run.lock/owner.json"), &owner);
     state::bind_controller(&fixture.run, number, &owner, &attempt).unwrap();
     let context = Context::load(
@@ -143,4 +143,35 @@ fn recovery_refuses_product_drift_and_ambiguous_complete_candidates_without_writ
     let error = recovery::reconcile(&context).unwrap_err().to_string();
     assert!(error.contains("恰有一个"), "{error}");
     assert_eq!(snapshot(&fixture.run), before);
+}
+
+#[test]
+fn recovery_refuses_two_failed_or_one_passed_complete_candidates_without_writes() {
+    for published in [false, true] {
+        let fixture = Fixture::new();
+        let (mut context, verified) = origin(&fixture);
+        if published {
+            let result = json!({"status":"export_verified","export":verified["binding"],
+                "logical_inventory_sha256":verified["export"]["logical_inventory_sha256"],
+                "remote_writes":0,"restore_qualified":false});
+            state::finish(&fixture.run, context.attempt, Some(&result), None).unwrap();
+        } else {
+            state::finish(&fixture.run, context.attempt, None, Some("StageError")).unwrap();
+            let (second, _) = origin(&fixture);
+            state::finish(&fixture.run, second.attempt, None, Some("StageError")).unwrap();
+        }
+
+        let sources = json!({"fingerprints":{"product":{"sha256":"a".repeat(64),"files":1}},
+            "tool":"reconcile"});
+        let (number, _) = state::begin(&fixture.run, "export", "reconcile", &sources).unwrap();
+        context.attempt = number;
+        context.mode = "reconcile".into();
+        let before = snapshot(&fixture.run);
+        let error = recovery::reconcile(&context).unwrap_err().to_string();
+        assert_eq!(
+            error, "export reconcile 必须恰有一个由原 failed attempt 推导的完整候选",
+            "published={published}"
+        );
+        assert_eq!(snapshot(&fixture.run), before, "published={published}");
+    }
 }

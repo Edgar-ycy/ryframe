@@ -134,35 +134,6 @@ class ExportRecoveryTests(unittest.TestCase):
                 self.assertEqual(dict(os.environ), controller)
                 state.finish(self.directory, number, result=result)
 
-    def test_reconcile_requires_exactly_one_failed_origin_candidate(self):
-        self.prepare_origin()
-        second = self.start("run")
-        output = recovery.prepare_attempt(self.backend, self.directory, self.value, second,
-                                          self.sources, self.storage)
-        output.mkdir()
-        write_json(output / "export.json", self.export_value | {"extra": True})
-        self.fail_current(second)
-        current = self.start("reconcile")
-        with self.assertRaisesRegex(ValueError, "恰有一个.*failed attempt"):
-            recovery.reconcile(self.backend, self.directory, self.value,
-                               self.environment, current, self.sources)
-        self.fail_current(current)
-
-    def test_reconcile_rejects_a_complete_candidate_from_passed_run(self):
-        number = self.start("run")
-        output = recovery.prepare_attempt(self.backend, self.directory, self.value, number,
-                                          self.sources, self.storage)
-        output.mkdir()
-        write_json(output / "export.json", self.export_value)
-        state.finish(self.directory, number,
-                     result={"status": "export_verified", "export": state.binding(
-                         output / "export.json")})
-        current = self.start("reconcile")
-        with self.assertRaisesRegex(ValueError, "failed attempt"):
-            recovery.reconcile(self.backend, self.directory, self.value,
-                               self.environment, current, self.sources)
-        self.fail_current(current)
-
     def test_binding_changes_fail_closed(self):
         cases = ("controller", "intent", "storage", "product", "generation", "export")
         for change in cases:
