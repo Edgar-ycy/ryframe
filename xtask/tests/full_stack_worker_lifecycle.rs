@@ -566,7 +566,7 @@ fn timeout_is_archived_only_after_complete_member_cleanup_and_allows_restart() {
     let fixture = Fixture::new("idle");
     let (ok, response) = fixture.control("start", 0.2);
     assert!(!ok);
-    fixture.assert_timeout_lock_released(&response);
+    fixture.assert_start_lock_released("timeout", &response);
     let entries = fs::read_dir(fixture.run.join("worker-control-receipts"))
         .unwrap()
         .map(|v| v.unwrap().path())
@@ -587,8 +587,9 @@ fn timeout_is_archived_only_after_complete_member_cleanup_and_allows_restart() {
 fn early_exit_and_natural_parent_exit_reclaim_descendants_before_archiving() {
     for mode in ["exit", "tree-exit"] {
         let fixture = Fixture::new(mode);
-        assert!(!fixture.control("start", 2.0).0);
-        assert!(!fixture.run.join("worker-control.lock").exists());
+        let (ok, response) = fixture.control("start", 2.0);
+        assert!(!ok);
+        fixture.assert_start_lock_released(mode, &response);
         if mode == "tree-exit" {
             let pid = fs::read_to_string(fixture.run.join("descendant.pid"))
                 .unwrap()

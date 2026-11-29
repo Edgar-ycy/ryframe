@@ -333,11 +333,11 @@ impl Fixture {
         )
     }
     #[track_caller]
-    pub fn assert_timeout_lock_released(&self, response: &Value) {
+    pub fn assert_start_lock_released(&self, scenario: &'static str, response: &Value) {
         let lock = self.run.join("worker-control.lock");
         assert!(
             !lock.exists(),
-            "启动超时后控制锁未释放，证据目录 {:?}，阶段摘要 {}",
+            "Worker 启动场景 {scenario} 后控制锁未释放，证据目录 {:?}，阶段摘要 {}",
             self.run,
             timeout_cleanup_diagnostic(&self.run, &lock, response)
         );
