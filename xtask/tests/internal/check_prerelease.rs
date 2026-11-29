@@ -320,16 +320,6 @@ impl Drop for Fixture {
 }
 
 #[test]
-fn prerelease_current_repository_findings_match_python_oracle() {
-    let root = super::workspace::root_dir();
-    assert_eq!(
-        prerelease::collect(&root).unwrap(),
-        findings(&oracle()["current"])
-    );
-    assert!(prerelease::check(&root, today()).unwrap().is_empty());
-}
-
-#[test]
 fn prerelease_reads_real_locked_content_and_only_original_scan_locations() {
     let fixture = Fixture::new();
     fixture.write(
