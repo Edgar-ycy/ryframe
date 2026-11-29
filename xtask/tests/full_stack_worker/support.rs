@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -331,6 +332,16 @@ impl Fixture {
             serde_json::from_slice(&output.stdout).unwrap(),
         )
     }
+    #[track_caller]
+    pub fn assert_timeout_lock_released(&self, response: &Value) {
+        let lock = self.run.join("worker-control.lock");
+        assert!(
+            !lock.exists(),
+            "启动超时后控制锁未释放，证据目录 {:?}，阶段摘要 {}",
+            self.run,
+            timeout_cleanup_diagnostic(&self.run, &lock, response)
+        );
+    }
     pub fn ok(&self, action: &str) -> Value {
         let (ok, value) = self.control(action, 5.0);
         assert!(ok, "{value}; evidence={:?}", self.run);
@@ -348,6 +359,149 @@ impl Fixture {
         wait(|| !super::process_liveness::process_is_running(pid));
     }
 }
+
+fn timeout_cleanup_diagnostic(run: &Path, lock: &Path, response: &Value) -> Value {
+    let files = [
+        "owner.json",
+        "request.json",
+        "candidate.json",
+        "supervisor.json",
+        "progress.json",
+        "result.json",
+        "preparation-failed.json",
+    ]
+    .into_iter()
+    .map(|name| (name, lock.join(name).is_file()))
+    .collect::<BTreeMap<_, _>>();
+    let owner = timeout_receipt(&lock.join("owner.json"));
+    let id = owner["operation_id"]
+        .as_str()
+        .filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    let proof = |step| id.map(|id| run.join(format!("worker-members-{id}-{step}.json")));
+    let stopped_path = proof("stopped");
+    let stopped = stopped_path.as_deref().map_or(Value::Null, timeout_receipt);
+    let result = timeout_receipt(&lock.join("result.json"));
+    let preparation = timeout_receipt(&lock.join("preparation-failed.json"));
+    let message = response["message"].as_str();
+    let fixed_message = timeout_label(
+        &response["message"],
+        &[
+            "受监督进程原生核验失败；保留收据与锁，核对正式工具和输入后显式恢复",
+            "Worker成员监督器启动未确认",
+            "Worker启动授权未确认；保留候选、成员关闭证明和控制锁",
+            "Worker候选与实际监督进程不匹配",
+            "Worker监督候选登记前成员监督器已退出",
+            "Worker后台启动结果未知；使用status或reconcile核对，不自动重放",
+            "Worker启动失败；已保留原始失败收据和完整成员关闭证明",
+        ],
+    );
+    json!({
+        "response": {
+            "ok": response["ok"].as_bool(),
+            "error": timeout_label(&response["error"], &["WorkerRejected"]),
+            "message": fixed_message,
+            "message_sha256": message.map(|text| sha(text.as_bytes())),
+        },
+        "lock_files": files,
+        "result": {
+            "outcome": timeout_label(&result["outcome"], &["failed", "succeeded"]),
+            "error_type": timeout_label(&result["error_type"], &["WorkerControlFailed"]),
+            "readiness_timeout": result["error"] == "Worker就绪超时；已退出启动监督器，等待完整成员关闭证明",
+        },
+        "preparation_failure": timeout_preparation_detail(&preparation["detail"]),
+        "member_proof": {
+            "owner_id_bound": id.is_some(),
+            "ready_present": proof("ready").is_some_and(|path| path.is_file()),
+            "stopped_present": stopped_path.is_some_and(|path| path.is_file()),
+            "status": timeout_label(&stopped["status"], &["stopped", "failed"]),
+            "error_type": timeout_label(&stopped["error_type"], &["MemberCleanupFailed"]),
+        },
+    })
+}
+
+fn timeout_preparation_detail(detail: &Value) -> Value {
+    json!({
+        "stage": timeout_label(&detail["stage"], &[
+            "runtime_input", "request_contract", "member_spawn", "member_identity",
+            "member_observation", "ready_publication", "candidate_publication", "supervisor_before_candidate",
+        ]),
+        "cause": timeout_label(&detail["cause"], &[
+            "permission_denied", "not_found", "address_in_use", "other_io",
+            "runtime_changed", "request_mismatch", "member_exited", "unknown",
+        ]),
+        "os_code": detail["os_code"].as_i64().and_then(|code| i32::try_from(code).ok()),
+        "cause_sha256": detail["cause_sha256"].as_str()
+            .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())),
+    })
+}
+
+fn timeout_label(value: &Value, known: &[&'static str]) -> Option<&'static str> {
+    known
+        .iter()
+        .copied()
+        .find(|label| value.as_str() == Some(*label))
+}
+
+fn timeout_receipt(path: &Path) -> Value {
+    const MAX_BYTES: u64 = 64 * 1024;
+    if !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_BYTES) {
+        return Value::Null;
+    }
+    fs::File::open(path)
+        .ok()
+        .and_then(|file| serde_json::from_reader(file.take(MAX_BYTES)).ok())
+        .unwrap_or(Value::Null)
+}
+
+#[test]
+fn timeout_cleanup_diagnostic_redacts_unlisted_evidence() {
+    let temporary = tempfile::tempdir_in(local()).unwrap();
+    let run = temporary.path();
+    let lock = run.join("worker-control.lock");
+    fs::create_dir(&lock).unwrap();
+    let id = "0123456789abcdef0123456789abcdef";
+    let private = "synthetic-private-config-value";
+    let message = "synthetic-unlisted-controller-message";
+    let cause_hash = "c".repeat(64);
+    fs::write(
+        run.join("app.test.toml"),
+        format!("value = \"{private}\"\n"),
+    )
+    .unwrap();
+    write(lock.join("owner.json"), &json!({"operation_id":id}));
+    write(lock.join("request.json"), &json!({"config_value":private}));
+    let detail = json!({"stage":"member_spawn","cause":"permission_denied",
+        "os_code":5,"cause_sha256":cause_hash});
+    let mut preparation = json!({"detail":detail});
+    preparation["detail"]["unlisted_config_value"] = json!(private);
+    write(lock.join("preparation-failed.json"), &preparation);
+    write(
+        run.join(format!("worker-members-{id}-stopped.json")),
+        &json!({"status":"failed","error_type":"MemberCleanupFailed","config_value":private}),
+    );
+
+    let summary = timeout_cleanup_diagnostic(
+        run,
+        &lock,
+        &json!({"ok":false,"error":"WorkerRejected","message":message}),
+    );
+    assert_eq!(summary["preparation_failure"], detail);
+    assert_eq!(summary["lock_files"]["request.json"], true);
+    assert_eq!(summary["member_proof"]["ready_present"], false);
+    assert_eq!(summary["member_proof"]["stopped_present"], true);
+    assert_eq!(summary["member_proof"]["status"], "failed");
+    assert_eq!(summary["member_proof"]["error_type"], "MemberCleanupFailed");
+    assert_eq!(summary["response"]["error"], "WorkerRejected");
+    assert!(summary["response"]["message"].is_null());
+    assert_eq!(
+        summary["response"]["message_sha256"],
+        sha(message.as_bytes())
+    );
+    let serialized = summary.to_string();
+    assert!(!serialized.contains(message));
+    assert!(!serialized.contains(private));
+}
+
 impl Drop for Fixture {
     fn drop(&mut self) {
         if std::thread::panicking() {

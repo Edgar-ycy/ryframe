@@ -564,9 +564,9 @@ fn start_persists_atomic_receipts_survives_controller_and_is_idempotently_stoppe
 #[test]
 fn timeout_is_archived_only_after_complete_member_cleanup_and_allows_restart() {
     let fixture = Fixture::new("idle");
-    let (ok, _) = fixture.control("start", 0.2);
+    let (ok, response) = fixture.control("start", 0.2);
     assert!(!ok);
-    assert!(!fixture.run.join("worker-control.lock").exists());
+    fixture.assert_timeout_lock_released(&response);
     let entries = fs::read_dir(fixture.run.join("worker-control-receipts"))
         .unwrap()
         .map(|v| v.unwrap().path())
