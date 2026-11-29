@@ -57,7 +57,20 @@ fn annotated_tag_commit_binding_rejects_wrong_or_lightweight_tags() {
             "fixture",
         ],
     );
-    git(&root, &["tag", "-a", "v0.13.0", "-m", "Release notes"]);
+    git(
+        &root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "tag",
+            "-a",
+            "v0.13.0",
+            "-m",
+            "Release notes",
+        ],
+    );
     let commit = String::from_utf8(
         Command::new("git")
             .args(["rev-parse", "HEAD"])
