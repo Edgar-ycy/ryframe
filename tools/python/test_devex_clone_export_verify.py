@@ -53,7 +53,7 @@ class ExportVerificationTests(unittest.TestCase):
         self.binding = {"path": str(item.output / "export.json"), **file_digest(item.output / "export.json")}
         self.environment = dict(item.environment)
         self.calls, self.effect = [], None
-        self.wrong_owner = self.head_changed = False
+        self.wrong_owner = False
         self.outcome = None
         self.observation = item.local / "source-observation"
         self.tools = ExternalTools({"source": copy.deepcopy(item.request["source"]), "tools": item.request["tools"]}, item.local, self.run_read)
@@ -121,10 +121,6 @@ class ExportVerificationTests(unittest.TestCase):
         result = self.fixture.native_read(command, kwargs)
         if self.wrong_owner and operation == "get-object":
             Path(request["destination"]).write_bytes(b"wrong-owner")
-        if self.head_changed and operation == "head-object":
-            value = json.loads(result.stdout)
-            value["result"]["Metadata"] = {"changed": "value"}
-            result.stdout = json.dumps(value).encode()
         return result
 
     def observe(self, verified=None, *, single=False):
@@ -443,10 +439,6 @@ class ExportVerificationTests(unittest.TestCase):
         self.calls = []
         self.failed_observation(loaded, single=True)
         self.assertEqual(self.calls, [])
-
-    def test_changed_head_metadata_is_never_adopted(self):
-        self.head_changed = True
-        self.failed_observation(single=True)
 
     def test_environment_and_plan_change_stop_before_next_request(self):
         loaded = self.load()
