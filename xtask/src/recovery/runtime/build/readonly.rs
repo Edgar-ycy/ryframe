@@ -11,7 +11,6 @@ pub(in crate::recovery) fn request(args: &Value) -> Result<Value> {
     let root = source::path(&args["root"])?;
     let value = &args["value"];
     match document::text(&args["action"], "恢复构建只读操作")? {
-        "repository" => Ok(json!(source::repository(root)?)),
         "context" => {
             require_null(value)?;
             bridge::build_context::current(root)

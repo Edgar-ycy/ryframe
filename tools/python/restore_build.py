@@ -26,10 +26,6 @@ def _native(action: str, root: Path, value=None, *, environment=None):
     return _read_response(result, response)[0]["value"]
 
 
-def repository(path: Path, label: str) -> Path:
-    return Path(_native("repository", path))
-
-
 def registered_source(coordinator: Path, source_backend: Path, expected_head: str, *,
                       adapter_contract=None, product_backend=None):
     value = _native("registered", source_backend, {
