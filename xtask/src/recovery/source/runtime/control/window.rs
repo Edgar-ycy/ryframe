@@ -4,6 +4,7 @@ use crate::{
     Result,
     recovery::{
         clone::native::{
+            bridge::scope::Scope,
             export::{input::Context, transport::Transport},
             json as document,
             resources::common,
@@ -146,7 +147,7 @@ impl<'a, 'b, T: Transport + Sync> Window<'a, 'b, T> {
         }
         let output = self.output()?.join(phase);
         let checkpoint = || self.checkpoint();
-        let result = self.capture_with(&output, &checkpoint)?;
+        let result = self.capture_with(&output, &self.frame.scope, &checkpoint)?;
         self.checkpoint()?;
         Ok(result)
     }
@@ -154,16 +155,12 @@ impl<'a, 'b, T: Transport + Sync> Window<'a, 'b, T> {
     fn capture_with(
         &self,
         output: &Path,
+        scope: &Scope,
         checkpoint: &dyn Fn() -> Result<()>,
     ) -> Result<(Value, Value)> {
         let resources = self.resources(output, checkpoint)?;
         let context = images::capture::context(&resources, &self.facts)?;
-        let descriptor = images::capture::run(
-            &resources,
-            &context,
-            &self.facts["source"],
-            &self.frame.scope,
-        )?;
+        let descriptor = images::capture::run(&resources, &context, &self.facts["source"], scope)?;
         let value = images::verify(
             self.frame.backend,
             &descriptor,
