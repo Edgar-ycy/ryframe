@@ -389,6 +389,36 @@ fn single_object_uses_owner_head_owner_and_keeps_legacy_digest() {
 }
 
 #[test]
+fn single_object_rejects_unregistered_selection_before_observing() {
+    let fixture = Fixture::new(1);
+    let fake = FakeS3::new(&fixture, Fault::None);
+    let checks = AtomicUsize::new(0);
+    let export = fixture.work.join("export.json");
+    let original = fs::read(&export).unwrap();
+
+    for (bucket, selected_key) in [(BUCKET, key(1)), (EMPTY_BUCKET, key(0))] {
+        let error = observe(
+            fixture.request(),
+            Selection::One {
+                bucket,
+                key: &selected_key,
+            },
+            &fake,
+            &|| {
+                checks.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "源单对象必须来自已绑定的完整导出目录");
+        assert!(!fixture.directory.exists());
+        assert_eq!(checks.load(Ordering::SeqCst), 0);
+        assert!(fake.calls.lock().unwrap().is_empty());
+        assert_eq!(fs::read(&export).unwrap(), original);
+    }
+}
+
+#[test]
 fn all_five_buckets_are_paginated_before_and_after_sorted_heads() {
     let fixture = Fixture::new(9);
     let fake = FakeS3 {

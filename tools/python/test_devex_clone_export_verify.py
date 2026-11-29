@@ -454,13 +454,6 @@ class ExportVerificationTests(unittest.TestCase):
         self.assertEqual(sum(json.loads(options["input"])["operation"] == "head-object"
                              for _, options in self.calls), 1)
 
-    def test_unknown_single_key_rejected_before_remote_calls_or_new_directory(self):
-        loaded = self.load()
-        with self.assertRaises(ValueError):
-            verify.observe_source_object(self.fixture.backend, self.tools, loaded, "uploads", "other/system/file.txt", self.observation, environment=self.environment)
-        self.assertFalse(self.observation.exists())
-        self.assertEqual(self.calls, [])
-
 
 if __name__ == "__main__":
     unittest.main()
