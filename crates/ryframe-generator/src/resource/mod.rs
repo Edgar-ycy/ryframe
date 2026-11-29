@@ -41,9 +41,9 @@ pub use spec::{
     WidgetSpec,
 };
 pub use writer::{
-    OwnershipEntry, OwnershipManifest, PlanAction, PlannedAsset, ResourceAssetPlan,
-    ResourceWorkspace, SafeWriteReport, plan_all_resource_changes, plan_resource_assets,
-    plan_resource_changes, write_resource, write_resources,
+    OwnershipEntry, OwnershipManifest, PlanAction, PlannedAsset, PreparedNamedResource,
+    ResourceAssetPlan, ResourceWorkspace, SafeWriteReport, plan_all_resource_changes,
+    plan_resource_assets, plan_resource_changes, write_resource, write_resources,
 };
 
 use std::{fs, path::Path};

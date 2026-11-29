@@ -14,10 +14,14 @@ use ryframe_generator::{
 mod business_compilation;
 #[path = "support/frontend_git.rs"]
 mod frontend_git;
+#[path = "support/frontend_renderer_workspace.rs"]
+mod frontend_renderer_workspace;
 #[path = "resource_contracts/frontend_workspace.rs"]
 mod frontend_workspace;
 #[path = "generation_pipeline/fixture.rs"]
 mod generation_pipeline;
+#[path = "resource_contracts/named_plan.rs"]
+mod named_plan;
 #[path = "support/resource_workspace.rs"]
 mod resource_workspace_control;
 #[path = "../src/command/staging/snapshot.rs"]

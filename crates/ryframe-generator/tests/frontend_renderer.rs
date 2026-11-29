@@ -8,6 +8,10 @@ use ryframe_generator::{
     render_frontend_assets, render_resources_with_frontend, write_resource, write_resources,
 };
 
+#[path = "support/frontend_renderer_workspace.rs"]
+mod frontend_renderer_workspace;
+use frontend_renderer_workspace::copy_renderer_workspace;
+
 #[path = "support/resource_workspace.rs"]
 mod resource_workspace_control;
 
@@ -64,15 +68,7 @@ fn frontend_renderer_works_in_source_only_candidate_with_chinese_and_spaces() {
     let temporary = tempfile::tempdir_in(parent).unwrap();
     let candidate = temporary.path().join("候选 front end");
     fs::create_dir(&candidate).unwrap();
-    fs::copy(
-        frontend.join("package.json"),
-        candidate.join("package.json"),
-    )
-    .unwrap();
-    copy_renderer(
-        &frontend.join("scripts/resource-render"),
-        &candidate.join("scripts/resource-render"),
-    );
+    copy_renderer_workspace(&frontend, &candidate);
     let post = load_resource(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/resources/post.toml"),
     )
@@ -105,22 +101,6 @@ fn frontend_renderer_works_in_source_only_candidate_with_chinese_and_spaces() {
     assert!(!candidate.join(".ryframe").exists());
     assert!(!candidate.join("node_modules").exists());
     assert!(!candidate.join("pnpm-lock.yaml").exists());
-}
-
-fn copy_renderer(source: &Path, target: &Path) {
-    fs::create_dir_all(target).unwrap();
-    for entry in fs::read_dir(source).unwrap() {
-        let entry = entry.unwrap();
-        let kind = entry.file_type().unwrap();
-        assert!(!kind.is_symlink());
-        let destination = target.join(entry.file_name());
-        if kind.is_dir() {
-            copy_renderer(&entry.path(), &destination);
-        } else {
-            assert!(kind.is_file());
-            fs::copy(entry.path(), destination).unwrap();
-        }
-    }
 }
 
 #[test]

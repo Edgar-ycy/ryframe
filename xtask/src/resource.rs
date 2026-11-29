@@ -16,8 +16,8 @@ use crate::{
 
 #[cfg(feature = "resource")]
 use ryframe_generator::{
-    GeneratedCatalog, PlanAction, ResourceAssetPlan, ResourceError, ResourceIr, ResourceWorkspace,
-    load_resource, plan_all_resource_changes, plan_resource_changes, render_resources,
+    GeneratedCatalog, PlanAction, PreparedNamedResource, ResourceAssetPlan, ResourceError,
+    ResourceIr, ResourceWorkspace, load_resource, plan_all_resource_changes, render_resources,
     render_resources_with_frontend, write_resource, write_resources,
 };
 
@@ -25,10 +25,28 @@ use ryframe_generator::{
 pub(crate) fn run(command: &ResourceCommand, frontend_dir: &Path) -> Result<()> {
     let root = root_dir();
     let resources = load_catalog(&root)?;
-    if let ResourceTarget::Named(name) = &command.target
-        && !resources.iter().any(|resource| resource.name == *name)
-    {
-        return Err(missing_resource(name).into());
+    if let ResourceTarget::Named(name) = &command.target {
+        if !resources.iter().any(|resource| resource.name == *name) {
+            return Err(missing_resource(name).into());
+        }
+        if matches!(
+            command.action,
+            ResourceAction::Preview | ResourceAction::Check
+        ) {
+            let prepared = PreparedNamedResource::render(
+                &resources,
+                name,
+                ResourceWorkspace {
+                    backend_root: &root,
+                    frontend_root: Some(frontend_dir),
+                },
+            )?;
+            return if command.action == ResourceAction::Preview {
+                preview(prepared, name)
+            } else {
+                check_named(prepared.plan()?, name)
+            };
+        }
     }
     let catalog = if command.action == ResourceAction::Explain {
         render_resources(&resources)?
@@ -37,21 +55,13 @@ pub(crate) fn run(command: &ResourceCommand, frontend_dir: &Path) -> Result<()> 
     };
 
     match (&command.target, command.action) {
-        (ResourceTarget::Named(name), ResourceAction::Preview) => {
-            preview(&catalog, name, &root, frontend_dir)
-        }
-        (ResourceTarget::Named(name), ResourceAction::Check) => {
-            check_named(&catalog, name, &root, frontend_dir)
-        }
         (ResourceTarget::Named(name), ResourceAction::Explain) => explain(&catalog, name),
         (ResourceTarget::Named(name), ResourceAction::Write) => {
             write(&catalog, name, &root, frontend_dir)
         }
         (ResourceTarget::All, ResourceAction::Check) => check_all(&catalog, &root, frontend_dir),
         (ResourceTarget::All, ResourceAction::Write) => write_all(&catalog, &root, frontend_dir),
-        (ResourceTarget::All, _) => {
-            Err("`--all` 只支持 `cargo xtask generate resource --all --check|--write`".into())
-        }
+        _ => Err("`--all` 只支持 `cargo xtask generate resource --all --check|--write`".into()),
     }
 }
 
@@ -144,18 +154,9 @@ fn is_resource_manifest(path: &Path) -> bool {
 }
 
 #[cfg(feature = "resource")]
-fn preview(
-    catalog: &GeneratedCatalog,
-    resource: &str,
-    backend_root: &Path,
-    frontend_root: &Path,
-) -> Result<()> {
+fn preview(prepared: PreparedNamedResource<'_>, resource: &str) -> Result<()> {
     println!("资源 `{resource}` 的生成计划：");
-    let workspace = ResourceWorkspace {
-        backend_root,
-        frontend_root: Some(frontend_root),
-    };
-    let mut selected = plan_resource_changes(catalog, resource, workspace)?.assets;
+    let mut selected = prepared.plan()?.assets;
     selected.sort_by(|left, right| {
         left.root
             .cmp(&right.root)
@@ -190,20 +191,7 @@ fn preview(
 }
 
 #[cfg(feature = "resource")]
-fn check_named(
-    catalog: &GeneratedCatalog,
-    resource: &str,
-    backend_root: &Path,
-    frontend_root: &Path,
-) -> Result<()> {
-    let plan = plan_resource_changes(
-        catalog,
-        resource,
-        ResourceWorkspace {
-            backend_root,
-            frontend_root: Some(frontend_root),
-        },
-    )?;
+fn check_named(plan: ResourceAssetPlan, resource: &str) -> Result<()> {
     ensure_clean(
         plan,
         &format!("资源 `{resource}`"),

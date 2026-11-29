@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Named resource preview and checks reuse the current render when the selected and managed resources cover the complete catalog. Aggregate files still reflect the managed scope, and ownership, migrations, and existing files are verified.
+
 - Worktree fingerprint verification uses the existing Rust source-inventory entry. The duplicate Python algorithm is removed, with real Git regressions retaining multi-file order, length framing, and content-drift coverage.
 
 - SeaORM persistence, migrations, and API contracts use time. The lockfile drops Chrono and the unused Arrow and migration CLI dependencies.
