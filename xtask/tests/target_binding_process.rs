@@ -8,6 +8,10 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+#[path = "support/target_review.rs"]
+mod target_review;
 
 fn invoke(args: &[&str], input: &[u8]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
@@ -51,6 +55,69 @@ fn workspace() -> tempfile::TempDir {
 
 fn write(path: &Path, value: &Value) {
     fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
+}
+
+#[test]
+fn native_review_requires_all_four_tools_and_accepts_a_historical_extra_tool() {
+    let directory = workspace();
+    let backend = directory.path();
+    let local = backend.join(".local-tests");
+    let tool = |name: &str| {
+        let path = local.join(name);
+        fs::write(&path, name).unwrap();
+        json!({"path":path,"sha256":hex::encode(Sha256::digest(name))})
+    };
+    let review = target_review::review(
+        &local,
+        ["shared-control", "shared", "dedicated-a", "dedicated-b"],
+        tool("mysql"),
+        tool("rustfs"),
+    );
+    let verify = |review: &Value| {
+        let request = json!({"format_version":1,"operation":"review","backend":backend,
+            "arguments":{"review":review}});
+        let output = invoke(
+            &["__target-binding"],
+            &serde_json::to_vec(&request).unwrap(),
+        );
+        assert!(output.stderr.is_empty());
+        let response = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+        (output.status.code(), response)
+    };
+    let accepted = (
+        Some(0),
+        json!({"ok":true,"result":{"status":"review_verified"}}),
+    );
+    assert_eq!(verify(&review), accepted);
+
+    for role in ["mysql", "mysqldump", "rustfs", "redis_server"] {
+        let mut invalid = review.clone();
+        invalid["tools"]
+            .as_object_mut()
+            .unwrap()
+            .remove(role)
+            .unwrap();
+        let (code, response) = verify(&invalid);
+        assert_eq!(code, Some(1), "{role}");
+        assert_eq!(response["ok"], false, "{role}");
+        assert_eq!(
+            response["error"]["category"], "TargetEvidenceRejected",
+            "{role}"
+        );
+        assert_eq!(response["error"]["remote_writes"], 0, "{role}");
+        assert_eq!(response["error"]["automatic_retry"], false, "{role}");
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("工具"),
+            "{role}"
+        );
+    }
+
+    let mut historical = review;
+    historical["tools"]["legacy-wrapper"] = json!({"path":"unused","sha256":"f".repeat(64)});
+    assert_eq!(verify(&historical), accepted);
 }
 
 #[test]

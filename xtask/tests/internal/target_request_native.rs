@@ -1,9 +1,7 @@
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
 };
 
 use serde_json::{Value, json};
@@ -23,7 +21,9 @@ use crate::{
 
 use super::configuration_fixture;
 
-const UUID: &str = "11111111-1111-1111-1111-111111111111";
+#[path = "../support/target_review.rs"]
+mod target_review;
+use target_review::{UUID, database_name};
 
 #[path = "target_config_contract.rs"]
 mod config_contract;
@@ -55,7 +55,12 @@ impl Fixture {
         let defaults = local.join("mysql.cnf");
         fs::write(&defaults, "[client]\nhost=127.0.0.1\nport=3306\nuser=fixture\npassword=fixture-secret\nssl-mode=DISABLED\n").unwrap();
         let tools = json!({"mysql": tool(&local.join("mysql"))});
-        let review = review(&local, &tools);
+        let review = target_review::review(
+            &local,
+            request::KEYS.map(|(key, _, _)| key),
+            tools["mysql"].clone(),
+            tool(&local.join("rustfs")),
+        );
         write(&local.join("review.json"), &review);
         write(
             &local.join("build.json"),
@@ -213,21 +218,6 @@ fn environment() -> BTreeMap<String, String> {
     BTreeMap::from([("APP_ENV".into(), "test".into())])
 }
 
-fn review(local: &Path, tools: &Value) -> Value {
-    let mut scopes = serde_json::Map::new();
-    for side in ["seed", "base", "candidate"] {
-        let scope = format!("{side}-scope");
-        let namespace = format!("ryframe:{{{scope}}}:");
-        let databases = request::KEYS.into_iter().map(|(key, _, _)| json!({"key": key, "database": database_name(side, key), "expected_server_uuid": UUID, "connection_file": local.join("mysql.cnf"), "host": "127.0.0.1", "port": 3306})).collect::<Vec<_>>();
-        scopes.insert(side.into(), json!({"scope_id": scope, "runtime_dir": local.join(format!("{side}-runtime")), "identity_ledger": local.join(format!("{side}-identities")), "api_url": "http://127.0.0.1:28080", "worker_ready_url": "http://127.0.0.1:28081/readyz", "frontend_url": "http://127.0.0.1:28082", "objects": {"endpoint": "http://127.0.0.1:29000", "region": "test-region"}, "redis": {"url": "redis://127.0.0.1:26379/0", "namespace": namespace, "ownership_key": format!("{namespace}.ryframe-owner"), "ownership_value": format!("ryframe-owner:v1:{scope}:redis")}, "databases": databases}));
-    }
-    let mut tools = tools.clone();
-    tools["mysqldump"] = tools["mysql"].clone();
-    tools["rustfs"] = tool(&local.join("rustfs"));
-    tools["redis_server"] = json!({"distribution": "fixture", "resolved_path": "/usr/bin/redis-server", "sha256": "a".repeat(64)});
-    json!({"kind": "review-only-perf-resource-plan-with-readonly-preflight", "ready_for_execution": true, "scopes": scopes, "tools": tools, "services": {"rustfs": {"api": "http://127.0.0.1:29000", "console": "http://127.0.0.1:29001", "data_dir": local.join("objects")}, "redis": {"directory": local.join("redis")}}, "reference": {"source": {"databases": [{"server_uuid": UUID, "database": "protected_source"}]}, "protected_target": {"databases": [{"server_uuid": UUID, "database": "protected_target"}]}}})
-}
-
 fn prepared(request: &Value, generation: &Value, descriptor: &Value) -> Value {
     let databases = request["target"]["databases"].as_array().unwrap();
     let intents = databases.iter().map(|db| json!({"key": db["key"], "server_uuid": db["server_uuid"], "database": db["database"]})).collect::<Vec<_>>();
@@ -239,9 +229,6 @@ fn prepared(request: &Value, generation: &Value, descriptor: &Value) -> Value {
     json!({"format_version": 1, "status": "fresh_creation_prepared", "prepared_at": "2026-01-01T00:00:00Z", "request": descriptor, "request_sha256": digest::plan_hash(request).unwrap(), "generation": generation, "absence": {"databases": databases, "objects": objects, "redis": {"keys": [], "owner": null, "sentinel": null}}, "fresh_target_initialized": false, "controlled_generation_only": true, "external_writers_discovered": false, "create_intents": intents})
 }
 
-fn database_name(side: &str, key: &str) -> String {
-    format!("{side}_{}", key.replace('-', "_"))
-}
 fn write(path: &Path, value: &Value) {
     fs::write(path, serde_json::to_vec_pretty(value).unwrap()).unwrap();
 }
@@ -291,67 +278,6 @@ fn request_rejects_review_digest_and_readiness_drift() {
     fixture.seal_review();
     fs::write(fixture.local.join("review.json"), b"{}").unwrap();
     assert!(fixture.validate().is_err());
-}
-
-#[test]
-fn native_review_requires_all_four_tools_and_accepts_a_historical_extra_tool() {
-    let fixture = Fixture::new();
-    let verify = |review: &Value| {
-        let request = json!({"format_version":1,"operation":"review","backend":fixture.backend,
-            "arguments":{"review":review}});
-        let mut child = Command::new(env!("CARGO_BIN_EXE_xtask"))
-            .arg("__target-binding")
-            .env("PATH", "")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(&serde_json::to_vec(&request).unwrap())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(output.stderr.is_empty());
-        let response = serde_json::from_slice::<Value>(&output.stdout).unwrap();
-        (output.status.code(), response)
-    };
-    let accepted = (
-        Some(0),
-        json!({"ok":true,"result":{"status":"review_verified"}}),
-    );
-    assert_eq!(verify(&fixture.review), accepted);
-
-    for role in ["mysql", "mysqldump", "rustfs", "redis_server"] {
-        let mut invalid = fixture.review.clone();
-        invalid["tools"]
-            .as_object_mut()
-            .unwrap()
-            .remove(role)
-            .unwrap();
-        let (code, response) = verify(&invalid);
-        assert_eq!(code, Some(1), "{role}");
-        assert_eq!(response["ok"], false, "{role}");
-        assert_eq!(
-            response["error"]["category"], "TargetEvidenceRejected",
-            "{role}"
-        );
-        assert_eq!(response["error"]["remote_writes"], 0, "{role}");
-        assert_eq!(response["error"]["automatic_retry"], false, "{role}");
-        assert!(
-            response["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("工具"),
-            "{role}"
-        );
-    }
-
-    let mut historical = fixture.review.clone();
-    historical["tools"]["legacy-wrapper"] = json!({"path":"unused","sha256":"f".repeat(64)});
-    assert_eq!(verify(&historical), accepted);
 }
 
 #[test]
