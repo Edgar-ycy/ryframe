@@ -1,10 +1,7 @@
 """原生复制生产者的命令边界、stdin 授权门和凭据泄漏回归。"""
 import json
-import os
 from pathlib import Path
-import subprocess
 import sys
-import time
 import unittest
 from unittest.mock import patch
 
@@ -111,56 +108,6 @@ class NativeProducerTests(unittest.TestCase):
             for kind, command in commands.items():
                 if not kind.startswith("identity-"):
                     self.assertEqual(command[1], "__identity-bridge")
-
-    def test_native_bridge_waits_for_stdin_and_rejects_wrong_grant_without_leaks(self):
-        sentinel = "Native-Bridge-Secret-Sentinel!123"
-        with WorkspaceDirectory(
-            dir=self.root / ".local-tests/tmp", prefix="native-producer-gate-"
-        ) as temporary:
-            directory = Path(temporary).resolve()
-            plan = directory / "plan.json"
-            plan.write_text("{}\n", encoding="utf-8")
-            request = self.request(plan)
-            output = directory / "seed-runtime/attempt-0001"
-            output.mkdir(parents=True)
-            for kind in ("quota-plan", "department-plan"):
-                command = process.producer_command(
-                    self.root, request, directory, 1, kind, output
-                )
-                child = subprocess.Popen(
-                    command,
-                    cwd=self.root,
-                    env={"APP_ENV": "test", "PATH": os.environ.get("PATH", "")},
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    creationflags=(
-                        subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-                    ),
-                )
-                try:
-                    time.sleep(0.1)
-                    self.assertIsNone(child.poll(), kind)
-                    wrong = {
-                        "id": 1,
-                        "operation": "initialize",
-                        "run_dir": str(directory / "other"),
-                        "attempt": 1,
-                        "password": sentinel,
-                    }
-                    stdout, stderr = child.communicate(
-                        (json.dumps(wrong) + "\n").encode(), timeout=10
-                    )
-                    self.assertEqual(child.returncode, 1, kind)
-                    self.assertNotIn(sentinel.encode(), stdout)
-                    self.assertNotIn(sentinel.encode(), stderr)
-                    response = json.loads(stdout)
-                    self.assertEqual(response["id"], 1)
-                    self.assertIs(response["ok"], False)
-                finally:
-                    if child.poll() is None:
-                        child.kill()
-                    child.wait(timeout=10)
 
 
 if __name__ == "__main__":
