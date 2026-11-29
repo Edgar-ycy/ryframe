@@ -23,6 +23,9 @@ pub(crate) mod windows_detach;
 #[cfg(windows)]
 #[path = "process/windows_members.rs"]
 mod windows_members;
+#[cfg(windows)]
+#[path = "process/windows_tcp.rs"]
+pub(crate) mod windows_tcp;
 pub(crate) use child::{ChildGroup, ManagedChild};
 #[path = "process/cancellation.rs"]
 mod cancellation;

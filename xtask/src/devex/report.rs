@@ -217,6 +217,16 @@ pub(super) fn append_sample(run_dir: &Path, sample: &SampleRecord) -> Result<()>
 }
 
 pub(crate) fn summarize(run_dir: &Path) -> Result<RunSummary> {
+    summarize_with_evidence(run_dir).map(|(summary, _, _)| summary)
+}
+
+type SummaryEvidence = (
+    RunSummary,
+    Vec<SampleRecord>,
+    Option<sccache::SampleDaemons>,
+);
+
+fn summarize_with_evidence(run_dir: &Path) -> Result<SummaryEvidence> {
     let metadata = read_metadata(run_dir)?;
     validate_execution_contract(&metadata)?;
     baseline_contract::validate_source_binding(&metadata)?;
@@ -238,6 +248,10 @@ pub(crate) fn summarize(run_dir: &Path) -> Result<RunSummary> {
         .collect::<Vec<_>>();
     let source_fingerprints = metadata.source_fingerprints();
     let pairing = metadata.pairing.clone();
+    let sccache::Evidence {
+        delta: sccache,
+        daemons: sccache_daemons,
+    } = sccache::read_delta(run_dir, &metadata, &records)?;
     let summary = RunSummary {
         memory: super::memory::summarize(&measurements)?,
         runtime: super::runtime::summarize(&measurements)?,
@@ -255,7 +269,7 @@ pub(crate) fn summarize(run_dir: &Path) -> Result<RunSummary> {
         failed,
         duration_ms: distribution(&durations),
         sccache_version: metadata.toolchain.sccache,
-        sccache: sccache::read_delta(run_dir, metadata.suite.uses_sccache())?,
+        sccache,
         resource_gate_targeted_decisions: measurements
             .iter()
             .filter(|sample| {
@@ -270,15 +284,17 @@ pub(crate) fn summarize(run_dir: &Path) -> Result<RunSummary> {
     };
     write_json(run_dir.join("summary.json"), &summary)?;
     fs::write(run_dir.join("summary.md"), markdown::render(&summary))?;
-    Ok(summary)
+    Ok((summary, records, sccache_daemons))
 }
 
 pub(crate) fn compare(baseline_dir: &Path, candidate_dir: &Path) -> Result<String> {
-    let baseline = summarize(baseline_dir)?;
-    let candidate = summarize(candidate_dir)?;
-    let baseline_records = read_samples(baseline_dir)?;
-    let candidate_records = read_samples(candidate_dir)?;
-    ensure_comparable(&baseline, &candidate, &baseline_records, &candidate_records)?;
+    let (baseline, base_records, base_daemons) = summarize_with_evidence(baseline_dir)?;
+    let (candidate, next_records, next_daemons) = summarize_with_evidence(candidate_dir)?;
+    ensure_comparable(&baseline, &candidate, &base_records, &next_records)?;
+    sccache::validate_pair(
+        (&base_records, base_daemons.as_ref()),
+        (&next_records, next_daemons.as_ref()),
+    )?;
     let baseline_duration = baseline
         .duration_ms
         .as_ref()

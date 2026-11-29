@@ -128,6 +128,10 @@ pub(super) fn collect(context: MetadataContext<'_>) -> Result<RunMetadata> {
         suite: context.options.suite,
         variant: context.options.variant.clone(),
         cache_state: context.options.cache_state,
+        memory_scope: context
+            .options
+            .uses_windows_sccache_job()
+            .then_some(super::memory::MemoryScope::WindowsSccacheJob),
         requested_runs: context.options.runs,
         backend,
         frontend,

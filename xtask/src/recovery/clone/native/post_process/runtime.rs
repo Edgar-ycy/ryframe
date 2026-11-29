@@ -299,28 +299,12 @@ pub(crate) fn listener(value: &str, identity: &Value) -> Result<()> {
 
 #[cfg(windows)]
 fn listener_owner(port: u16, pid: u32) -> Result<()> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Row {
-        #[serde(rename = "LocalAddress")]
-        address: String,
-        #[serde(rename = "LocalPort")]
-        port: u16,
-        #[serde(rename = "OwningProcess")]
-        owner: u32,
-        #[serde(rename = "State")]
-        state: u8,
-    }
-    let connection = wmi::WMIConnection::with_namespace_path("ROOT\\StandardCimv2")
-        .map_err(|_| "API 监听 CIM 连接失败；检查本机读取权限，保留现场")?;
-    let rows: Vec<Row> = connection.raw_query(format!(
-        "SELECT LocalAddress,LocalPort,OwningProcess,State FROM MSFT_NetTCPConnection WHERE LocalPort={port} AND State=2"))
-        .map_err(|_| "API 监听 CIM 查询失败；检查本机读取权限，保留现场")?;
-    for row in &rows {
-        if row.port != port || row.state != 2 || row.address.parse::<IpAddr>().is_err() {
-            return Err("API 监听 CIM 返回不符合固定查询的记录".into());
-        }
-    }
+    use crate::process::windows_tcp::{self, QueryError};
+    let rows = windows_tcp::listeners(port).map_err(|error| match error {
+        QueryError::Connection => "API 监听 CIM 连接失败；检查本机读取权限，保留现场",
+        QueryError::Query => "API 监听 CIM 查询失败；检查本机读取权限，保留现场",
+        QueryError::InvalidRow => "API 监听 CIM 返回不符合固定查询的记录",
+    })?;
     if !rows.iter().any(|row| {
         row.owner == pid && matches!(row.address.as_str(), "127.0.0.1" | "0.0.0.0" | "::1" | "::")
     }) {

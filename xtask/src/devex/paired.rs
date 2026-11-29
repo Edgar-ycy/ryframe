@@ -169,14 +169,11 @@ fn run_pair(
         baseline,
         candidate,
     );
-    let baseline_cleanup = stop_sccache_server(
-        &roots.baseline_backend,
-        options.run.suite,
-        &baseline.environment,
-    );
+    let baseline_cleanup =
+        stop_sccache_server(&roots.baseline_backend, &options.run, &baseline.environment);
     let candidate_cleanup = stop_sccache_server(
         &roots.candidate_backend,
-        options.run.suite,
+        &options.run,
         &candidate.environment,
     );
     if execution.is_err() {
@@ -386,14 +383,14 @@ fn execute_samples(
     }
     capture_sccache_stats(
         &roots.baseline_backend,
-        options.suite,
+        options,
         &baseline.environment,
         &baseline.run_dir,
         "sccache-before.json",
     )?;
     capture_sccache_stats(
         &roots.candidate_backend,
-        options.suite,
+        options,
         &candidate.environment,
         &candidate.run_dir,
         "sccache-before.json",
@@ -415,14 +412,14 @@ fn execute_samples(
     }
     capture_sccache_stats(
         &roots.baseline_backend,
-        options.suite,
+        options,
         &baseline.environment,
         &baseline.run_dir,
         "sccache-after.json",
     )?;
     capture_sccache_stats(
         &roots.candidate_backend,
-        options.suite,
+        options,
         &candidate.environment,
         &candidate.run_dir,
         "sccache-after.json",

@@ -47,7 +47,15 @@ impl MemoryMethod {
         }
     }
 
-    const fn collector_contract(self) -> (&'static str, u16, &'static str) {
+    const fn collector_contract(self, scope: MemoryScope) -> (&'static str, u16, &'static str) {
+        if matches!(scope, MemoryScope::WindowsSccacheJob) && matches!(self, Self::WindowsJobCommit)
+        {
+            return (
+                "processkit-job-accounting",
+                2,
+                "windows-job-object:peak-job-memory-used:owned-sccache-daemon-and-command-tree:before-stats-stop:v1",
+            );
+        }
         match self {
             Self::WindowsJobCommit => (
                 "processkit-job-accounting",
@@ -77,8 +85,8 @@ pub(crate) struct MemoryCollectorIdentity {
 }
 
 impl MemoryCollectorIdentity {
-    fn for_method(method: MemoryMethod) -> Self {
-        let (implementation, version, contract) = method.collector_contract();
+    fn for_scope(method: MemoryMethod, scope: MemoryScope) -> Self {
+        let (implementation, version, contract) = method.collector_contract(scope);
         let digest = Sha256::digest(contract.as_bytes());
         Self {
             implementation: implementation.to_owned(),
@@ -93,8 +101,11 @@ impl MemoryCollectorIdentity {
         }
     }
 
-    fn validate(&self, method: MemoryMethod) -> Result<()> {
-        if self == &Self::for_method(method) {
+    fn validate(&self, method: MemoryMethod, scope: MemoryScope) -> Result<()> {
+        if scope == MemoryScope::WindowsSccacheJob && method != MemoryMethod::WindowsJobCommit {
+            return Err("sccache 独立 Job 范围须使用 Windows Job 峰值提交内存".into());
+        }
+        if self == &Self::for_scope(method, scope) {
             Ok(())
         } else {
             Err("内存采集器实现、版本或语义指纹不匹配".into())
@@ -113,11 +124,19 @@ impl MemoryCollectorIdentity {
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum MemoryScope {
     CommandTree,
+    WindowsSccacheJob,
 }
 
 impl MemoryScope {
     pub(crate) const fn description(self) -> &'static str {
-        "每步完整命令及其新建后代；多步取最大值；不含已有 sccache、API、Worker 或浏览器进程；保存测量包含整个测试命令"
+        match self {
+            Self::CommandTree => {
+                "每步完整命令及其新建后代；多步取最大值；不含已有 sccache、API、Worker 或浏览器进程；保存测量包含整个测试命令"
+            }
+            Self::WindowsSccacheJob => {
+                "每样本独立 Job，从新建 sccache 服务到 Cargo 及后代，统计和停止前读取提交内存峰值"
+            }
+        }
     }
 }
 
@@ -159,16 +178,28 @@ impl MemoryEvidence {
     }
 
     pub(crate) fn for_method(method: MemoryMethod) -> Self {
+        Self::for_scope(method, MemoryScope::CommandTree)
+    }
+
+    #[cfg(any(windows, test))]
+    pub(super) fn windows_sccache_job() -> Self {
+        Self::for_scope(
+            MemoryMethod::WindowsJobCommit,
+            MemoryScope::WindowsSccacheJob,
+        )
+    }
+
+    fn for_scope(method: MemoryMethod, scope: MemoryScope) -> Self {
         Self {
             method,
-            scope: MemoryScope::CommandTree,
-            collector: MemoryCollectorIdentity::for_method(method),
+            scope,
+            collector: MemoryCollectorIdentity::for_scope(method, scope),
             steps: Vec::new(),
         }
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
-        self.collector.validate(self.method)?;
+        self.collector.validate(self.method, self.scope)?;
         if self.steps.is_empty() {
             return Err("内存证据缺少命令步骤".into());
         }

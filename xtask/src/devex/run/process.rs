@@ -20,6 +20,8 @@ pub(super) struct StepInvocation<'a> {
     pub(super) label: &'a str,
     pub(super) runtime_input: Option<&'a super::super::runtime_native::Input>,
     pub(super) pairing: Option<&'a PairingMetadata>,
+    #[cfg(windows)]
+    pub(super) sccache_job: Option<&'a mut super::sccache_job::Job>,
 }
 
 pub(super) fn execute_steps(
@@ -39,10 +41,25 @@ pub(super) fn execute_steps(
         target,
     };
     let mut last_status = success_status()?;
+    #[cfg(windows)]
+    let mut invocation = invocation;
+    #[cfg(windows)]
+    let mut memory = if invocation.sccache_job.is_some() {
+        MemoryEvidence::windows_sccache_job()
+    } else {
+        MemoryEvidence::new()
+    };
+    #[cfg(not(windows))]
     let mut memory = MemoryEvidence::new();
     for (index, step) in definition.steps.iter().enumerate() {
         println!("  → {label} step {:02}: {}", index + 1, display_step(step));
         let command = step_command(step, roots, definition, environment, &invocation)?;
+        #[cfg(windows)]
+        let (status, reading) = match invocation.sccache_job.as_deref_mut() {
+            Some(job) => job.execute(command)?,
+            None => memory::execute(command)?,
+        };
+        #[cfg(not(windows))]
         let (status, reading) = memory::execute(command)?;
         last_status = status;
         memory.steps.push(reading);

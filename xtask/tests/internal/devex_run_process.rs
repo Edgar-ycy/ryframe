@@ -17,6 +17,8 @@ fn explicit_windows_workspace_jobs_exclude_external_jobserver_only_for_direct_ca
         label: "sample-001",
         runtime_input: None,
         pairing: None,
+        #[cfg(windows)]
+        sccache_job: None,
     };
     let jobserver_variables = ["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"];
     let mut environment = BTreeMap::from([("CARGO_BUILD_JOBS".into(), "9".into())]);
@@ -84,6 +86,8 @@ fn common_save_binds_each_arm_to_its_protocol_and_preserves_sample_results() {
         label: "sample-002",
         runtime_input: None,
         pairing: None,
+        #[cfg(windows)]
+        sccache_job: None,
     };
     let contract = Some(BaselineContract::StableReadinessB0CommonToolchainV1);
     let expected = target.join("cargo-dev-save-result-sample-002.json");
@@ -176,6 +180,8 @@ fn native_step_keeps_only_app_env_from_project_protocol_environment() {
             label: "test",
             runtime_input: Some(&input),
             pairing: None,
+            #[cfg(windows)]
+            sccache_job: None,
         },
     )
     .unwrap();
@@ -189,6 +195,8 @@ fn native_step_keeps_only_app_env_from_project_protocol_environment() {
             label: "test",
             runtime_input: Some(&input),
             pairing: None,
+            #[cfg(windows)]
+            sccache_job: None,
         },
     )
     .unwrap();
@@ -276,6 +284,8 @@ fn paired_save_command_passes_private_directory_to_both_protocols() {
                 label: "sample-001",
                 runtime_input: None,
                 pairing: Some(&pairing),
+                #[cfg(windows)]
+                sccache_job: None,
             },
         )
         .unwrap();
@@ -309,6 +319,8 @@ fn save_step_passes_validated_case_and_output_as_arguments() {
         label: "sample-001",
         runtime_input: None,
         pairing: None,
+        #[cfg(windows)]
+        sccache_job: None,
     };
     let command = step_command(
         &definition.steps[0],
@@ -354,6 +366,8 @@ fn save_step_passes_validated_case_and_output_as_arguments() {
         label: "sample-001",
         runtime_input: None,
         pairing: None,
+        #[cfg(windows)]
+        sccache_job: None,
     };
     assert!(
         step_command(

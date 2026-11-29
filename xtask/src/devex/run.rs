@@ -16,7 +16,7 @@ use crate::{
 
 use super::{
     metadata::{MetadataContext, PathNormalizer, SourceFingerprints, collect as collect_metadata},
-    model::{CacheState, DevexRunOptions, DevexSuite, PairingMetadata, SuiteDefinition},
+    model::{CacheState, DevexRunOptions, PairingMetadata, SuiteDefinition},
     preflight,
     report::{SampleKind, append_sample, summarize, write_metadata},
     support::{canonical_worktree, cleanup_successful_sample_target, metric, sample_target},
@@ -31,6 +31,12 @@ use process::StepInvocation;
 mod resource_gate;
 #[path = "run/sample.rs"]
 mod sample;
+#[cfg(windows)]
+#[path = "run/sccache_job.rs"]
+mod sccache_job;
+#[cfg(all(test, windows))]
+#[path = "run/sccache_probe.rs"]
+mod sccache_probe;
 pub(super) use resource_gate::{lock_cache, verify_cache};
 use sample::SampleOutcome;
 pub(super) use sample::{SampleAudit, execute_sample, sample_record};
@@ -76,7 +82,7 @@ pub(super) fn execute(
         )?;
         capture_sccache_stats(
             backend_root,
-            options.suite,
+            options,
             &session.environment,
             &session.run_dir,
             "sccache-before.json",
@@ -90,13 +96,13 @@ pub(super) fn execute(
         )?;
         capture_sccache_stats(
             backend_root,
-            options.suite,
+            options,
             &session.environment,
             &session.run_dir,
             "sccache-after.json",
         )
     })();
-    let cleanup = stop_sccache_server(backend_root, options.suite, &session.environment);
+    let cleanup = stop_sccache_server(backend_root, options, &session.environment);
     if execution.is_err() {
         // 失败样本可能只写入了 sccache before 快照；摘要不完整不得覆盖原始门禁错误。
         let _ = summarize(&session.run_dir);
@@ -131,12 +137,12 @@ fn validate_source_backend(path: &Path) -> Result<PathBuf> {
 
 pub(super) fn capture_sccache_stats(
     backend_root: &Path,
-    suite: DevexSuite,
+    options: &DevexRunOptions,
     environment: &BTreeMap<String, String>,
     run_dir: &Path,
     filename: &str,
 ) -> Result<()> {
-    if !suite.uses_sccache() {
+    if !options.suite.uses_sccache() || options.uses_windows_sccache_job() {
         return Ok(());
     }
     let output = Command::new("sccache")
@@ -155,10 +161,10 @@ pub(super) fn capture_sccache_stats(
 
 pub(super) fn stop_sccache_server(
     backend_root: &Path,
-    suite: DevexSuite,
+    options: &DevexRunOptions,
     environment: &BTreeMap<String, String>,
 ) -> Result<()> {
-    if !suite.uses_sccache() {
+    if !options.suite.uses_sccache() || options.uses_windows_sccache_job() {
         return Ok(());
     }
     let status = Command::new("sccache")
@@ -456,7 +462,7 @@ mod tests {
         let product = temp.path().join("product");
         fs::create_dir(&product).unwrap();
         let options = DevexRunOptions {
-            suite: DevexSuite::RuntimeApi,
+            suite: crate::devex::model::DevexSuite::RuntimeApi,
             variant: "10".to_owned(),
             cache_state: CacheState::Warm,
             runs: 6,

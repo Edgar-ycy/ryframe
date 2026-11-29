@@ -14,6 +14,8 @@ pub(crate) struct RunMetadata {
     pub(crate) suite: DevexSuite,
     pub(crate) variant: String,
     pub(crate) cache_state: CacheState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) memory_scope: Option<super::super::memory::MemoryScope>,
     pub(crate) requested_runs: usize,
     pub(crate) backend: SourceState,
     pub(crate) frontend: Option<SourceState>,

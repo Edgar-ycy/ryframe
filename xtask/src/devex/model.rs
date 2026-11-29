@@ -354,6 +354,15 @@ pub(crate) struct DevexRunOptions {
     pub(crate) runs: usize,
 }
 
+impl DevexRunOptions {
+    pub(super) fn uses_windows_sccache_job(&self) -> bool {
+        cfg!(windows)
+            && self.suite == DevexSuite::RustSccache
+            && self.variant == "migrate"
+            && self.cache_state == CacheState::Warm
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum PairedArm {

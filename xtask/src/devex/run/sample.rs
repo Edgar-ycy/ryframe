@@ -64,6 +64,11 @@ pub(in crate::devex) fn execute_sample(
     if strict_gate.is_some() {
         resource_gate::check_new_decision(target, label)?;
     }
+    #[cfg(windows)]
+    let mut sccache_job = options
+        .uses_windows_sccache_job()
+        .then(|| super::sccache_job::Job::start(backend_root, &session.environment))
+        .transpose()?;
     let started_at = OffsetDateTime::now_utc();
     let started = Instant::now();
     let (status, memory) = run_sample_commands(
@@ -73,7 +78,14 @@ pub(in crate::devex) fn execute_sample(
         target,
         session,
         options,
-        label,
+        StepInvocation {
+            variant,
+            label,
+            runtime_input: session.runtime_input.as_ref(),
+            pairing: session.pairing.as_ref(),
+            #[cfg(windows)]
+            sccache_job: sccache_job.as_mut(),
+        },
     )?;
     let (resource_gate_decision, resource_gate_accepted) = if suite == DevexSuite::ResourceGate {
         resource_gate::sample_decision(
@@ -86,6 +98,10 @@ pub(in crate::devex) fn execute_sample(
         (None, true)
     };
     let duration_ms = started.elapsed().as_secs_f64() * 1_000.0;
+    #[cfg(windows)]
+    if let Some(job) = sccache_job {
+        register_sccache_sample(&session.run_dir, &session.run_id, label, job.finish()?)?;
+    }
     let outcome = SampleOutcome {
         started_at: crate::utc_timestamp::rfc3339(started_at),
         duration_ms,
@@ -121,8 +137,9 @@ fn run_sample_commands(
     target: &Path,
     session: &RunSession,
     options: &DevexRunOptions,
-    label: &str,
+    invocation: StepInvocation<'_>,
 ) -> Result<(ExitStatus, MemoryEvidence)> {
+    let label = invocation.label;
     let source = options
         .suite
         .incremental_source(&options.variant)
@@ -136,18 +153,48 @@ fn run_sample_commands(
             target,
             session.definition,
             &session.environment,
-            StepInvocation {
-                variant: &options.variant,
-                label,
-                runtime_input: session.runtime_input.as_ref(),
-                pairing: session.pairing.as_ref(),
-            },
+            invocation,
         )
     };
     match source {
         Some(source) => with_source_edit(&source, label, execute),
         None => execute(),
     }
+}
+
+#[cfg(windows)]
+fn register_sccache_sample(
+    run_dir: &Path,
+    run_id: &str,
+    label: &str,
+    receipt: super::sccache_job::Receipt,
+) -> Result<()> {
+    use std::{fs::OpenOptions, io::Write};
+
+    #[derive(serde::Serialize)]
+    struct Recorded<'a> {
+        format_version: u8,
+        run_id: &'a str,
+        sample: &'a str,
+        #[serde(flatten)]
+        receipt: super::sccache_job::Receipt,
+    }
+
+    let directory = run_dir.join("sccache-samples");
+    fs::create_dir_all(&directory)?;
+    let bytes = serde_json::to_vec_pretty(&Recorded {
+        format_version: 1,
+        run_id,
+        sample: label,
+        receipt,
+    })?;
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(directory.join(format!("{label}.json")))?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
