@@ -1,7 +1,7 @@
 //! STOP 仅在完整像采集区间持有原静态构建，保留实时角色和储存观察。
 use serde_json::Value;
 
-use super::{Window, common, document, running};
+use super::{Window, common, document, images, running};
 use crate::{
     Result,
     recovery::{
@@ -26,15 +26,18 @@ pub(super) fn capture<T: Transport + Sync>(
         Ok(held) => held,
         Err(error) => return combine(Err(error), window.checkpoint()),
     };
+    let images = images::window::Window::default();
     let live = phase == "stop-before";
     let checkpoint = || {
         window.checkpoint_with(|| {
-            running::load_held(
-                backend,
-                start,
-                running::HeldLoad::Historical { live },
-                &held,
-            )
+            images.load(|| {
+                running::load_held(
+                    backend,
+                    start,
+                    running::HeldLoad::Historical { live },
+                    &held,
+                )
+            })
         })?;
         if !live {
             let api = document::text(&window.facts["selected"]["api_url"], "源 API 地址")?;
@@ -52,6 +55,7 @@ pub(super) fn capture<T: Transport + Sync>(
     });
     let result = combine(result, held.finish(backend, request));
     let result = combine(result, window.checkpoint());
+    let result = combine(result, images.finish());
     combine(result, checkpoint())
 }
 

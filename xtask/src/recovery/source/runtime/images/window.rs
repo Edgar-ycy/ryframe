@@ -434,4 +434,46 @@ mod tests {
         window.load(read_both).unwrap();
         window.finish().unwrap();
     }
+
+    #[test]
+    fn held_image_stage_windows_keep_independent_guards_and_reject_input_drift() {
+        let (temporary, backend) = fixture();
+        let sample = Sample::new(temporary.path(), "image");
+        let request = sample.request(backend);
+        let before = Window::default();
+        let after = Window::default();
+        let observe = || verify(request, |_| Ok(Value::Null));
+        before.load(observe).unwrap();
+        after.load(observe).unwrap();
+        let directory = sample.directory.canonicalize().unwrap();
+        assert_ne!(
+            Rc::as_ptr(&before.state.borrow().images[&directory].image),
+            Rc::as_ptr(&after.state.borrow().images[&directory].image)
+        );
+
+        let different = json!({"different":true});
+        let error = before
+            .load(|| {
+                verify(
+                    Request {
+                        selected: &different,
+                        ..request
+                    },
+                    |_| unreachable!(),
+                )
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("核验输入不同"));
+        after.load(observe).unwrap();
+
+        let file = sample.directory.join("image.json");
+        assert!(fs::write(&file, b"changed").is_err());
+        before.finish().unwrap();
+        drop(before);
+        assert!(fs::write(&file, b"changed").is_err());
+        after.load(observe).unwrap();
+        after.finish().unwrap();
+        drop(after);
+        fs::write(&file, b"changed").unwrap();
+    }
 }
