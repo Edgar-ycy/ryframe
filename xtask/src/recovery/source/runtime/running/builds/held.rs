@@ -77,6 +77,10 @@ impl HeldBuilds {
         require_no_failed_marker(&self.failed_marker)
     }
 
+    pub(in crate::recovery::source::evidence) fn inputs(&self) -> &Inputs {
+        &self.files
+    }
+
     pub(in crate::recovery::source::evidence) fn checked_build(
         &self,
         backend: &Path,

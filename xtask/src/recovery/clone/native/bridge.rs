@@ -87,8 +87,17 @@ pub(crate) fn write(
 }
 
 pub(crate) fn verify_build(root: &Path, path: &Path, receipt: &Value) -> Result<()> {
+    verify_build_with_product_digest(root, path, receipt, digest::file)
+}
+
+fn verify_build_with_product_digest(
+    root: &Path,
+    path: &Path,
+    receipt: &Value,
+    product_digest: impl Fn(&Path) -> Result<digest::FileDigest>,
+) -> Result<()> {
     match receipt.get("kind").and_then(Value::as_str) {
-        Some("restore-backend-build") => verify_restore_receipt(receipt),
+        Some("restore-backend-build") => verify_restore_receipt(receipt, product_digest),
         Some("devex-clone-tool-build") => {
             let backend = maintenance_root(root, path, receipt)?;
             maintenance::verify_evidence(&backend, path, Some(receipt)).map(|_| ())
@@ -97,7 +106,10 @@ pub(crate) fn verify_build(root: &Path, path: &Path, receipt: &Value) -> Result<
     }
 }
 
-fn verify_restore_receipt(receipt: &Value) -> Result<()> {
+fn verify_restore_receipt(
+    receipt: &Value,
+    product_digest: impl Fn(&Path) -> Result<digest::FileDigest>,
+) -> Result<()> {
     let object = native_json::exact(
         receipt,
         &["format_version", "kind", "sources", "build", "artifacts"],
@@ -111,10 +123,17 @@ fn verify_restore_receipt(receipt: &Value) -> Result<()> {
     let inventory = source::validate_inventory(full)?;
     source::validate_backend_domains(sources, &inventory)?;
     validate_build_context(object.get("build").ok_or("构建收据缺少构建上下文")?)?;
-    verify_restore_artifacts(receipt)
+    verify_restore_artifacts_with_digest(receipt, product_digest)
 }
 
 pub(in crate::recovery) fn verify_restore_artifacts(receipt: &Value) -> Result<()> {
+    verify_restore_artifacts_with_digest(receipt, digest::file)
+}
+
+fn verify_restore_artifacts_with_digest(
+    receipt: &Value,
+    product_digest: impl Fn(&Path) -> Result<digest::FileDigest>,
+) -> Result<()> {
     let object = native_json::exact(
         receipt,
         &["format_version", "kind", "sources", "build", "artifacts"],
@@ -161,7 +180,7 @@ pub(in crate::recovery) fn verify_restore_artifacts(receipt: &Value) -> Result<(
         if !executable.is_absolute() {
             return Err("API/Worker 产物路径必须是绝对路径".into());
         }
-        let actual = digest::file(&executable)?;
+        let actual = product_digest(&executable)?;
         if actual.bytes
             != artifact["bytes"]
                 .as_u64()

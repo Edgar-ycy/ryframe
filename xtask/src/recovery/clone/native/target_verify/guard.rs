@@ -198,6 +198,24 @@ impl Inputs {
         Ok(())
     }
 
+    #[cfg(windows)]
+    pub(in crate::recovery) fn file_digest(&self, path: &Path) -> Result<digest::FileDigest> {
+        if !crate::recovery::runtime::dataset_authority::reads::is_active()
+            && let Some(entry) = self
+                .entries
+                .iter()
+                .find(|entry| entry.path.as_os_str() == path.as_os_str())
+            && let Some(sha256) = &entry.sha256
+        {
+            entry.check_identity()?;
+            return Ok(digest::FileDigest {
+                bytes: entry.identity.bytes,
+                sha256: sha256.clone(),
+            });
+        }
+        digest::file(path)
+    }
+
     pub(crate) fn checkpoint(&self) -> Result<()> {
         // Windows 保护句柄不共享写入和删除权限，持有期间路径无法被改写或替换；
         // 阶段边界仍执行完整身份与摘要复核。Unix 没有同等共享模式，逐项核对身份。

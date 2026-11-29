@@ -19,7 +19,7 @@ pub(crate) mod copy_transfer;
 pub(crate) mod department;
 pub(crate) mod digest;
 pub(crate) mod export;
-pub(in crate::recovery::clone::native) mod held_plan;
+pub(in crate::recovery) mod held_plan;
 pub(crate) mod input;
 pub(crate) mod json;
 pub(crate) mod lifecycle;

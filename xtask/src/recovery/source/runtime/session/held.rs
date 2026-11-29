@@ -1,12 +1,15 @@
 //! 原暖态来源的 Windows 持有会话，始末仍完整复核。
-use super::{HeldBuilds, Session, images::window::Window};
+use super::{HeldBuilds, HeldPlanObjects, Session, document, images::window::Window};
 use crate::{
     Result,
     recovery::{
-        clone::native::{export::transport::Transport, resources::common},
+        clone::native::{
+            export::transport::Transport, resources::common, seed::source_registration::copied,
+        },
         source::evidence::resources::warm_redis,
     },
 };
+use std::path::Path;
 
 impl<T: Transport> Session<'_, T> {
     pub(super) fn enable_held(&mut self) -> Result<()> {
@@ -19,6 +22,14 @@ impl<T: Transport> Session<'_, T> {
         // 保存已取得的句柄。若后续源码保护失败，finish 仍复核构建并持有至释放控制锁。
         self.held_builds = Some(HeldBuilds::open(self.backend, request, &expected)?);
         self.scope.hold_windows_sources(&[&execution])?;
+        self.guard.check()?;
+        self.owner.verify()?;
+        let run = Path::new(document::text(&self.facts["directory"], "来源原账本")?);
+        self.held_plan = Some(copied::hold_completed_plan(
+            self.backend,
+            run,
+            &self.facts["source"]["manifest"],
+        )?);
         self.checkpoint_full()?;
         self.held_images = Some(Window::default());
         Ok(())
@@ -28,7 +39,11 @@ impl<T: Transport> Session<'_, T> {
         let builds = builds.finish(self.backend, &self.facts["request"]);
         let original = self.checkpoint_full();
         let images = self.held_images.as_ref().map_or(Ok(()), Window::finish);
-        combine(combine(builds, original), images)
+        let plan = self
+            .held_plan
+            .as_ref()
+            .map_or(Ok(()), HeldPlanObjects::check_end);
+        combine(combine(combine(builds, original), images), plan)
     }
 
     fn checkpoint_full(&self) -> Result<()> {

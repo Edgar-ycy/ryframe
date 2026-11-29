@@ -16,14 +16,41 @@ fn save(fixture: &Fixture) -> (PathBuf, Value) {
 #[test]
 fn held_plan_issues_same_result_and_protects_the_real_object_path() {
     let fixture = Fixture::new();
-    let (plan, wrapper) = save(&fixture);
+    let (original_plan, wrapper) = save(&fixture);
+    let directory = fixture.root.join(".local-tests/completed-copy");
+    fs::create_dir(&directory).unwrap();
+    let plan = directory.join("plan.json");
+    fs::rename(original_plan, &plan).unwrap();
     let object = fixture.export.join("file.bin");
     let writer = fs::OpenOptions::new().write(true).open(&object).unwrap();
     assert!(HeldPlanObjects::open(&fixture.root, &plan, &wrapper).is_err());
     drop(writer);
 
-    let window = HeldPlanObjects::open(&fixture.root, &plan, &wrapper).unwrap();
+    let run = plan.parent().unwrap();
+    let manifest = json!({"copy_stage":"source_to_seed","copy_directory":run});
+    let manifest_path = run.join("manifest.json");
+    let mut wrong_stage = manifest.clone();
+    wrong_stage["copy_stage"] = json!("seed_to_arm");
+    document::write_new(&manifest_path, &wrong_stage).unwrap();
+    assert!(
+        native::seed::source_registration::copied::hold_completed_plan(
+            &fixture.root,
+            run,
+            &wrong_stage
+        )
+        .is_err()
+    );
+    fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let window = native::seed::source_registration::copied::hold_completed_plan(
+        &fixture.root,
+        run,
+        &manifest,
+    )
+    .unwrap();
     assert_eq!(window.issue().unwrap(), wrapper);
+    let mut changed = wrapper.clone();
+    changed["plan"]["copy_stage"] = json!("seed_to_arm");
+    assert!(window.issue_bound(&fixture.root, &plan, &changed).is_err());
     assert!(fs::write(&object, b"edit").is_err());
     assert!(fs::rename(&object, object.with_extension("old")).is_err());
     assert!(fs::rename(&fixture.export, fixture.export.with_extension("old")).is_err());

@@ -33,6 +33,7 @@ pub(super) fn load(
     binding: &Value,
     inherited: bool,
     matches_source: impl FnOnce(&Path, &source::Inventory) -> Result<bool>,
+    product_digest: impl Fn(&Path) -> Result<digest::FileDigest>,
 ) -> Result<Registered> {
     let value = bridge::read_binding(backend, binding)?;
     document::exact(
@@ -65,7 +66,7 @@ pub(super) fn load(
     )?;
     let receipt = bridge::read_binding(backend, &value["build"])?;
     let path = Path::new(document::text(&value["build"]["path"], "桥接构建")?);
-    bridge::verify_build(backend, path, &receipt)?;
+    bridge::verify_build_with_product_digest(backend, path, &receipt, product_digest)?;
     let inventory_value = bridge::read_binding(backend, &value["inventory"])?;
     let inventory = source::validate_inventory(&inventory_value)?;
     let original_fingerprints = bridge::verify_inventory_source(&inventory, &receipt)?;

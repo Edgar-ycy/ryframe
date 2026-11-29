@@ -5,6 +5,7 @@ use crate::{
     Result,
     cli::CloneSide,
     recovery::clone::native::{
+        held_plan::HeldPlanObjects,
         json as document,
         lifecycle::state,
         resources::{common, storage::registered},
@@ -25,6 +26,7 @@ pub(in crate::recovery::source::evidence) fn load(
         backend,
         start,
         live,
+        None,
         |backend, actual| coordinator_source(backend, actual, historical),
         |backend, request| Ok(super::builds::verify(backend, request)?["artifacts"].clone()),
     )
@@ -32,8 +34,13 @@ pub(in crate::recovery::source::evidence) fn load(
 
 #[cfg(windows)]
 pub(in crate::recovery::source::evidence) enum HeldLoad<'a> {
-    Live(&'a Value),
-    Historical { live: bool },
+    Live {
+        coordinator: &'a Value,
+        plan: &'a HeldPlanObjects,
+    },
+    Historical {
+        live: bool,
+    },
 }
 
 #[cfg(windows)]
@@ -43,19 +50,20 @@ pub(in crate::recovery::source::evidence) fn load_held(
     authority: HeldLoad<'_>,
     builds: &super::builds::held::HeldBuilds,
 ) -> Result<Value> {
-    let live = match &authority {
-        HeldLoad::Live(_) => true,
-        HeldLoad::Historical { live } => *live,
+    let (live, held) = match &authority {
+        HeldLoad::Live { plan, .. } => (true, Some(*plan)),
+        HeldLoad::Historical { live } => (*live, None),
     };
     load_with(
         backend,
         start,
         live,
+        held,
         |backend, actual| match &authority {
-            HeldLoad::Live(expected) => {
+            HeldLoad::Live { coordinator, .. } => {
                 staging::validate_source(actual)?;
                 // 会话在同一控制锁下持有协调根，并在边界重验实际完整来源。
-                if actual != *expected {
+                if actual != *coordinator {
                     return Err("运行中源的协调器证明不同于已完整核对的原值".into());
                 }
                 Ok(())
@@ -75,6 +83,7 @@ fn load_with(
     backend: &Path,
     start: &Value,
     live: bool,
+    held: Option<&HeldPlanObjects>,
     verify_coordinator: impl Fn(&Path, &Value) -> Result<()>,
     verify_build_artifacts: impl FnOnce(&Path, &Value) -> Result<Value>,
 ) -> Result<Value> {
@@ -121,7 +130,7 @@ fn load_with(
     )?;
     fixed_paths(backend, &output, &value)?;
     let (selected, before, running) = complete_images(backend, &output, &source, &value, &request)?;
-    let lineage = dataset(backend, run, &source, &value, &before)?;
+    let lineage = dataset(backend, run, &source, &value, &before, held)?;
     let runtime = super::runtime(
         backend,
         &output,
@@ -173,6 +182,7 @@ fn dataset(
     source: &Value,
     receipt: &Value,
     before: &Value,
+    held: Option<&HeldPlanObjects>,
 ) -> Result<Value> {
     let post = post(
         backend,
@@ -181,7 +191,7 @@ fn dataset(
         None,
         false,
     )?;
-    let plan = copied::require(backend, run, &source["manifest"])?;
+    let plan = copied::require_with_held_objects(backend, run, &source["manifest"], held)?;
     let projection = json!({"review_successor":source["review_successor"],"result":source["result"],
         "registration":source["registration"],"manifest":source["manifest"],"request":source["request"],"directory":run});
     lineage::verify(

@@ -11,7 +11,10 @@ use super::{build_source, digest, native_json as document, source, verify_build}
 use crate::Result;
 
 #[cfg(windows)]
-use crate::recovery::fixture_control::source_pair::execution::HeldSourceRoot;
+use crate::recovery::{
+    clone::native::target_verify::guard::Inputs,
+    fixture_control::source_pair::execution::HeldSourceRoot,
+};
 #[cfg(windows)]
 use std::collections::{BTreeMap, btree_map::Entry};
 
@@ -129,7 +132,14 @@ impl Scope {
             .map(|v| (v, false))
             .chain(inherited.iter().map(|v| (v, true)))
         {
-            let value = registration::load(&root, &current, binding, inherited, capture_matches)?;
+            let value = registration::load(
+                &root,
+                &current,
+                binding,
+                inherited,
+                capture_matches,
+                digest::file,
+            )?;
             if !receipts.insert(value.receipt_hash.clone())
                 || !identities.insert(value.build_identity.clone())
             {
@@ -151,15 +161,37 @@ impl Scope {
     pub(crate) fn assert_unchanged(&self) -> Result<()> {
         #[cfg(windows)]
         if let Some(held) = &self.held {
-            HeldSources::require_independent_window()?;
-            self.check_registrations(|root, expected| held.matches(root, expected))?;
-            return held.checkpoint();
+            return self.check_held_registrations(held, digest::file);
         }
-        self.check_registrations(capture_matches)?;
+        self.check_registrations(capture_matches, digest::file)?;
         if source::capture(&self.root)? != self.current {
             return Err("阶段结束时完整源码变化，不能发布成功结果".into());
         }
         Ok(())
+    }
+
+    /// 中间检查点可复用同一会话已持有的精确产品原件摘要。
+    #[cfg(windows)]
+    pub(crate) fn assert_unchanged_with_held_products(&self, products: &Inputs) -> Result<()> {
+        let held = self
+            .held
+            .as_ref()
+            .ok_or("复用已持有产品摘要需要原源码窗口")?;
+        self.check_held_registrations(held, |path| products.file_digest(path))
+    }
+
+    #[cfg(windows)]
+    fn check_held_registrations(
+        &self,
+        held: &HeldSources,
+        product_digest: impl Fn(&Path) -> Result<digest::FileDigest>,
+    ) -> Result<()> {
+        HeldSources::require_independent_window()?;
+        self.check_registrations(
+            |root, expected| held.matches(root, expected),
+            product_digest,
+        )?;
+        held.checkpoint()
     }
 
     /// 按原字节和 Git 规则复核所有持有根，直到完整观察结束都保留原句柄。
@@ -178,7 +210,7 @@ impl Scope {
             return Err("源码窗口已经持有，不能替换已核验的根".into());
         }
         let held = HeldSources::open(self, execution_roots)?;
-        self.check_registrations(|root, expected| held.matches(root, expected))?;
+        self.check_registrations(|root, expected| held.matches(root, expected), digest::file)?;
         held.verify_full()?;
         self.held = Some(held);
         Ok(())
@@ -187,6 +219,7 @@ impl Scope {
     fn check_registrations(
         &self,
         matches_source: impl Fn(&Path, &source::Inventory) -> Result<bool>,
+        product_digest: impl Fn(&Path) -> Result<digest::FileDigest>,
     ) -> Result<()> {
         for (binding, inherited, expected) in &self.entries {
             if registration::load(
@@ -195,6 +228,7 @@ impl Scope {
                 binding,
                 *inherited,
                 &matches_source,
+                &product_digest,
             )? != *expected
             {
                 return Err("阶段结束时构建桥接或冻结产物发生变化".into());

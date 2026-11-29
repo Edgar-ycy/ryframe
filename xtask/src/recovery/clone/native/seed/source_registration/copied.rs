@@ -49,7 +49,38 @@ pub(crate) fn require(backend: &Path, run: &Path, manifest: &Value) -> Result<Va
     require_with_held_objects(backend, run, manifest, None)
 }
 
-pub(in crate::recovery::clone::native) fn require_with_held_objects(
+#[cfg(windows)]
+pub(in crate::recovery) fn hold_completed_plan(
+    backend: &Path,
+    run: &Path,
+    manifest: &Value,
+) -> Result<HeldPlanObjects> {
+    if manifest["copy_stage"] != "source_to_seed" {
+        return Err("来源对象原件持有仅适用于 source_to_seed 复制计划".into());
+    }
+    let mut reads = Reads {
+        backend,
+        files: Vec::new(),
+    };
+    if reads.read(&run.join("manifest.json"))? != *manifest {
+        return Err("来源对象原件持有必须绑定同一原复制清单".into());
+    }
+    let directory = common::local_directory(
+        backend,
+        Path::new(document::text(&manifest["copy_directory"], "复制目录")?),
+        "复制目录",
+    )?;
+    let plan = directory.join("plan.json");
+    let wrapper = reads.read(&plan)?;
+    if wrapper["plan"]["copy_stage"] != "source_to_seed" {
+        return Err("持有计划与来源 source_to_seed 复制阶段不同".into());
+    }
+    let held = HeldPlanObjects::open(backend, &plan, &wrapper)?;
+    reads.check()?;
+    Ok(held)
+}
+
+pub(in crate::recovery) fn require_with_held_objects(
     backend: &Path,
     run: &Path,
     manifest: &Value,

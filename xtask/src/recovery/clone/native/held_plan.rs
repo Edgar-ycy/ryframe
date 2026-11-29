@@ -21,7 +21,7 @@ use crate::{
     recovery::inputs::document::bound_file,
 };
 
-pub(super) struct HeldPlanObjects {
+pub(in crate::recovery) struct HeldPlanObjects {
     #[cfg(windows)]
     backend: PathBuf,
     #[cfg(windows)]
@@ -116,7 +116,7 @@ impl HeldPlanObjects {
         self.issue()
     }
 
-    pub(in crate::recovery::clone::native) fn check_end(&self) -> Result<()> {
+    pub(in crate::recovery) fn check_end(&self) -> Result<()> {
         self.verify(false).map(|_| ())
     }
 

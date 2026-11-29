@@ -21,6 +21,8 @@ use std::{
 };
 
 #[cfg(windows)]
+use crate::recovery::clone::native::held_plan::HeldPlanObjects;
+#[cfg(windows)]
 use running::builds::held::HeldBuilds;
 
 #[cfg(windows)]
@@ -52,6 +54,8 @@ pub(super) struct Session<'a, T> {
     held_builds: Option<HeldBuilds>,
     #[cfg(windows)]
     held_images: Option<images::window::Window>,
+    #[cfg(windows)]
+    held_plan: Option<HeldPlanObjects>,
     owner: RunLock,
     guard: ProcessGuard,
 }
@@ -147,6 +151,8 @@ impl<'a, T: Transport> Session<'a, T> {
             held_builds: None,
             #[cfg(windows)]
             held_images: None,
+            #[cfg(windows)]
+            held_plan: None,
             owner,
             guard,
         };
@@ -167,29 +173,49 @@ impl<'a, T: Transport> Session<'a, T> {
     pub(super) fn checkpoint(&self) -> Result<()> {
         #[cfg(windows)]
         if let Some(builds) = &self.held_builds {
-            return self.checkpoint_with(|| {
-                let load = || {
-                    running::load_held(
-                        self.backend,
-                        &self.start,
-                        running::HeldLoad::Live(&self.facts["coordinator_source"]),
-                        builds,
-                    )
-                };
-                match &self.held_images {
-                    Some(images) => images.load(load),
-                    None => load(),
-                }
-            });
+            let plan = self
+                .held_plan
+                .as_ref()
+                .ok_or("暖态来源事实加载缺少同一会话的原复制计划持有")?;
+            return self.checkpoint_with(
+                || {
+                    let load = || {
+                        running::load_held(
+                            self.backend,
+                            &self.start,
+                            running::HeldLoad::Live {
+                                coordinator: &self.facts["coordinator_source"],
+                                plan,
+                            },
+                            builds,
+                        )
+                    };
+                    match &self.held_images {
+                        Some(images) => images.load(load),
+                        None => load(),
+                    }
+                },
+                || {
+                    self.scope
+                        .assert_unchanged_with_held_products(builds.inputs())
+                },
+            );
         }
         self.checkpoint_original()
     }
 
     fn checkpoint_original(&self) -> Result<()> {
-        self.checkpoint_with(|| running::load(self.backend, &self.start, true, self.recover))
+        self.checkpoint_with(
+            || running::load(self.backend, &self.start, true, self.recover),
+            || self.scope.assert_unchanged(),
+        )
     }
 
-    fn checkpoint_with(&self, load: impl FnOnce() -> Result<Value>) -> Result<()> {
+    fn checkpoint_with(
+        &self,
+        load: impl FnOnce() -> Result<Value>,
+        check_scope: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         self.guard.check()?;
         self.owner.verify()?;
         self.check_predecessor()?;
@@ -202,7 +228,7 @@ impl<'a, T: Transport> Session<'a, T> {
         if load()? != self.facts {
             return Err("来源运行代次、完整历史或前像在控制区间内变化".into());
         }
-        self.scope.assert_unchanged()?;
+        check_scope()?;
         self.owner.verify()?;
         self.guard.check()
     }
