@@ -37,6 +37,7 @@ fn check_dockerfile(root: &Path, violations: &mut Vec<String>) -> Result<()> {
     let source = read(root, DOCKERFILE)?;
     check_rust_toolchain(root, &source, violations)?;
     let normalized = regex(r"\\\r?\n\s*").replace_all(&source, " ");
+    check_base_stages(&normalized, violations);
     check_source_commit_binding(&source, &normalized, violations);
     check_runtime_environment(&normalized, violations);
     for (argument, expected) in EXPECTED_BASE_IMAGES {
@@ -95,6 +96,59 @@ fn check_dockerfile(root: &Path, violations: &mut Vec<String>) -> Result<()> {
         violations.push("生产镜像必须使用 API 内置健康检查".to_owned());
     }
     Ok(())
+}
+
+fn check_base_stages(source: &str, violations: &mut Vec<String>) {
+    let stages = source
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_ascii_whitespace();
+            if !words.next()?.eq_ignore_ascii_case("FROM") {
+                return None;
+            }
+            if words
+                .clone()
+                .next()
+                .is_some_and(|word| word.starts_with("--platform="))
+            {
+                words.next();
+            }
+            Some(words.collect::<Vec<_>>())
+        })
+        .collect::<Vec<_>>();
+
+    for (name, images, must_be_final, message) in [
+        (
+            "builder",
+            ["${RUST_IMAGE}", "$RUST_IMAGE"],
+            false,
+            "生产 Dockerfile 必须有唯一 builder 阶段且其 FROM 必须使用固定的 RUST_IMAGE",
+        ),
+        (
+            "runtime",
+            ["${RUNTIME_IMAGE}", "$RUNTIME_IMAGE"],
+            true,
+            "生产 Dockerfile 必须以唯一 runtime 阶段结束且其 FROM 必须使用固定的 RUNTIME_IMAGE",
+        ),
+    ] {
+        let named = stages
+            .iter()
+            .enumerate()
+            .filter(|(_, words)| {
+                words
+                    .get(1)
+                    .is_some_and(|word| word.eq_ignore_ascii_case("AS"))
+                    && words
+                        .get(2)
+                        .is_some_and(|word| word.eq_ignore_ascii_case(name))
+            })
+            .collect::<Vec<_>>();
+        if !matches!(named.as_slice(), [(index, words)] if words.len() == 3
+            && images.contains(&words[0]) && (!must_be_final || index + 1 == stages.len()))
+        {
+            violations.push(message.to_owned());
+        }
+    }
 }
 
 fn check_source_commit_binding(source: &str, normalized: &str, violations: &mut Vec<String>) {

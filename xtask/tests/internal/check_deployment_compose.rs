@@ -42,6 +42,60 @@ impl Fixture {
 }
 
 #[test]
+fn deployment_source_checks_the_actual_pinned_builder_and_runtime_stages() {
+    for (before, after, expected) in [
+        (
+            "FROM ${RUST_IMAGE} AS builder",
+            "FROM rust:1.99.0-bookworm AS builder",
+            "builder 阶段",
+        ),
+        (
+            "FROM ${RUNTIME_IMAGE} AS runtime",
+            "FROM debian:bookworm-slim AS runtime",
+            "runtime 阶段",
+        ),
+        (
+            "FROM ${RUST_IMAGE} AS builder",
+            "FROM ${RUST_IMAGE} AS builder\nFROM ${RUST_IMAGE} as Builder",
+            "builder 阶段",
+        ),
+        (
+            "FROM ${RUNTIME_IMAGE} AS runtime",
+            "FROM ${RUNTIME_IMAGE} AS runtime\nFROM ${RUNTIME_IMAGE} AS alternate",
+            "runtime 阶段",
+        ),
+        (
+            "FROM ${RUNTIME_IMAGE} AS runtime",
+            "FROM ${RUNTIME_IMAGE} AS runtime\nFROM ${RUNTIME_IMAGE} as Runtime",
+            "runtime 阶段",
+        ),
+    ] {
+        let fixture = Fixture::new();
+        fixture.replace("deploy/Dockerfile", before, after);
+        let violations = fixture.violations();
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert!(violations[0].contains(expected), "{violations:?}");
+    }
+}
+
+#[test]
+fn deployment_source_accepts_equivalent_from_instruction_spellings() {
+    let fixture = Fixture::new();
+    fixture.replace(
+        "deploy/Dockerfile",
+        "FROM ${RUST_IMAGE} AS builder",
+        "  fRoM\t--platform=$BUILDPLATFORM $RUST_IMAGE\t aS builder",
+    );
+    fixture.replace(
+        "deploy/Dockerfile",
+        "FROM ${RUNTIME_IMAGE} AS runtime",
+        "\tFrOm   $RUNTIME_IMAGE as runtime",
+    );
+    let violations = fixture.violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[test]
 fn public_templates_are_standalone_valid_production_configs_with_unique_ids() {
     let fixture = Fixture::new();
     assert!(fixture.violations().is_empty());
