@@ -90,16 +90,23 @@ impl<'a, 'b, T: Transport + Sync> Window<'a, 'b, T> {
     }
 
     pub(super) fn checkpoint(&self) -> Result<()> {
-        self.checkpoint_with(|| match &self.origin {
-            Origin::Published(start) => running::load(self.frame.backend, start, false, true),
-            Origin::Unpublished { start, request } => {
-                existing::unpublished(self.frame, start, request)
-            }
-        })
+        self.checkpoint_with(
+            || self.frame.checkpoint(),
+            || match &self.origin {
+                Origin::Published(start) => running::load(self.frame.backend, start, false, true),
+                Origin::Unpublished { start, request } => {
+                    existing::unpublished(self.frame, start, request)
+                }
+            },
+        )
     }
 
-    fn checkpoint_with(&self, observe: impl FnOnce() -> Result<Value>) -> Result<()> {
-        self.frame.checkpoint()?;
+    fn checkpoint_with(
+        &self,
+        check_frame: impl FnOnce() -> Result<()>,
+        observe: impl FnOnce() -> Result<Value>,
+    ) -> Result<()> {
+        check_frame()?;
         if std::env::vars().collect::<BTreeMap<_, _>>() != self.original_environment {
             return Err("源停止或恢复的控制环境发生变化，禁止继续操作或发布".into());
         }

@@ -264,13 +264,16 @@ fn held_scope_uses_nested_audit_and_still_reads_frozen_artifact() {
 fn held_scope_reuses_only_exactly_held_product_artifacts() {
     use crate::recovery::clone::native::target_verify::guard::Inputs;
 
-    let fixture = Fixture::new();
-    git(&fixture.root, &["checkout", "--quiet", "--detach", "HEAD"]);
+    let coordinator = Fixture::new();
+    let fixture = Fixture::at(coordinator.local.join("held-product-source"));
+    for root in [&coordinator.root, &fixture.root] {
+        git(root, &["checkout", "--quiet", "--detach", "HEAD"]);
+    }
     let (build, inventory) = fixture.restore_inputs();
     let audit = fixture.local.join("held-product-audit.json");
     bridge::write(&fixture.root, &build, &inventory, &audit).unwrap();
     let binding = json!({"path":audit,"sha256":digest::file(&audit).unwrap().sha256});
-    let mut scope = bridge::scope::Scope::load(&fixture.root, &[binding], &[]).unwrap();
+    let mut scope = bridge::scope::Scope::load(&coordinator.root, &[binding], &[]).unwrap();
     let receipt = read_json(&build);
     let api = Path::new(receipt["artifacts"]["api"]["executable"].as_str().unwrap());
     let worker = Path::new(
@@ -280,11 +283,44 @@ fn held_scope_reuses_only_exactly_held_product_artifacts() {
     );
     let api_before = fs::read(api).unwrap();
     let worker_before = fs::read(worker).unwrap();
+    let changed_worker = vec![b'x'; worker_before.len()];
     let inputs = Inputs::open([api.to_path_buf()]).unwrap();
     let error = scope
         .assert_unchanged_with_held_products(&inputs)
         .unwrap_err();
     assert!(error.to_string().contains("原源码窗口"));
+
+    scope
+        .assert_full_sources_with_held_products(&inputs)
+        .unwrap();
+    assert!(fs::write(api, vec![b'x'; api_before.len()]).is_err());
+    assert_eq!(fs::read(api).unwrap(), api_before);
+    for (root, diagnostic) in [
+        (&fixture.root, "构建审计未绑定本轮完整执行来源"),
+        (&coordinator.root, "阶段结束时完整源码变化"),
+    ] {
+        let source = root.join("tools/python/check.py");
+        let original = fs::read(&source).unwrap();
+        fs::write(&source, b"changed tracked source\n").unwrap();
+        let error = scope
+            .assert_full_sources_with_held_products(&inputs)
+            .unwrap_err();
+        assert!(error.to_string().contains(diagnostic));
+        fs::write(&source, original).unwrap();
+        scope
+            .assert_full_sources_with_held_products(&inputs)
+            .unwrap();
+    }
+
+    fs::write(worker, &changed_worker).unwrap();
+    let error = scope
+        .assert_full_sources_with_held_products(&inputs)
+        .unwrap_err();
+    assert!(error.to_string().contains("恢复二进制文件与构建收据不一致"));
+    fs::write(worker, &worker_before).unwrap();
+    scope
+        .assert_full_sources_with_held_products(&inputs)
+        .unwrap();
 
     scope.hold_windows_sources(&[]).unwrap();
     scope.assert_unchanged_full().unwrap();
@@ -292,7 +328,7 @@ fn held_scope_reuses_only_exactly_held_product_artifacts() {
     assert!(fs::write(api, vec![b'x'; api_before.len()]).is_err());
     assert_eq!(fs::read(api).unwrap(), api_before);
 
-    fs::write(worker, vec![b'x'; worker_before.len()]).unwrap();
+    fs::write(worker, &changed_worker).unwrap();
     let error = scope
         .assert_unchanged_with_held_products(&inputs)
         .unwrap_err();

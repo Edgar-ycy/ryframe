@@ -1,4 +1,6 @@
 //! generation 控制器复用统一阶段持锁区间，不认领代理 owner，也不重新取得运行锁。
+#[cfg(windows)]
+use crate::recovery::clone::native::target_verify::guard::Inputs;
 use crate::{
     Result,
     recovery::clone::native::{
@@ -102,6 +104,13 @@ impl<'a> Frame<'a> {
         }
         self.check_source()?;
         self.scope.assert_unchanged()
+    }
+
+    #[cfg(windows)]
+    pub(super) fn checkpoint_with_held_products(&self, products: &Inputs) -> Result<()> {
+        self.check_live()?;
+        self.check_source()?;
+        self.scope.assert_full_sources_with_held_products(products)
     }
 
     pub(super) fn checkpoint_full(&self) -> Result<()> {

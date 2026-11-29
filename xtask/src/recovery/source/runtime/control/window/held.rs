@@ -42,8 +42,8 @@ pub(super) fn capture<T: Transport + Sync>(
     };
     let images = images::window::Window::default();
     let live = phase == "stop-before";
-    let checkpoint = || {
-        window.checkpoint_with(|| {
+    let checkpoint = |check_frame: &dyn Fn() -> Result<()>| {
+        window.checkpoint_with(check_frame, || {
             images.load(|| {
                 running::load_held(
                     backend,
@@ -63,15 +63,18 @@ pub(super) fn capture<T: Transport + Sync>(
         }
         Ok(())
     };
-    let result = checkpoint().and_then(|()| {
+    let full_frame = || window.frame.checkpoint();
+    let held_checkpoint =
+        || checkpoint(&|| window.frame.checkpoint_with_held_products(held.inputs()));
+    let result = checkpoint(&full_frame).and_then(|()| {
         let output = window.output()?.join(phase);
-        window.capture_with(&output, &checkpoint)
+        window.capture_with(&output, &held_checkpoint)
     });
     let result = combine(result, held.finish(backend, request));
     let result = combine(result, window.checkpoint());
     let result = combine(result, images.finish());
     let result = combine(result, plan.check_end());
-    combine(result, checkpoint())
+    combine(result, checkpoint(&full_frame))
 }
 
 fn combine<T>(result: Result<T>, checked: Result<()>) -> Result<T> {

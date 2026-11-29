@@ -163,7 +163,19 @@ impl Scope {
         if let Some(held) = &self.held {
             return self.check_held_registrations(held, digest::file);
         }
-        self.check_registrations(capture_matches, digest::file)?;
+        self.check_full_sources(digest::file)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn assert_full_sources_with_held_products(&self, products: &Inputs) -> Result<()> {
+        self.check_full_sources(|path| products.file_digest(path))
+    }
+
+    fn check_full_sources(
+        &self,
+        product_digest: impl Fn(&Path) -> Result<digest::FileDigest>,
+    ) -> Result<()> {
+        self.check_registrations(capture_matches, product_digest)?;
         if source::capture(&self.root)? != self.current {
             return Err("阶段结束时完整源码变化，不能发布成功结果".into());
         }
