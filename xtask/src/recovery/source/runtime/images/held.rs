@@ -1,5 +1,6 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
     path::{Path, PathBuf},
 };
 
@@ -18,13 +19,15 @@ pub(super) struct Image {
     root: PathBuf,
     before: Value,
     bodies: BTreeMap<PathBuf, Value>,
+    files: BTreeSet<OsString>,
     inputs: BackupInputs,
+    receipts_verified: bool,
 }
 
 impl Image {
     pub(super) fn open(root: &Path, before: &Value) -> Result<Self> {
         let mut directories = Vec::new();
-        let mut files = Vec::new();
+        let mut files = BTreeSet::new();
         let mut bodies = BTreeMap::new();
         for entry in document::array(before, "来源完整像文件树")? {
             let relative = document::text(&entry["path"], "来源完整像相对路径")?;
@@ -35,18 +38,38 @@ impl Image {
                     if is_body(relative) && bodies.insert(path.clone(), entry.clone()).is_some() {
                         return Err("来源完整像对象载荷文件重复".into());
                     }
-                    files.push(path);
+                    if !files.insert(path.into_os_string()) {
+                        return Err("来源完整像文件路径重复".into());
+                    }
                 }
                 _ => return Err("来源完整像文件类型无效".into()),
             }
         }
-        let inputs = BackupInputs::open(root, directories, files)?;
+        let inputs = BackupInputs::open(root, directories, files.iter().map(PathBuf::from))?;
         Ok(Self {
             root: root.to_owned(),
             before: before.clone(),
             bodies,
+            files,
             inputs,
+            receipts_verified: false,
         })
+    }
+
+    pub(super) fn mark_receipts_verified(&mut self) {
+        self.receipts_verified = true;
+    }
+
+    pub(super) fn reuse_receipts(&self, paths: impl IntoIterator<Item = PathBuf>) -> Result<bool> {
+        if !self.receipts_verified {
+            return Ok(false);
+        }
+        for path in paths {
+            if !self.files.contains(path.as_os_str()) {
+                return Err("对象收据不属于已完整复核并持有的来源影像文件树".into());
+            }
+        }
+        Ok(true)
     }
 
     pub(super) fn object_body(&self, path: &Path, bytes: u64) -> Result<FileDigest> {

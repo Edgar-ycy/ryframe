@@ -161,12 +161,22 @@ fn verify_evidence(
     let guard_body = image.is_none();
     #[cfg(not(windows))]
     let guard_body = true;
-    let held = Inputs::open(
+    let receipt_paths = || {
         files
             .iter()
             .filter(|name| guard_body || name.as_str() != "object.bin")
-            .map(|name| directory.join(name)),
-    )?;
+            .map(|name| directory.join(name))
+    };
+    #[cfg(windows)]
+    let reuse_receipts = match image {
+        Some(image) => image.reuse_receipts(receipt_paths())?,
+        None => false,
+    };
+    #[cfg(not(windows))]
+    let reuse_receipts = false;
+    let held = (!reuse_receipts)
+        .then(|| Inputs::open(receipt_paths()))
+        .transpose()?;
     reject_failure(directory)?;
     let configuration = &selected["s3"]["configuration"];
     let objects = app_configuration::public_configuration(backend, configuration)?;
@@ -205,7 +215,9 @@ fn verify_evidence(
             proofs.record(name, &digest::file(&directory.join(name))?);
         }
     }
-    held.check()?;
+    if let Some(held) = held {
+        held.check()?;
+    }
     app_configuration::public_configuration(backend, configuration)?;
     reject_failure(directory)?;
     Ok(calculated)

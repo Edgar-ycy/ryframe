@@ -134,11 +134,12 @@ pub(super) struct Request<'a> {
 impl Request<'_> {
     fn verify_full(self, content: impl FnOnce(&Image) -> Result<Value>) -> Result<(Value, Image)> {
         let snapshot = tree::snapshot(self.backend, self.directory, false)?;
-        let image = Image::open(self.directory, &snapshot)?;
+        let mut image = Image::open(self.directory, &snapshot)?;
         let value = content(&image)?;
         image.verify_final_snapshot(self.backend)?;
         self.verify_descriptor()?;
         image.check_identities()?;
+        image.mark_receipts_verified();
         Ok((value, image))
     }
 
@@ -316,12 +317,21 @@ mod tests {
         let (temporary, backend) = fixture();
         let first = Sample::new(temporary.path(), "first");
         let unknown = Sample::new(temporary.path(), "unknown");
+        let receipt = first.directory.join("image.json");
+        let wrong_path = unknown.directory.join("image.json");
+        let missing = first.directory.join("missing.json");
         let request = first.request(backend);
         let window = Window::default();
+        verify(request, |image| {
+            assert!(!image.reuse_receipts([receipt.clone()])?);
+            Ok(Value::Null)
+        })
+        .unwrap();
         let mut full_called = false;
         let value = window
             .load(|| {
-                verify(request, |_| {
+                verify(request, |image| {
+                    assert!(!image.reuse_receipts([receipt.clone()])?);
                     full_called = true;
                     Ok(json!("first"))
                 })
@@ -335,6 +345,9 @@ mod tests {
         let value = window
             .load(|| {
                 verify(request, |image| {
+                    assert!(image.reuse_receipts([receipt.clone()])?);
+                    assert!(image.reuse_receipts([wrong_path.clone()]).is_err());
+                    assert!(image.reuse_receipts([missing.clone()]).is_err());
                     first_hit = Some(std::ptr::from_ref(image));
                     Ok(json!("first_hit"))
                 })
