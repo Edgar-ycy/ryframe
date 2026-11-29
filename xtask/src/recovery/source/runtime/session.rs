@@ -177,9 +177,9 @@ impl<'a, T: Transport> Session<'a, T> {
                 .held_plan
                 .as_ref()
                 .ok_or("暖态来源事实加载缺少同一会话的原复制计划持有")?;
-            return self.checkpoint_with(
-                || {
-                    let load = || {
+            let checkpoint = || {
+                self.checkpoint_with(
+                    || {
                         running::load_held(
                             self.backend,
                             &self.start,
@@ -189,17 +189,17 @@ impl<'a, T: Transport> Session<'a, T> {
                             },
                             builds,
                         )
-                    };
-                    match &self.held_images {
-                        Some(images) => images.load(load),
-                        None => load(),
-                    }
-                },
-                || {
-                    self.scope
-                        .assert_unchanged_with_held_products(builds.inputs())
-                },
-            );
+                    },
+                    || {
+                        self.scope
+                            .assert_unchanged_with_held_products(builds.inputs())
+                    },
+                )
+            };
+            return match &self.held_images {
+                Some(images) => images.load(checkpoint),
+                None => checkpoint(),
+            };
         }
         self.checkpoint_original()
     }

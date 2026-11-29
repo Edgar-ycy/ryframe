@@ -105,3 +105,36 @@ fn rejects_failed_inventory_claiming_remote_writes_or_unknown_fields() {
     fs::write(&path, serde_json::to_vec(&extra).unwrap()).unwrap();
     assert!(fixture.verify().is_err());
 }
+
+#[cfg(windows)]
+#[test]
+fn held_predecessor_prefix_matches_full_verification_and_rejects_new_members() {
+    let fixture = Fixture::new();
+    let expected = fixture.verify().unwrap();
+    let originals = inventory::manifest(&fixture.directory)
+        .unwrap()
+        .iter()
+        .map(|file| {
+            let path = fixture.directory.join(file["path"].as_str().unwrap());
+            let bytes = fs::read(&path).unwrap();
+            (path, bytes)
+        })
+        .collect::<Vec<_>>();
+    let window = crate::recovery::source::evidence::images::window::Window::default();
+    assert_eq!(window.load(|| fixture.verify()).unwrap(), expected);
+    assert_eq!(window.load(|| fixture.verify()).unwrap(), expected);
+    window.finish().unwrap();
+
+    fs::write(
+        fixture.directory.join("before/unexpected.json"),
+        b"unknown\n",
+    )
+    .unwrap();
+    let error = window.load(|| fixture.verify()).unwrap_err().to_string();
+    assert!(error.contains("新成员"));
+    let error = window.finish().unwrap_err().to_string();
+    assert!(error.contains("末次完整复核失败") && error.contains("完整文件清单发生变化"));
+    for (path, bytes) in originals {
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+}

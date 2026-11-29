@@ -4,6 +4,7 @@ use std::{fs, io::ErrorKind, path::Path};
 use regex::Regex;
 use serde_json::{Value, json};
 
+#[cfg(any(not(windows), test))]
 use super::inventory;
 use crate::{
     Result,
@@ -65,9 +66,13 @@ pub(super) fn verify(backend: &Path, directory: &Path) -> Result<Value> {
             "clone_verified": false,
         }),
     )?;
+    #[cfg(windows)]
+    let files = super::images::window::held_history_manifest(backend, &directory)?;
+    #[cfg(not(windows))]
     let files = inventory::manifest(&directory)?;
+    let files = files.as_slice();
     let allowed = Regex::new(PREFIX_FILES)?;
-    for file in &files {
+    for file in files {
         let relative = document::text(&file["path"], "原来源验证前缀相对路径")?;
         if !allowed.is_match(relative) {
             return Err("原来源验证前缀含有不属于本次写前失败的文件".into());
