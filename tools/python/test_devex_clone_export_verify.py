@@ -448,29 +448,6 @@ class ExportVerificationTests(unittest.TestCase):
         self.head_changed = True
         self.failed_observation(single=True)
 
-    def test_head_404_403_and_timeout_fail_without_retry_and_hide_credentials(self):
-        loaded = self.load()
-        for index, code in enumerate(("404", "403", "timeout")):
-            with self.subTest(code=code):
-                self.observation = self.fixture.local / f"head-failure-{index}"
-                self.calls = []
-                if code == "timeout":
-                    self.outcome = subprocess.TimeoutExpired(["xtask", "__s3-read"], 1, stderr=b"secret-fixture")
-                elif code == "404":
-                    self.outcome = {"ok": True, "result": {"status": "not_found", "http_status": 404,
-                                    "remote_write_may_have_occurred": False}}
-                else:
-                    self.outcome = {"ok": False, "error": {"category": "NativeS3ReadRejected",
-                                    "message": "403 access-fixture secret-fixture",
-                                    "remote_write_may_have_occurred": False,
-                                    "automatic_retry_permitted": False}}
-                self.failed_observation(loaded, single=True)
-                self.assertEqual(sum(json.loads(options["input"])["operation"] == "head-object"
-                                     for _, options in self.calls), 1)
-                text = "\n".join(path.read_text(encoding="utf-8") for path in self.observation.glob("*.json"))
-                self.assertNotIn("secret-fixture", text)
-                self.assertNotIn("access-fixture", text)
-
     def test_environment_and_plan_change_stop_before_next_request(self):
         loaded = self.load()
         self.effect = lambda: self.environment.update(APP_ENV="changed")

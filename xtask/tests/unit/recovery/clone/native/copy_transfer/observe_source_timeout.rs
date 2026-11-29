@@ -34,7 +34,11 @@ impl Transport for NativeS3 {
     }
 }
 
-fn serve_owner_and_hold_head(listener: TcpListener, finished: mpsc::Receiver<()>) {
+fn serve_owner_and_head(
+    listener: TcpListener,
+    finished: mpsc::Receiver<()>,
+    head_response: Option<&[u8]>,
+) {
     let mut owner = native_s3::accept_request(&listener);
     assert_eq!(
         native_s3::read_request_headers(&mut owner).lines().next(),
@@ -67,12 +71,19 @@ fn serve_owner_and_hold_head(listener: TcpListener, finished: mpsc::Receiver<()>
     assert_eq!(header("if-match"), Some(ETAG));
     assert!(header("authorization").is_some_and(|value| value.starts_with("AWS4-HMAC-SHA256 ")));
 
-    // 等观察调用返回后才关闭连接，确保由原生客户端超时结束 HEAD。
+    let held_head = if let Some(response) = head_response {
+        head.write_all(response).unwrap();
+        drop(head);
+        None
+    } else {
+        Some(head)
+    };
+    // 不回复时等观察调用返回后才关闭连接，确保由原生客户端超时结束 HEAD。
     assert_eq!(
         finished.recv_timeout(Duration::from_secs(6)),
         Err(mpsc::RecvTimeoutError::Disconnected)
     );
-    drop(head);
+    drop(held_head);
     assert!(matches!(
         listener.accept(),
         Err(error) if error.kind() == io::ErrorKind::WouldBlock
@@ -81,6 +92,20 @@ fn serve_owner_and_hold_head(listener: TcpListener, finished: mpsc::Receiver<()>
 
 #[test]
 fn native_source_head_timeout_preserves_failure_without_retry_or_business_get() {
+    assert_native_head_failure(None, "（timeout）");
+}
+
+#[test]
+fn native_source_head_403_preserves_failure_without_retry_or_credentials() {
+    let body = "private-fixture-access private-fixture-secret";
+    let response = format!(
+        "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    assert_native_head_failure(Some(response.as_bytes()), "HTTP 403");
+}
+
+fn assert_native_head_failure(head_response: Option<&[u8]>, reason: &str) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -96,7 +121,7 @@ fn native_source_head_timeout_preserves_failure_without_retry_or_business_get() 
     let transport = NativeS3::default();
     let result = thread::scope(|scope| {
         let (done, finished) = mpsc::channel();
-        let server = scope.spawn(move || serve_owner_and_hold_head(listener, finished));
+        let server = scope.spawn(move || serve_owner_and_head(listener, finished, head_response));
         let source_key = key(0);
         let result = observe(
             fixture.request(),
@@ -114,7 +139,7 @@ fn native_source_head_timeout_preserves_failure_without_retry_or_business_get() 
 
     assert_eq!(transport.calls.load(Ordering::Relaxed), 2);
     let head_error = transport.head_error.into_inner().unwrap().unwrap();
-    assert!(head_error.contains("（timeout）"));
+    assert!(head_error.contains(reason), "{head_error}");
     let error = result.unwrap_err().to_string();
     assert!(error.contains("源对象只读观察未通过（heads）"));
     assert!(error.contains("禁止重试"));
