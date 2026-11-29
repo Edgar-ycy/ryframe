@@ -148,13 +148,13 @@ impl Request<'_> {
         image: &Image,
         content: impl FnOnce(&Image) -> Result<Value>,
     ) -> Result<Value> {
-        image.check_identities()?;
+        image.checkpoint_identities()?;
         image.check_members()?;
         let value = content(image);
         let boundary = image
             .check_members()
             .and_then(|()| self.verify_descriptor())
-            .and_then(|()| image.check_identities());
+            .and_then(|()| image.checkpoint_identities());
         let value = value?;
         boundary?;
         Ok(value)

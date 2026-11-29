@@ -98,6 +98,11 @@ impl Image {
         self.inputs.check_identities()
     }
 
+    pub(super) fn checkpoint_identities(&self) -> Result<()> {
+        // 根与全部祖先目录仍逐级核验，每个文件也按原路径重开并与持有句柄比对。
+        self.inputs.checkpoint()
+    }
+
     pub(super) fn check_members(&self) -> Result<()> {
         tree::check_members(&self.root, &self.before)
     }
