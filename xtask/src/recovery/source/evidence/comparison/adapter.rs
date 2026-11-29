@@ -62,19 +62,20 @@ pub(super) fn git(
 
 pub(super) fn evidence(root: &Path, reconstruct: bool) -> Result<Value> {
     let root = super::repository(root)?;
-    require_original_objects(&root)?;
+    let commits = [b0::BACKEND, b0::COMMIT];
+    require_original_objects(&root, commits)?;
     let evidence = b0::evidence()?;
     require_tree(&root, b0::BACKEND, b0::BASE_TREE)?;
     if reconstruct && rebuild(&root, b0::PATCH_BYTES)? != b0::TREE {
         return Err("B0 工具补丁重建树不匹配".into());
     }
-    require_original_objects(&root)?;
+    require_original_objects(&root, commits)?;
     require_tree(&root, b0::BACKEND, b0::BASE_TREE)?;
     Ok(evidence)
 }
 
-fn require_original_objects(root: &Path) -> Result<()> {
-    for commit in [b0::BACKEND, b0::COMMIT] {
+fn require_original_objects(root: &Path, commits: [&str; 2]) -> Result<()> {
+    for commit in commits {
         let reference = format!("refs/replace/{commit}");
         if !git(
             root,
@@ -176,23 +177,42 @@ pub(super) fn registered(
     let coordinator = super::repository(coordinator)?;
     let execution = super::repository(execution)?;
     let product = super::repository(product)?;
-    for root in [&coordinator, &execution, &product] {
-        require_original_objects(root)?;
-    }
-    require_tree(&product, b0::BACKEND, b0::BASE_TREE)?;
-    require_tree(&execution, b0::COMMIT, b0::TREE)?;
-    let inventory = super::arms::inventory(&execution, Some(b0::COMMIT))?;
-    let product_inventory = super::arms::inventory(&product, Some(b0::BACKEND))?;
+    let product_source = (b0::BACKEND, b0::BASE_TREE);
+    let execution_source = (b0::COMMIT, b0::TREE);
+    let (inventory, product_inventory) = verify_roots(
+        &coordinator,
+        &execution,
+        &product,
+        product_source,
+        execution_source,
+    )?;
     evidence(&product, reconstruct)?;
-    for root in [&coordinator, &execution, &product] {
-        require_original_objects(root)?;
-    }
-    require_tree(&product, b0::BACKEND, b0::BASE_TREE)?;
-    require_tree(&execution, b0::COMMIT, b0::TREE)?;
-    if super::arms::inventory(&execution, Some(b0::COMMIT))? != inventory
-        || super::arms::inventory(&product, Some(b0::BACKEND))? != product_inventory
-    {
+    let (inventory_after, product_inventory_after) = verify_roots(
+        &coordinator,
+        &execution,
+        &product,
+        product_source,
+        execution_source,
+    )?;
+    if inventory_after != inventory || product_inventory_after != product_inventory {
         return Err("B0 原产品或精确适配执行源码在核验期间变化".into());
     }
     Ok(json!({"product":product,"inventory":product_inventory,"execution_inventory":inventory}))
+}
+
+pub(super) fn verify_roots(
+    coordinator: &Path,
+    execution: &Path,
+    product: &Path,
+    (product_head, product_tree): (&str, &str),
+    (execution_head, execution_tree): (&str, &str),
+) -> Result<(Value, Value)> {
+    for root in [coordinator, execution, product] {
+        require_original_objects(root, [product_head, execution_head])?;
+    }
+    require_tree(product, product_head, product_tree)?;
+    require_tree(execution, execution_head, execution_tree)?;
+    let inventory = super::arms::inventory(execution, Some(execution_head))?;
+    let product_inventory = super::arms::inventory(product, Some(product_head))?;
+    Ok((inventory, product_inventory))
 }

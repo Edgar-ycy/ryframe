@@ -111,32 +111,56 @@ fn b0_real_git_reconstruction_uses_compiled_patch_and_readonly_preserves_objects
     temporary.close().unwrap();
 }
 
+fn synthetic_source(parent: &Path, name: &str) -> (PathBuf, String, String) {
+    let root = parent.join(name);
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init", "--quiet", "--object-format=sha1"]);
+    #[cfg(windows)]
+    git(&root, &["config", "--local", "core.longpaths", "true"]);
+    git(&root, &["config", "--local", "core.autocrlf", "false"]);
+    fs::write(
+        root.join("Cargo.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"),
+    )
+    .unwrap();
+    git(&root, &["add", "--", "Cargo.toml"]);
+    git(
+        &root,
+        &[
+            "-c",
+            "user.name=Source Fixture",
+            "-c",
+            "user.email=source-fixture@example.invalid",
+            "-c",
+            "core.hooksPath=.git/fixture-no-hooks",
+            "commit",
+            "--quiet",
+            "--no-gpg-sign",
+            "-m",
+            name,
+        ],
+    );
+    let head = git(&root, &["rev-parse", "HEAD"]);
+    let tree = git(&root, &["rev-parse", "HEAD^{tree}"]);
+    (root, head, tree)
+}
+
 #[test]
 fn exact_b0_roots_reject_role_swaps_replace_refs_and_product_drift() {
-    use crate::recovery::b0;
     let temporary = directory();
-    let base = imported(temporary.path(), "base", b0::BACKEND);
-    let execution = imported(temporary.path(), "execution", b0::COMMIT);
+    let (base, base_head, base_tree) = synthetic_source(temporary.path(), "base");
+    let (execution, execution_head, execution_tree) =
+        synthetic_source(temporary.path(), "execution");
+    assert_ne!(base_head, execution_head);
+    assert_ne!(base_tree, execution_tree);
+    let product_source = (base_head.as_str(), base_tree.as_str());
+    let execution_source = (execution_head.as_str(), execution_tree.as_str());
     let coordinator = temporary.path().join("coordinator");
     fs::create_dir(&coordinator).unwrap();
     git(&coordinator, &["init", "--quiet"]);
-    let before = files(&coordinator.join(".git"));
-    let bound = adapter::registered(&coordinator, &execution, &base, false).unwrap();
-    assert_eq!(
-        bound["inventory"],
-        arms::inventory(&base, Some(b0::BACKEND)).unwrap()
-    );
-    assert_eq!(
-        bound["execution_inventory"],
-        arms::inventory(&execution, Some(b0::COMMIT)).unwrap()
-    );
-    assert_ne!(bound["inventory"], bound["execution_inventory"]);
-    assert!(adapter::registered(&coordinator, &base, &execution, false).is_err());
-    assert!(adapter::registered(&coordinator, &base, &base, false).is_err());
-    assert_eq!(files(&coordinator.join(".git")), before);
-    for (root, original, substitute) in [
-        (&base, b0::BACKEND, b0::COMMIT),
-        (&execution, b0::COMMIT, b0::BACKEND),
+    for (root, other, head) in [
+        (&base, &execution, execution_source.0),
+        (&execution, &base, product_source.0),
     ] {
         git(
             root,
@@ -145,20 +169,68 @@ fn exact_b0_roots_reject_role_swaps_replace_refs_and_product_drift() {
                 "--quiet",
                 "--no-tags",
                 "--depth=1",
-                crate::workspace::root_dir().to_str().unwrap(),
-                substitute,
+                other.to_str().unwrap(),
+                head,
             ],
         );
-        git(root, &["replace", original, substitute]);
-        assert!(adapter::registered(&coordinator, &execution, &base, false).is_err());
-        git(root, &["replace", "-d", original]);
+    }
+    let before = files(&coordinator.join(".git"));
+    let verify = |execution: &Path, product: &Path| {
+        adapter::verify_roots(
+            &coordinator,
+            execution,
+            product,
+            product_source,
+            execution_source,
+        )
+    };
+    let bound = verify(&execution, &base).unwrap();
+    assert_eq!(
+        bound.1,
+        arms::inventory(&base, Some(product_source.0)).unwrap()
+    );
+    assert_eq!(
+        bound.0,
+        arms::inventory(&execution, Some(execution_source.0)).unwrap()
+    );
+    assert_ne!(bound.0, bound.1);
+    let unclean_or_wrong_head = "比较来源必须使用声明的精确干净 Git 工作树";
+    for product in [&execution, &base] {
+        assert_eq!(
+            verify(&base, product).unwrap_err().to_string(),
+            unclean_or_wrong_head
+        );
     }
     assert_eq!(
-        adapter::registered(&coordinator, &execution, &base, false).unwrap(),
-        bound
+        adapter::verify_roots(
+            &coordinator,
+            &execution,
+            &base,
+            (product_source.0, execution_source.1),
+            execution_source,
+        )
+        .unwrap_err()
+        .to_string(),
+        "B0 精确提交的实际树与登记适配不同"
     );
+    for (root, original, substitute) in [
+        (&base, product_source.0, execution_source.0),
+        (&execution, execution_source.0, product_source.0),
+    ] {
+        git(root, &["replace", original, substitute]);
+        assert_eq!(
+            verify(&execution, &base).unwrap_err().to_string(),
+            "B0 基线或执行适配存在 Git 替换引用；保留现场核对固定对象"
+        );
+        git(root, &["replace", "-d", original]);
+    }
+    assert_eq!(verify(&execution, &base).unwrap(), bound);
     fs::write(execution.join("Cargo.toml"), "changed product input").unwrap();
-    assert!(adapter::registered(&coordinator, &execution, &base, false).is_err());
+    assert_eq!(
+        verify(&execution, &base).unwrap_err().to_string(),
+        unclean_or_wrong_head
+    );
+    assert_eq!(files(&coordinator.join(".git")), before);
     temporary.close().unwrap();
 }
 
