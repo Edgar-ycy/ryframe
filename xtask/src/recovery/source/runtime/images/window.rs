@@ -14,6 +14,10 @@ use crate::{
     recovery::clone::native::{resources::common, target_verify::tree},
 };
 
+#[path = "window/history.rs"]
+mod history;
+pub(in crate::recovery::source::evidence) use history::manifest as held_history_manifest;
+
 thread_local! {
     static ACTIVE: RefCell<Option<Active>> = const { RefCell::new(None) };
 }
@@ -26,12 +30,14 @@ pub(in crate::recovery::source::evidence) struct Window {
 #[derive(Default)]
 struct State {
     images: BTreeMap<PathBuf, Record>,
+    manifests: BTreeMap<PathBuf, Rc<history::HeldManifest>>,
     sealed: bool,
 }
 
 struct Active {
     state: Rc<RefCell<State>>,
     visited: BTreeSet<PathBuf>,
+    visited_manifests: BTreeSet<PathBuf>,
 }
 
 struct Reset;
@@ -55,36 +61,45 @@ impl Window {
             *active = Some(Active {
                 state: Rc::clone(&self.state),
                 visited: BTreeSet::new(),
+                visited_manifests: BTreeSet::new(),
             });
             Ok(())
         })?;
         let _reset = Reset;
         let value = operation()?;
-        let visited = ACTIVE
+        let (visited, visited_manifests) = ACTIVE
             .with(|active| {
-                active
-                    .borrow_mut()
-                    .as_mut()
-                    .map(|active| std::mem::take(&mut active.visited))
+                active.borrow_mut().as_mut().map(|active| {
+                    (
+                        std::mem::take(&mut active.visited),
+                        std::mem::take(&mut active.visited_manifests),
+                    )
+                })
             })
             .ok_or("来源影像持有窗口的当前事实加载不见了")?;
         let mut state = self.state.borrow_mut();
         if state.images.keys().ne(visited.iter()) {
             return Err("来源持有窗口的完整影像集合发生变化".into());
         }
+        if state.manifests.keys().ne(visited_manifests.iter()) {
+            return Err("来源持有窗口的历史完整清单集合发生变化".into());
+        }
         state.sealed = true;
         Ok(value)
     }
 
     pub(in crate::recovery::source::evidence) fn finish(&self) -> Result<()> {
-        let records = self
-            .state
-            .borrow()
-            .images
-            .values()
-            .map(|record| (record.binding.backend.clone(), Rc::clone(&record.image)))
-            .collect::<Vec<_>>();
-        let diagnostics = records
+        let (records, manifests) = {
+            let state = self.state.borrow();
+            let records = state
+                .images
+                .values()
+                .map(|record| (record.binding.backend.clone(), Rc::clone(&record.image)))
+                .collect::<Vec<_>>();
+            let manifests = state.manifests.values().cloned().collect::<Vec<_>>();
+            (records, manifests)
+        };
+        let mut diagnostics = records
             .into_iter()
             .filter_map(|(backend, image)| {
                 image
@@ -93,6 +108,11 @@ impl Window {
                     .map(|error| error.to_string())
             })
             .collect::<Vec<_>>();
+        diagnostics.extend(
+            manifests
+                .into_iter()
+                .filter_map(|manifest| manifest.finish().err().map(|error| error.to_string())),
+        );
         if diagnostics.is_empty() {
             Ok(())
         } else {

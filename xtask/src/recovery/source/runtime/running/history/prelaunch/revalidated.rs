@@ -1,13 +1,13 @@
 //! 核对第 87 次的原始前像、未消费启动预留与相邻的第 86 次封存。
 use super::{RECOVER, START, audited, failed, missing, partial, read_controller};
+#[cfg(not(windows))]
+use crate::recovery::source::evidence::inventory;
 use crate::{
     Result,
     local_test_path::validate_external_existing_file,
     recovery::{
         clone::native::{digest, json as document, resources::common},
-        source::evidence::{
-            images, inventory, running::history::lineage::failure::inputs::exact_directory,
-        },
+        source::evidence::{images, running::history::lineage::failure::inputs::exact_directory},
     },
 };
 use serde_json::{Value, json};
@@ -193,7 +193,11 @@ fn verified_manifest(backend: &Path, output: &Path) -> Result<Value> {
             &[],
         )?;
     }
+    #[cfg(windows)]
+    let files = images::window::held_history_manifest(backend, output)?;
+    #[cfg(not(windows))]
     let files = inventory::manifest(output)?;
+    let files = files.as_slice();
     let bytes = files.iter().try_fold(0_u64, |sum, entry| {
         sum.checked_add(entry["bytes"].as_u64().ok_or("原证据文件字节数无效")?)
             .ok_or("原证据文件字节数溢出")
