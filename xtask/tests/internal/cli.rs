@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use super::cli::PreflightOptions;
 use super::cli::{
     ApiGenerateCommand, BackupCommand, BuildOptions, BuildProfile, CheckCommand, CheckOptions,
@@ -937,17 +935,15 @@ fn data_groups_migrations_and_explicit_maintenance() {
 
 #[test]
 fn global_frontend_dir_can_follow_command_arguments() {
+    let frontend = crate::workspace::root_dir().join("工作区/frontend with spaces");
     let cli = parse(strings(&[
         "check",
         "--plan",
         "--frontend-dir",
-        "D:/工作区/frontend with spaces",
+        frontend.to_str().unwrap(),
     ]))
     .unwrap();
-    assert_eq!(
-        cli.frontend_dir,
-        PathBuf::from("D:/工作区/frontend with spaces")
-    );
+    assert_eq!(cli.frontend_dir, frontend);
 }
 
 #[test]

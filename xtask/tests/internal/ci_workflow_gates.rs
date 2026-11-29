@@ -114,7 +114,10 @@ fn full_stack_native_stages_keep_failure_collection_and_required_artifacts() {
     assert!(start < core && core < verify);
     assert!(start < business && business < verify);
     assert!(verify < collect);
-    assert_eq!(text(collector, "if"), "${{ always() }}");
+    assert_eq!(
+        text(collector, "if"),
+        "${{ always() && steps.full-stack-tool.outcome == 'success' }}"
+    );
     let upload = steps(job)[collect + 1..]
         .iter()
         .find(|step| uses(step, "actions/upload-artifact@"))
