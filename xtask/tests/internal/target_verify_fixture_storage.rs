@@ -62,7 +62,7 @@ pub(super) fn files(fixture: &mut Fixture, windows_redis: bool) -> Value {
 fn historical_redis_files(fixture: &Fixture, redis: &Path) -> Value {
     let wsl = fixture.local.join("wsl");
     fs::write(&wsl, "explicit-mock-wsl").unwrap();
-    let linux = redis_layout::wsl_path(redis).unwrap();
+    let linux = redis_layout::historical_fixture_path(redis).unwrap();
     let configuration = redis.join("redis.conf");
     fs::write(&configuration,format!("bind 127.0.0.1\nport 26379\ndir \"{linux}\"\ndatabases 1\nprotected-mode yes\nsave \"\"\nappendonly no\ndaemonize no\n")).unwrap();
     json!({"port":26379,"wsl":tool(&wsl),"distribution":"fixture","pid":200,"started":"67890",
@@ -113,7 +113,7 @@ impl ExternalFacts {
                 "http://127.0.0.1:29001".into(),
             ]),
             configuration,
-            config_path: redis_layout::wsl_path(config).unwrap(),
+            config_path: redis_layout::historical_fixture_path(config).unwrap(),
             config_sha: digest::file(config).unwrap().sha256,
             identities: Cell::new(0),
             arg_reads: Cell::new(0),

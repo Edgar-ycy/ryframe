@@ -66,7 +66,7 @@ fn verify_historical_fixture<O: StorageObserver>(
 ) -> Result<()> {
     validate_identity(context, review, redis)?;
     let (directory, config) = configuration_paths(context, review, redis)?;
-    let linux_file = wsl_path(&config)?;
+    let linux_file = historical_fixture_path(&config)?;
     let stat = observer.wsl(
         context,
         redis,
@@ -398,7 +398,7 @@ pub(crate) fn verify_configuration(
     command: &mut impl FnMut(&[&str]) -> Result<Value>,
 ) -> Result<()> {
     let port = redis["port"].as_u64().ok_or("Redis 端口无效")?.to_string();
-    let directory = wsl_path(directory)?;
+    let directory = historical_fixture_path(directory)?;
     verify_configuration_values(&port, &directory, command)
 }
 
@@ -423,6 +423,22 @@ fn verify_configuration_values(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn historical_fixture_path(path: &Path) -> Result<String> {
+    #[cfg(unix)]
+    if path.is_absolute() {
+        let text = path.to_str().ok_or("Redis 配置路径必须是 UTF-8")?;
+        if text.starts_with("//")
+            || text.split('/').any(|part| matches!(part, "." | ".."))
+            || text.contains(['\0', '\r', '\n'])
+        {
+            return Err("Redis 历史夹具路径不规范".into());
+        }
+        return Ok(text.to_owned());
+    }
+    wsl_path(path)
 }
 
 pub(crate) fn wsl_path(path: &Path) -> Result<String> {

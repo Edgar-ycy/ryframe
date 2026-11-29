@@ -313,6 +313,34 @@ fn redis_configuration_reads_all_eight_fields_and_rejects_each_drift() {
 }
 
 #[test]
+fn historical_redis_fixture_projects_only_supported_absolute_paths() {
+    let windows = Path::new(r"D:\中文 空格\redis");
+    assert_eq!(
+        redis_layout::historical_fixture_path(windows).unwrap(),
+        "/mnt/d/中文 空格/redis"
+    );
+    for invalid in [r"\\server\share\redis", "relative/redis", "D:redis"] {
+        assert!(redis_layout::historical_fixture_path(Path::new(invalid)).is_err());
+    }
+
+    #[cfg(unix)]
+    {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        let unix = "/tmp/中文 空格/redis";
+        assert_eq!(
+            redis_layout::historical_fixture_path(Path::new(unix)).unwrap(),
+            unix
+        );
+        for invalid in ["//server/share/redis", "/tmp/../redis", "/tmp/redis\0"] {
+            assert!(redis_layout::historical_fixture_path(Path::new(invalid)).is_err());
+        }
+        let non_utf8 = Path::new(OsStr::from_bytes(b"/tmp/redis-\xff"));
+        assert!(redis_layout::historical_fixture_path(non_utf8).is_err());
+    }
+}
+
+#[test]
 fn fixed_observations_only_inherit_system_environment_fields() {
     let mut fixture = Fixture::new();
     fixture
