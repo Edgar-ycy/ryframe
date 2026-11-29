@@ -40,6 +40,7 @@ pub(in crate::recovery::source::evidence) enum HeldLoad<'a> {
     },
     Historical {
         live: bool,
+        plan: &'a HeldPlanObjects,
     },
 }
 
@@ -52,7 +53,7 @@ pub(in crate::recovery::source::evidence) fn load_held(
 ) -> Result<Value> {
     let (live, held) = match &authority {
         HeldLoad::Live { plan, .. } => (true, Some(*plan)),
-        HeldLoad::Historical { live } => (*live, None),
+        HeldLoad::Historical { live, plan } => (*live, Some(*plan)),
     };
     load_with(
         backend,

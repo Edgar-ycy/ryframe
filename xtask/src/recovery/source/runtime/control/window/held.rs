@@ -5,7 +5,10 @@ use super::{Window, common, document, images, running};
 use crate::{
     Result,
     recovery::{
-        clone::native::{export::transport::Transport, target_verify::authority::require_closed},
+        clone::native::{
+            export::transport::Transport, seed::source_registration::copied,
+            target_verify::authority::require_closed,
+        },
         source::evidence::running::builds::held::HeldBuilds,
     },
 };
@@ -26,6 +29,17 @@ pub(super) fn capture<T: Transport + Sync>(
         Ok(held) => held,
         Err(error) => return combine(Err(error), window.checkpoint()),
     };
+    let plan = match copied::hold_completed_plan(
+        backend,
+        window.frame.run,
+        &window.facts["source"]["manifest"],
+    ) {
+        Ok(plan) => plan,
+        Err(error) => {
+            let result = combine(Err(error), held.finish(backend, request));
+            return combine(result, window.checkpoint());
+        }
+    };
     let images = images::window::Window::default();
     let live = phase == "stop-before";
     let checkpoint = || {
@@ -34,7 +48,7 @@ pub(super) fn capture<T: Transport + Sync>(
                 running::load_held(
                     backend,
                     start,
-                    running::HeldLoad::Historical { live },
+                    running::HeldLoad::Historical { live, plan: &plan },
                     &held,
                 )
             })
@@ -56,6 +70,7 @@ pub(super) fn capture<T: Transport + Sync>(
     let result = combine(result, held.finish(backend, request));
     let result = combine(result, window.checkpoint());
     let result = combine(result, images.finish());
+    let result = combine(result, plan.check_end());
     combine(result, checkpoint())
 }
 
