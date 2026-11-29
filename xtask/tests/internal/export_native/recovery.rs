@@ -109,11 +109,9 @@ fn recovery_selects_run_candidate_and_refuses_storage_product_and_adoption_drift
     context.attempt = number;
     context.mode = "resume".into();
     let before = snapshot(&fixture.run);
-    assert!(
-        recovery::resume(&context)
-            .unwrap_err()
-            .to_string()
-            .contains("采用结果")
+    assert_eq!(
+        recovery::resume(&context).unwrap_err().to_string(),
+        "export 采用结果不属于同一已收尾 reconcile 或存在矛盾结果"
     );
     assert_eq!(snapshot(&fixture.run), before);
 }

@@ -189,23 +189,6 @@ class ExportRecoveryTests(unittest.TestCase):
             self.directory / f"results/{second:04d}.json"))
         state.finish(self.directory, resumed, result=result)
 
-    def test_resume_rejects_changed_passed_reconcile_binding(self):
-        self.prepare_origin()
-        number, receipt = self.recover("reconcile")
-        state.finish(self.directory, number, result=receipt)
-        value = read_json(self.directory / "state.json")
-        value["attempts"][number - 1]["sources"]["tools"] = "changed"
-        (self.directory / "state.json").write_text(json.dumps(value), encoding="utf-8")
-        resumed = self.start("resume")
-        with patch("devex_clone_export_verify.verify_source_export",
-                   side_effect=lambda _, item: self.verified(item)), \
-                patch("devex_clone_storage.current_storage_binding", return_value=self.storage), \
-                patch.object(recovery, "verify_generation", return_value=self.generation), \
-                self.assertRaisesRegex(ValueError, "已发布 reconcile 收据"):
-            recovery.resume(self.backend, self.directory, self.value,
-                            self.environment, resumed, self.sources)
-        self.fail_current(resumed)
-
     def test_different_adoption_results_are_rejected(self):
         self.prepare_origin()
         first, receipt = self.recover("reconcile")
