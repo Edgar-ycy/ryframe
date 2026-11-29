@@ -78,8 +78,10 @@ pub(super) fn collect(context: MetadataContext<'_>) -> Result<RunMetadata> {
         context.frontend_root,
         context.devex_root,
     );
+    let options = context.options;
+    let pairing = context.pairing.as_ref();
     let frontend_suite = context.definition.requires_frontend;
-    let common = context.pairing.as_ref().is_some_and(|pairing| {
+    let common = pairing.is_some_and(|pairing| {
         pairing
             .baseline_contract
             .is_some_and(|contract| contract.uses_common_toolchain())
@@ -88,28 +90,17 @@ pub(super) fn collect(context: MetadataContext<'_>) -> Result<RunMetadata> {
     let comparable_environment = comparable_environment(context.effective_environment, &normalizer);
     let environment_hash = environment_hash(&comparable_environment);
     let environment = visible_environment(&comparable_environment);
-    let commands = command_metadata(
-        context.definition.steps,
-        &context.options.variant,
-        context.pairing.as_ref(),
-    )?;
+    let commands = command_metadata(context.definition.steps, &options.variant, pairing)?;
     let target = rust_host(&toolchain.rustc).unwrap_or_else(|| env::consts::ARCH.to_owned());
-    let jobs = effective_jobs(
-        context.options.suite,
-        &commands,
-        context.effective_environment,
-    );
+    let jobs = effective_jobs(options.suite, &commands, context.effective_environment);
     let compile_surface_fingerprint = compile_surface_fingerprint(
-        context.options.suite,
-        &context.options.variant,
+        options.suite,
+        &options.variant,
         &toolchain,
         &target,
         context.definition,
         &commands,
-        context
-            .pairing
-            .as_ref()
-            .and_then(|pairing| pairing.workload_contract.as_ref()),
+        pairing.and_then(|pairing| pairing.workload_contract.as_ref()),
         &environment_hash,
         jobs,
     )?;
@@ -125,14 +116,13 @@ pub(super) fn collect(context: MetadataContext<'_>) -> Result<RunMetadata> {
         schema_version: 1,
         run_id: context.run_id.to_owned(),
         started_at: crate::utc_timestamp::rfc3339(OffsetDateTime::now_utc()),
-        suite: context.options.suite,
-        variant: context.options.variant.clone(),
-        cache_state: context.options.cache_state,
-        memory_scope: context
-            .options
+        suite: options.suite,
+        variant: options.variant.clone(),
+        cache_state: options.cache_state,
+        memory_scope: options
             .uses_windows_sccache_job()
             .then_some(super::memory::MemoryScope::WindowsSccacheJob),
-        requested_runs: context.options.runs,
+        requested_runs: options.runs,
         backend,
         frontend,
         runner_frontend,

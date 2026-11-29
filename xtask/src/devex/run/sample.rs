@@ -117,17 +117,7 @@ pub(in crate::devex) fn execute_sample(
         },
         status,
     };
-    if let Some(result) = save_result.filter(|_| outcome.passed()) {
-        save::measurement_outcome(
-            &result,
-            variant,
-            outcome.status,
-            save_contract,
-            outcome.memory,
-        )
-    } else {
-        Ok(outcome)
-    }
+    save::measurement_outcome(save_result, variant, save_contract, outcome)
 }
 
 fn run_sample_commands(

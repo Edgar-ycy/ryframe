@@ -35,7 +35,7 @@ mod sample;
 #[path = "run/sccache_job.rs"]
 mod sccache_job;
 #[cfg(all(test, windows))]
-#[path = "run/sccache_probe.rs"]
+#[path = "../../tests/internal/devex_sccache_probe.rs"]
 mod sccache_probe;
 pub(super) use resource_gate::{lock_cache, verify_cache};
 use sample::SampleOutcome;

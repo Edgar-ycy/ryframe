@@ -390,5 +390,5 @@ fn checked_sum(values: impl IntoIterator<Item = u64>) -> Result<u64> {
 }
 
 #[cfg(test)]
-#[path = "sccache/tests.rs"]
+#[path = "../../../tests/internal/devex_sccache_samples.rs"]
 mod tests;

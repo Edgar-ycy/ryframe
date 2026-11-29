@@ -1,6 +1,6 @@
 use std::{
     path::{Path, PathBuf},
-    process::{Command, ExitStatus},
+    process::Command,
 };
 
 use crate::{
@@ -11,7 +11,6 @@ use crate::{
 
 use super::{
     super::{
-        memory::MemoryEvidence,
         model::{
             PAIRED_SAVE_OUTPUT, StepDefinition, SuiteDefinition, uses_historical_save_protocol,
         },
@@ -80,13 +79,15 @@ pub(super) fn paired_result_path(target: &Path, label: &str) -> PathBuf {
 }
 
 pub(super) fn measurement_outcome(
-    result: &Path,
+    result: Option<PathBuf>,
     variant: &str,
-    status: ExitStatus,
     contract: SaveMeasurementContract,
-    memory: MemoryEvidence,
+    outcome: SampleOutcome,
 ) -> Result<SampleOutcome> {
-    let measurement = read_measurement_with_contract(result, contract)?;
+    let Some(result) = result.filter(|_| outcome.passed()) else {
+        return Ok(outcome);
+    };
+    let measurement = read_measurement_with_contract(&result, contract)?;
     let expected = SaveCase::parse(variant).ok_or("cargo-dev-save 变体无法映射到保存场景")?;
     if measurement.case != expected {
         return Err(format!(
@@ -100,12 +101,12 @@ pub(super) fn measurement_outcome(
     Ok(SampleOutcome {
         started_at,
         duration_ms: measurement.save_to_ready_ms,
-        memory,
+        memory: outcome.memory,
         cargo_invocations: Some(measurement.cargo_invocations),
         ready_kind: Some(measurement.ready_kind),
         resource_gate_decision: None,
         resource_gate_accepted: true,
         runtime: None,
-        status,
+        status: outcome.status,
     })
 }
