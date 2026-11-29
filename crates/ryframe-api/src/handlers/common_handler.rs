@@ -258,7 +258,7 @@ async fn process_multipart_upload(
                 &current_user,
                 ryframe_application::system::content::UploadCommand {
                     original_name: filename,
-                    data: data.to_vec(),
+                    data: Vec::from(data),
                     policy,
                     bucket,
                     compress,

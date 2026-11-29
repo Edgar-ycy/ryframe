@@ -8,10 +8,15 @@ use std::{
 #[cfg(feature = "monitoring")]
 use ryframe_adapters::metrics;
 use ryframe_adapters::storage::{
-    ObjectStorage, S3Config, S3ObjectStorage, normalize_sha256, parse_list_objects_response,
+    ObjectStorage, S3Config, S3ObjectStorage, StorageError, normalize_sha256,
+    parse_list_objects_response,
 };
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
+
+// 普通 GET 会更新全局指标，避免与基于差值的计数断言交错。
+#[cfg(feature = "monitoring")]
+static S3_GET_METRICS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tokio::test]
 async fn upload_file_hashes_and_rewinds_the_same_handle() {
@@ -106,9 +111,60 @@ fn list_response_is_unescaped_bounded_and_prefix_checked() {
     assert!(parse_list_objects_response(too_many, "scope/", 1).is_err());
 }
 
+#[tokio::test]
+async fn s3_get_preserves_binary_body_and_maps_http_errors() {
+    #[cfg(feature = "monitoring")]
+    let _metrics_guard = S3_GET_METRICS_LOCK.lock().await;
+
+    let payload = [0x00, 0x41, 0x7f, 0x80, 0xff, 0x00];
+    let mut success = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        payload.len()
+    )
+    .into_bytes();
+    success.extend_from_slice(&payload);
+    let (endpoint, server) = spawn_http_responses(vec![
+        success,
+        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+        b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            .to_vec(),
+    ]);
+    let storage = S3ObjectStorage::new(S3Config {
+        endpoint,
+        access_key: "test-access".to_owned(),
+        secret_key: "test-secret".to_owned(),
+        use_ssl: false,
+        root_ca_pem: None,
+        region: "us-east-1".to_owned(),
+        request_timeout_secs: 2,
+    })
+    .expect("创建 S3 GET 测试客户端");
+
+    let body = storage
+        .get("exports", "scope/binary.dat")
+        .await
+        .expect("读取完整二进制对象");
+    assert_eq!(body.as_slice(), payload);
+
+    for (key, expected_status) in [("scope/missing.dat", 404), ("scope/unavailable.dat", 503)] {
+        let error = storage
+            .get("exports", key)
+            .await
+            .expect_err("非成功 GET 必须返回服务错误");
+        assert!(
+            matches!(error, StorageError::Service { operation: "download S3 object", status, .. }
+                if status == expected_status),
+            "GET 的 HTTP {expected_status} 映射错误：{error:?}"
+        );
+    }
+    server.join().expect("S3 GET 测试服务应正常结束");
+}
+
 #[cfg(feature = "monitoring")]
 #[tokio::test]
 async fn s3_metrics_record_each_complete_logical_operation_once() {
+    let _metrics_guard = S3_GET_METRICS_LOCK.lock().await;
+
     let not_found =
         b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
     let truncated_body =

@@ -128,7 +128,7 @@ impl ObjectStorage for S3ObjectStorage {
             response
                 .bytes()
                 .await
-                .map(|bytes| bytes.to_vec())
+                .map(Vec::from)
                 .map_err(transport_error)
         })
         .await
