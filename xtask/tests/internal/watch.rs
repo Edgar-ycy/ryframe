@@ -2,8 +2,43 @@ use std::{fs, path::Path, time::Duration};
 
 use super::{
     source_edit::SourceEdit,
-    watch::{SourceWatcher, WatchEvent, is_backend_watch_path, relevant_paths},
+    watch::{SourceWatcher, WatchEvent, is_backend_watch_path, relevant_paths, testing::Harness},
 };
+
+#[test]
+fn source_reads_leave_revision_fence_open_but_rescan_still_fails() {
+    use notify::event::{AccessKind, AccessMode, Event, EventKind, Flag};
+
+    let root = tempfile::tempdir().unwrap();
+    let harness = Harness::new(root.path(), 2);
+    let gate = harness.gate();
+    for access in [
+        AccessKind::Open(AccessMode::Any),
+        AccessKind::Read,
+        AccessKind::Close(AccessMode::Read),
+    ] {
+        harness.send_event(
+            Event::new(EventKind::Access(access)).add_path(root.path().join("Cargo.toml")),
+        );
+    }
+    assert_eq!(harness.counts(), (0, 0, 2));
+    assert!(harness.fence_under_gate(2));
+    assert!(!harness.superseded(2));
+
+    harness.send_event(
+        Event::new(EventKind::Access(AccessKind::Open(AccessMode::Any))).set_flag(Flag::Rescan),
+    );
+    assert_eq!(harness.counts(), (1, 0, 2));
+    assert!(harness.superseded(2));
+    drop(gate);
+    harness.barrier();
+    assert_eq!(harness.counts(), (1, 1, 2));
+    assert!(!harness.fence(2));
+    assert!(matches!(
+        harness.events().as_slice(),
+        [WatchEvent::Failed(_)]
+    ));
+}
 
 #[test]
 fn watches_backend_inputs_but_ignores_build_outputs_and_docs() {

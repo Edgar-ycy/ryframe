@@ -70,6 +70,10 @@ impl Harness {
     pub(crate) fn send(&self, paths: &[&str]) {
         let mut event = notify::Event::new(notify::EventKind::Any);
         event.paths = paths.iter().map(|path| self.root.join(path)).collect();
+        self.send_event(event);
+    }
+
+    pub(crate) fn send_event(&self, event: notify::Event) {
         self.ingress().send(&self.health(), Ok(event));
     }
 

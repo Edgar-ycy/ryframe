@@ -10,6 +10,7 @@ use std::{
 
 use super::{SourceRevisionTracker, WatchEvent, inputs::Mapping, subscriptions::Subscriptions};
 use crate::Result;
+use notify::event::{AccessKind, AccessMode, EventKind};
 
 pub(super) type Backend = Arc<Mutex<Option<Subscriptions>>>;
 
@@ -44,6 +45,22 @@ impl Ingress {
         event: notify::Result<notify::Event>,
         after_allocation: impl FnOnce(),
     ) {
+        // 配置快照和递归遍历会打开文件，实际写入由创建、修改和重命名事件报告。
+        if let Ok(event) = &event
+            && !event.need_rescan()
+            && matches!(
+                event.kind,
+                EventKind::Access(
+                    AccessKind::Read
+                        | AccessKind::Open(
+                            AccessMode::Any | AccessMode::Read | AccessMode::Execute
+                        )
+                        | AccessKind::Close(AccessMode::Read | AccessMode::Execute)
+                )
+            )
+        {
+            return;
+        }
         // 该短锁只串行化 raw 编号和入队，永不获取 event_order 或等待注册确认。
         let _order = self
             .raw_order
@@ -275,8 +292,8 @@ fn process_event(
     backend: &Backend,
     logical: &Sender<WatchEvent>,
 ) {
-    // 读取/遍历只确认 raw 完成；注册递归根自身的目录读取不代表源码发生变化。
-    if matches!(event.kind, notify::EventKind::Access(_)) {
+    // 剩余访问事件仍按顺序确认，只由文件变更事件推进源码修订。
+    if matches!(event.kind, EventKind::Access(_)) {
         return;
     }
     let mapping = mapping
