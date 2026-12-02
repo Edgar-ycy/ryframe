@@ -47,6 +47,13 @@ pub(super) fn load(
         )?;
         validate_storage(&storage, &observed, &requests["rustfs"], &tree)?;
     }
+    if !history["retained_redis_successor"].is_null() {
+        let current =
+            history::retained_redis::runtime(&context.run, &history["retained_redis_successor"])?;
+        let path = Path::new(text(&current, "output")?).join("request.json");
+        requests["redis"] = read(&path)?;
+        cache = json!({"runtime":current});
+    }
     let runtime_path = if history["active_generation"]["kind"] == "initial" {
         context.run.join("redis").join("runtime.json")
     } else {

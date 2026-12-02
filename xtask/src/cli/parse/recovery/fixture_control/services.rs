@@ -17,8 +17,8 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureServicesCommand, CliError>
     }
     let operation = service_operation(operation)?;
     let options = ParsedOptions::parse(values, &["--review", "--environment", "--owner-binding"])?;
-    if matches!(operation, FixtureServiceOperation::Status) {
-        reject_write(&options, "services status")?;
+    if operation.is_read_only() {
+        reject_write(&options, operation.as_str())?;
     } else {
         require_write(&options, "services")?;
     }
@@ -31,10 +31,11 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureServicesCommand, CliError>
             | FixtureServiceOperation::Recover
             | FixtureServiceOperation::Restart
             | FixtureServiceOperation::RestartRedis
+            | FixtureServiceOperation::RestartRedisAfterHandoff
     ) != owner_binding.is_some()
     {
         return Err(CliError::new(
-            "services reconcile/recover/restart/restart-redis/handoff-rustfs 必须指定 --owner-binding，其他操作不接受该参数",
+            "本服务生命周期操作的 --owner-binding 缺失或不适用",
         ));
     }
     Ok(FixtureServicesCommand::Run(FixtureServicesOptions {
@@ -57,6 +58,8 @@ fn service_operation(value: &str) -> Result<FixtureServiceOperation, CliError> {
         "recover" => Ok(FixtureServiceOperation::Recover),
         "restart" => Ok(FixtureServiceOperation::Restart),
         "restart-redis" => Ok(FixtureServiceOperation::RestartRedis),
+        "retained-redis-status" => Ok(FixtureServiceOperation::RetainedRedisStatus),
+        "restart-redis-after-handoff" => Ok(FixtureServiceOperation::RestartRedisAfterHandoff),
         _ => Err(CliError::new(format!(
             "未知 fixture services 操作：{value}"
         ))),

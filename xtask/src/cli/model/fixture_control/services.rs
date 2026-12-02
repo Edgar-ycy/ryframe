@@ -12,6 +12,8 @@ pub(crate) enum FixtureServiceOperation {
     Recover,
     Restart,
     RestartRedis,
+    RetainedRedisStatus,
+    RestartRedisAfterHandoff,
 }
 
 impl FixtureServiceOperation {
@@ -27,7 +29,13 @@ impl FixtureServiceOperation {
             Self::Recover => "recover",
             Self::Restart => "restart",
             Self::RestartRedis => "restart-redis",
+            Self::RetainedRedisStatus => "retained-redis-status",
+            Self::RestartRedisAfterHandoff => "restart-redis-after-handoff",
         }
+    }
+
+    pub(crate) const fn is_read_only(self) -> bool {
+        matches!(self, Self::Status | Self::RetainedRedisStatus)
     }
 }
 
@@ -54,6 +62,6 @@ impl FixtureServicesCommand {
     }
 
     pub(crate) const fn writes(&self) -> bool {
-        matches!(self, Self::Run(options) if !matches!(options.operation, FixtureServiceOperation::Status))
+        matches!(self, Self::Run(options) if !options.operation.is_read_only())
     }
 }

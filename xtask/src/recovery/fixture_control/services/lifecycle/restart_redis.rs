@@ -330,7 +330,7 @@ struct Readback<'a> {
     incident: &'a Value,
 }
 
-fn check_started(
+pub(super) fn check_started(
     context: &Context,
     output: &Path,
     request: &Value,

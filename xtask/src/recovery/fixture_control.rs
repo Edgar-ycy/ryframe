@@ -103,19 +103,23 @@ pub(super) fn run(command: &FixtureControlCommand, root: &Path) -> Result<()> {
                     services::initial::run(root, &options.review, &options.environment, operation)?
                 }
                 FixtureServiceOperation::Status
+                | FixtureServiceOperation::RetainedRedisStatus
                 | FixtureServiceOperation::Close
                 | FixtureServiceOperation::HandoffRustfs
                 | FixtureServiceOperation::Reconcile
                 | FixtureServiceOperation::Recover
                 | FixtureServiceOperation::Restart
-                | FixtureServiceOperation::RestartRedis => services::lifecycle::execute(
-                    root,
-                    operation,
-                    &options.review,
-                    &options.environment,
-                    options.owner_binding.as_deref(),
-                    command.writes(),
-                )?,
+                | FixtureServiceOperation::RestartRedis
+                | FixtureServiceOperation::RestartRedisAfterHandoff => {
+                    services::lifecycle::execute(
+                        root,
+                        operation,
+                        &options.review,
+                        &options.environment,
+                        options.owner_binding.as_deref(),
+                        command.writes(),
+                    )?
+                }
             };
             print_json(&result)
         }

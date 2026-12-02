@@ -100,6 +100,18 @@ fn wait_primitive(
 }
 impl Runtime for LifecycleRuntime {
     fn call(&mut self, operation: &str, arguments: Value) -> Result<Value> {
+        #[cfg(windows)]
+        if operation == "cache-retained-markers-restore" {
+            super::primitive::validate(&self.backend, operation, &arguments)?;
+            return crate::recovery::clone::native::cache::restore_retained_markers(
+                &self.backend,
+                &arguments["request"],
+                &arguments["runtime"],
+                &arguments["markers"],
+                &arguments["before"],
+            )
+            .map_err(|_| model::error("Redis 标记写入结果未确认，保留原意图并禁止重放"));
+        }
         if operation == "cache-closed-port" {
             json_io::exact(&arguments, &["request", "runtime"], "只读独占端口")?;
             crate::recovery::clone::native::cache::host_control::closed_port(

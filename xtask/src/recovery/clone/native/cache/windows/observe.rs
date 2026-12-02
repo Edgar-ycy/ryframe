@@ -17,6 +17,8 @@ use std::{io::ErrorKind, path::Path};
 pub(super) mod handoff;
 #[path = "observe/incident.rs"]
 pub(super) mod incident;
+#[path = "observe/retained_markers.rs"]
+pub(super) mod retained_markers;
 
 const RUNTIME_FIELDS: &[&str] = &[
     "format_version",

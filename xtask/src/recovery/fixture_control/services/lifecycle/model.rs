@@ -168,6 +168,7 @@ impl Context {
                 "reconcile",
                 "restart",
                 "restart-redis",
+                "restart-redis-after-handoff",
                 "handoff-rustfs",
             ]
             .iter()

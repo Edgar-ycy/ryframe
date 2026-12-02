@@ -8,6 +8,14 @@ pub(super) fn validate(backend: &Path, operation: &str, args: &Value) -> Result<
         "cache-status" | "cache-external-termination" => &["request", "runtime", "effective"],
         "cache-accepted-failure" => &["request", "runtime", "live"],
         "cache-handoff-markers" => &["request", "runtime", "markers"],
+        #[cfg(windows)]
+        "cache-retained-markers-observe" => &["request", "runtime", "markers"],
+        #[cfg(windows)]
+        "cache-retained-markers-restore" => &["request", "runtime", "markers", "before"],
+        #[cfg(windows)]
+        "host-boot-proof" => &[],
+        #[cfg(windows)]
+        "redis-port-closed" => &["port"],
         "storage-running" => &["identity", "request"],
         "storage-closed" => &["request"],
         "members-wait" => &["tree"],
@@ -34,6 +42,13 @@ pub(super) fn validate(backend: &Path, operation: &str, args: &Value) -> Result<
         _ => return Err(model::error("未知服务原语；不启动子进程")),
     };
     json_io::exact(args, fields, "服务原语参数")?;
+    #[cfg(windows)]
+    if operation == "redis-port-closed" {
+        check(
+            args["port"] == 24370,
+            "重启观察仅接受 h 已登记的 Redis 原端口",
+        )?;
+    }
     for key in ["run", "output"] {
         if let Some(value) = args.get(key) {
             validate_local_test_path(

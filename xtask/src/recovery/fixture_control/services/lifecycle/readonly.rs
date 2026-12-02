@@ -54,6 +54,14 @@ pub(in crate::recovery) fn check_restore_completion(expected: &Value, proof: &Va
 }
 
 pub(super) fn handles(operation: &str) -> bool {
+    if cfg!(windows)
+        && matches!(
+            operation,
+            "host-boot-proof" | "redis-port-closed" | "cache-retained-markers-observe"
+        )
+    {
+        return true;
+    }
     matches!(
         operation,
         "review-successor"
@@ -104,6 +112,21 @@ impl NativeRuntime {
     fn primitive(&mut self, operation: &str, args: Value) -> Result<Value> {
         super::primitive::validate(&self.backend, operation, &args)?;
         match operation {
+            #[cfg(windows)]
+            "host-boot-proof" => crate::recovery::source::evidence::host_boot_proof(),
+            #[cfg(windows)]
+            "redis-port-closed" => {
+                crate::recovery::clone::native::target_verify::authority::require_closed(
+                    "http://127.0.0.1:24370",
+                )?;
+                Ok(json!(true))
+            }
+            #[cfg(windows)]
+            "cache-retained-markers-observe" => {
+                crate::recovery::clone::native::cache::observe_retained_markers(
+                    &self.backend, &args["request"], &args["runtime"], &args["markers"],
+                ).map_err(|_| model::error("无法核对原 Redis 命名空间和标记，保留现场"))
+            }
             "cache-status" => crate::recovery::clone::native::cache::readonly::status(
                 &self.backend, &args["request"], &args["runtime"],
                 (!args["effective"].is_null()).then_some(&args["effective"]))

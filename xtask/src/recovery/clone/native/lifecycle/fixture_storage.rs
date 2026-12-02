@@ -47,6 +47,7 @@ pub(in crate::recovery) struct RustfsHandoff {
     selected: history::handoff::Selected,
     completion: Value,
     redis_available: bool,
+    current_redis: Value,
 }
 
 impl RustfsHandoff {
@@ -54,7 +55,7 @@ impl RustfsHandoff {
         if !self.redis_available {
             return Err("RustFS 移交所保留的 Redis 已关闭或等待外部终止接续".into());
         }
-        Ok(&self.selected.redis_runtime["redis"])
+        Ok(&self.current_redis)
     }
 
     pub(in crate::recovery) fn lock(&self) -> Result<ProcessGuard> {
@@ -161,6 +162,12 @@ pub(in crate::recovery) fn rustfs_handoff(
     {
         return Err("RustFS 重启的原代次、数据目录或移交账本不一致".into());
     }
+    let successor = &fixture["retained_redis_successor"];
+    let current_redis = if successor.is_null() {
+        selected.redis_runtime["redis"].clone()
+    } else {
+        history::retained_redis::runtime(service, successor)?["redis"].clone()
+    };
     Ok(Some(RustfsHandoff {
         binding: descriptor.clone(),
         service: service.to_owned(),
@@ -170,6 +177,7 @@ pub(in crate::recovery) fn rustfs_handoff(
         selected,
         completion: proof["completion"].clone(),
         redis_available: fixture["closed"] == false && fixture["external_recovery"].is_null(),
+        current_redis,
     }))
 }
 

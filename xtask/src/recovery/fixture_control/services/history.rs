@@ -23,6 +23,8 @@ pub(super) mod prefix;
 pub(crate) mod protocol;
 #[path = "history/redis_successor.rs"]
 mod redis_successor;
+#[path = "history/retained_redis.rs"]
+pub(in crate::recovery) mod retained_redis;
 #[cfg(test)]
 #[path = "../../../../tests/unit/recovery/fixture_control/services/history/tests.rs"]
 mod tests;
@@ -76,6 +78,7 @@ pub(crate) fn validate(run: &Path, value: &Value, ready: bool, settled: bool) ->
                     "reconcile",
                     "restart",
                     "restart-redis",
+                    "restart-redis-after-handoff",
                     "handoff-rustfs",
                 ]
                 .contains(&mode),
@@ -107,7 +110,8 @@ pub(crate) fn validate(run: &Path, value: &Value, ready: bool, settled: bool) ->
             result["kind"] == "reference-fixture-service-lifecycle"
                 && result["operation"] == mode
                 && evidence::path_is(&result["run"], run)
-                && result["remote_writes"] == 0
+                && (result["remote_writes"] == 0
+                    || mode == "restart-redis-after-handoff" && result["remote_writes"] == 2)
                 && result["resources_deleted"] == false,
             "夹具生命周期结果未证明原运行目录及零资源删除",
         )?;
@@ -121,6 +125,9 @@ pub(crate) fn validate(run: &Path, value: &Value, ready: bool, settled: bool) ->
             "restart" => restart(run, index + 1, item, &result, &mut history)?,
             "restart-redis" => {
                 redis_successor::validate(run, index + 1, item, &result, &mut history)?;
+            }
+            "restart-redis-after-handoff" => {
+                retained_redis::validate(run, index + 1, item, &result, &mut history)?;
             }
             _ => unreachable!("已校验生命周期模式"),
         }
@@ -205,7 +212,12 @@ fn close(
                 proof["status"] == "redis_process_stopped" && proof["resources_deleted"] == false,
                 "Redis 关闭收据未确认精确退出",
             )?;
-            let (_, directory) = generation::paths(run, &history["active_generation"])?;
+            let directory = if history["retained_redis_successor"].is_null() {
+                generation::paths(run, &history["active_generation"])?.1
+            } else {
+                let runtime = retained_redis::runtime(run, &history["retained_redis_successor"])?;
+                Path::new(text(&runtime, "output")?).to_path_buf()
+            };
             let runtime_path = directory.join("runtime.json");
             let registered = if history_reads::try_exists(&runtime_path)? {
                 evidence::read(&runtime_path)?

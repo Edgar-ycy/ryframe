@@ -412,6 +412,17 @@ fn require_stopped_role(receipt: &Value, role: &str, scope: &str) -> Result<()> 
     common::require_recorded_stopped(&receipt["identity"])
 }
 
+#[cfg(windows)]
+pub(in crate::recovery) fn retained_marker_contract(backend: &Path, copy: &Path) -> Result<Value> {
+    common::local_directory(backend, copy, "Redis 原复制账本")?;
+    let manifest = manifest::load(backend, &copy.join("manifest.json"))?.value;
+    if manifest["copy_stage"] != "source_to_seed" {
+        return Err("Redis 接续只使用原 source_to_seed 登记".into());
+    }
+    let initialized = origin::initialized(backend, &manifest["initialized"])?;
+    marker_contract(&initialized.selected, &initialized.request)
+}
+
 fn marker_contract(selected: &Value, request: &Value) -> Result<Value> {
     let scope = document::text(&request["target"]["scope_id"], "Redis 标记 scope")?;
     let id = document::text(&request["id"], "Redis 标记初始化 ID")?;

@@ -60,6 +60,8 @@ mod registration;
 mod restart;
 #[path = "lifecycle/restart_redis.rs"]
 mod restart_redis;
+#[path = "lifecycle/restart_redis_handoff.rs"]
+mod restart_redis_handoff;
 #[path = "lifecycle/runtime.rs"]
 pub(crate) mod runtime;
 #[path = "lifecycle/status.rs"]
@@ -80,20 +82,25 @@ const OWNER_OPERATIONS: &[&str] = &[
     "reconcile",
     "restart",
     "restart-redis",
+    "restart-redis-after-handoff",
     "handoff-rustfs",
 ];
 
 fn validate_operation(operation: &str, owner: bool, write: bool) -> Result<()> {
     let needs_owner = OWNER_OPERATIONS.contains(&operation);
     check(
-        needs_owner || matches!(operation, "status" | "close"),
+        needs_owner || read_only_operation(operation) || operation == "close",
         "未知夹具生命周期操作",
     )?;
     check(
-        (operation == "status") != write,
+        read_only_operation(operation) != write,
         "服务状态只读；生命周期写入必须显式指定 --write",
     )?;
     check(needs_owner == owner, "生命周期 owner 与操作不一致")
+}
+
+fn read_only_operation(operation: &str) -> bool {
+    matches!(operation, "status" | "retained-redis-status")
 }
 
 pub(super) trait Runtime {
@@ -111,7 +118,7 @@ pub(crate) fn execute(
     write: bool,
 ) -> Result<Value> {
     let outcome = (|| {
-        if operation == "status" {
+        if read_only_operation(operation) {
             return execute_with(
                 &mut readonly::NativeRuntime::new(backend),
                 backend,
@@ -161,6 +168,12 @@ pub(super) fn execute_with(
     let context = Context::load(backend, value)?;
     match operation {
         "status" => status::run(runtime, &context),
+        "retained-redis-status" => restart_redis_handoff::status(runtime, &context),
+        "restart-redis-after-handoff" => restart_redis_handoff::run(
+            runtime,
+            &context,
+            owner.ok_or("移交后 Redis 接续缺少 owner")?,
+        ),
         "close" => close::run(runtime, &context),
         "handoff-rustfs" => handoff::run(runtime, &context, owner.ok_or("RustFS 移交缺少 owner")?),
         "reconcile" => reconcile::run(runtime, &context, owner.ok_or("和解缺少 owner")?),
