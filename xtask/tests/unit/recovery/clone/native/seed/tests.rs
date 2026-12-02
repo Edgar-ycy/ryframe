@@ -136,10 +136,19 @@ fn seed_mutations_and_recovery_reject_invalid_inputs_without_writes() {
         let error = crate::recovery::clone::native::run(&command, &fixture.backend)
             .unwrap_err()
             .to_string();
-        assert!(error.contains(match operation {
+        let expected = match operation {
             SeedRuntimeOperation::RecoverSession => "回收需要明确生产者收据描述文件",
+            SeedRuntimeOperation::DepartmentsPlan | SeedRuntimeOperation::IdentitiesVerify => {
+                // 两个入口接受独立请求，随后必须拒绝这份缺少复制阶段的合成清单。
+                "复制运行清单缺少 copy_stage"
+            }
             _ => "seed 业务及运行准备沿用本 run 已发布登记和原身份计划",
-        }));
+        };
+        assert!(
+            error.contains(expected),
+            "种子操作 {} 应拒绝无效输入：{error}",
+            operation.as_str()
+        );
     }
     assert_eq!(before, fs::read(fixture.run.join("state.json")).unwrap());
     assert!(!fixture.run.join("run.lock").exists());
