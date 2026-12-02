@@ -22,6 +22,8 @@ mod observation;
 #[path = "reboot/status.rs"]
 mod status;
 pub(in crate::recovery) use close::run as reboot_close;
+#[cfg(windows)]
+pub(in crate::recovery::source::evidence) use observation::endpoints as role_endpoints;
 pub(in crate::recovery::source::evidence) use observation::request;
 pub(in crate::recovery) use status::run as reboot_status;
 use status::{Sample, sample};

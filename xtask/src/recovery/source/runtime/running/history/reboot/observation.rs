@@ -346,7 +346,9 @@ fn failed_prefix(backend: &Path, directory: &Path) -> Result<Value> {
     )
 }
 
-fn endpoints(contract: &runtime::Binding) -> Result<Value> {
+pub(in crate::recovery::source::evidence) fn endpoints(
+    contract: &runtime::Binding,
+) -> Result<Value> {
     let app = contract
         .table
         .get("app")

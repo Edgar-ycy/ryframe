@@ -71,6 +71,9 @@ fn run_seed_source(options: &SeedSourceOptions) -> Result<()> {
         SeedSourceOperation::GenerationRebootClose => {
             source::evidence::reboot_close(&root, options)?
         }
+        SeedSourceOperation::H97InterruptionStatus | SeedSourceOperation::H97InterruptionClose => {
+            source::evidence::reboot_interruption::run(&root, options)?
+        }
         SeedSourceOperation::Rebind => clone::native::seed::rebind::run(&root, options)?,
         SeedSourceOperation::Export | SeedSourceOperation::ExportReconcile => {
             if !options.write || options.request.is_some() {

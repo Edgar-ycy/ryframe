@@ -29,6 +29,10 @@ const FILES: [&str; 5] = [
     "stderr.log",
 ];
 
+#[cfg(windows)]
+#[path = "retry_observer/interrupted.rs"]
+pub(super) mod interrupted;
+
 pub(super) fn verify(start: &Value, generation: &Path, observer: &Path) -> Result<Observation> {
     verify_admission(start, generation, observer, INTENT_SHA, PROCESS_SHA)
 }

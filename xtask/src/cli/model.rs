@@ -105,6 +105,8 @@ pub(crate) enum SeedSourceOperation {
     GenerationStatus,
     GenerationRebootStatus,
     GenerationRebootClose,
+    H97InterruptionStatus,
+    H97InterruptionClose,
     GenerationRecover,
     Export,
     ExportReconcile,
@@ -120,6 +122,8 @@ impl SeedSourceOperation {
             Self::GenerationStatus => "source-generation-status",
             Self::GenerationRebootStatus => "source-generation-reboot-status",
             Self::GenerationRebootClose => "source-generation-reboot-close",
+            Self::H97InterruptionStatus => "source-h97-interruption-status",
+            Self::H97InterruptionClose => "source-h97-interruption-close",
             Self::GenerationRecover => "source-generation-recover",
             Self::Export => "source-export",
             Self::ExportReconcile => "source-export-reconcile",
@@ -134,11 +138,16 @@ impl SeedSourceOperation {
                 | Self::GenerationStop
                 | Self::GenerationRecover
                 | Self::GenerationRebootClose
+                | Self::H97InterruptionStatus
+                | Self::H97InterruptionClose
         )
     }
 
     pub(crate) const fn is_read_only(self) -> bool {
-        matches!(self, Self::GenerationStatus | Self::GenerationRebootStatus)
+        matches!(
+            self,
+            Self::GenerationStatus | Self::GenerationRebootStatus | Self::H97InterruptionStatus
+        )
     }
 }
 

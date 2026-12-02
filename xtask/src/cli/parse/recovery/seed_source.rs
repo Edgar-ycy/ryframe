@@ -7,7 +7,7 @@ use crate::{
 
 use super::super::super::model::{CliError, SeedSourceOperation, SeedSourceOptions};
 
-const OPERATIONS: [&str; 10] = [
+const OPERATIONS: [&str; 12] = [
     "source-register",
     "source-rebind",
     "source-generation-start",
@@ -15,6 +15,8 @@ const OPERATIONS: [&str; 10] = [
     "source-generation-status",
     "source-generation-reboot-status",
     "source-generation-reboot-close",
+    "source-h97-interruption-status",
+    "source-h97-interruption-close",
     "source-generation-recover",
     "source-export",
     "source-export-reconcile",
@@ -55,7 +57,7 @@ pub(super) fn parse(args: &[String]) -> Result<SeedSourceOptions, CliError> {
     }
     if operation.is_read_only() == parsed.write {
         return Err(CliError::new(if operation.is_read_only() {
-            "source-generation-status 是只读操作，不接受 --write".to_owned()
+            format!("{} 是只读操作，不接受 --write", operation.as_str())
         } else {
             format!(
                 "{} 会发布阶段证据，必须显式传入 --write",
@@ -125,6 +127,8 @@ fn parse_operation(value: &str) -> Result<SeedSourceOperation, CliError> {
         "source-generation-status" => Ok(SeedSourceOperation::GenerationStatus),
         "source-generation-reboot-status" => Ok(SeedSourceOperation::GenerationRebootStatus),
         "source-generation-reboot-close" => Ok(SeedSourceOperation::GenerationRebootClose),
+        "source-h97-interruption-status" => Ok(SeedSourceOperation::H97InterruptionStatus),
+        "source-h97-interruption-close" => Ok(SeedSourceOperation::H97InterruptionClose),
         "source-generation-recover" => Ok(SeedSourceOperation::GenerationRecover),
         "source-export" => Ok(SeedSourceOperation::Export),
         "source-export-reconcile" => Ok(SeedSourceOperation::ExportReconcile),
