@@ -30,7 +30,8 @@ fn migration_validation_is_superseded_during_the_running_process() {
     write_base_config(&root, "").unwrap();
     let config = root.join("config/app.dev.toml");
     fs::write(&config, "[app]\nport = 8080\n").unwrap();
-    let started_marker = root.join(".slow-migrate-started");
+    fs::create_dir(root.join("signals")).unwrap();
+    let started_marker = root.join("signals/slow-migrate-started");
     let migrate = write_slow_migration_stub(&root, &started_marker);
     let session = DevSession::prepare_isolated(
         &root,
@@ -113,7 +114,9 @@ fn compile_build_is_superseded_after_fake_cargo_starts() {
     fs::create_dir_all(root.join("locales")).unwrap();
     write_base_config(&root, "").unwrap();
     fs::write(root.join("config/app.dev.toml"), "[app]\n").unwrap();
-    let marker = root.join(".fake-cargo-started");
+    // 子进程启动信号位于未订阅的子目录，实际保存仍由真实文件监听发出。
+    fs::create_dir(root.join("signals")).unwrap();
+    let marker = root.join("signals/fake-cargo-started");
     let fake_cargo = write_blocking_cargo_stub(&root);
     let session = DevSession::prepare_isolated(
         &root,
@@ -174,7 +177,7 @@ fn write_blocking_cargo_stub(root: &Path) -> PathBuf {
     let path = root.join("fake-cargo.cmd");
     fs::write(
         &path,
-        "@echo off\r\n>\".fake-cargo-started\" echo started\r\n:wait\r\nping -n 2 127.0.0.1 >NUL\r\ngoto wait\r\n",
+        "@echo off\r\n>\"signals\\fake-cargo-started\" echo started\r\n:wait\r\nping -n 2 127.0.0.1 >NUL\r\ngoto wait\r\n",
     )
     .unwrap();
     path
@@ -201,7 +204,7 @@ fn write_blocking_cargo_stub(root: &Path) -> PathBuf {
     let path = root.join("fake-cargo.sh");
     fs::write(
         &path,
-        "#!/bin/sh\n: > .fake-cargo-started\nwhile :; do sleep 60; done\n",
+        "#!/bin/sh\n: > signals/fake-cargo-started\nwhile :; do sleep 60; done\n",
     )
     .unwrap();
     let mut permissions = fs::metadata(&path).unwrap().permissions();
