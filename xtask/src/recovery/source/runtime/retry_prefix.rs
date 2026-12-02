@@ -54,6 +54,7 @@ struct Layout {
     files: BTreeSet<PathBuf>,
 }
 
+#[cfg(any(test, windows))]
 pub(super) fn read(backend: &Path, directory: &Path) -> Result<Prefix> {
     read_as(backend, directory, false)
 }
