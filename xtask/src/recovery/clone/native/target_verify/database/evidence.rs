@@ -222,28 +222,10 @@ impl Evidence {
         if output.parent() != Some(port.directory) {
             return Err("库存输出越出固定采集目录".into());
         }
-        let key = output
-            .file_stem()
-            .and_then(|name| name.to_str())
-            .and_then(|name| name.split_once("-target-").map(|(_, key)| key))
-            .ok_or("库存输出文件名无效")?;
-        let args = super::super::resume_prefix::configured_command(
-            port.context
-                .maintenance_executable("tenant-data")?
-                .to_str()
-                .ok_or("库存工具路径不是UTF8")?,
-            port.context.request,
-            vec![
-                "target-inventory".into(),
-                "--target".into(),
-                key.into(),
-                "--output".into(),
-                output.display().to_string(),
-            ],
-        )?
-        .into_iter()
-        .skip(1)
-        .collect();
+        let args = inventory_command(port.context, output)?
+            .into_iter()
+            .skip(1)
+            .collect();
         let (result, _) = self.command(
             port,
             port.context.maintenance_executable("tenant-data")?,
@@ -439,7 +421,29 @@ impl Evidence {
     }
 }
 
-fn mysql_arguments(
+pub(super) fn inventory_command(context: &StorageInputs<'_>, output: &Path) -> Result<Vec<String>> {
+    let key = output
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.split_once("-target-").map(|(_, key)| key))
+        .ok_or("库存输出文件名无效")?;
+    super::super::resume_prefix::configured_command(
+        context
+            .maintenance_executable("tenant-data")?
+            .to_str()
+            .ok_or("库存工具路径不是UTF8")?,
+        context.request,
+        vec![
+            "target-inventory".into(),
+            "--target".into(),
+            key.into(),
+            "--output".into(),
+            output.display().to_string(),
+        ],
+    )
+}
+
+pub(super) fn mysql_arguments(
     context: &StorageInputs<'_>,
     database: &Value,
     check: &str,
@@ -515,7 +519,7 @@ pub(crate) fn mysql_receipt(
     receipt
 }
 
-fn secrets(
+pub(super) fn secrets(
     context: &StorageInputs<'_>,
     bound: Option<&Value>,
     side: CloneSide,
@@ -589,7 +593,7 @@ fn file_secrets(value: &Value, sensitive: bool, result: &mut Vec<String>) {
     }
 }
 
-fn redact(bytes: &[u8], secrets: &[String]) -> String {
+pub(super) fn redact(bytes: &[u8], secrets: &[String]) -> String {
     let mut result = String::from_utf8_lossy(bytes).into_owned();
     for secret in secrets {
         result = result.replace(secret, "[REDACTED]");

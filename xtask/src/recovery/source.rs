@@ -4,7 +4,7 @@ use crate::{
     Result,
     cli::{
         SOURCE_USAGE, SourceCommand, SourceComparisonCaptureOptions, is_source_runtime_output,
-        is_source_runtime_retry_output,
+        is_source_runtime_resume_output, is_source_runtime_retry_output,
     },
     local_test_path::{LocalTestPathKind, validate_absolute_path, validate_local_test_path},
 };
@@ -29,6 +29,12 @@ pub(super) fn run(command: &SourceCommand, root: &Path) -> Result<()> {
             evidence::execution::run(root, &options.source_generation, &options.output, true)?
         }
         SourceCommand::VerifyBeforeRetry(options) => evidence::source_runtime_verify_retry(
+            root,
+            &options.source_generation,
+            &options.predecessor,
+            &options.output,
+        )?,
+        SourceCommand::VerifyBeforeResume(options) => evidence::execution::run_resume(
             root,
             &options.source_generation,
             &options.predecessor,
@@ -95,6 +101,24 @@ pub(crate) fn validate_command(command: &SourceCommand, root: &Path) -> Result<(
             } else {
                 Err("来源接续收据必须使用同代 verification-retry/source-runtime.json".into())
             }
+        }
+        SourceCommand::VerifyBeforeResume(options) => {
+            local(
+                &options.source_generation,
+                root,
+                LocalTestPathKind::ExistingFile,
+            )?;
+            local(&options.output, root, LocalTestPathKind::OutputFile)?;
+            validate_absolute_path(&options.predecessor, LocalTestPathKind::ExistingFile)?;
+            if options
+                .predecessor
+                .file_name()
+                .is_none_or(|name| name != "exit.json")
+                || !is_source_runtime_resume_output(&options.output)
+            {
+                return Err("来源续采必须使用原外层 exit.json 和同代 verification-retry-resume/source-runtime.json".into());
+            }
+            Ok(())
         }
         SourceCommand::VerifyBeforeRetryPlan => Ok(()),
         SourceCommand::ComparisonCapture(options) => validate_capture(options, root),

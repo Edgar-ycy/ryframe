@@ -144,48 +144,8 @@ fn database_stdout_requires_both_diagnostic_and_command_binding_at_completion() 
     let temporary = fixture();
     let root = temporary.path();
     write(root, "before/image.json", &json!({"complete":true}));
-    for (stage, offset) in [("before", 0), ("after", 100)] {
-        for (category, count) in [("identity", 16), ("ownership", 24)] {
-            for index in 0..count {
-                let name = format!("mysql-{category}-{:032x}", index + offset);
-                let stdout = root.join(format!("{stage}/databases/{name}.stdout"));
-                fs::create_dir_all(stdout.parent().unwrap()).unwrap();
-                fs::write(&stdout, format!("{category}-{index}")).unwrap();
-                let descriptor = common::binding(&stdout).unwrap();
-                write(
-                    root,
-                    &format!("{stage}/databases/{name}.json"),
-                    &json!({
-                    "format_version":1,"kind":"mysql-verification-output","check":category,
-                    "target_key":"shared-control","returncode":0,"error_type":null,
-                    "stderr_bytes":0,"stderr_sha256":hex::encode(sha2::Sha256::digest([])),"stdout_file":descriptor}),
-                );
-                let ordinal = if category == "ownership" {
-                    16 + index
-                } else {
-                    index
-                };
-                write(
-                    root,
-                    &format!("{stage}/databases/command-{:032x}.json", ordinal + offset),
-                    &json!({
-                    "command":["mysql","--read-only"],"returncode":0,"error_type":null,"stdin":null,
-                    "stdout":"","stderr":"","stdout_file":descriptor}),
-                );
-            }
-        }
-        for index in 40..48 {
-            let phase = if index < 44 { "before" } else { "after" };
-            let key = ["shared-control", "shared", "dedicated-a", "dedicated-b"][(index - 40) % 4];
-            write(
-                root,
-                &format!("{stage}/databases/command-{:032x}.json", index + offset),
-                &json!({
-                    "command":["migrate","--output",root.join(format!("{stage}/databases/{phase}-target-{key}.json"))],
-            "returncode":0,"error_type":null,"stdin":null,"stdout":"","stderr":""}),
-            );
-        }
-    }
+    write_database_commands(root, "before", 0, None);
+    write_database_commands(root, "after", 100, None);
     let frozen = Value::Array(
         evidence_files(root)
             .unwrap()
@@ -204,6 +164,151 @@ fn database_stdout_requires_both_diagnostic_and_command_binding_at_completion() 
     )
     .unwrap();
     assert!(verify_inputs(root, &frozen).is_err());
+}
+
+fn write_database_commands(root: &Path, stage: &str, offset: usize, reused: Option<&Path>) {
+    let current = root.join(stage).join("databases");
+    for (category, count) in [("identity", 16), ("ownership", 24)] {
+        for index in 0..count {
+            let borrowed =
+                (category == "identity" && index < 4) || (category == "ownership" && index < 5);
+            let database = reused.filter(|_| borrowed).unwrap_or(&current);
+            let name = format!("mysql-{category}-{:032x}", index + offset);
+            let stdout = database.join(format!("{name}.stdout"));
+            fs::create_dir_all(database).unwrap();
+            fs::write(&stdout, format!("{category}-{index}")).unwrap();
+            let descriptor = common::binding(&stdout).unwrap();
+            write(
+                database,
+                &format!("{name}.json"),
+                &json!({
+                    "format_version":1,"kind":"mysql-verification-output","check":category,
+                    "target_key":"shared-control","returncode":0,"error_type":null,
+                    "stderr_bytes":0,"stderr_sha256":hex::encode(sha2::Sha256::digest([])),"stdout_file":descriptor}),
+            );
+            let ordinal = if category == "ownership" {
+                16 + index
+            } else {
+                index
+            };
+            write(
+                database,
+                &format!("command-{:032x}.json", ordinal + offset),
+                &json!({
+                    "command":["mysql","--read-only"],"returncode":0,"error_type":null,"stdin":null,
+                    "stdout":"","stderr":"","stdout_file":descriptor}),
+            );
+        }
+    }
+    for index in 40..48 {
+        let (phase, key) = (
+            if index < 44 { "before" } else { "after" },
+            ["shared-control", "shared", "dedicated-a", "dedicated-b"][(index - 40) % 4],
+        );
+        let database = reused.filter(|_| index == 40).unwrap_or(&current);
+        write(
+            database,
+            &format!("command-{:032x}.json", index + offset),
+            &json!({"command":["migrate","--output",database.join(format!("{phase}-target-{key}.json"))],
+                "returncode":0,"error_type":null,"stdin":null,"stdout":"","stderr":""}),
+        );
+    }
+}
+
+fn reused_database_material(generation: &Path) -> (PathBuf, PathBuf, Value) {
+    use crate::recovery::inputs::source_runtime::{RESUME_DIRECTORY, RETRY_DIRECTORY};
+
+    let old = generation.join(RETRY_DIRECTORY).join("before/databases");
+    let root = generation.join(RESUME_DIRECTORY);
+    let new = root.join("before/databases");
+    write_database_commands(&root, "before", 0, Some(&old));
+    write_database_commands(&root, "after", 100, None);
+    let source = json!({"source":"same"});
+    write(&old, "binding-before.json", &source);
+    write(
+        &old,
+        "before-target-shared-control.json",
+        &json!({"inventory":"original"}),
+    );
+    write(
+        &old,
+        "failure.json",
+        &json!({"format_version":1,"status":"side_inventory_failed","stage":"inventory_before",
+            "error_type":"RustError","remote_writes":0,"target_ready":false,"clone_verified":false}),
+    );
+    let mut originals = Vec::new();
+    for entry in fs::read_dir(&old).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap();
+        let mut bound = descriptor(&path).unwrap();
+        let (device, inode) =
+            common::device_inode_for(&path, &fs::symlink_metadata(&path).unwrap()).unwrap();
+        bound["identity"] = json!([device, inode]);
+        originals.push(bound);
+        if name != "failure.json" {
+            let copied = new.join(name);
+            assert!(!copied.exists());
+            fs::copy(&path, copied).unwrap();
+        }
+    }
+    write(
+        &root,
+        reused_prefix::MANIFEST,
+        &json!({"format_version":1,"kind":"source-inventory-reused-prefix","directory":old,
+            "binding_sha256":digest::plan_hash(&source).unwrap(),"originals":originals,
+            "completed_targets":1,"next_inventory":null}),
+    );
+    write(&root, "before/image.json", &json!({"complete":true}));
+    write(&root, "after/image.json", &json!({"complete":true}));
+    let frozen = evidence_files(&root)
+        .unwrap()
+        .into_iter()
+        .filter(|row| row["path"].as_str().unwrap().starts_with("before/"))
+        .collect();
+    (root, old, Value::Array(frozen))
+}
+
+#[test]
+fn reused_database_commands_resolve_only_their_original_physical_records() {
+    let temporary = fixture();
+    let (root, old, frozen) = reused_database_material(temporary.path());
+    verify_inputs(&root, &frozen).unwrap();
+
+    let prefix = reused_prefix::ReusedPrefix::open(&root, frozen.as_array().unwrap())
+        .unwrap()
+        .unwrap();
+    let name = format!("command-{:032x}.json", 40);
+    assert_eq!(
+        prefix.physical_record(&root, &format!("before/databases/{name}")),
+        old.join(&name)
+    );
+    let fresh = format!("before/databases/command-{:032x}.json", 41);
+    assert_eq!(prefix.physical_record(&root, &fresh), root.join(&fresh));
+    drop(prefix);
+
+    write(
+        &root,
+        "after/databases/reused-prefix.json",
+        &json!({"unexpected":true}),
+    );
+    assert!(verify_inputs(&root, &frozen).is_err());
+}
+
+#[test]
+fn reused_database_prefix_rejects_origin_drift_and_requires_a_frozen_manifest() {
+    let temporary = fixture();
+    let (root, old, frozen) = reused_database_material(temporary.path());
+    let mut missing = frozen.as_array().unwrap().clone();
+    missing.retain(|row| row["path"] != reused_prefix::MANIFEST);
+    assert!(verify_inputs(&root, &Value::Array(missing)).is_err());
+
+    write(&old, "unknown.json", &json!({"unexpected":true}));
+    assert!(verify_inputs(&root, &frozen).is_err());
+    fs::remove_file(old.join("unknown.json")).unwrap();
+
+    let raw = old.join("before-target-shared-control.json");
+    fs::write(raw, b"changed old bytes").unwrap();
+    assert!(verify_inputs(&root, &frozen).is_err());
 }
 
 use sha2::Digest;

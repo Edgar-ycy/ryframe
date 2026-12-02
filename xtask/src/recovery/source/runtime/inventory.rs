@@ -16,6 +16,8 @@ use crate::{
 
 #[path = "inventory/dynamic.rs"]
 mod dynamic;
+#[path = "inventory/reused_prefix.rs"]
+mod reused_prefix;
 #[cfg(test)]
 #[path = "../../../../tests/unit/recovery/source/runtime/inventory/tests.rs"]
 mod tests;
@@ -190,13 +192,19 @@ fn verify_inputs(directory: &Path, inputs: &Value) -> Result<Value> {
     for row in inputs {
         let path = documents::text(&row["path"], "来源证据路径")?;
         allowed.insert(path.into());
-        if let Some(suffix) = path.strip_prefix("before/") {
+        if path != reused_prefix::MANIFEST
+            && let Some(suffix) = path.strip_prefix("before/")
+        {
             allowed.insert(format!("after/{suffix}"));
         }
     }
     dynamic::query_paths(directory, inputs, &observed, &mut allowed)?;
     dynamic::image_paths(directory, inputs, &observed, &mut allowed)?;
-    dynamic::database_paths(directory, inputs, &observed, &mut allowed)?;
+    let reused = reused_prefix::ReusedPrefix::open(directory, inputs)?;
+    dynamic::database_paths(directory, inputs, &observed, &mut allowed, reused.as_ref())?;
+    if let Some(reused) = &reused {
+        reused.check()?;
+    }
     if by_path.keys().any(|path| !allowed.contains(*path)) {
         return Err("来源验收中间证据包含未登记文件".into());
     }

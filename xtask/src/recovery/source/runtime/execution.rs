@@ -45,6 +45,21 @@ pub(super) fn run_retry(
     )
 }
 
+pub(in crate::recovery::source) fn run_resume(
+    backend: &Path,
+    start: &Path,
+    predecessor: &Path,
+    output: &Path,
+) -> Result<Value> {
+    run_with(
+        backend,
+        start,
+        output,
+        Mode::ResumeBeforeProducer(predecessor),
+        &SystemTransport,
+    )
+}
+
 // 正式入口与验收仅选择资源端口；来源、锁、阶段与发布仍由同一 Session 执行。
 pub(super) fn run_with<T: Transport + Sync>(
     backend: &Path,

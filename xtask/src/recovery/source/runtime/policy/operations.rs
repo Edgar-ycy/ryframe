@@ -1,9 +1,9 @@
 //! 来源运行适配计划；约束数据库选择、查询边界、代次和完整像，不执行外部写入。
-use super::super::super::pre_producer_attempt;
 use super::{documents, model};
 use crate::{
     Result,
     local_test_path::{LocalTestPathKind, validate_local_test_path},
+    recovery::inputs::source_runtime,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -101,12 +101,12 @@ pub(super) fn facts_binding(args: &Value) -> Result<Value> {
     )?;
     let directory = Path::new(documents::text(&args["directory"], "来源运行目录")?);
     let generation = Path::new(documents::text(&args["generation"], "来源代次目录")?);
-    let name = if args["receipt"].get("retry").is_some() {
-        pre_producer_attempt::DIRECTORY
-    } else {
-        "verification"
-    };
-    if directory != generation.join(name) || args["receipt"]["dataset_lineage"] != args["lineage"] {
+    let name = directory.file_name().ok_or("来源运行目录缺少名称")?;
+    if !source_runtime::is_verification_directory(directory)
+        || source_runtime::is_retry_directory(directory) != args["receipt"].get("retry").is_some()
+        || directory != generation.join(name)
+        || args["receipt"]["dataset_lineage"] != args["lineage"]
+    {
         return Err("来源运行收据没有绑定同一 generation 与数据血缘".into());
     }
     Ok(Value::Null)

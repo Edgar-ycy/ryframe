@@ -279,6 +279,7 @@ impl<'a, 'b, T: Transport + Sync> Observation<'a, 'b, T> {
             output: &output,
             transport: self.transport,
             checkpoint,
+            resume: None,
         };
         let context = images::capture::context(&resources, facts)?;
         let binding =

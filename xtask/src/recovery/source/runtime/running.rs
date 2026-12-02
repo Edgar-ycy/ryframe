@@ -3,12 +3,12 @@ use std::{collections::BTreeSet, path::Path};
 
 use serde_json::{Value, json};
 
-use super::pre_producer_attempt;
 use crate::{
     Result,
     recovery::{
         clone::native::{digest, json as document, resources::common},
         fixture_control,
+        inputs::source_runtime,
     },
 };
 
@@ -135,8 +135,9 @@ pub(super) fn directory(backend: &Path, output: &Path) -> Result<()> {
         "running",
         "after",
         "stop-before",
-        "verification",
-        pre_producer_attempt::DIRECTORY,
+        source_runtime::VERIFICATION_DIRECTORY,
+        source_runtime::RETRY_DIRECTORY,
+        source_runtime::RESUME_DIRECTORY,
         "recover-before",
         "recover-after",
         "reboot-close",

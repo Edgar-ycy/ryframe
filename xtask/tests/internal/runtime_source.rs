@@ -712,3 +712,131 @@ fn help_is_rendered_by_the_typed_public_entry_without_filesystem_access() {
         ));
     }
 }
+
+fn resume_arguments(fixture: &Fixture) -> (tempfile::TempDir, Vec<String>, PathBuf) {
+    let backend = root_dir();
+    let external = tempfile::tempdir_in(backend.parent().unwrap()).unwrap();
+    let predecessor = write(external.path(), "exit.json");
+    let output = fixture
+        .directory
+        .join("generation/verification-retry-resume/source-runtime.json");
+    let arguments = strings(&[
+        "check",
+        "recovery",
+        "source",
+        "verify-before-resume",
+        "--source-generation",
+        fixture.files.generation.to_str().unwrap(),
+        "--predecessor",
+        predecessor.to_str().unwrap(),
+        "--output",
+        output.to_str().unwrap(),
+        "--write",
+    ]);
+    (external, arguments, output)
+}
+
+#[test]
+fn source_verify_before_resume_accepts_an_external_absolute_exit_receipt_without_writing() {
+    let fixture = Fixture::new();
+    let (external, arguments, output) = resume_arguments(&fixture);
+    assert!(external.path().is_absolute());
+    assert!(!external.path().starts_with(root_dir()));
+    let predecessor = external.path().join("exit.json");
+    let original = fs::read(&predecessor).unwrap();
+    let RecoveryCommand::Source(SourceCommand::VerifyBeforeResume(options)) =
+        parsed_recovery(arguments)
+    else {
+        panic!("source verify-before-resume 没有解析为结构化写入请求")
+    };
+    assert_eq!(options.source_generation, fixture.files.generation);
+    assert_eq!(options.predecessor, predecessor);
+    assert_eq!(options.output, output);
+    assert_eq!(fs::read(&predecessor).unwrap(), original);
+    assert!(!output.parent().unwrap().exists());
+}
+
+#[test]
+fn source_verify_before_resume_rejects_missing_duplicate_extra_and_plan_arguments() {
+    let fixture = Fixture::new();
+    let (_external, arguments, output) = resume_arguments(&fixture);
+    let mut without_write = arguments.clone();
+    assert_eq!(without_write.pop().as_deref(), Some("--write"));
+    assert!(
+        parse(without_write)
+            .unwrap_err()
+            .to_string()
+            .contains("--write")
+    );
+    for flag in ["--source-generation", "--predecessor", "--output"] {
+        let index = arguments.iter().position(|value| value == flag).unwrap();
+        let mut missing = arguments.clone();
+        drop(missing.drain(index..=index + 1));
+        assert!(parse(missing).is_err(), "缺少 {flag}");
+        let mut duplicate = arguments.clone();
+        duplicate.extend([flag.to_owned(), arguments[index + 1].clone()]);
+        assert!(parse(duplicate).is_err(), "重复 {flag}");
+    }
+    for extra in [
+        strings(&["--plan"]),
+        strings(&["--write"]),
+        strings(&["--timeout", "1"]),
+        strings(&["--unknown", "value"]),
+        strings(&["unexpected"]),
+    ] {
+        let mut invalid = arguments.clone();
+        invalid.extend(extra);
+        assert!(parse(invalid).is_err());
+    }
+    assert!(!output.parent().unwrap().exists());
+}
+
+#[test]
+fn source_verify_before_resume_rejects_unmanaged_or_inexact_paths_and_missing_predecessors() {
+    let fixture = Fixture::new();
+    let (external, arguments, output) = resume_arguments(&fixture);
+    let outside_source = write(external.path(), "source-generation.json");
+    let wrong_leaf = write(external.path(), "observer.json");
+    let backend = root_dir();
+    for (flag, path) in [
+        ("--source-generation", outside_source),
+        ("--source-generation", backend.join("Cargo.toml")),
+        (
+            "--source-generation",
+            fixture
+                .files
+                .generation
+                .strip_prefix(&backend)
+                .unwrap()
+                .into(),
+        ),
+        ("--predecessor", wrong_leaf),
+        ("--predecessor", PathBuf::from("exit.json")),
+        ("--predecessor", external.path().join("missing/exit.json")),
+        (
+            "--output",
+            external
+                .path()
+                .join("verification-retry-resume/source-runtime.json"),
+        ),
+        (
+            "--output",
+            backend.join("verification-retry-resume/source-runtime.json"),
+        ),
+        ("--output", output.strip_prefix(&backend).unwrap().into()),
+        ("--output", output.with_file_name("resume.json")),
+        (
+            "--output",
+            output
+                .parent()
+                .unwrap()
+                .with_file_name("verification-retry")
+                .join("source-runtime.json"),
+        ),
+    ] {
+        let mut invalid = arguments.clone();
+        replace_option(&mut invalid, flag, text(&path));
+        assert!(parse(invalid).is_err(), "{flag}: {path:?}");
+    }
+    assert!(!output.parent().unwrap().exists());
+}

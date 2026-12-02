@@ -178,19 +178,43 @@ fn private_arguments_require_unique_complete_non_secret_values() {
 
 #[test]
 fn start_gate_accepts_only_one_exact_authorization_and_never_echoes_input() {
-    let expected = json!({"operation":"start","run_dir":"D:/run","attempt":7});
-    common::read_start(serde_json::to_vec(&expected).unwrap().as_slice(), &expected).unwrap();
-    for invalid in [
-        Vec::new(),
-        b"{}".to_vec(),
-        b"{\"operation\":\"start\"}\n{}".to_vec(),
-        vec![b'x'; 4097],
-        b"private-start-secret".to_vec(),
+    let run = crate::workspace::root_dir()
+        .join(".local-tests/source-model/g0097/verification-retry-resume");
+    for expected in [
+        json!({"operation":"start","run_dir":"D:/run","attempt":7}),
+        json!({"operation":"start","run_dir":run,"operation_id":"a".repeat(32),
+            "source_generation_sha256":"b".repeat(64)}),
     ] {
-        let error = common::read_start(invalid.as_slice(), &expected)
-            .unwrap_err()
-            .to_string();
-        assert!(!error.contains("private-start-secret"));
+        common::read_start(serde_json::to_vec(&expected).unwrap().as_slice(), &expected).unwrap();
+        for invalid in [
+            Vec::new(),
+            b"{}".to_vec(),
+            b"{\"operation\":\"start\"}\n{}".to_vec(),
+            vec![b'x'; 4097],
+            b"private-start-secret".to_vec(),
+        ] {
+            let error = common::read_start(invalid.as_slice(), &expected)
+                .unwrap_err()
+                .to_string();
+            assert!(!error.contains("private-start-secret"));
+        }
+        for (field, value) in [
+            (
+                "run_dir",
+                json!("wrong-directory/verification-retry-resume"),
+            ),
+            ("source_generation_sha256", json!("c".repeat(64))),
+        ] {
+            if expected.get(field).is_some() {
+                let mut invalid = expected.clone();
+                invalid[field] = value;
+                assert!(
+                    common::read_start(serde_json::to_vec(&invalid).unwrap().as_slice(), &expected)
+                        .is_err(),
+                    "{field}"
+                );
+            }
+        }
     }
 }
 
@@ -326,4 +350,35 @@ fn source_bound_application_configuration_and_reference_credentials_keep_separat
         )
         .is_err()
     );
+}
+
+#[test]
+fn source_verification_mode_preserves_cold_original_and_requires_warm_retry_or_resume() {
+    for name in [
+        "verification",
+        "verification-retry",
+        "verification-retry-resume",
+    ] {
+        let directory = Path::new("g0097").join(name);
+        source::validate_verification_mode(&directory, None).unwrap();
+        source::validate_verification_mode(&directory, Some(true)).unwrap();
+        assert_eq!(
+            source::validate_verification_mode(&directory, Some(false)).is_ok(),
+            name == "verification",
+            "{name}"
+        );
+    }
+    for name in [
+        "unknown",
+        "verification-other",
+        "verification-retry-other",
+        "verification-retry-resume-other",
+    ] {
+        for warm in [None, Some(false), Some(true)] {
+            assert!(
+                source::validate_verification_mode(Path::new(name), warm).is_err(),
+                "{name}"
+            );
+        }
+    }
 }

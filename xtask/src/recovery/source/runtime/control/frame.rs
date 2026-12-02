@@ -192,11 +192,15 @@ impl<'a> Frame<'a> {
                 .ok_or("原来源启动序号无效")?;
             let output = self.run.join(format!("g{number:04}"));
             super::super::running::directory(self.backend, &output)?;
-            if output.join("verification").try_exists()?
-                || output
-                    .join(super::super::pre_producer_attempt::DIRECTORY)
-                    .try_exists()?
-            {
+            use crate::recovery::inputs::source_runtime;
+            for name in [
+                source_runtime::VERIFICATION_DIRECTORY,
+                source_runtime::RETRY_DIRECTORY,
+                source_runtime::RESUME_DIRECTORY,
+            ] {
+                if !output.join(name).try_exists()? {
+                    continue;
+                }
                 return Err(
                     "未成功发布的来源启动存在未知验收生产者证据；禁止猜测退出或回收".into(),
                 );

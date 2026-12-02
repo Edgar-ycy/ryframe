@@ -11,7 +11,7 @@ use crate::{
 use super::super::super::model::{
     CliError, SOURCE_USAGE, SourceCommand, SourceComparisonCaptureOptions, SourceOperation,
     SourceVerifyOptions, SourceVerifyRetryOptions, is_source_runtime_output,
-    is_source_runtime_retry_output,
+    is_source_runtime_resume_output, is_source_runtime_retry_output,
 };
 
 const NAMED: [&str; 15] = [
@@ -93,6 +93,10 @@ fn parse_options(
     let mut plan = false;
     let mut index = 0;
     let retry = operation == SourceOperation::VerifyBeforeRetry;
+    let predecessor = matches!(
+        operation,
+        SourceOperation::VerifyBeforeRetry | SourceOperation::VerifyBeforeResume
+    );
     while index < args.len() {
         let option = args[index].as_str();
         let flag = match option {
@@ -113,7 +117,7 @@ fn parse_options(
             .iter()
             .copied()
             .find(|name| *name == option)
-            .or_else(|| (retry && option == "--predecessor").then_some("--predecessor"))
+            .or_else(|| (predecessor && option == "--predecessor").then_some("--predecessor"))
         else {
             return Err(CliError::new(format!("未知 source 参数：{option}")));
         };
@@ -140,6 +144,7 @@ fn parse_operation(value: &str) -> Result<SourceOperation, CliError> {
         "verify" => Ok(SourceOperation::Verify),
         "verify-recover" => Ok(SourceOperation::VerifyRecover),
         "verify-before-retry" => Ok(SourceOperation::VerifyBeforeRetry),
+        "verify-before-resume" => Ok(SourceOperation::VerifyBeforeResume),
         "comparison-capture" => Ok(SourceOperation::ComparisonCapture),
         "comparison-verify" => Ok(SourceOperation::ComparisonVerify),
         _ => Err(CliError::new(format!(
@@ -172,6 +177,7 @@ fn build_command(
         SourceOperation::Verify => verify(values),
         SourceOperation::VerifyRecover => verify_recover(values),
         SourceOperation::VerifyBeforeRetry => verify_before_retry(values),
+        SourceOperation::VerifyBeforeResume => verify_before_resume(values),
         SourceOperation::ComparisonCapture => comparison_capture(values),
         SourceOperation::ComparisonVerify => comparison_verify(values),
     }
@@ -255,6 +261,45 @@ fn verify_before_retry(values: &BTreeMap<&str, &str>) -> Result<SourceCommand, C
         ));
     }
     Ok(SourceCommand::VerifyBeforeRetry(options))
+}
+
+fn verify_before_resume(values: &BTreeMap<&str, &str>) -> Result<SourceCommand, CliError> {
+    ensure_only(
+        values,
+        &["--source-generation", "--predecessor", "--output"],
+        "verify-before-resume",
+    )?;
+    let root = root_dir();
+    let predecessor = Path::new(required(values, "--predecessor")?);
+    validate_absolute_path(predecessor, LocalTestPathKind::ExistingFile)
+        .map_err(|error| CliError::new(format!("来源原外层退出收据无效：{error}")))?;
+    if predecessor
+        .file_name()
+        .is_none_or(|name| name != "exit.json")
+    {
+        return Err(CliError::new("来源原外层退出收据必须是明确的 exit.json"));
+    }
+    let options = SourceVerifyRetryOptions {
+        source_generation: validate_local_test_path(
+            Path::new(required(values, "--source-generation")?),
+            &root,
+            LocalTestPathKind::ExistingFile,
+        )
+        .map_err(|error| CliError::new(format!("来源 generation 收据无效：{error}")))?,
+        predecessor: predecessor.to_owned(),
+        output: validate_local_test_path(
+            Path::new(required(values, "--output")?),
+            &root,
+            LocalTestPathKind::OutputFile,
+        )
+        .map_err(|error| CliError::new(format!("来源续采收据无效：{error}")))?,
+    };
+    if !is_source_runtime_resume_output(&options.output) {
+        return Err(CliError::new(
+            "来源续采收据必须使用同代 verification-retry-resume/source-runtime.json",
+        ));
+    }
+    Ok(SourceCommand::VerifyBeforeResume(options))
 }
 
 fn comparison_capture(values: &BTreeMap<&str, &str>) -> Result<SourceCommand, CliError> {

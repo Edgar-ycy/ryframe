@@ -5,9 +5,12 @@ use super::{
 use crate::{
     Result,
     local_test_path::{LocalTestPathKind, validate_local_test_path},
-    recovery::clone::native::{
-        digest, input::BUCKETS, lifecycle::state, resources::common as bindings,
-        s3::protocol::validate_key, seed::generation::coordinator,
+    recovery::{
+        clone::native::{
+            digest, input::BUCKETS, lifecycle::state, resources::common as bindings,
+            s3::protocol::validate_key, seed::generation::coordinator,
+        },
+        inputs::source_runtime::{is_retry_directory, is_verification_directory},
     },
 };
 use serde_json::{Value, json};
@@ -60,10 +63,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     let application_root = application_root(&args, &root, &execution)?;
     let run = common::path(&args, "--run-dir")?;
     validate_local_test_path(&run, &root, LocalTestPathKind::ExistingDirectory)?;
-    let directory_name = run.file_name().and_then(|value| value.to_str());
-    if !matches!(directory_name, Some("verification" | "verification-retry")) {
-        return Err("来源已有数据必须绑定同代验证目录".into());
-    }
+    validate_verification_mode(&run, None)?;
     let operation = args["--operation-id"].as_str();
     let generation = args["--source-generation-sha256"].as_str();
     if !digest(operation, 32) || !digest(generation, 64) {
@@ -82,9 +82,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         common::Snapshot::read(&root, &lineage_path, 16 * 1024 * 1024, "派生数据血缘")?;
     validate_lineage(&lineage)?;
     let warm = warm_sessions(&root, &run, generation, &lineage_path, &lineage)?;
-    if directory_name == Some("verification-retry") && !warm {
-        return Err("来源前置失败接续的生产者仅支持已登记暖态".into());
-    }
+    validate_verification_mode(&run, Some(warm))?;
     let contract_path = common::path(&args, "--contract")?;
     let (contract_snapshot, contract) =
         common::Snapshot::read(&root, &contract_path, 16 * 1024 * 1024, "来源OpenAPI契约")?;
@@ -571,4 +569,14 @@ fn digest(value: &str, length: usize) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+pub(super) fn validate_verification_mode(directory: &Path, warm: Option<bool>) -> Result<()> {
+    if !is_verification_directory(directory) {
+        return Err("来源已有数据必须绑定同代验证目录".into());
+    }
+    if is_retry_directory(directory) && warm == Some(false) {
+        return Err("来源前置失败接续的生产者仅支持已登记暖态".into());
+    }
+    Ok(())
 }

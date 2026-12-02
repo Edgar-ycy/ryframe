@@ -44,6 +44,12 @@ pub(in crate::recovery) mod reference;
 pub(crate) mod reference_workflow;
 #[path = "runtime/resources.rs"]
 mod resources;
+#[path = "runtime/resume_attempt.rs"]
+mod resume_attempt;
+#[path = "runtime/retry_observer.rs"]
+mod retry_observer;
+#[path = "runtime/retry_prefix.rs"]
+mod retry_prefix;
 #[path = "runtime/running.rs"]
 mod running;
 #[path = "runtime/session.rs"]
@@ -55,6 +61,8 @@ mod stopped;
 #[cfg(test)]
 #[path = "../../../tests/unit/recovery/source/evidence/tests.rs"]
 mod tests;
+#[path = "runtime/verification_attempt.rs"]
+mod verification_attempt;
 #[path = "runtime/warm_effects.rs"]
 mod warm_effects;
 

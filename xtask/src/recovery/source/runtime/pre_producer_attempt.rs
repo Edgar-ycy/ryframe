@@ -1,21 +1,17 @@
 //! 同代接续只消费已审计的前置只读失败，原验证目录继续单独保存。
-use super::pre_producer_prefix;
+use super::{pre_producer_prefix, retry_observer, retry_prefix};
 use crate::{
     Result,
     local_test_path::{LocalTestPathKind, validate_absolute_path},
     recovery::clone::native::{json as document, resources::common},
 };
 use serde_json::{Value, json};
-use std::{
-    fs,
-    io::ErrorKind,
-    path::{Path, PathBuf},
-};
+use std::path::Path;
 
 pub(super) use crate::recovery::inputs::source_runtime::{
-    RETRY_DIRECTORY as DIRECTORY, RETRY_INTENT as INTENT,
+    RETRY_DIRECTORY as DIRECTORY, RETRY_INTENT as INTENT, RETRY_KIND,
+    VERIFICATION_DIRECTORY as ORIGINAL,
 };
-const ORIGINAL: &str = "verification";
 const START_SHA: &str = "050860e4ce8c88756b45e9d129a41df31d8903ddea7b1ef6ac6bb67c1f753acc";
 const OBSERVER: &str = "20261128-h-source-runtime-verify-g0097-r1";
 const OBSERVER_FILES: &[(&str, &str)] = &[
@@ -40,35 +36,6 @@ const OBSERVER_FILES: &[(&str, &str)] = &[
         "514f1779b7660d76f1b0dbd4f5bbbfa54b21775ed944826389d466c9388243c9",
     ),
 ];
-
-pub(super) fn is_verification_directory(path: &Path) -> bool {
-    matches!(
-        path.file_name().and_then(|name| name.to_str()),
-        Some(ORIGINAL | DIRECTORY)
-    )
-}
-
-pub(super) fn is_retry_directory(path: &Path) -> bool {
-    path.file_name().is_some_and(|name| name == DIRECTORY)
-}
-
-pub(super) fn selected_directory(
-    backend: &Path,
-    generation: &Path,
-    start: &Value,
-) -> Result<PathBuf> {
-    let retry = generation.join(DIRECTORY);
-    match fs::symlink_metadata(&retry) {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(generation.join(ORIGINAL)),
-        Err(error) => Err(error.into()),
-        Ok(_) => {
-            let path = common::common_file(backend, &retry.join(INTENT), "来源接续意图")?;
-            let intent = document::read(&path)?;
-            check(backend, generation, start, &intent)?;
-            Ok(retry)
-        }
-    }
-}
 
 pub(super) fn prepare(
     backend: &Path,
@@ -108,7 +75,7 @@ pub(super) fn prepare(
     }
     Ok(json!({
         "format_version":1,
-        "kind":"restore-source-verification-retry-intent",
+        "kind":RETRY_KIND,
         "source_generation":start,
         "predecessor":binding,
         "observer":observer,
@@ -126,6 +93,39 @@ pub(super) fn check(
         return Err("来源接续意图与原失败和同代 START 不同".into());
     }
     Ok(())
+}
+
+pub(super) struct ClosedRetry {
+    pub(super) opening: retry_prefix::Prefix,
+    pub(super) observer: retry_observer::Observation,
+}
+
+/// 只接纳已由原控制器正式收口的原开场。调用方继续负责原锁、数据库前缀和实时来源。
+pub(super) fn inspect_closed(
+    backend: &Path,
+    generation: &Path,
+    start: &Value,
+    observer: &Path,
+) -> Result<ClosedRetry> {
+    let observer = retry_observer::verify(start, generation, observer)?;
+    let opening = closed_opening(backend, generation, start)?;
+    observer.verify_originals()?;
+    Ok(ClosedRetry { opening, observer })
+}
+
+pub(super) fn closed_opening(
+    backend: &Path,
+    generation: &Path,
+    start: &Value,
+) -> Result<retry_prefix::Prefix> {
+    if start["sha256"] != START_SHA {
+        return Err("原来源接续未绑定已登记的同代 START".into());
+    }
+    let opening = retry_prefix::read_closed(backend, &generation.join(DIRECTORY))?;
+    let intent = common::read_bound(backend, &opening.intent, "原来源接续意图")?;
+    check(backend, generation, start, &intent)?;
+    opening.verify(backend)?;
+    Ok(opening)
 }
 
 fn verify_observer(start: &Value, original: &Path, observer: &Value) -> Result<Value> {

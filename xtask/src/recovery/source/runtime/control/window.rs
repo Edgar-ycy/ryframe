@@ -195,6 +195,7 @@ impl<'a, 'b, T: Transport + Sync> Window<'a, 'b, T> {
             output,
             transport: self.transport,
             checkpoint,
+            resume: None,
         })
     }
 }

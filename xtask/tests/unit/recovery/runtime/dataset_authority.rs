@@ -699,6 +699,54 @@ fn lineage_accepts_bound_retry_intent_without_writes() {
 }
 
 #[test]
+fn lineage_requires_the_resume_intent_kind_for_the_new_verification_directory() {
+    use crate::recovery::inputs::{document, source_runtime};
+
+    let backend = crate::workspace::root_dir();
+    let directory = fixture();
+    let root = directory.path();
+    retry_lineage_chain(&backend, root);
+    let resume = root.join(source_runtime::RESUME_DIRECTORY);
+    let intent_path = resume.join(source_runtime::RETRY_INTENT);
+    std::fs::create_dir_all(intent_path.parent().unwrap()).unwrap();
+    let runtime_path = resume.join("source-runtime.json");
+    let mut runtime = strict::read(
+        &root
+            .join(source_runtime::RETRY_DIRECTORY)
+            .join("source-runtime.json"),
+    )
+    .unwrap();
+    runtime.as_object_mut().unwrap().remove("retry");
+    let backup = retry_lineage_backup(&backend, root, &runtime, &runtime_path);
+    assert!(
+        extract_lineage(&backend, &backup)
+            .unwrap_err()
+            .to_string()
+            .contains("接续运行验收必须")
+    );
+    let start = strict::read(&root.join("stop.json")).unwrap()["start"].clone();
+    for kind in [source_runtime::RETRY_KIND, source_runtime::RESUME_KIND] {
+        std::fs::write(
+            &intent_path,
+            serde_json::to_vec(&json!({"format_version":1,"kind":kind,"source_generation":start}))
+                .unwrap(),
+        )
+        .unwrap();
+        runtime["retry"] =
+            document::binding(&document::read(&intent_path, &backend, "测试同代续采意图").unwrap());
+        let backup = retry_lineage_backup(&backend, root, &runtime, &runtime_path);
+        let before = lineage_directory_bytes(root);
+        let result = extract_lineage(&backend, &backup);
+        if kind == source_runtime::RESUME_KIND {
+            assert!(result.is_ok(), "{result:?}");
+        } else {
+            assert!(result.unwrap_err().to_string().contains("接续意图不属于"));
+        }
+        assert_eq!(lineage_directory_bytes(root), before);
+    }
+}
+
+#[test]
 fn lineage_refuses_retry_intent_digest_location_start_and_missing_evidence() {
     use crate::recovery::inputs::document;
 

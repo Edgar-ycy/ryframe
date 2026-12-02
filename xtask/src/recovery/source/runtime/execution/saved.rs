@@ -1,7 +1,7 @@
 //! 运行收据的唯一原生只读组合；完整事实、生产者、审计、缓存及双像逐项复核。
 use super::super::{
-    environment, images, model, pre_producer_attempt, producer, ready, running, session::policy,
-    staging,
+    environment, images, model, producer, ready, running, session::policy, staging,
+    verification_attempt,
 };
 use super::warm;
 use crate::{
@@ -60,7 +60,7 @@ fn preflight_stop_with_tool(
         .filter(|number| *number > 0)
         .ok_or("停止预检 START 序号无效")?;
     let generation = results.parent().ok_or("停止预检缺少原账本")?;
-    let retry = pre_producer_attempt::is_retry_directory(directory);
+    let retry = source_runtime::is_retry_directory(directory);
     if !matches!(receipt["format_version"].as_u64(), Some(3 | 4))
         || receipt["kind"] != "restore-source-runtime"
         || receipt["status"] != "source_runtime_verified"
@@ -86,6 +86,7 @@ fn preflight_stop_with_tool(
     {
         return Err("停止预检必须使用同一 START 的原生产者工具路径".into());
     }
+    verify_retry(backend, directory, &receipt)?;
     preflight_tool_bytes(backend, directory, &intent["staging"], &tool, &current)?;
     common::bound_file(backend, &descriptor, "停止预检来源运行收据")?;
     Ok(())
@@ -226,7 +227,7 @@ fn verify_with_tool(
 fn receipt_directory(path: &Path) -> Result<&Path> {
     path.parent()
         .filter(|directory| {
-            pre_producer_attempt::is_verification_directory(directory)
+            source_runtime::is_verification_directory(directory)
                 && path
                     .file_name()
                     .is_some_and(|name| name == "source-runtime.json")
@@ -235,19 +236,20 @@ fn receipt_directory(path: &Path) -> Result<&Path> {
 }
 
 fn verify_retry(backend: &Path, directory: &Path, receipt: &Value) -> Result<()> {
-    if !pre_producer_attempt::is_retry_directory(directory) {
+    if !source_runtime::is_retry_directory(directory) {
         return Ok(());
     }
     let binding = &receipt["retry"];
     let intent = common::bound_file(backend, binding, "来源接续意图")?;
-    if intent != directory.join(pre_producer_attempt::INTENT) {
+    if intent != directory.join(source_runtime::RETRY_INTENT) {
         return Err("来源接续意图必须属于该代重试目录".into());
     }
     let generation = directory.parent().ok_or("来源接续缺少同代目录")?;
     let expected = common::read_bound(backend, binding, "来源接续意图")?;
-    pre_producer_attempt::check(
+    verification_attempt::check(
         backend,
         generation,
+        directory,
         &receipt["source_generation"],
         &expected,
     )

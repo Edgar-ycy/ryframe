@@ -51,8 +51,19 @@ impl<T: Transport> Resources<'_, T> {
                 .then_some(&self.generation["configuration"]),
         };
         let checkpoint = || (self.checkpoint)();
-        let captured =
-            database::capture_source_at(&inputs, directory, self.transport, &checkpoint, &source)?;
+        let captured = if let Some(resume) = self.resume {
+            database::capture_closed_source(
+                &inputs,
+                directory,
+                self.transport,
+                &checkpoint,
+                &source,
+                resume.databases(),
+                &resume.database_protection(self.backend),
+            )?
+        } else {
+            database::capture_source_at(&inputs, directory, self.transport, &checkpoint, &source)?
+        };
         (self.checkpoint)()?;
         let verified = super::super::images::inventory::verify(
             self.backend,

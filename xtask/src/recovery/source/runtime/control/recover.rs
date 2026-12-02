@@ -9,7 +9,7 @@ use crate::{
         },
         source::evidence::{
             execution::saved,
-            images, pre_producer_attempt,
+            images,
             running::{
                 self,
                 history::{
@@ -17,6 +17,7 @@ use crate::{
                     prelaunch::{partial, revalidated},
                 },
             },
+            verification_attempt,
         },
     },
 };
@@ -217,7 +218,7 @@ fn before<T: Transport + Sync>(
     let mut baseline = receipt["running"].clone();
     if verifier["status"] == "verified_stopped" {
         let output = window.output()?;
-        let directory = pre_producer_attempt::selected_directory(
+        let directory = verification_attempt::selected_directory(
             window.frame.backend,
             &output,
             &start["result"],

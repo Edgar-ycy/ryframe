@@ -12,7 +12,16 @@ use crate::Result;
 mod binding;
 pub(crate) mod evidence;
 pub(crate) mod model;
+#[path = "database/prefix.rs"]
+mod prefix;
 pub(crate) mod protocol;
+pub(crate) use prefix::capture_closed_source;
+#[cfg(test)]
+pub(crate) use prefix::{CapturedPrefix, capture_source_resuming};
+pub(crate) use prefix::{CheckpointTail, FailedPrefix, inspect_failed_prefix};
+pub(crate) use prefix::{FailedRound, inspect_failed_round};
+pub(crate) use prefix::{FailedTargets, inspect_failed_next_inventory, inspect_failed_targets};
+pub(crate) use prefix::{SourcePrefixUnsealed, SourcePrefixVerifier, capture_source_prefix};
 
 pub(crate) struct Captured {
     pub(crate) binding: Value,
@@ -110,21 +119,10 @@ fn capture_created<T: Transport>(
         stage: "inputs",
         source,
         require_fresh,
+        prefix: None,
+        resuming: None,
     };
-    let result = capture.collect();
-    if let Err(error) = &result {
-        let mut failure = json!({
-            "format_version": 1, "status": "side_inventory_failed", "stage": capture.stage,
-            "error_type": "RustError", "remote_writes": 0,
-            "target_ready": false, "clone_verified": false,
-        });
-        if let Some(error) = error.downcast_ref::<evidence::VerificationError>() {
-            failure["error_type"] = json!("DatabaseVerificationError");
-            failure["database_verification"] = error.details.clone();
-        }
-        json_io::write_new(&directory.join("failure.json"), &failure)?;
-    }
-    result
+    capture.run()
 }
 
 struct Capture<'a, T, F> {
@@ -137,6 +135,8 @@ struct Capture<'a, T, F> {
     stage: &'static str,
     source: Option<&'a SourceBinding<'a>>,
     require_fresh: bool,
+    prefix: Option<prefix::Responses>,
+    resuming: Option<prefix::resume::Before>,
 }
 
 #[derive(PartialEq)]
@@ -146,11 +146,45 @@ struct Round {
 }
 
 impl<T: Transport, F: Fn() -> Result<()>> Capture<'_, T, F> {
+    fn run(&mut self) -> Result<Captured> {
+        let result = match self.collect() {
+            Err(original) if self.prefix.is_some() => {
+                if let Err(close) = (self.checkpoint)() {
+                    return Err(Box::new(prefix::GuardFailure { original, close }));
+                }
+                Err(original)
+            }
+            result => result,
+        };
+        if let Err(error) = &result {
+            let mut failure = json!({
+                "format_version": 1, "status": "side_inventory_failed", "stage": self.stage,
+                "error_type": "RustError", "remote_writes": 0,
+                "target_ready": false, "clone_verified": false,
+            });
+            if let Some(error) = error.downcast_ref::<evidence::VerificationError>() {
+                failure["error_type"] = json!("DatabaseVerificationError");
+                failure["database_verification"] = error.details.clone();
+            }
+            json_io::write_new(&self.directory.join("failure.json"), &failure)?;
+        }
+        result
+    }
+
     fn collect(&mut self) -> Result<Captured> {
         self.stage = "binding_before";
         let before = self.binding()?;
-        self.evidence
-            .write(self.directory, "binding-before.json", &before)?;
+        if self
+            .prefix
+            .as_ref()
+            .is_some_and(|prefix| prefix.binding != before)
+        {
+            return Err("数据库续行前绑定变化".into());
+        }
+        if self.prefix.is_none() {
+            self.evidence
+                .write(self.directory, "binding-before.json", &before)?;
+        }
         self.stage = "inventory_before";
         let first = self.observe("before", &before)?;
         self.stage = "inventory_after";
@@ -182,14 +216,35 @@ impl<T: Transport, F: Fn() -> Result<()>> Capture<'_, T, F> {
         let databases = model::databases(self.context)?;
         self.verify_databases(&databases)?;
         let backend = self.context.execution_backend()?;
-        let mut round = Round {
-            raw: BTreeMap::new(),
-            observations: BTreeMap::new(),
+        let resuming = if phase == "before" {
+            self.resuming.take()
+        } else {
+            None
         };
-        let mut schemas = None;
+        let (mut round, next_inventory) = resuming.map_or_else(
+            || {
+                (
+                    Round {
+                        raw: BTreeMap::new(),
+                        observations: BTreeMap::new(),
+                    },
+                    None,
+                )
+            },
+            |resuming| (resuming.round, resuming.next_inventory),
+        );
+        let mut schemas = round
+            .raw
+            .values()
+            .next()
+            .map(model::fingerprints)
+            .transpose()?;
         for (key, _, _) in KEYS {
             if self.binding()? != *expected {
                 return Err("调用库存 CLI 前来源或配置已变化".into());
+            }
+            if round.raw.contains_key(key) {
+                continue;
             }
             let name = format!("{phase}-target-{key}.json");
             let path = self.directory.join(&name);
@@ -203,7 +258,9 @@ impl<T: Transport, F: Fn() -> Result<()>> Capture<'_, T, F> {
                 checkpoint: self.checkpoint,
                 directory: self.directory,
             };
-            self.evidence.inventory(&port, &path)?;
+            if next_inventory.as_deref() != Some(key) {
+                self.evidence.inventory(&port, &path)?;
+            }
             let raw = json_io::read(&path)?;
             let owners = self.owners(&databases[key])?;
             let observed = model::observation(
@@ -220,7 +277,9 @@ impl<T: Transport, F: Fn() -> Result<()>> Capture<'_, T, F> {
             schemas = Some(fingerprints);
             self.artifacts
                 .insert(name.clone(), evidence::descriptor(&path)?);
-            self.evidence.track(self.directory, &name)?;
+            if next_inventory.as_deref() != Some(key) {
+                self.evidence.track(self.directory, &name)?;
+            }
             round.raw.insert(key.into(), raw);
             round.observations.insert(key.into(), observed);
         }
@@ -228,7 +287,15 @@ impl<T: Transport, F: Fn() -> Result<()>> Capture<'_, T, F> {
         Ok(round)
     }
 
-    fn owners(&mut self, database: &Value) -> Result<Vec<Value>> {
+    fn query(&mut self, database: &Value, check: &str) -> Result<String> {
+        if let Some(response) = self
+            .prefix
+            .as_mut()
+            .and_then(|prefix| prefix.take(database, check))
+        {
+            (self.checkpoint)()?;
+            return Ok(response);
+        }
         let port = evidence::Port {
             configuration: self.source.and_then(|source| source.configuration),
             side: self
@@ -239,7 +306,11 @@ impl<T: Transport, F: Fn() -> Result<()>> Capture<'_, T, F> {
             checkpoint: self.checkpoint,
             directory: self.directory,
         };
-        let response = self.evidence.mysql(&port, database, "ownership")?;
+        self.evidence.mysql(&port, database, check)
+    }
+
+    fn owners(&mut self, database: &Value) -> Result<Vec<Value>> {
+        let response = self.query(database, "ownership")?;
         let rows = model::owners(&response)
             .map_err(|_| evidence::mismatch("ownership", database, &response))?;
         if rows
@@ -253,17 +324,7 @@ impl<T: Transport, F: Fn() -> Result<()>> Capture<'_, T, F> {
     fn verify_databases(&mut self, databases: &BTreeMap<String, Value>) -> Result<()> {
         for (key, _, _) in KEYS {
             let db = &databases[key];
-            let port = evidence::Port {
-                configuration: self.source.and_then(|source| source.configuration),
-                side: self
-                    .source
-                    .map_or(crate::cli::CloneSide::Target, |source| source.side),
-                context: self.context,
-                transport: self.transport,
-                checkpoint: self.checkpoint,
-                directory: self.directory,
-            };
-            let response = self.evidence.mysql(&port, db, "identity")?;
+            let response = self.query(db, "identity")?;
             let identity = response.split('\t').collect::<Vec<_>>();
             if identity
                 != [

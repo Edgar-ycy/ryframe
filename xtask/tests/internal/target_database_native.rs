@@ -23,6 +23,8 @@ use crate::{
     },
 };
 
+#[path = "target_database_native/prefix.rs"]
+mod prefix;
 #[path = "target_database_native/publication.rs"]
 mod publication;
 

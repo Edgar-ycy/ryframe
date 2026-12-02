@@ -1,6 +1,5 @@
 //! 来源运行收据与原始行证据只读取同代文件；不承担远端写入。
 use super::super::super::inventory;
-use super::super::super::pre_producer_attempt;
 use super::{documents, model};
 use crate::utc_timestamp::now_rfc3339;
 use crate::{
@@ -73,8 +72,8 @@ pub(super) fn create(args: &Value) -> Result<Value> {
     if !args["recovery"].is_null() {
         value["recovery"] = args["recovery"].clone();
     }
-    if pre_producer_attempt::is_retry_directory(&directory) {
-        value["retry"] = common::binding(&directory.join(pre_producer_attempt::INTENT))?;
+    if source_runtime::is_retry_directory(&directory) {
+        value["retry"] = common::binding(&directory.join(source_runtime::RETRY_INTENT))?;
     }
     Ok(value)
 }
@@ -145,8 +144,8 @@ pub(super) fn schema(args: &Value) -> Result<Value> {
         ],
         "来源生产者绑定",
     )?;
-    let retry = pre_producer_attempt::is_retry_directory(&directory);
-    if !pre_producer_attempt::is_verification_directory(&directory)
+    let retry = source_runtime::is_retry_directory(&directory);
+    if !source_runtime::is_verification_directory(&directory)
         || !matches!(value["format_version"].as_u64(), Some(3 | 4))
         || value["kind"] != "restore-source-runtime"
         || value["status"] != "source_runtime_verified"

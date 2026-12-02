@@ -2,14 +2,16 @@
 use std::{collections::BTreeMap, path::Path, time::Duration};
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
-use super::{binding, producer::launch, ready};
+use super::{binding, producer::launch, ready, resume_attempt::Resume};
 use crate::utc_timestamp::now_rfc3339;
 use crate::{
     Result,
     recovery::clone::native::{
         export::transport::{CommandSpec, StdoutTarget, Transport},
         json as document,
+        resources::common,
         s3::app_configuration,
         target_verify::{
             input::{request, request_physical},
@@ -41,6 +43,7 @@ pub(super) struct Resources<'a, T> {
     pub output: &'a Path,
     pub transport: &'a T,
     pub checkpoint: &'a dyn Fn() -> Result<()>,
+    pub(super) resume: Option<&'a Resume>,
 }
 
 impl<T: Transport> Resources<'_, T> {
@@ -173,15 +176,26 @@ impl<T: Transport> Resources<'_, T> {
         checked_redis_read(result, (self.checkpoint)())
     }
 
-    pub(super) fn login_before(&self) -> Result<(Vec<u8>, u64)> {
+    pub(super) fn login_before(&self, original: Option<&Value>) -> Result<(Vec<u8>, u64)> {
+        let path = self.output.join("login-before.tsv");
+        if let Some(original) = original {
+            verify_original_login_before(self.backend, &path, original)?;
+        }
         let raw = self.login_query("all", Value::Null)?;
         let evidence = self.policy("login-row-evidence", json!({"raw":raw}))?;
         let bytes = hex::decode(document::text(&evidence["hex"], "登录前像字节")?)?;
-        launch::write_bytes(&self.output.join("login-before.tsv"), &bytes)?;
-        Ok((
-            bytes,
-            evidence["upper_id"].as_u64().ok_or("登录前像上界无效")?,
-        ))
+        let upper = evidence["upper_id"].as_u64().ok_or("登录前像上界无效")?;
+        if let Some(original) = original {
+            verify_original_login_before(self.backend, &path, original)?;
+            if original["bytes"].as_u64() != Some(bytes.len().try_into()?)
+                || original["sha256"] != hex::encode(Sha256::digest(&bytes))
+            {
+                return Err("当前登录审计与原登录前像不一致".into());
+            }
+        } else {
+            launch::write_bytes(&path, &bytes)?;
+        }
+        Ok((bytes, upper))
     }
 
     fn login_query(&self, selection: &str, upper: Value) -> Result<String> {
@@ -240,6 +254,14 @@ impl<T: Transport> Resources<'_, T> {
         }
         Ok(())
     }
+}
+
+fn verify_original_login_before(backend: &Path, path: &Path, original: &Value) -> Result<()> {
+    let path = common::common_file(backend, path, "原来源登录前像")?;
+    if common::binding(&path)? != *original {
+        return Err("原来源登录前像与登记路径或摘要不一致".into());
+    }
+    Ok(())
 }
 
 fn mysql_failure(receipt: &Path, cause: &str) -> String {

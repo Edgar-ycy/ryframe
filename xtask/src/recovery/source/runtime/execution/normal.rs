@@ -60,7 +60,7 @@ fn step<T: Transport + Sync>(
         "prepare" => {
             std::fs::create_dir(&session.directory)?;
             std::fs::create_dir(&audit)?;
-            if let Some(intent) = &session.retry_intent {
+            if let Some(intent) = session.attempt_intent() {
                 document::write_new(
                     &session.directory.join(pre_producer_attempt::INTENT),
                     intent,
@@ -68,7 +68,7 @@ fn step<T: Transport + Sync>(
             }
         }
         "login-before" => {
-            (s.old_rows, s.upper_id) = resources.login_before()?;
+            (s.old_rows, s.upper_id) = resources.login_before(None)?;
         }
         "capture-before" => {
             (s.before, s.before_image) = session.capture("before")?;

@@ -285,6 +285,7 @@ pub(super) fn database_paths(
     inputs: &[Value],
     observed: &[Value],
     registered: &mut BTreeSet<String>,
+    reused: Option<&reused_prefix::ReusedPrefix>,
 ) -> Result<()> {
     let mut allowed = BTreeSet::new();
     let complete = observed.iter().any(|row| row["path"] == "after/image.json");
@@ -305,7 +306,13 @@ pub(super) fn database_paths(
         let expected = counter(
             original
                 .iter()
-                .map(|name| Ok(database_identity(&relative(directory, name), category)?.0))
+                .map(|name| {
+                    let path = match reused {
+                        Some(prefix) => prefix.physical_record(directory, name),
+                        None => relative(directory, name),
+                    };
+                    Ok(database_identity(&path, category)?.0)
+                })
                 .collect::<Result<Vec<_>>>()?,
         );
         let mut actual = Vec::new();

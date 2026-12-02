@@ -51,14 +51,12 @@ fn verify_retry(
     start: &document::Document,
 ) -> Result<()> {
     let directory = runtime.path.parent().ok_or("来源运行收据缺少父目录")?;
-    let retry_directory = directory
-        .file_name()
-        .is_some_and(|name| name == source_runtime::RETRY_DIRECTORY);
-    if runtime.value.get("retry").is_none() && !retry_directory {
+    let intent_kind = source_runtime::retry_intent_kind(directory);
+    if runtime.value.get("retry").is_none() && intent_kind.is_none() {
         return Ok(());
     }
     check(
-        retry_directory
+        intent_kind.is_some()
             && runtime.path == directory.join("source-runtime.json")
             && runtime.value["format_version"] == 4
             && runtime.value["kind"] == "restore-source-runtime"
@@ -71,6 +69,7 @@ fn verify_retry(
     let intent = inputs.bound(&runtime.value["retry"])?;
     check(
         intent.path == directory.join(source_runtime::RETRY_INTENT)
+            && intent.value["kind"].as_str() == intent_kind
             && intent.value["source_generation"] == document::binding(start),
         "备份来源接续意图不属于同一验证目录或 START",
     )

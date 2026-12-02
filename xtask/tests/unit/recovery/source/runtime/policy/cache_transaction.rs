@@ -48,6 +48,7 @@ fn ordinary_transport_cleanup_rejects_without_resource_calls_or_attempt_publicat
         output: &output,
         transport: &transport,
         checkpoint: &|| Ok(()),
+        resume: None,
     };
     // 仅验证写端口拒绝，不调用父链只读 Redis 观察，也不伪造有效 START。
     let error = resources

@@ -1,17 +1,21 @@
 //! 来源父执行器的真实控制区间；历史事实和当前恢复工具分别绑定，退出不抢锁。
 use super::{
-    environment, images, pre_producer_attempt, producer, ready, resources::Resources, running,
+    environment, images, pre_producer_attempt, producer, ready, resources::Resources,
+    resume_attempt::Resume, running,
 };
 use crate::{
     Result,
     local_test_path::{LocalTestPathKind, validate_local_test_path},
-    recovery::clone::native::{
-        bridge::scope::Scope,
-        export::transport::Transport,
-        json as document,
-        lifecycle::lock::{ProcessGuard, RunLock},
-        resources::common,
-        source,
+    recovery::{
+        clone::native::{
+            bridge::scope::Scope,
+            export::transport::Transport,
+            json as document,
+            lifecycle::lock::{ProcessGuard, RunLock},
+            resources::common,
+            source,
+        },
+        inputs::source_runtime,
     },
 };
 use serde_json::{Value, json};
@@ -34,6 +38,7 @@ pub(in crate::recovery::source) enum Mode<'a> {
     Verify,
     Recover,
     RetryBeforeProducer(&'a Path),
+    ResumeBeforeProducer(&'a Path),
 }
 
 pub(super) struct Session<'a, T> {
@@ -45,7 +50,8 @@ pub(super) struct Session<'a, T> {
     pub environment: BTreeMap<String, String>,
     pub tool: PathBuf,
     pub recover: bool,
-    pub retry_intent: Option<Value>,
+    retry_intent: Option<Value>,
+    resume: Option<Resume>,
     pub scope: Scope,
     pub transport: &'a T,
     original_environment: BTreeMap<String, String>,
@@ -69,7 +75,10 @@ impl<'a, T: Transport> Session<'a, T> {
         transport: &'a T,
     ) -> Result<Self> {
         let recover = matches!(mode, Mode::Recover);
-        let retry = matches!(mode, Mode::RetryBeforeProducer(_));
+        let retry = matches!(
+            mode,
+            Mode::RetryBeforeProducer(_) | Mode::ResumeBeforeProducer(_)
+        );
         if retry {
             validate_local_test_path(start_path, backend, LocalTestPathKind::ExistingFile)?;
             validate_local_test_path(output, backend, LocalTestPathKind::OutputFile)?;
@@ -83,14 +92,14 @@ impl<'a, T: Transport> Session<'a, T> {
         let facts = running::load(backend, &start, true, recover)?;
         let run = PathBuf::from(document::text(&facts["directory"], "来源复制账本")?);
         let generation = PathBuf::from(document::text(&facts["output"], "来源运行代次")?);
-        let directory = if retry {
-            if !super::resources::warm_redis::applies(&facts["request"]) {
-                return Err("仅已登记的暖态来源允许此只读前置失败接续".into());
-            }
-            generation.join(pre_producer_attempt::DIRECTORY)
-        } else {
-            generation.join("verification")
-        };
+        if retry && !super::resources::warm_redis::applies(&facts["request"]) {
+            return Err("仅已登记的暖态来源允许此只读前置失败接续".into());
+        }
+        let directory = generation.join(match mode {
+            Mode::RetryBeforeProducer(_) => source_runtime::RETRY_DIRECTORY,
+            Mode::ResumeBeforeProducer(_) => source_runtime::RESUME_DIRECTORY,
+            Mode::Verify | Mode::Recover => source_runtime::VERIFICATION_DIRECTORY,
+        });
         if output != directory.join("source-runtime.json")
             || output.try_exists()?
             || recover != directory.try_exists()?
@@ -107,6 +116,12 @@ impl<'a, T: Transport> Session<'a, T> {
                 &start,
                 path,
             )?),
+            _ => None,
+        };
+        let resume = match mode {
+            Mode::ResumeBeforeProducer(exit) => {
+                Some(Resume::prepare(backend, &generation, &start, exit)?)
+            }
             _ => None,
         };
         let private: BTreeMap<String, String> =
@@ -143,6 +158,7 @@ impl<'a, T: Transport> Session<'a, T> {
             tool,
             recover,
             retry_intent,
+            resume,
             scope,
             transport,
             original_environment,
@@ -233,12 +249,23 @@ impl<'a, T: Transport> Session<'a, T> {
         self.guard.check()
     }
 
+    pub(super) fn attempt_intent(&self) -> Option<&Value> {
+        self.resume
+            .as_ref()
+            .map(Resume::intent)
+            .or(self.retry_intent.as_ref())
+    }
+
     fn check_predecessor(&self) -> Result<()> {
-        let Some(expected) = &self.retry_intent else {
+        let Some(expected) = self.attempt_intent() else {
             return Ok(());
         };
-        let generation = self.directory.parent().ok_or("来源接续缺少同代目录")?;
-        pre_producer_attempt::check(self.backend, generation, &self.start, expected)?;
+        if let Some(resume) = &self.resume {
+            resume.check(self.backend)?;
+        } else {
+            let generation = self.directory.parent().ok_or("来源接续缺少同代目录")?;
+            pre_producer_attempt::check(self.backend, generation, &self.start, expected)?;
+        }
         if self.directory.try_exists()? {
             let path = common::common_file(
                 self.backend,
@@ -260,12 +287,21 @@ impl<'a, T: Transport> Session<'a, T> {
         );
         #[cfg(not(windows))]
         let checked = self.checkpoint();
-        // 源码、构建与影像持有句柄仍归本会话所有，直到同一控制锁完成释放。
+        let predecessor = self
+            .resume
+            .as_ref()
+            .map_or(Ok(()), |resume| resume.check_full(self.backend));
+        // 源码、构建、影像与前驱持有句柄仍归本会话所有，直到同一控制锁完成释放。
         let released = self.owner.release();
-        match (result,checked,released) {
-            (Ok(value),Ok(()),Ok(())) => Ok(value),
-            (result,checked,released) => Err(format!("来源执行未确认完成；原结果：{}；退出核验：{}；控制锁释放：{}。保留完整现场，禁止自动重放",
-                diagnostic(result.err()),diagnostic(checked.err()),diagnostic(released.err())).into()),
+        match (result, checked, predecessor, released) {
+            (Ok(value), Ok(()), Ok(()), Ok(())) => Ok(value),
+            (result, checked, predecessor, released) => {
+                let prefix = predecessor
+                    .err()
+                    .map_or(String::new(), |error| format!("；原接续封口：{error}"));
+                Err(format!("来源执行未确认完成；原结果：{}；退出核验：{}{prefix}；控制锁释放：{}。保留完整现场，禁止自动重放",
+                    diagnostic(result.err()),diagnostic(checked.err()),diagnostic(released.err())).into())
+            }
         }
     }
 
@@ -283,6 +319,7 @@ impl<'a, T: Transport> Session<'a, T> {
             output,
             transport: self.transport,
             checkpoint,
+            resume: None,
         })
     }
 
@@ -323,7 +360,10 @@ impl<T: Transport + Sync> Session<'_, T> {
         }
         let output = self.directory.join(phase);
         let checkpoint = || self.checkpoint();
-        let resources = self.resources(&output, &checkpoint)?;
+        let mut resources = self.resources(&output, &checkpoint)?;
+        if phase == "before" {
+            resources.resume = self.resume.as_ref();
+        }
         let context = images::capture::context(&resources, &self.facts)?;
         let descriptor =
             images::capture::run(&resources, &context, &self.facts["source"], &self.scope)?;
