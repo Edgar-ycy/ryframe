@@ -15,13 +15,13 @@ pub(crate) mod model;
 #[path = "database/prefix.rs"]
 mod prefix;
 pub(crate) mod protocol;
-pub(crate) use prefix::capture_closed_source;
 #[cfg(test)]
-pub(crate) use prefix::{CapturedPrefix, capture_source_resuming};
-pub(crate) use prefix::{CheckpointTail, FailedPrefix, inspect_failed_prefix};
-pub(crate) use prefix::{FailedRound, inspect_failed_round};
-pub(crate) use prefix::{FailedTargets, inspect_failed_next_inventory, inspect_failed_targets};
-pub(crate) use prefix::{SourcePrefixUnsealed, SourcePrefixVerifier, capture_source_prefix};
+pub(crate) use prefix::{
+    CapturedPrefix, CheckpointTail, FailedPrefix, FailedRound, FailedTargets, SourcePrefixUnsealed,
+    capture_source_prefix, capture_source_resuming, inspect_failed_next_inventory,
+    inspect_failed_prefix, inspect_failed_round, inspect_failed_targets,
+};
+pub(crate) use prefix::{SourcePrefixVerifier, capture_closed_source};
 
 pub(crate) struct Captured {
     pub(crate) binding: Value,

@@ -456,11 +456,9 @@ pub(super) fn mysql_arguments(
 }
 
 pub(crate) fn mysql_client_arguments(database: &Value) -> Result<Vec<String>> {
+    let defaults_file = text(&database["defaults_file"], "数据库凭据路径")?;
     Ok(vec![
-        format!(
-            "--defaults-file={}",
-            text(&database["defaults_file"], "数据库凭据路径")?
-        ),
+        format!("--defaults-file={defaults_file}"),
         format!("--database={}", text(&database["database"], "物理库名")?),
         "--batch".into(),
         "--raw".into(),
@@ -584,11 +582,9 @@ fn file_secrets(value: &Value, sensitive: bool, result: &mut Vec<String>) {
                 file_secrets(value, sensitive, result);
             }
         }
-        Value::Array(values) => {
-            for value in values {
-                file_secrets(value, sensitive, result);
-            }
-        }
+        Value::Array(values) => values
+            .iter()
+            .for_each(|value| file_secrets(value, sensitive, result)),
         _ => {}
     }
 }

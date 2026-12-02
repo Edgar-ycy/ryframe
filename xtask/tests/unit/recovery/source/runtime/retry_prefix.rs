@@ -385,7 +385,7 @@ fn closed_verification_binds_failure_bytes_identity_and_single_link() {
         let backup = closed.databases.join("original-failed.json");
         match case {
             "bytes" => {
-                let mut bytes = original.clone();
+                let mut bytes = original;
                 bytes.push(b'\n');
                 fs::write(&path, bytes).unwrap();
             }

@@ -247,7 +247,7 @@ fn interrupted_paths_accept_only_the_registered_h97_source_and_owner() {
         ),
         (generation.clone(), observer.join("other"), owner.clone()),
         (
-            generation.clone(),
+            generation,
             observer.to_path_buf(),
             owner.with_file_name("other.json"),
         ),

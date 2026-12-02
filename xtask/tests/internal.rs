@@ -308,6 +308,8 @@ mod target_authority_native;
 mod target_configuration_fixture;
 #[path = "internal/target_database_native.rs"]
 mod target_database_native;
+#[path = "internal/target_database_native/protocol.rs"]
+mod target_database_native_protocol;
 #[path = "internal/target_evidence_aggregate.rs"]
 mod target_evidence_aggregate_tests;
 #[path = "internal/target_fresh_status.rs"]

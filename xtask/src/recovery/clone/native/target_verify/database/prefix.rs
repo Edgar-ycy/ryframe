@@ -2,21 +2,24 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 use serde_json::{Value, json};
 
-use super::super::super::{
-    digest, export::transport::Transport, json as json_io, resources::common,
-};
+#[cfg(test)]
+use super::super::super::export::transport::Transport;
+use super::super::super::{digest, json as json_io, resources::common};
 use super::super::{input::request::KEYS, storage::StorageInputs};
 use super::{Capture, Captured, SourceBinding, binding, evidence, model};
-use crate::{Result, cli::CloneSide};
+use crate::Result;
+#[cfg(test)]
+use crate::cli::CloneSide;
 
 #[path = "prefix/round.rs"]
 mod round;
+#[cfg(test)]
 pub(crate) use round::{FailedRound, inspect_failed_round};
 #[path = "prefix/targets.rs"]
 mod targets;
-pub(crate) use targets::{
-    FailedNextInventory, FailedTargets, inspect_failed_next_inventory, inspect_failed_targets,
-};
+pub(crate) use targets::{FailedNextInventory, FailedTargets};
+#[cfg(test)]
+pub(crate) use targets::{inspect_failed_next_inventory, inspect_failed_targets};
 
 #[path = "prefix/resume.rs"]
 pub(super) mod resume;
@@ -76,6 +79,7 @@ impl Responses {
 }
 
 /// 只复用首轮固定四库身份和归属核验；完整库存的两轮采集仍由原收集器执行。
+#[cfg(test)]
 pub(crate) fn capture_source_prefix<T: Transport>(
     context: &StorageInputs<'_>,
     directory: &Path,
@@ -121,10 +125,12 @@ struct Originals {
 }
 
 impl Originals {
+    #[cfg(test)]
     fn read(context: &StorageInputs<'_>, directory: &Path) -> Result<Self> {
         Self::read_as(context, directory, false)
     }
 
+    #[cfg(test)]
     fn read_as(context: &StorageInputs<'_>, directory: &Path, failure: bool) -> Result<Self> {
         let maximum = 1 + KEYS.len() * 2 * 3 + usize::from(failure);
         Self::read_members(context, directory, maximum, |name| {
@@ -162,6 +168,7 @@ impl Originals {
         Ok(Self { directory, files })
     }
 
+    #[cfg(test)]
     fn check(&self, directory: &Path) -> Result<()> {
         if common::device_inode_for(directory, &fs::symlink_metadata(directory)?)? != self.directory
         {
@@ -210,6 +217,7 @@ fn record_name(name: &str) -> bool {
         })
 }
 
+#[cfg(test)]
 fn admit(
     context: &StorageInputs<'_>,
     directory: &Path,
@@ -228,6 +236,7 @@ fn admit(
 }
 
 /// 自然失败只读接纳结果；失败尾部不计为成功，也不授予重发或续写资格。
+#[cfg(test)]
 #[derive(PartialEq)]
 pub(crate) struct FailedPrefix {
     pub(crate) binding: Value,
@@ -238,6 +247,7 @@ pub(crate) struct FailedPrefix {
     originals: Originals,
 }
 
+#[cfg(test)]
 #[derive(PartialEq)]
 pub(crate) struct CheckpointTail {
     pub(crate) position: usize,
@@ -248,6 +258,7 @@ pub(crate) struct CheckpointTail {
     pub(crate) stdout: Value,
 }
 
+#[cfg(test)]
 impl FailedPrefix {
     pub(crate) fn verify(
         &self,
@@ -262,6 +273,7 @@ impl FailedPrefix {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn inspect_failed_prefix(
     context: &StorageInputs<'_>,
     directory: &Path,
@@ -300,6 +312,7 @@ pub(crate) fn inspect_failed_prefix(
     })
 }
 
+#[cfg(test)]
 fn analyze(
     context: &StorageInputs<'_>,
     directory: &Path,

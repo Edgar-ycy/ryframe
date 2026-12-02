@@ -53,6 +53,9 @@ pub mod recovery_inputs_fixture;
 #[path = "../tests/internal/recovery_inputs_support.rs"]
 pub mod recovery_inputs_support;
 #[cfg(test)]
+#[path = "../tests/internal/target_database_native.rs"]
+mod target_database_native;
+#[cfg(test)]
 #[path = "../tests/support/target_fixture_services.rs"]
 pub mod target_fixture_services;
 #[cfg(test)]

@@ -1,17 +1,27 @@
-//! 只读接纳已完成首轮、在后轮开场失败且没有新尾部的原始库存。
+//! 核验首轮库存命令，供测试验证已完成首轮但没有后轮尾部的原始库存。
+#[cfg(test)]
 use std::{collections::BTreeMap, path::Path};
 
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 
+#[cfg(test)]
 use super::super::Round;
+use super::json_io;
+#[cfg(test)]
 use super::{
     KEYS, Originals, SourceBinding, SourcePrefixVerifier, StorageInputs, binding, common, evidence,
-    expected_commands, json_io, model, record_name, sealed_response, validate_response,
+    expected_commands, model, record_name, sealed_response, validate_response,
 };
-use crate::{Result, cli::CloneSide};
+use crate::Result;
+#[cfg(test)]
+use crate::cli::CloneSide;
 
+#[cfg(test)]
 const MEMBERS: usize = KEYS.len() * (5 * 3 + 2) + 2;
 
+#[cfg(test)]
 #[derive(PartialEq)]
 pub(crate) struct FailedRound {
     pub(crate) binding: Value,
@@ -21,6 +31,7 @@ pub(crate) struct FailedRound {
     round: Round,
 }
 
+#[cfg(test)]
 impl FailedRound {
     pub(crate) fn raw(&self) -> &BTreeMap<String, Value> {
         &self.round.raw
@@ -44,6 +55,7 @@ impl FailedRound {
 }
 
 /// 不执行命令、不授予续写资格；调用方须保持同代授权和完整原件保护。
+#[cfg(test)]
 pub(crate) fn inspect_failed_round(
     context: &StorageInputs<'_>,
     directory: &Path,
@@ -85,6 +97,7 @@ pub(crate) fn inspect_failed_round(
     })
 }
 
+#[cfg(test)]
 fn read_originals(context: &StorageInputs<'_>, directory: &Path) -> Result<Originals> {
     let originals = Originals::read_members(context, directory, MEMBERS, |name| {
         matches!(name, "binding-before.json" | "failure.json")
@@ -99,6 +112,7 @@ fn read_originals(context: &StorageInputs<'_>, directory: &Path) -> Result<Origi
     Ok(originals)
 }
 
+#[cfg(test)]
 fn read_round(
     context: &StorageInputs<'_>,
     directory: &Path,
@@ -143,6 +157,7 @@ fn read_round(
     Ok(round)
 }
 
+#[cfg(test)]
 fn read_commands(
     context: &StorageInputs<'_>,
     directory: &Path,
