@@ -17,6 +17,9 @@ pub(crate) mod cache_port;
 mod completed;
 #[path = "history/export.rs"]
 mod export;
+#[cfg(windows)]
+#[path = "history/h97_request.rs"]
+mod h97_request;
 #[path = "history/lineage.rs"]
 pub(in crate::recovery::source::evidence) mod lineage;
 #[path = "history/prelaunch.rs"]
@@ -103,6 +106,10 @@ pub(in crate::recovery::source::evidence) fn resolve_published_storage(
     live: bool,
     arm: Option<&Active<'_>>,
 ) -> Result<Value> {
+    #[cfg(windows)]
+    if arm.is_none() && h97_request::select(backend, run, state, descriptor, &mut source, live)? {
+        return Ok(source);
+    }
     let history = resolution::inspect(backend, run, state, descriptor, arm)?;
     let selected = model(
         "resolve-plan",

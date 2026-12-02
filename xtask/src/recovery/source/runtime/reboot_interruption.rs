@@ -6,8 +6,20 @@ use serde_json::Value;
 use crate::{Result, cli::SeedSourceOptions};
 
 #[cfg(windows)]
+#[path = "reboot_interruption/continuation.rs"]
+mod continuation;
+#[cfg(windows)]
 #[path = "reboot_interruption/ledger.rs"]
 mod ledger;
+
+#[cfg(windows)]
+pub(in crate::recovery::source::evidence) fn authorize_continuation(
+    backend: &Path,
+    run: &Path,
+    attempts: &[Value],
+) -> Result<Option<Value>> {
+    continuation::authorize(backend, run, attempts)
+}
 #[cfg(windows)]
 #[path = "reboot_interruption/windows.rs"]
 mod windows;
