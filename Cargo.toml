@@ -64,7 +64,7 @@ http-body-util = "0.1"
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 
 image = { version = "0.25", default-features = false }
-calamine = { version = "0.38.0" }
+calamine = { version = "0.39.0" }
 rust_xlsxwriter = { version = "0.100.0" }
 utoipa = { version = "6.0.0", features = ["axum_extras", "time"] }
 utoipa-swagger-ui = { version = "10.0.2", default-features = false, features = ["vendored"] }

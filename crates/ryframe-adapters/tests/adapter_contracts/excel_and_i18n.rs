@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 #[cfg(feature = "spreadsheet")]
 use calamine::{Reader, open_workbook_auto};
 #[cfg(feature = "spreadsheet")]
-use ryframe_adapters::excel::{IncrementalExcelWriter, XLSX_MAX_DATA_ROWS};
+use ryframe_adapters::excel::{ExcelImporter, IncrementalExcelWriter, XLSX_MAX_DATA_ROWS};
 use ryframe_adapters::i18n::LocalizerLoader;
 #[cfg(feature = "spreadsheet")]
 use ryframe_kernel::AppError;
@@ -62,9 +62,8 @@ fn incremental_writer_consumes_batches_and_removes_artifact_on_drop() {
     assert_eq!(artifact.input_bytes(), 8);
     assert!(artifact.size() > 0);
     let artifact_path = artifact.path().to_path_buf();
-    let expected_sha256 = hex::encode(Sha256::digest(
-        std::fs::read(&artifact_path).expect("读取表格产物"),
-    ));
+    let bytes = std::fs::read(&artifact_path).expect("读取表格产物");
+    let expected_sha256 = hex::encode(Sha256::digest(&bytes));
     assert_eq!(artifact.sha256(), expected_sha256);
     let mut workbook = open_workbook_auto(&artifact_path).expect("打开工作簿");
     let range = workbook.worksheet_range("测试").expect("读取工作表");
@@ -73,6 +72,22 @@ fn incremental_writer_consumes_batches_and_removes_artifact_on_drop() {
         range.get_value((2, 1)).map(ToString::to_string),
         Some("乙".into())
     );
+    ExcelImporter::validate_headers_from_bytes(&bytes, Some("测试"), HEADERS)
+        .expect("校验中文表头");
+    let imported = ExcelImporter::read_rows_from_bytes::<BTreeMap<String, String>>(&bytes, None)
+        .expect("逐行导入表格");
+    let rows: Vec<_> = imported
+        .iter()
+        .map(|row| {
+            let values = row.value.as_ref().expect("反序列化导入行");
+            (
+                row.row_number,
+                values["编号"].as_str(),
+                values["名称"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(rows, [(2, "1", "甲"), (3, "2", "乙")]);
 
     drop(workbook);
     drop(artifact);
