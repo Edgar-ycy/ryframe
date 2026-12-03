@@ -21,6 +21,7 @@ const PREFIX_SHA: &str = "981139260bb99bf48fbdddbd4930d43d4f07d00e332d3fc8cf9c08
 const START_SHA: &str = "050860e4ce8c88756b45e9d129a41df31d8903ddea7b1ef6ac6bb67c1f753acc";
 const OWNER_SHA: &str = "f92df27b74f9d9db37bb93a396602185156e7144fdf4a62309c5d369489b90cc";
 const REQUEST_SHA: &str = "70b625d793badd10f379ef4180c79ea212811a1700e42318a7a6e1e9689d54c0";
+const COPY_AT_S30_EXIT: &str = "95e7acd6d8dd5ec2fd90f5d5f161e586f2771ac956415ea100a7869bd456435d";
 const BOOT_DRIFT: u64 = 60 * 10_000_000;
 
 pub(super) struct Authority {
@@ -29,6 +30,7 @@ pub(super) struct Authority {
     redis_members: [Value; 2],
     storage_identity: Value,
     storage_request: Value,
+    interrupted_successor: bool,
 }
 
 /// 历史重读只访问原文件与账本，不查询主机进程、监听或服务。
@@ -107,12 +109,36 @@ pub(super) fn read(context: &Context) -> Result<Authority> {
         redis_members,
         storage_identity: rustfs["storage"]["identity"].clone(),
         storage_request: request,
+        interrupted_successor: false,
     })
 }
 
-pub(super) fn verify_saved(context: &Context, evidence: &Value) -> Result<()> {
+pub(super) fn read_successor(context: &Context, previous: &Value) -> Result<Authority> {
+    let mut authority = read(context)?;
+    let evidence = history::retained_redis::s30_interruption(&context.run, previous)?;
     require(
-        read(context)?.evidence == *evidence,
+        evidence["original_authority"] == authority.evidence,
+        "S30失败接续未继承已登记的原移交权威",
+    )?;
+    let runtime = history::retained_redis::runtime(&context.run, previous)?;
+    authority.redis_members = [runtime["supervisor"].clone(), runtime["process"].clone()];
+    let previous = common::read_bound(&context.backend, previous, "原 S30 外层结果")?;
+    let successor = common::read_bound(&context.backend, &previous["successor"], "原 S30 后继")?;
+    let registered = common::read_bound(&context.backend, &successor["authority"], "原 S30 准入")?;
+    authority.boot = registered["admission"]["boot_after"].clone();
+    authority.evidence = evidence;
+    authority.interrupted_successor = true;
+    Ok(authority)
+}
+
+pub(super) fn verify_saved(context: &Context, evidence: &Value) -> Result<()> {
+    let authority = if evidence["kind"] == "h-retained-redis-s30-interruption" {
+        read_successor(context, &evidence["previous"])?
+    } else {
+        read(context)?
+    };
+    require(
+        authority.evidence == *evidence,
         "已保存Redis接续权威或原件绑定变化",
     )
 }
@@ -125,8 +151,12 @@ impl Authority {
     /// 仅用于新Redis启动前的准入；启动后调用方改用check_storage。
     pub(super) fn admit(&self, runtime: &mut dyn Runtime, context: &Context) -> Result<Value> {
         self.check_storage(runtime, context)?;
-        let proof = live_admission(runtime, self)
-            .map_err(|error| stage_error(error, "无法核对当前内核、原Redis退出和端口状态"))?;
+        let proof = if self.interrupted_successor {
+            live_successor_admission(runtime, self)
+        } else {
+            live_admission(runtime, self)
+        }
+        .map_err(|error| stage_error(error, "无法核对当前内核、原Redis退出和端口状态"))?;
         self.check_storage(runtime, context)?;
         Ok(proof)
     }
@@ -134,10 +164,51 @@ impl Authority {
     /// 启动后仍核原R98和固定历史，不要求新Redis的端口空闲。
     pub(super) fn check_storage(&self, runtime: &mut dyn Runtime, context: &Context) -> Result<()> {
         verify_saved(context, &self.evidence)?;
+        if self.interrupted_successor {
+            check_copy_before_start()?;
+        }
         check_running_storage(runtime, self)
             .map_err(|error| stage_error(error, "无法核对R98 RustFS实时进程、命令或监听"))?;
         verify_saved(context, &self.evidence)
     }
+}
+
+fn check_copy_before_start() -> Result<()> {
+    let copy = Path::new(COPY);
+    require(
+        common::binding(&copy.join("state.json"))?["sha256"] == COPY_AT_S30_EXIT
+            && !copy.join("g0099").try_exists()?
+            && !copy.join("g0100").try_exists()?,
+        "S30退出后原复制账本或无业务启动的边界已变化",
+    )
+}
+
+fn live_successor_admission(runtime: &mut dyn Runtime, authority: &Authority) -> Result<Value> {
+    let before = runtime.call("host-boot-proof", json!({}))?;
+    let boot = boot_ticks(&authority.boot)?;
+    require(
+        boot_ticks(&before)?.abs_diff(boot) <= BOOT_DRIFT,
+        "S30失败后的实际主机启动不同于已登记的S30",
+    )?;
+    let mut current = [Value::Null, Value::Null];
+    for (observed, member) in current.iter_mut().zip(&authority.redis_members) {
+        *observed = runtime.call("identity", json!({"pid":member["pid"]}))?;
+    }
+    common::require_closed_runtime_ports(
+        "http://127.0.0.1:24320",
+        "http://127.0.0.1:24330/readyz",
+    )?;
+    require(
+        runtime.call("redis-port-closed", json!({"port":24370}))? == true,
+        "S30 Redis端口仍被监听，禁止接续",
+    )?;
+    let after = runtime.call("host-boot-proof", json!({}))?;
+    history::retained_redis::verify_s31_admission(
+        &authority.boot,
+        &authority.redis_members,
+        &json!({"boot_before":before,"boot_after":after,"current_members":current}),
+    )?;
+    Ok(json!({"boot_before":before,"boot_after":after,"current_members":current}))
 }
 
 struct Records {

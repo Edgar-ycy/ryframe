@@ -265,18 +265,20 @@ fn retained_redis(backend: &Path, run: &Path, records: &Records) -> Result<Value
                 && row["status"] == "passed"
         })
         .collect::<Vec<_>>();
-    let [successor] = successors.as_slice() else {
-        return Err("h来源接续必须使用同一原夹具唯一成功S30".into());
+    let (first, successor) = match successors.as_slice() {
+        [first] => (*first, *first),
+        [first, successor] if successor["number"] == 31 => (*first, *successor),
+        _ => return Err("h来源接续必须使用原S30或S30的唯一已核定S31".into()),
     };
     let descriptor = &successor["result"];
     require(
-        successor["number"] == 30
-            && descriptor["sha256"] == REDIS_SHA
+        first["number"] == 30
+            && first["result"]["sha256"] == REDIS_SHA
             && projection["retained_redis_successor"] == *descriptor
             && projection["rustfs_handoff"] == *handoff_binding
             && projection["closed"] == false
             && projection["external_recovery"].is_null(),
-        "原夹具S30与移交或当前历史状态不同",
+        "原夹具Redis与移交或当前历史状态不同",
     )?;
     let handoff = common::read_bound(backend, handoff_binding, "原S29移交")?;
     require(
@@ -291,11 +293,11 @@ fn retained_redis(backend: &Path, run: &Path, records: &Records) -> Result<Value
         runtime["format_version"] == 3
             && runtime["redis"]["platform"] == "windows"
             && runtime["redis"]["port"] == 24370,
-        "原S30没有保留Windows Redis和原24370端口",
+        "原Redis后继没有保留Windows Redis和原24370端口",
     )?;
     require(
         state::load(service, true)? == saved,
-        "核对S30期间原服务历史变化",
+        "核对Redis后继期间原服务历史变化",
     )?;
     Ok(descriptor.clone())
 }

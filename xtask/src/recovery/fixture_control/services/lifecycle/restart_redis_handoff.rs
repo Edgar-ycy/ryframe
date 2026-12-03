@@ -43,10 +43,36 @@ fn observe(runtime: &mut dyn Runtime, context: &Context) -> Result<Value> {
         super::controller(runtime, context)?.is_null(),
         "原夹具账本上仍有服务控制器",
     )?;
-    let authority = authority::read(context)?;
     let history = context.history(false)?;
     let moved = &history["retained_redis_successor"];
+    let pending = !history["unsettled"].as_array().is_some_and(Vec::is_empty);
+    let attempts = super::state::attempts(&context.value["state"])?;
+    let authority = if pending && attempts.len() == 31 {
+        authority::read_successor(context, moved)?
+    } else {
+        authority::read(context)?
+    };
+    if pending {
+        let outcome = start::observe_failed(runtime, context, &authority)?;
+        context.guard(None)?;
+        return Ok(outcome);
+    }
     if !moved.is_null() {
+        if attempts.len() == 30
+            && context
+                .run
+                .join("lifecycle-0030/redis/failed.json")
+                .try_exists()?
+        {
+            let successor = authority::read_successor(context, moved)?;
+            let admission = successor.admit(runtime, context)?;
+            context.guard(None)?;
+            return Ok(serde_json::json!({
+                "status":"retained_redis_interruption_observed",
+                "owner":context.value["sources"]["state_before"],
+                "authority":successor.evidence(),"admission":admission,"remote_writes":0,
+            }));
+        }
         let services = super::registered(runtime, context, true)?;
         let observed = super::handoff::observe_retired(runtime, &services, false)?;
         authority.check_storage(runtime, context)?;
@@ -55,11 +81,6 @@ fn observe(runtime: &mut dyn Runtime, context: &Context) -> Result<Value> {
             "status":"retained_redis_running","successor":moved,"services":observed,
             "remote_writes":0,
         }));
-    }
-    if !history["unsettled"].as_array().is_some_and(Vec::is_empty) {
-        let outcome = start::observe_failed(runtime, context, &authority)?;
-        context.guard(None)?;
-        return Ok(outcome);
     }
     let admission = authority.admit(runtime, context)?;
     context.guard(None)?;

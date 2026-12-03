@@ -27,14 +27,16 @@ pub(super) fn run(
     let history = context.history(true)?;
     context.require_current_owner(owner_file)?;
     let attempts = state::attempts(&context.value["state"])?;
+    let retained = &history["retained_redis_successor"];
+    let (next, previous) = match (attempts.len(), retained.is_null()) {
+        (29, true) => (30, &history["active_generation"]),
+        (30, false) => (31, retained),
+        _ => return Err(model::error("原 h Redis 接续缺少唯一相邻前驱")),
+    };
     check(
-        attempts.len() == 29
-            && history["retained_redis_successor"].is_null()
-            && history["closed"] == false
-            && history["external_recovery"].is_null(),
-        "仅允许在 h 原移交后接续一次 Redis",
+        history["closed"] == false && history["external_recovery"].is_null(),
+        "仅允许在 h 原移交后的已知运行边界接续 Redis",
     )?;
-    let previous = &history["active_generation"];
     let handoff = &history["rustfs_handoff"];
     let handoff_record = history::evidence::bound(&context.run, handoff)?;
     let copy = Path::new(model::text(&handoff_record["copy_state"], "path")?)
@@ -48,11 +50,15 @@ pub(super) fn run(
         "原夹具仍有控制器",
     )?;
     context.no_unknown()?;
-    let authority = authority::read(context)?;
+    let authority = if next == 31 {
+        authority::read_successor(context, previous)?
+    } else {
+        authority::read(context)?
+    };
     let mut sources = context.sources();
     sources["handoff"] = handoff.clone();
     sources["predecessor"] = previous.clone();
-    let plan = Plan::load(context, copy, &handoff_record, previous)?;
+    let plan = Plan::load(context, copy, &handoff_record, previous, next)?;
     let before = authority.admit(runtime, context)?;
     lifecycle::owned(context, |owner| {
         context.guard(None)?;
@@ -62,7 +68,7 @@ pub(super) fn run(
             &sources,
             owner,
             |number, controller, running, output| {
-                check(number == 30, "原 h Redis 后继仅接受第 30 阶段")?;
+                check(number == next, "原 h Redis 后继序号与准入记录不同")?;
                 let attempt = Attempt {
                     context,
                     copy,
@@ -74,6 +80,7 @@ pub(super) fn run(
                     controller,
                     running,
                     output,
+                    number,
                 };
                 attempt.execute(runtime)
             },
@@ -88,11 +95,26 @@ struct Plan {
 }
 
 impl Plan {
-    fn load(context: &Context, copy: &Path, handoff: &Value, previous: &Value) -> Result<Self> {
-        let generation = history::evidence::restart_generation(&context.run, previous)?;
-        let request = history::evidence::bound(&context.run, &generation["redis"]["request"])?;
+    fn load(
+        context: &Context,
+        copy: &Path,
+        handoff: &Value,
+        previous: &Value,
+        next: u64,
+    ) -> Result<Self> {
+        let (request, runtime) = if next == 31 {
+            let runtime = history::retained_redis::runtime(&context.run, previous)?;
+            let outer = history::evidence::bound(&context.run, previous)?;
+            let generation = history::evidence::bound(&context.run, &outer["successor"])?;
+            let request = history::evidence::bound(&context.run, &generation["redis"]["request"])?;
+            (request, runtime)
+        } else {
+            let generation = history::evidence::restart_generation(&context.run, previous)?;
+            let request = history::evidence::bound(&context.run, &generation["redis"]["request"])?;
+            (request, generation["redis"]["runtime"].clone())
+        };
         let request = lifecycle::restart::redis_request(&json!({
-            "requests":{"redis":request},"runtime":generation["redis"]["runtime"],
+            "requests":{"redis":request},"runtime":runtime,
             "cache_effective":null,
         }))?;
         let markers = source_registration::close::retained_marker_contract(&context.backend, copy)?;
@@ -121,6 +143,7 @@ struct Attempt<'a> {
     controller: &'a Value,
     running: &'a Value,
     output: &'a Path,
+    number: u64,
 }
 
 impl Attempt<'_> {
@@ -160,7 +183,7 @@ impl Attempt<'_> {
         let successor_path = self.output.join("retained-redis.json");
         let generation = json!({
             "format_version":1,"kind":"reference-fixture-retained-redis-successor",
-            "attempt":30,"predecessor":self.sources["predecessor"],"handoff":self.sources["handoff"],
+            "attempt":self.number,"predecessor":self.sources["predecessor"],"handoff":self.sources["handoff"],
             "authority":authority,"redis":{"request":request,"runtime":started},
             "markers_after":binding(&marker_path)?,
         });
@@ -291,14 +314,16 @@ pub(super) fn observe_failed(
 ) -> Result<Value> {
     let attempts = state::attempts(&context.value["state"])?;
     let last = attempts.last().ok_or("原 Redis 接续缺少阶段记录")?;
+    let number = last["number"].as_u64().ok_or("Redis 失败阶段缺少序号")?;
     check(
-        attempts.len() == 30
+        matches!(number, 30 | 31)
+            && attempts.len() as u64 == number
             && last["stage"] == "fixture-services"
             && last["mode"] == OPERATION
             && last["status"] == "failed",
-        "只读核对只接受原 Redis 后继未收妥的第 30 阶段",
+        "只读核对只接受原 Redis 已登记且未收妥的后继阶段",
     )?;
-    let output = context.run.join("lifecycle-0030");
+    let output = context.run.join(format!("lifecycle-{number:04}"));
     let redis = output.join("redis");
     let authority_path = output.join("retained-redis-authority.json");
     let saved_authority = common::binding(&authority_path)?;

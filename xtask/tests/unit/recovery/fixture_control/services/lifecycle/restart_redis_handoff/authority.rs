@@ -78,6 +78,7 @@ fn authority() -> Authority {
         ],
         storage_identity: storage["storage"]["identity"].clone(),
         storage_request: request,
+        interrupted_successor: false,
     }
 }
 

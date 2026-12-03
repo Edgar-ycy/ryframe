@@ -16,6 +16,10 @@ use crate::{
 #[cfg(windows)]
 #[path = "retained_redis/admission.rs"]
 pub(in crate::recovery::fixture_control::services) mod admission;
+#[path = "retained_redis/s31.rs"]
+mod s31;
+#[cfg(windows)]
+pub(in crate::recovery) use s31::{s30_interruption, verify_s31_admission};
 
 const ATTEMPT: u64 = 30;
 const MODE: &str = "restart-redis-after-handoff";
@@ -36,10 +40,16 @@ pub(super) fn validate(
     result: &Value,
     history: &mut Value,
 ) -> Result<()> {
+    let (attempt, predecessor) = match number {
+        30 if history["retained_redis_successor"].is_null() => {
+            (ATTEMPT, &history["active_generation"])
+        }
+        31 => (s31::ATTEMPT, &history["retained_redis_successor"]),
+        _ => return Err("保留 Redis 后继必须按原移交后的固定代次相邻登记".into()),
+    };
     let sources = &item["sources"];
     check(
-        number == ATTEMPT as usize
-            && item["number"] == ATTEMPT
+        item["number"] == attempt
             && item["stage"] == super::STAGE
             && item["mode"] == MODE
             && item["status"] == "passed"
@@ -48,8 +58,7 @@ pub(super) fn validate(
             && history["unsettled"].as_array().is_some_and(Vec::is_empty)
             && history["external_recovery"].is_null()
             && history["restart_predecessor"].is_null()
-            && history["retained_redis_successor"].is_null()
-            && result["predecessor"] == history["active_generation"]
+            && result["predecessor"] == *predecessor
             && result["handoff"] == history["rustfs_handoff"]
             && result["predecessor"] == sources["predecessor"]
             && result["handoff"] == sources["handoff"]
@@ -58,18 +67,27 @@ pub(super) fn validate(
         "保留 Redis 后继必须是原移交的唯一相邻阶段并绑定当前控制器",
     )?;
     check(
-        bound_at(run, &item["result"], &state::result_path(run, ATTEMPT))? == *result,
+        bound_at(run, &item["result"], &state::result_path(run, attempt))? == *result,
         "保留 Redis 后继外层结果已变化",
     )?;
-    read_successor(run, result)?;
+    if attempt == ATTEMPT {
+        read_successor(run, result)?;
+    } else {
+        s31::read(run, result)?;
+    }
     history["retained_redis_successor"] = item["result"].clone();
     Ok(())
 }
 
 /// 从已校验历史投影的外层结果绑定读取 Redis；运行身份由调用方另行检查。
 pub(in crate::recovery) fn runtime(run: &Path, successor_result: &Value) -> Result<Value> {
+    let s31_path = state::result_path(run, s31::ATTEMPT);
+    if path_is(&successor_result["path"], &s31_path) {
+        let outer = bound_at(run, successor_result, &s31_path)?;
+        return s31::read(run, &outer);
+    }
     let outer = bound_at(run, successor_result, &state::result_path(run, ATTEMPT))?;
-    read_successor(run, &outer)
+    Ok(read_successor(run, &outer)?.runtime)
 }
 
 fn bound_at(run: &Path, descriptor: &Value, path: &Path) -> Result<Value> {
@@ -80,7 +98,7 @@ fn bound_at(run: &Path, descriptor: &Value, path: &Path) -> Result<Value> {
     bound(run, descriptor)
 }
 
-fn verify_outer(run: &Path, outer: &Value) -> Result<()> {
+fn verify_outer_shape(run: &Path, outer: &Value) -> Result<()> {
     exact(
         outer,
         &[
@@ -108,20 +126,10 @@ fn verify_outer(run: &Path, outer: &Value) -> Result<()> {
             && outer["services"] == json!({"redis":"running","rustfs":"handed-off"})
             && outer["resources_deleted"] == false,
         "保留 Redis 后继外层结果无效",
-    )?;
-    check(
-        outer["predecessor"]["sha256"] == PREDECESSOR
-            && path_is(&outer["predecessor"]["path"], &state::result_path(run, 28))
-            && outer["handoff"]["sha256"] == HANDOFF,
-        "保留 Redis 后继未绑定已登记的原服务代次与移交结果",
     )
 }
 
-fn read_successor(run: &Path, outer: &Value) -> Result<Value> {
-    verify_outer(run, outer)?;
-    let old = restart_generation(run, &outer["predecessor"])?;
-    let handoff = bound_at(run, &outer["handoff"], &state::result_path(run, 29))?;
-    let root = run.join("lifecycle-0030");
+fn successor_at(run: &Path, root: &Path, outer: &Value, attempt: u64) -> Result<Value> {
     let successor = bound_at(run, &outer["successor"], &root.join("retained-redis.json"))?;
     exact(
         &successor,
@@ -139,13 +147,41 @@ fn read_successor(run: &Path, outer: &Value) -> Result<Value> {
     check(
         successor["format_version"] == 1
             && successor["kind"] == "reference-fixture-retained-redis-successor"
-            && successor["attempt"] == ATTEMPT
+            && successor["attempt"] == attempt
             && successor["predecessor"] == outer["predecessor"]
             && successor["handoff"] == outer["handoff"],
         "保留 Redis 后继内层收据不属于原代次",
     )?;
 
-    let current = verify_redis(run, &root.join("redis"), &successor["redis"], &old["redis"])?;
+    Ok(successor)
+}
+
+struct S30 {
+    record: Value,
+    authority: Value,
+    runtime: Value,
+    contract: String,
+}
+
+fn read_successor(run: &Path, outer: &Value) -> Result<S30> {
+    verify_outer_shape(run, outer)?;
+    check(
+        outer["predecessor"]["sha256"] == PREDECESSOR
+            && path_is(&outer["predecessor"]["path"], &state::result_path(run, 28))
+            && outer["handoff"]["sha256"] == HANDOFF,
+        "保留 Redis 后继未绑定已登记的原服务代次与移交结果",
+    )?;
+    let old = restart_generation(run, &outer["predecessor"])?;
+    let handoff = bound_at(run, &outer["handoff"], &state::result_path(run, 29))?;
+    let root = run.join("lifecycle-0030");
+    let successor = successor_at(run, &root, outer, ATTEMPT)?;
+    let current = verify_redis(
+        run,
+        &root.join("redis"),
+        &successor["redis"],
+        &run.join("lifecycle-0028").join("redis"),
+        &old["redis"],
+    )?;
     let contract = marker_contract(run, &handoff, &old["redis"]["runtime"])?;
     let authority = bound_at(
         run,
@@ -162,19 +198,29 @@ fn read_successor(run: &Path, outer: &Value) -> Result<Value> {
         &contract,
         &outer["remote_writes"],
     )?;
-    Ok(current)
+    Ok(S30 {
+        record: successor,
+        authority,
+        runtime: current,
+        contract,
+    })
 }
 
-fn verify_redis(run: &Path, root: &Path, redis: &Value, old: &Value) -> Result<Value> {
+fn verify_redis(
+    run: &Path,
+    root: &Path,
+    redis: &Value,
+    old_root: &Path,
+    old: &Value,
+) -> Result<Value> {
     exact(redis, &["request", "runtime"])?;
-    let old_root = run.join("lifecycle-0028").join("redis");
     let mut expected = bound_at(run, &old["request"], &old_root.join("request.json"))?;
     let previous = &old["runtime"];
     check(
         expected["format_version"] == 3
             && expected.get("previous_boot_id").is_none()
             && previous["request_sha256"] == digest::plan_hash(&expected)?
-            && path_is(&previous["output"], &old_root),
+            && path_is(&previous["output"], old_root),
         "保留 Redis 后继的原请求或运行收据不匹配",
     )?;
     expected["previous_identity"] = previous["process"].clone();
@@ -448,131 +494,5 @@ fn verify_marker_confirmation(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{binding, verify_marker_authority, verify_marker_confirmation};
-    use crate::recovery::clone::native::{digest, json as json_io};
-    use serde_json::{Value, json};
-    use std::{fs, path::Path};
-
-    fn write(path: &Path, value: &Value) -> Value {
-        json_io::write_new(path, value).unwrap();
-        binding(path).unwrap()
-    }
-
-    #[test]
-    fn authority_requires_the_exact_original_marker_contract() {
-        let mut authority = json!({
-            "format_version":1,"kind":"reference-fixture-retained-redis-authority",
-            "inputs":{},"admission":{},
-            "markers":{"ownership_key":"owner","ownership_value":"scope",
-                "sentinel_key":"sentinel","sentinel_value":"original"}
-        });
-        let digest = digest::plan_hash(&authority["markers"]).unwrap();
-        verify_marker_authority(&authority, &digest).unwrap();
-        authority["markers"]["sentinel_value"] = json!("different");
-        assert!(verify_marker_authority(&authority, &digest).is_err());
-        authority["markers"]["sentinel_value"] = json!("original");
-        authority["unexpected"] = json!(true);
-        assert!(verify_marker_authority(&authority, &digest).is_err());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn admission_requires_a_valid_proof_from_the_original_reboot_window() {
-        let record = |boot: u64| {
-            let seconds = i64::try_from(boot / 10_000_000).unwrap() - 11_644_473_600;
-            let nanos = u32::try_from((boot % 10_000_000 / 10) * 1_000).unwrap();
-            let encoded =
-                crate::utc_timestamp::rfc3339_seconds_or_micros_from_order_key((seconds, nanos))
-                    .unwrap();
-            json!({"format_version":1,"kind":"host-boot-proof","source":"GetTickCount64",
-                "margin_seconds":300,"observed_ticks":boot + 36_000_000_000,
-                "uptime_ticks":36_000_000_000_u64,"boot_ticks":boot,"boot_time":encoded})
-        };
-        let boot = 130_000_000_000_000_019;
-        let original = record(boot);
-        let within = record(boot + 600_000_000);
-        super::verify_boot(&original, &within).unwrap();
-        assert!(super::verify_boot(&original, &record(boot + 600_000_001)).is_err());
-        let mut invalid = within;
-        invalid["source"] = json!("/proc/stat");
-        assert!(super::verify_boot(&original, &invalid).is_err());
-    }
-
-    #[test]
-    fn restored_markers_require_exact_intent_and_two_writes() {
-        let run = tempfile::tempdir().unwrap();
-        let root = run.path().join("lifecycle-0030");
-        fs::create_dir(&root).unwrap();
-        let current = json!({"process":{"pid":42},"redis":{"run_id":"new-run"}});
-        let contract = "a".repeat(64);
-        let authority = json!({"path": root.join("retained-redis-authority.json"),
-            "bytes":90,"sha256":"b".repeat(64)});
-        let intent = write(
-            &root.join("marker-intent.json"),
-            &json!({
-                "format_version":1,"kind":"reference-fixture-retained-redis-marker-intent",
-                "authority":authority,"process":current["process"],"run_id":current["redis"]["run_id"],
-                "contract_sha256":contract,"before":"empty"
-            }),
-        );
-        let after = write(
-            &root.join("markers-after.json"),
-            &json!({
-                "format_version":1,"kind":"reference-fixture-retained-redis-marker-confirmation",
-                "intent":intent,"process":current["process"],"run_id":current["redis"]["run_id"],
-                "contract_sha256":contract,"before":"empty","after":"exact"
-            }),
-        );
-        let successor = json!({"authority":authority,"markers_after":after});
-        let validate = |current: &Value, count: u32| {
-            verify_marker_confirmation(
-                run.path(),
-                &root,
-                &successor,
-                current,
-                &contract,
-                &json!(count),
-            )
-        };
-        validate(&current, 2).unwrap();
-        assert!(validate(&current, 0).is_err());
-        let mut foreign = current.clone();
-        foreign["redis"]["run_id"] = json!("foreign");
-        assert!(validate(&foreign, 2).is_err());
-        fs::write(root.join("marker-intent.json"), b"{}").unwrap();
-        assert!(validate(&current, 2).is_err());
-    }
-
-    #[test]
-    fn retained_markers_require_zero_writes_and_no_intent_file() {
-        let run = tempfile::tempdir().unwrap();
-        let root = run.path().join("lifecycle-0030");
-        fs::create_dir(&root).unwrap();
-        let current = json!({"process":{"pid":42},"redis":{"run_id":"new-run"}});
-        let contract = "a".repeat(64);
-        let after = write(
-            &root.join("markers-after.json"),
-            &json!({
-                "format_version":1,"kind":"reference-fixture-retained-redis-marker-confirmation",
-                "intent":null,"process":current["process"],"run_id":current["redis"]["run_id"],
-                "contract_sha256":contract,"before":"retained","after":"exact"
-            }),
-        );
-        let successor = json!({"markers_after":after});
-        let validate = |count: u32| {
-            verify_marker_confirmation(
-                run.path(),
-                &root,
-                &successor,
-                &current,
-                &contract,
-                &json!(count),
-            )
-        };
-        validate(0).unwrap();
-        assert!(validate(2).is_err());
-        fs::write(root.join("marker-intent.json"), b"{}").unwrap();
-        assert!(validate(0).is_err());
-    }
-}
+#[path = "retained_redis/tests.rs"]
+mod tests;
