@@ -7,8 +7,12 @@ const CHILD_TIMEOUT: Duration = Duration::from_secs(10);
 #[test]
 #[ignore = "仅由 stdin 透传测试作为子进程调用"]
 fn stdin_target() {
-    if let Some(result) = run_trampoline_if_requested() {
-        result.unwrap();
+    let mut arguments = env::args_os();
+    let marker = arguments.next().unwrap();
+    if let Some((in_place, group)) = parse_trampoline_marker(&marker).unwrap() {
+        assert!(in_place, "stdin 夹具只接受原位执行模式");
+        assert_eq!(group, Path::new("/delegated/ryframe-devex-1-2-3"));
+        exec_target(in_place, arguments).unwrap();
         unreachable!("成功的 exec 不会返回");
     }
     for (key, _) in env::vars_os() {

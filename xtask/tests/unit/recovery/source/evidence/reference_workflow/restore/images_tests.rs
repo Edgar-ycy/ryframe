@@ -266,8 +266,51 @@ const OBJECT_PROOFS: [(&str, &str); 2] = [
     ("object-heads/verified.json", "target_object_heads_verified"),
 ];
 
+fn initialize_source(backend: &Path) {
+    // 每个联合像都复核其夹具的真实 Git 来源，避免观察其他测试的临时文件。
+    fs::write(backend.join(".gitignore"), b"/.local-tests/\n").unwrap();
+    fs::write(backend.join("Cargo.toml"), b"[workspace]\n").unwrap();
+    native::source::git(
+        backend,
+        &["init", "--quiet", "--object-format=sha1", "--template="],
+    )
+    .unwrap();
+    native::source::git(
+        backend,
+        &[
+            "-c",
+            "core.autocrlf=false",
+            "add",
+            "--force",
+            "--",
+            ".gitignore",
+            "Cargo.toml",
+        ],
+    )
+    .unwrap();
+    native::source::git(
+        backend,
+        &[
+            "-c",
+            "core.hooksPath=.git/disabled-hooks",
+            "-c",
+            "user.name=reference-images-unit",
+            "-c",
+            "user.email=reference-images-unit@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "-m",
+            "fixture",
+        ],
+    )
+    .unwrap();
+}
+
 struct JointFixture {
     restore: Fixture,
+    scope: Scope,
     target: document::Document,
     initialized_directory: PathBuf,
     initialized: Value,
@@ -279,6 +322,8 @@ struct JointFixture {
 impl JointFixture {
     fn new() -> Self {
         let restore = Fixture::new("base");
+        initialize_source(&restore.backend);
+        let scope = Scope::load(&restore.backend, &[], &[]).unwrap();
         let (_, target) = document::bound_file(
             &restore.backend,
             &restore.args["bindings"]["target_plan"],
@@ -312,6 +357,7 @@ impl JointFixture {
         native::json::write_new(&initialized_directory.join("request.json"), &request).unwrap();
         Self {
             restore,
+            scope,
             target,
             initialized_directory,
             initialized,
@@ -329,7 +375,6 @@ impl JointFixture {
 
     fn capture(
         &self,
-        scope: &Scope,
         phase: Phase,
         expected: &Value,
         actual: &Value,
@@ -353,7 +398,7 @@ impl JointFixture {
                     reference: &self.reference,
                     initialized: &self.initialized,
                     configuration: &self.configuration,
-                    scope,
+                    scope: &self.scope,
                     initialized_directory: &self.initialized_directory,
                     phase_root: &directory,
                 },
@@ -488,7 +533,6 @@ fn record_inventory(backend: &Path, directory: &Path, databases: &Value) -> Resu
 #[test]
 fn complete_joint_before_and_after_bind_four_databases_five_buckets_and_redis() {
     let fixture = JointFixture::new();
-    let scope = Scope::load(&crate::workspace::root_dir(), &[], &[]).unwrap();
     let writes = Cell::new(0);
     let mut evidence = Map::new();
     capture_around_write(
@@ -496,7 +540,6 @@ fn complete_joint_before_and_after_bind_four_databases_five_buckets_and_redis() 
             assert!(phase != Phase::FailureAfter);
             let expected = resource_image(phase);
             fixture.capture(
-                &scope,
                 phase,
                 &expected,
                 &expected,
@@ -552,7 +595,6 @@ fn complete_joint_before_and_after_bind_four_databases_five_buckets_and_redis() 
 
 #[test]
 fn joint_resource_drift_is_recorded_and_blocks_the_affected_phase() {
-    let scope = Scope::load(&crate::workspace::root_dir(), &[], &[]).unwrap();
     for (phase, pointer, replacement) in [
         (
             Phase::Before,
@@ -606,7 +648,6 @@ fn joint_resource_drift_is_recorded_and_blocks_the_affected_phase() {
                 let fresh = resource_image(stage);
                 let observed = if stage == phase { &actual } else { &fresh };
                 fixture.capture(
-                    &scope,
                     stage,
                     &fresh,
                     observed,
@@ -641,12 +682,10 @@ fn joint_resource_drift_is_recorded_and_blocks_the_affected_phase() {
 #[test]
 fn inventory_drift_after_object_observation_keeps_only_the_failure_binding() {
     let fixture = JointFixture::new();
-    let scope = Scope::load(&crate::workspace::root_dir(), &[], &[]).unwrap();
     let expected = resource_image(Phase::After);
     let mut evidence = Map::new();
     let error = fixture
         .capture(
-            &scope,
             Phase::After,
             &expected,
             &expected,
@@ -703,7 +742,6 @@ fn inventory_drift_after_object_observation_keeps_only_the_failure_binding() {
 
 #[test]
 fn object_failure_markers_prevent_acceptance_of_the_parent_image() {
-    let scope = Scope::load(&crate::workspace::root_dir(), &[], &[]).unwrap();
     let phase = Phase::After;
     let expected = resource_image(phase);
     for (failed_proof, after_publication) in [(0, false), (1, false), (1, true)] {
@@ -730,7 +768,6 @@ fn object_failure_markers_prevent_acceptance_of_the_parent_image() {
         let mut evidence = Map::new();
         fixture
             .capture(
-                &scope,
                 phase,
                 &expected,
                 &expected,

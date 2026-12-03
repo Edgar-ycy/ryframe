@@ -72,7 +72,10 @@ fn run_trampoline(
 ) -> Result<()> {
     let group = validate_owned_group(&group)?;
     join_and_verify(&group)?;
+    exec_target(in_place, arguments)
+}
 
+fn exec_target(in_place: bool, arguments: impl IntoIterator<Item = OsString>) -> Result<()> {
     let error = target_command(in_place, arguments)?.exec();
     Err(format!("无法 exec 目标程序：{error}").into())
 }

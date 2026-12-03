@@ -1,6 +1,18 @@
 use std::{error::Error, fmt, path::Path};
 
+#[cfg(target_os = "linux")]
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    process::{Pid, PidfdFlags, pidfd_open},
+};
 use serde_json::{Value, json};
+#[cfg(target_os = "linux")]
+use std::{
+    io,
+    os::fd::OwnedFd,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use super::{super::json::exact, manifest};
 use crate::Result;
@@ -217,7 +229,85 @@ fn proc_start_time(stat: &[u8]) -> Result<&str> {
     Ok(started)
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
+fn platform(pid: u32) -> Result<Option<Value>> {
+    linux_process_with_image(pid, |path| std::fs::read_link(path))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_process_with_image(
+    pid: u32,
+    read_image: impl FnOnce(&Path) -> io::Result<PathBuf>,
+) -> Result<Option<Value>> {
+    let target = Pid::from_raw(i32::try_from(pid)?).ok_or("Linux 进程 PID 无效")?;
+    let fd = match pidfd_open(target, PidfdFlags::empty()) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::SRCH) => return Ok(None),
+        Err(error) => return Err(io::Error::from(error).into()),
+    };
+    let root = Path::new("/proc").join(pid.to_string());
+    let stat = match std::fs::read(root.join("stat")) {
+        Ok(value) => value,
+        Err(error) => return linux_read_failure(&fd, error),
+    };
+    let started = proc_start_time(&stat)?;
+    let executable = match read_image(&root.join("exe")) {
+        Ok(value) => value,
+        Err(error) => return linux_read_failure(&fd, error),
+    };
+    if linux_exited(&fd, Duration::ZERO)? {
+        // 路径按数字 PID 查找，只有原句柄尚未退出时才可采用读取结果。
+        return Ok(None);
+    }
+    Ok(Some(json!({
+        "pid": pid,
+        "started": started,
+        "executable": executable.to_string_lossy(),
+    })))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_read_failure(fd: &OwnedFd, error: io::Error) -> Result<Option<Value>> {
+    if error.kind() == io::ErrorKind::NotFound {
+        // 内核可能先撤下 exe，再使同一 pidfd 可读。
+        match linux_exited(fd, Duration::from_millis(20)) {
+            Ok(true) => return Ok(None),
+            Ok(false) => {}
+            Err(wait) => {
+                return Err(Box::new(ObservationFailure {
+                    observation: error.into(),
+                    wait,
+                }));
+            }
+        }
+    }
+    Err(error.into())
+}
+
+#[cfg(target_os = "linux")]
+fn linux_exited(fd: &OwnedFd, wait: Duration) -> Result<bool> {
+    let deadline = Instant::now() + wait;
+    let mut descriptors = [PollFd::new(fd, PollFlags::IN)];
+    loop {
+        let timeout = Timespec::try_from(deadline.saturating_duration_since(Instant::now()))?;
+        match poll(&mut descriptors, Some(&timeout)) {
+            Ok(0) => return Ok(false),
+            Ok(_) => {
+                let events = descriptors[0].revents();
+                if events.intersects(PollFlags::IN | PollFlags::HUP)
+                    && !events.intersects(PollFlags::ERR | PollFlags::NVAL)
+                {
+                    return Ok(true);
+                }
+                return Err("Linux pidfd 退出状态无法核验".into());
+            }
+            Err(rustix::io::Errno::INTR) if Instant::now() < deadline => continue,
+            Err(error) => return Err(io::Error::from(error).into()),
+        }
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
 fn platform(pid: u32) -> Result<Option<Value>> {
     let root = Path::new("/proc").join(pid.to_string());
     let stat = match std::fs::read(root.join("stat")) {

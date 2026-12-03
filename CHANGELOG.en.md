@@ -6,6 +6,8 @@
 
 - Upgraded the Excel reader dependency `calamine` to fix RUSTSEC-2026-0628. Updated the lockfile to replace the yanked `pin-project-lite` version.
 
+- Linux managed-process cleanup verifies exit against the original process handle when the executable image disappears from `/proc` before the process is reaped.
+
 - Windows source verification reuses the sealed generation 87 evidence inventory while its files are held open. It still verifies all bytes at both boundaries and checks file identities, link counts, and directory membership throughout.
 
 - Named resource preview and checks reuse the current render when the selected and managed resources cover the complete catalog. Aggregate files still reflect the managed scope, and ownership, migrations, and existing files are verified.

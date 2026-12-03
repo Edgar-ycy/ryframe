@@ -133,3 +133,76 @@ fn proc_start_time_rejects_missing_invalid_creation_and_non_utf8_tail() {
         assert!(proc_start_time(&stat).is_err(), "尾部字节位置：{position}");
     }
 }
+
+#[cfg(target_os = "linux")]
+fn held_child() -> (crate::process::ManagedChild, Box<dyn std::io::Write + Send>) {
+    use crate::process::ChildGroup;
+    use std::process::{Command, Stdio};
+
+    let mut command = Command::new("/bin/cat");
+    command.stdin(Stdio::piped()).stdout(Stdio::null());
+    let mut child = ChildGroup::new().unwrap().spawn(command).unwrap();
+    let input = child.take_stdin_writer().unwrap().unwrap();
+    (child, input)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_identity_uses_original_handle_when_exe_disappears_before_reaping() {
+    let (mut child, input) = held_child();
+    let pid = child.id();
+    assert_eq!(process(pid).unwrap().unwrap()["pid"], pid);
+
+    let target = Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
+    let observed_child = pidfd_open(target, PidfdFlags::empty()).unwrap();
+    let observed = linux_process_with_image(pid, |path| {
+        assert!(!linux_exited(&observed_child, Duration::ZERO).unwrap());
+        drop(input);
+        assert!(linux_exited(&observed_child, Duration::from_secs(5)).unwrap());
+        assert!(path.with_file_name("stat").is_file());
+        let image = std::fs::read_link(path);
+        assert_eq!(
+            image.as_ref().unwrap_err().raw_os_error(),
+            Some(rustix::io::Errno::NOENT.raw_os_error())
+        );
+        image
+    });
+    assert!(observed.unwrap().is_none());
+    assert!(child.wait().unwrap().success());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_identity_preserves_image_errors_while_original_process_is_live() {
+    let (mut child, input) = held_child();
+    let pid = child.id();
+    for errno in [
+        rustix::io::Errno::NOENT,
+        rustix::io::Errno::ACCESS,
+        rustix::io::Errno::IO,
+    ] {
+        let code = errno.raw_os_error();
+        let error =
+            linux_process_with_image(pid, |_| Err(io::Error::from_raw_os_error(code))).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<io::Error>().unwrap().raw_os_error(),
+            Some(code)
+        );
+    }
+    assert_eq!(process(pid).unwrap().unwrap()["pid"], pid);
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_identity_drops_path_data_when_original_process_has_exited() {
+    let (mut child, input) = held_child();
+    let pid = child.id();
+    let observed = linux_process_with_image(pid, |_| {
+        drop(input);
+        assert!(child.wait().unwrap().success());
+        Ok(PathBuf::from("/other-process-image"))
+    });
+    assert!(observed.unwrap().is_none());
+}

@@ -13,7 +13,7 @@ fn worker_origin_rejects_independent_root_source_program_and_file_drift_before_i
         "binding-drift",
     ] {
         let mut f = Fixture::new("dev");
-        f.execute("bind").unwrap();
+        f.bind_fresh();
         let request = f.request("browser");
         let paths = plan::Paths {
             backend: f.backend.clone(),

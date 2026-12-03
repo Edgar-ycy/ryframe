@@ -671,7 +671,28 @@ fn occupied_port_rejects_status_and_timeout_then_accepts_closed_port() {
             .contains("仍被占用")
     );
     drop(listener);
-    probe("free", format!("http://{address}/readyz"), 0.0).unwrap();
+    let probe_free = |address| probe("free", format!("http://{address}/readyz"), 0.0);
+    let result = probe_free(address);
+    #[cfg(target_os = "linux")]
+    let result = {
+        let mut result = result;
+        for _ in 0..2 {
+            // 真实探针确认有其他监听时，重新预约并释放端口再做正向验证。
+            if !result.as_ref().is_err_and(|error| {
+                error
+                    .downcast_ref::<Rejection>()
+                    .is_some_and(|error| error.0 == "全栈就绪端口已占用，拒绝把其他进程当作新服务")
+            }) {
+                break;
+            }
+            let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+            let available = reservation.local_addr().unwrap();
+            drop(reservation);
+            result = probe_free(available);
+        }
+        result
+    };
+    result.unwrap();
 }
 
 fn readiness_response(status: &'static str) -> (String, thread::JoinHandle<()>) {

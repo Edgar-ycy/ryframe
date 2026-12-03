@@ -171,6 +171,36 @@ impl Fixture {
         drop(self.frontend_reservation.take());
         execution::execute(self, &request)
     }
+    fn bind_fresh(&mut self) -> Value {
+        assert!(self.frontend_reservation.is_some());
+        let result = self.execute("bind");
+        #[cfg(target_os = "linux")]
+        let result = {
+            let mut result = result;
+            let occupied =
+                std::io::Error::from_raw_os_error(rustix::io::Errno::ADDRINUSE.raw_os_error());
+            for _ in 0..2 {
+                let Err(error) = &result else { break };
+                let port = url::Url::parse(&self.frontend_url).unwrap().port().unwrap();
+                // 正式端口检查返回完整诊断，仅重选释放预约后被占用的这一端口。
+                if error.to_string() != format!("资源端口 {port} 仍被占用或无法核验：{occupied}")
+                {
+                    break;
+                }
+                assert!(
+                    !self
+                        .runtime
+                        .join("browser-binding-run-a.json")
+                        .try_exists()
+                        .unwrap()
+                );
+                *self = Self::new(&self.server);
+                result = self.execute("bind");
+            }
+            result
+        };
+        result.unwrap()
+    }
     fn outputs(&self) -> BTreeMap<String, PathBuf> {
         plan::outputs(&self.frontend, &self.runtime, "run-a", &self.server)
     }
@@ -319,7 +349,7 @@ fn preview_build_browser_verify_close_preserve_order_and_bound_origin() {
     let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut f = Fixture::new("preview");
     assert!(std::net::TcpListener::bind(f.frontend_url.strip_prefix("http://").unwrap()).is_err());
-    let binding = f.execute("bind").unwrap();
+    let binding = f.bind_fresh();
     assert!(f.frontend_reservation.is_none());
     assert_eq!(binding["status"], "reference_fixture_browser_bound");
     let published = document(&f.runtime.join("browser-binding-run-a.json"))
@@ -426,7 +456,7 @@ fn preview_commands_require_one_tracked_restore_entry_and_reject_physical_shadow
 fn dev_uses_independent_run_without_build_and_refuses_extra_build() {
     let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut f = Fixture::new("dev");
-    f.execute("bind").unwrap();
+    f.bind_fresh();
     f.execute("browser").unwrap();
     assert!(!f.frontend.join("dist").exists());
     let result_path = f.outputs()["result"].clone();
@@ -440,7 +470,7 @@ fn failure_preserves_exit_unknown_writes_and_blocks_replay() {
     let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for (server, stage, unknown) in [("preview", "build", false), ("dev", "browser", true)] {
         let mut f = Fixture::new(server);
-        f.execute("bind").unwrap();
+        f.bind_fresh();
         f.fail = Some(stage.into());
         assert!(f.execute("browser").is_err());
         let failure = document(&f.outputs()["failure"]).unwrap().0;
@@ -455,7 +485,7 @@ fn concurrent_tool_drift_and_late_artifact_tamper_fail_before_success() {
     let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for mode in ["tools", "artifact"] {
         let mut f = Fixture::new("dev");
-        f.execute("bind").unwrap();
+        f.bind_fresh();
         f.drift = mode == "tools";
         f.receipt_tamper = mode == "artifact";
         assert!(f.execute("browser").is_err());
@@ -470,7 +500,7 @@ fn binding_rejects_unregistered_outputs_review_drift_and_occupied_frontend_port(
     fs::write(f.runtime.join("browser-run-a-unknown.json"), b"{}").unwrap();
     assert!(f.execute("bind").is_err());
     let mut f = Fixture::new("dev");
-    f.execute("bind").unwrap();
+    f.bind_fresh();
     fs::write(&f.review, b"{}").unwrap();
     assert!(f.execute("browser").is_err());
     assert!(!f.outputs()["intent"].exists());
@@ -493,7 +523,7 @@ fn binding_rejects_unregistered_outputs_review_drift_and_occupied_frontend_port(
         Some("http://127.0.0.1:49152/other"),
     ] {
         let mut f = Fixture::new("dev");
-        f.execute("bind").unwrap();
+        f.bind_fresh();
         let mut request = f.request("browser");
         request
             .as_object_mut()
@@ -554,7 +584,7 @@ fn intent_failure_records_absent_or_visible_intent_before_business_writes() {
     let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for visible in [false, true] {
         let mut f = Fixture::new("dev");
-        f.execute("bind").unwrap();
+        f.bind_fresh();
         let request = f.request("browser");
         let paths = plan::Paths {
             backend: f.backend.clone(),
@@ -594,7 +624,7 @@ fn intent_failure_records_absent_or_visible_intent_before_business_writes() {
 fn consumer_rechecks_all_artifacts_logs_processes_and_unknown_terminal_commit() {
     let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut f = Fixture::new("preview");
-    f.execute("bind").unwrap();
+    f.bind_fresh();
     f.execute("browser").unwrap();
     let outputs = f.outputs();
     let original = document(&outputs["result"]).unwrap().0;
@@ -634,7 +664,7 @@ fn consumer_rechecks_all_artifacts_logs_processes_and_unknown_terminal_commit() 
 fn failure_evidence_collects_completed_and_partial_receipts_with_exact_names() {
     let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut f = Fixture::new("preview");
-    f.execute("bind").unwrap();
+    f.bind_fresh();
     f.fail = Some("browser".into());
     assert!(f.execute("browser").is_err());
     let failure = document(&f.outputs()["failure"]).unwrap().0;
