@@ -8,21 +8,22 @@ use crate::{
     Result,
     recovery::{
         clone::native::lifecycle::state,
-        source::evidence::reboot_interruption::authorize_continuation,
+        source::evidence::reboot_interruption::{authorize_continuation, continuation_start},
     },
 };
 
-pub(super) fn select(
+pub(super) fn select<'a>(
     backend: &Path,
     run: &Path,
-    ledger: &Value,
+    ledger: &'a Value,
     descriptor: &Value,
     source: &mut Value,
     live: bool,
-) -> Result<bool> {
+) -> Result<Option<&'a [Value]>> {
     let attempts = state::attempts(ledger)?;
-    let Some(authority) = authorize_continuation(backend, run, attempts)? else {
-        return Ok(false);
+    let prefix = continuation_start(run, attempts)?.map_or(attempts, |(prefix, _)| prefix);
+    let Some(authority) = authorize_continuation(backend, run, prefix)? else {
+        return Ok(None);
     };
     if descriptor != &authority["registration"] {
         return Err("h 后继请求必须采用原第80步来源登记".into());
@@ -55,5 +56,7 @@ pub(super) fn select(
     guards::rebind::live::transition(backend, &json!({"original":previous,"current":current}))?;
     source["storage"]["storage"] = current;
     source["source_rebind"] = rebind;
-    Ok(true)
+    // R83 及其之前的操作仍交给原历史模型，只有已封存的 R84–R98 单独消费。
+    let closed = prefix.get(83..98).ok_or("h 接续缺少连续的原封存历史")?;
+    Ok(Some(closed))
 }

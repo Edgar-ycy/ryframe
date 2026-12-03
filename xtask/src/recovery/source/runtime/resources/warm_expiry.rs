@@ -6,6 +6,7 @@ use std::{
 
 use serde_json::{Value, json};
 
+use super::super::authorization_versions::RedisMirrors;
 use super::{Resources, Transport, document, warm_redis, warm_transient};
 use crate::{
     Result,
@@ -28,6 +29,7 @@ impl<T: Transport> Resources<'_, T> {
         before: &Value,
         identities: &Value,
         node: &Value,
+        mirrors: &RedisMirrors,
     ) -> Result<Value> {
         if !warm_redis::applies(self.generation) {
             return Err("来源短期 Redis 键只允许在已登记暖来源观察".into());
@@ -35,7 +37,7 @@ impl<T: Transport> Resources<'_, T> {
         let inputs = self.inputs();
         let scope = inputs.target_scope()?;
         let namespace = format!("ryframe:{{{scope}}}:");
-        let stable = stable_keys(before, &namespace, &node["session_subjects"])?;
+        let stable = stable_keys(before, &namespace, &node["session_subjects"], mirrors)?;
         let mut plan = warm_transient::expected(&namespace, identities, &node["subjects"])?;
         plan.retain(|key, _| !stable.contains(key));
         let original = document::object(&before["existing"], "暖来源 Redis 基线")?;
@@ -101,7 +103,12 @@ impl<T: Transport> Resources<'_, T> {
     }
 }
 
-fn stable_keys(before: &Value, namespace: &str, sessions: &Value) -> Result<BTreeSet<String>> {
+fn stable_keys(
+    before: &Value,
+    namespace: &str,
+    sessions: &Value,
+    mirrors: &RedisMirrors,
+) -> Result<BTreeSet<String>> {
     let mut result: BTreeSet<_> = document::object(&before["existing"], "暖来源 Redis 基线")?
         .keys()
         .cloned()
@@ -114,6 +121,11 @@ fn stable_keys(before: &Value, namespace: &str, sessions: &Value) -> Result<BTre
         let sid = document::text(&row["sid_sha256"], "本轮来源会话摘要")?;
         if !result.insert(warm_redis::family_key(namespace, sid)) {
             return Err("来源生产者会话与原会话或彼此重复".into());
+        }
+    }
+    for key in mirrors.keys() {
+        if !result.insert(key.clone()) {
+            return Err("本轮授权镜像与 Redis 前像或本轮会话重复".into());
         }
     }
     Ok(result)
@@ -143,7 +155,7 @@ fn present(
         }
     }
     if actual != *stable {
-        return Err("暖来源短期键观察缺少原条目或本轮注销会话".into());
+        return Err("暖来源短期键观察缺少原条目、本轮注销会话或已核验的授权镜像".into());
     }
     Ok(short)
 }

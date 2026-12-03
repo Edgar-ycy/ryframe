@@ -1,5 +1,9 @@
 //! 来源验证的实际查询端口；策略、缓存事务及收据判定仍使用同一原生模型。
-use std::{collections::BTreeMap, path::Path, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -46,6 +50,22 @@ pub(super) struct Resources<'a, T> {
     pub(super) resume: Option<&'a Resume>,
 }
 
+pub(super) fn mysql_command(executable: &Path, database: &Value) -> Result<Vec<String>> {
+    Ok(vec![
+        executable.to_string_lossy().into_owned(),
+        format!(
+            "--defaults-file={}",
+            document::text(&database["defaults_file"], "MySQL 配置文件")?
+        ),
+        "--connect-timeout=5".into(),
+        "--batch".into(),
+        "--raw".into(),
+        "--skip-column-names".into(),
+        "--binary-mode".into(),
+        "--default-character-set=utf8mb4".into(),
+    ])
+}
+
 impl<T: Transport> Resources<'_, T> {
     fn inputs(&self) -> StorageInputs<'_> {
         StorageInputs {
@@ -60,24 +80,17 @@ impl<T: Transport> Resources<'_, T> {
         ready::verify(&json!({"action":action,"arguments":arguments}))
     }
 
-    pub(super) fn mysql(&self, database: &Value, sql: &str) -> Result<String> {
+    pub(super) fn mysql(
+        &self,
+        database: &Value,
+        sql: &str,
+        bind_query: bool,
+    ) -> Result<(String, PathBuf)> {
         (self.checkpoint)()?;
         request_physical::defaults_connection(self.backend, database)?;
         let executable = request::external_file(&self.request["tools"]["mysql"])?;
-        let arguments = vec![
-            format!(
-                "--defaults-file={}",
-                document::text(&database["defaults_file"], "MySQL 配置文件")?
-            ),
-            "--connect-timeout=5".into(),
-            "--batch".into(),
-            "--raw".into(),
-            "--skip-column-names".into(),
-            "--binary-mode".into(),
-            "--default-character-set=utf8mb4".into(),
-        ];
-        let mut command = vec![executable.to_string_lossy().into_owned()];
-        command.extend(arguments.clone());
+        let command = mysql_command(&executable, database)?;
+        let arguments = command[1..].to_vec();
         let mut environment = self.environment.clone();
         environment.remove("MYSQL_PWD");
         environment.insert(
@@ -106,9 +119,12 @@ impl<T: Transport> Resources<'_, T> {
             Ok(output) => self.redact(&String::from_utf8_lossy(&output.stderr))?,
             Err(error) => self.redact(&format!("固定只读 MySQL 进程调用失败：{error}"))?,
         };
-        let receipt = json!({"command":command,"returncode":result.as_ref().ok().and_then(|output|output.status.code()),
+        let mut receipt = json!({"command":command,"returncode":result.as_ref().ok().and_then(|output|output.status.code()),
             "error_type":if result.is_err(){json!("TransportError")}else{Value::Null},
             "stdout":self.redact(&String::from_utf8_lossy(stdout))?,"stderr":stderr});
+        if bind_query {
+            receipt["stdin_sha256"] = json!(hex::encode(Sha256::digest(sql.as_bytes())));
+        }
         let key = document::text(&database["key"], "来源审计数据库 key")?;
         let receipt_path = self.output.join(format!(
             "mysql-{key}-{}.command.json",
@@ -121,10 +137,11 @@ impl<T: Transport> Resources<'_, T> {
         if !output.status.success() {
             return Err(mysql_failure(&receipt_path, "进程非零退出").into());
         }
-        Ok(std::str::from_utf8(&output.stdout)
+        let observed = std::str::from_utf8(&output.stdout)
             .map_err(|_| "来源 MySQL 审计响应不是 UTF-8")?
             .trim()
-            .to_owned())
+            .to_owned();
+        Ok((observed, receipt_path))
     }
 
     fn redact(&self, text: &str) -> Result<Value> {
@@ -207,7 +224,8 @@ impl<T: Transport> Resources<'_, T> {
             "login-query",
             json!({"database":database["database"],"selection":selection,"upper_id":upper}),
         )?;
-        self.mysql(&database, document::text(&sql, "来源固定审计查询")?)
+        self.mysql(&database, document::text(&sql, "来源固定审计查询")?, false)
+            .map(|(raw, _)| raw)
     }
 
     pub(super) fn login_after(

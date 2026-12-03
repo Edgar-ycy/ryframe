@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use super::super::clone::native::json as documents;
 use crate::Result;
 
+#[path = "runtime/authorization_versions.rs"]
+mod authorization_versions;
 #[path = "evidence/binding.rs"]
 pub(crate) mod binding;
 #[path = "runtime/cache.rs"]

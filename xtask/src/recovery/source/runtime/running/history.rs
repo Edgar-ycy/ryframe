@@ -40,6 +40,16 @@ pub(in crate::recovery::source::evidence) fn starts(
     run: &Path,
     attempts: &[Value],
 ) -> Result<Vec<Value>> {
+    #[cfg(windows)]
+    if let Some((prefix, start)) =
+        crate::recovery::source::evidence::reboot_interruption::continuation_start(run, attempts)?
+    {
+        crate::recovery::source::evidence::reboot_interruption::authorize_continuation(
+            backend, run, prefix,
+        )?
+        .ok_or("第99次 START 缺少第97代封存授权")?;
+        return Ok(vec![start.clone()]);
+    }
     prelaunch::starts(backend, run, attempts)
 }
 
@@ -107,7 +117,10 @@ pub(in crate::recovery::source::evidence) fn resolve_published_storage(
     arm: Option<&Active<'_>>,
 ) -> Result<Value> {
     #[cfg(windows)]
-    if arm.is_none() && h97_request::select(backend, run, state, descriptor, &mut source, live)? {
+    if let Some(closed) = h97_request::select(backend, run, state, descriptor, &mut source, live)? {
+        if let Some(arm) = arm {
+            resolution::verify_retained_arm(backend, run, state, descriptor, closed, arm)?;
+        }
         return Ok(source);
     }
     let history = resolution::inspect(backend, run, state, descriptor, arm)?;

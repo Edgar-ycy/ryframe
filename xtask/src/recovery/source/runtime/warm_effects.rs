@@ -1,9 +1,10 @@
-//! 校验暖机只留下本次生产者的已撤销刷新会话，保留原 Redis 前后像。
+//! 暖机保全原 Redis 像，并严格核实现有生产者造成的已登记变化。
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::authorization_versions::RedisMirrors;
 use crate::{
     Result,
     recovery::clone::native::{json as document, resources::common},
@@ -33,15 +34,24 @@ struct Family<'a> {
     never_rotated: bool,
 }
 
-pub(super) fn compare(
+pub(super) fn marker_only(value: &Value) -> Result<()> {
+    Image::read(value)?.require_marker_only()
+}
+
+pub(super) fn compare_with_mirrors(
     before: &Value,
     after: &Value,
     session_subjects: &Value,
     started_at: &str,
     finished_at: &str,
+    mirrors: &RedisMirrors,
 ) -> Result<Value> {
     let before = Image::read(before)?;
     let after = Image::read(after)?;
+    if !mirrors.is_empty() {
+        before.require_marker_only()?;
+        check_mirrors(&after, mirrors)?;
+    }
     if before.owner != after.owner || before.sentinel != after.sentinel {
         return Err("暖机期间 Redis 归属标记或哨兵变化".into());
     }
@@ -68,7 +78,7 @@ pub(super) fn compare(
     }
     let mut retained = Vec::with_capacity(SESSION_COUNT);
     for (&key, &value) in &after.entries {
-        if before.entries.contains_key(key) {
+        if before.entries.contains_key(key) || mirrors.contains_key(key) {
             continue;
         }
         let family = entry(key, value, &after.namespace)?
@@ -95,7 +105,35 @@ pub(super) fn compare(
     Ok(json!({"preserved_keys":before.entries.len(),"retained_revoked_sessions":retained}))
 }
 
+fn check_mirrors(after: &Image<'_>, mirrors: &RedisMirrors) -> Result<()> {
+    for (key, expected) in mirrors {
+        let value = after
+            .entries
+            .get(key.as_str())
+            .ok_or("暖机 Redis 后像缺少本轮已登记授权镜像")?;
+        if entry(key, value, &after.namespace)?.is_some()
+            || value["kind"] != "string"
+            || value["sha256"] != hex::encode(Sha256::digest(expected.as_bytes()))
+        {
+            return Err("暖机 Redis 后像授权镜像的内容或类型与原控制库不同".into());
+        }
+    }
+    Ok(())
+}
+
 impl<'a> Image<'a> {
+    fn require_marker_only(&self) -> Result<()> {
+        if self.entries.len() != 1 {
+            return Err("重建来源授权镜像须从仅含归属标记的 Redis 前像开始".into());
+        }
+        let (&key, &value) = self
+            .entries
+            .first_key_value()
+            .ok_or("来源 Redis 前像缺少归属键")?;
+        entry(key, value, &self.namespace)?;
+        Ok(())
+    }
+
     fn read(value: &'a Value) -> Result<Self> {
         document::exact(
             value,
@@ -315,6 +353,16 @@ mod tests {
     const FINISH: &str = "1970-01-01T00:16:42.125Z";
     const FIRST: i64 = 1_000;
 
+    fn compare(
+        before: &Value,
+        after: &Value,
+        subjects: &Value,
+        start: &str,
+        end: &str,
+    ) -> Result<Value> {
+        compare_with_mirrors(before, after, subjects, start, end, &RedisMirrors::new())
+    }
+
     fn key(relative: &str) -> String {
         format!("{NS}{relative}")
     }
@@ -381,6 +429,69 @@ mod tests {
         );
         assert_eq!(retained[10]["user_id"], "11");
         assert!(compare(&before, &after, &subjects, FINISH, START).is_err());
+    }
+
+    #[test]
+    fn warm_effects_require_every_rebuilt_mirror_without_expiry_and_keep_sessions_strict() {
+        let (mut before, mut after, subjects) = fixture();
+        let owner = key(OWNER_KEY);
+        before["existing"]
+            .as_object_mut()
+            .unwrap()
+            .retain(|key, _| *key == owner);
+        after["existing"]
+            .as_object_mut()
+            .unwrap()
+            .retain(|key, value| {
+                *key == owner
+                    || value["family"]["rotated_at"]
+                        .as_i64()
+                        .is_some_and(|time| time >= FIRST)
+            });
+        list_keys(&mut before);
+        let mut mirrors = RedisMirrors::new();
+        for id in 1..=11 {
+            for relative in [
+                format!("authorization:{{tenant-{id:02}}}:epoch"),
+                format!("authorization:{{tenant-{id:02}}}:user:{id}:version"),
+            ] {
+                let name = key(&relative);
+                let expected = id.to_string();
+                after["existing"][&name] = json!({"kind":"string","expires_at_ms":null,
+                    "sha256":hex::encode(Sha256::digest(expected.as_bytes()))});
+                mirrors.insert(name, expected);
+            }
+        }
+        list_keys(&mut after);
+        let reconcile = |before: &Value, after: &Value| {
+            compare_with_mirrors(before, after, &subjects, START, FINISH, &mirrors)
+        };
+        assert_eq!(reconcile(&before, &after).unwrap()["preserved_keys"], 1);
+        assert!(compare(&before, &after, &subjects, START, FINISH).is_err());
+
+        let mirror = key("authorization:{tenant-01}:epoch");
+        let mut changed = after.clone();
+        changed["existing"][&mirror]["expires_at_ms"] = json!(1_900_000);
+        assert!(reconcile(&before, &changed).is_err());
+        changed["existing"][&mirror] = after["existing"][&mirror].clone();
+        changed["existing"][&mirror]["sha256"] = json!("0".repeat(64));
+        assert!(reconcile(&before, &changed).is_err());
+        changed["existing"].as_object_mut().unwrap().remove(&mirror);
+        list_keys(&mut changed);
+        assert!(reconcile(&before, &changed).is_err());
+
+        let mut unexpected = after.clone();
+        unexpected["existing"][key("authorization:{foreign}:epoch")] =
+            after["existing"][&mirror].clone();
+        list_keys(&mut unexpected);
+        assert!(reconcile(&before, &unexpected).is_err());
+        let mut unrevoked = after.clone();
+        unrevoked["existing"][family_key(&format!("{:064x}", 1))]["family"]["revoked"] =
+            json!(false);
+        assert!(reconcile(&before, &unrevoked).is_err());
+        before["existing"][&mirror] = after["existing"][&mirror].clone();
+        list_keys(&mut before);
+        assert!(reconcile(&before, &after).is_err());
     }
 
     #[test]

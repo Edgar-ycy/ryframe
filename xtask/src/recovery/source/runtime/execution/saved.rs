@@ -265,7 +265,8 @@ fn checked_effects(
     trusted_warm: bool,
 ) -> Result<(Value, Value)> {
     if trusted_warm {
-        let cleanup = warm::observation(backend, directory, receipt, before, facts, verified)?;
+        let (cleanup, mirrors) =
+            warm::observation(backend, directory, receipt, before, facts, verified)?;
         let effects = warm::effects(
             backend,
             before,
@@ -273,6 +274,7 @@ fn checked_effects(
             verified,
             &receipt["producer"],
             &cleanup,
+            &mirrors,
         )?;
         return Ok((cleanup, effects));
     }

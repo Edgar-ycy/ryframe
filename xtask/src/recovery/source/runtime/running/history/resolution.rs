@@ -27,6 +27,35 @@ pub(super) fn inspect(
     inspect_current(backend, run, saved, descriptor, &current, false, arm)
 }
 
+#[cfg(windows)]
+pub(super) fn verify_retained_arm(
+    backend: &Path,
+    run: &Path,
+    saved: &Value,
+    descriptor: &Value,
+    closed: &[Value],
+    arm: &arm_history::Active<'_>,
+) -> Result<()> {
+    let current =
+        model("active-read", json!({"attempts":state::attempts(saved)?}))?["current"].clone();
+    let context = History {
+        backend,
+        run,
+        saved,
+        descriptor,
+        current: &current,
+        arm: Some(arm),
+    };
+    inspect_steps(
+        &context,
+        &Value::Null,
+        &json!({"records":closed}),
+        &json!([]),
+        false,
+    )?;
+    Ok(())
+}
+
 // 明确 attempt 只能由已核对原 RunLock 与当前账本的正式控制器提供。
 pub(in crate::recovery::source::evidence) fn source_rebind(
     controller: &Controller<'_>,
@@ -91,6 +120,32 @@ pub(super) fn inspect_current(
     } else {
         json!([])
     };
+    let context = History {
+        backend,
+        run,
+        saved,
+        descriptor,
+        current,
+        arm,
+    };
+    let later = inspect_steps(&context, &archive, &segment, &pending, cache_recovery)?;
+    Ok(json!({"later":later,"archive":archive,"segment":segment}))
+}
+
+fn inspect_steps(
+    context: &History<'_>,
+    archive: &Value,
+    segment: &Value,
+    pending: &Value,
+    cache_recovery: bool,
+) -> Result<Value> {
+    let attempts = state::attempts(context.saved)?;
+    let exists = if let Some(row) = attempts.last() {
+        let number = row["number"].as_u64().ok_or("后续历史序号无效")?;
+        context.run.join(format!("g{number:04}")).try_exists()?
+    } else {
+        false
+    };
     let selected_archive = if archive.is_null() {
         Value::Null
     } else {
@@ -101,31 +156,17 @@ pub(super) fn inspect_current(
     } else {
         json!({"records":segment["records"]})
     };
-    let exists = if let Some(row) = attempts.last() {
-        let number = row["number"].as_u64().ok_or("后续历史序号无效")?;
-        run.join(format!("g{number:04}")).try_exists()?
-    } else {
-        false
-    };
     let planned = model(
         "history",
-        json!({"attempts":attempts,"descriptor":descriptor,"current":current,
+        json!({"attempts":attempts,"descriptor":context.descriptor,"current":context.current,
         "archive":selected_archive,"segment":selected_segment,"pending":pending,
         "backend_available":true,"cache_recovery":cache_recovery,"generation_output_exists":exists}),
     )?;
     let mut proofs = Vec::new();
-    let context = History {
-        backend,
-        run,
-        saved,
-        descriptor,
-        current,
-        arm,
-    };
     for action in document::array(&planned["actions"], "完整历史证明任务")? {
-        consume(&context, &archive, action, &mut proofs)?;
+        consume(context, archive, action, &mut proofs)?;
     }
-    Ok(json!({"later":planned["later"],"archive":archive,"segment":segment}))
+    Ok(planned["later"].clone())
 }
 
 fn partial_pending(
@@ -268,5 +309,79 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("未收尾写入或控制动作"));
+    }
+
+    #[test]
+    fn retained_history_still_consumes_new_owner_export_and_arm_proofs() {
+        let stage = |number: u64, stage: &str, mode: &str, status: &str| {
+            json!({"number":number,"stage":stage,"mode":mode,"status":status,
+                "result":{"attempt":number}})
+        };
+        let baseline = [
+            stage(80, "seed-runtime", "source-register", "passed"),
+            stage(83, "seed-runtime", "source-rebind", "passed"),
+            stage(97, "seed-runtime", "source-generation-start", "passed"),
+            stage(98, "storage-target", "restart", "passed"),
+            stage(99, "seed-runtime", "source-generation-start", "passed"),
+            stage(100, "seed-runtime", "source-generation-stop", "passed"),
+            stage(101, "seed-runtime", "source-export", "passed"),
+        ];
+        let run = tempfile::tempdir().unwrap();
+        let descriptor = json!({"attempt":80});
+        let segment = json!({"records": &baseline[2..4]});
+        let inspect = |rows: &[Value], current: &Value| {
+            let saved = json!({"attempts": rows});
+            let context = History {
+                backend: run.path(),
+                run: run.path(),
+                saved: &saved,
+                descriptor: &descriptor,
+                current,
+                arm: None,
+            };
+            inspect_steps(&context, &Value::Null, &segment, &json!([]), false)
+        };
+        assert_eq!(
+            inspect(&baseline, &Value::Null).unwrap(),
+            json!(&baseline[1..])
+        );
+
+        for (stage_name, mode, status, expected) in [
+            ("seed-runtime", "arm-input", "running", "缺少运行锁"),
+            (
+                "seed-runtime",
+                "arm-input",
+                "failed",
+                "未受控的 ARM 失败前缀",
+            ),
+            (
+                "seed-runtime",
+                "source-generation-start",
+                "passed",
+                "唯一重绑定后执行一次",
+            ),
+            (
+                "cache-target",
+                "restart",
+                "passed",
+                "未经验证的缓存操作不可消费",
+            ),
+        ] {
+            let mut rows = baseline.to_vec();
+            rows.push(stage(102, stage_name, mode, status));
+            let current = if status == "running" {
+                json!(102)
+            } else {
+                Value::Null
+            };
+            let error = inspect(&rows, &current).unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+        }
+        let mut failed_export = baseline;
+        failed_export[6]["status"] = json!("failed");
+        let error = inspect(&failed_export, &Value::Null)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("失败或未收尾阶段"), "{error}");
     }
 }

@@ -1,7 +1,9 @@
 //! 首次验证按唯一阶段图执行；授权只交给已核验 ready 的本次受管生产者。
 use super::super::{
+    authorization_versions::{self, Captured, RedisMirrors},
     model, pre_producer_attempt,
     session::{Session, policy},
+    warm_effects,
 };
 use super::warm;
 use crate::utc_timestamp::now_rfc3339;
@@ -24,6 +26,8 @@ struct Progress {
     cleanup: Value,
     effects: Value,
     receipt: Value,
+    authorization: Option<Captured>,
+    mirrors: RedisMirrors,
 }
 
 pub(super) fn run<T: Transport + Sync>(session: &Session<'_, T>) -> Result<Value> {
@@ -40,6 +44,8 @@ pub(super) fn run<T: Transport + Sync>(session: &Session<'_, T>) -> Result<Value
         cleanup: Value::Null,
         effects: Value::Null,
         receipt: Value::Null,
+        authorization: None,
+        mirrors: RedisMirrors::new(),
     };
     let stages = policy("flow", json!({"mode":"verify"}))?;
     for stage in document::array(&stages, "来源正式阶段图")? {
@@ -70,13 +76,7 @@ fn step<T: Transport + Sync>(
         "login-before" => {
             (s.old_rows, s.upper_id) = resources.login_before(None)?;
         }
-        "capture-before" => {
-            (s.before, s.before_image) = session.capture("before")?;
-            policy(
-                "image-binding",
-                json!({"before":s.before_image["image"],"expected":session.facts["running"]["image"]}),
-            )?;
-        }
+        "capture-before" => capture_before(session, s, &resources)?,
         "producer" => {
             let result = session.producer()?.run(&mut || session.checkpoint())?;
             s.node = model::result_with_sessions(
@@ -94,7 +94,7 @@ fn step<T: Transport + Sync>(
                 &s.started,
             )?;
         }
-        "cache-cleanup" => s.cleanup = observe_cache(session, s, &resources)?,
+        "cache-cleanup" => observe_cache(session, s, &resources)?,
         "capture-after" => {
             (s.after, s.after_image) = session.capture("after")?;
         }
@@ -125,25 +125,61 @@ fn step<T: Transport + Sync>(
     Ok(())
 }
 
+fn capture_before<T: Transport + Sync>(
+    session: &Session<'_, T>,
+    s: &mut Progress,
+    resources: &super::super::resources::Resources<'_, T>,
+) -> Result<()> {
+    (s.before, s.before_image) = session.capture("before")?;
+    policy(
+        "image-binding",
+        json!({"before":s.before_image["image"],"expected":session.facts["running"]["image"]}),
+    )?;
+    if super::super::reboot_interruption::is_continuation_runtime(&session.facts) {
+        warm_effects::marker_only(&s.before_image["image"]["redis"])?;
+    }
+    s.authorization = authorization_versions::capture(resources, &session.facts, &s.before)?;
+    Ok(())
+}
+
 fn observe_cache<T: Transport>(
     session: &Session<'_, T>,
-    s: &Progress,
+    s: &mut Progress,
     resources: &super::super::resources::Resources<'_, T>,
-) -> Result<Value> {
+) -> Result<()> {
     let redis = &session.facts["running"]["image"]["storage"]["redis"];
     if s.warm {
-        let mut observation = resources.warm_expiry(
+        if let Some(authorization) = &s.authorization {
+            let namespace = warm::namespace(&session.facts)?;
+            s.mirrors = authorization.mirrors(&namespace, &s.node["subjects"])?;
+        }
+        let mut observed = resources.warm_expiry(
             redis,
             &s.before_image["image"]["redis"],
             &session.facts["lineage"]["tenants"],
             &s.node,
+            &s.mirrors,
         )?;
-        warm::bind_observation(&mut observation, &session.start, &s.before, &s.node)?;
-        document::write_new(&session.directory.join("cache-cleanup.json"), &observation)?;
-        return Ok(observation);
+        warm::bind_observation(&mut observed, &session.start, &s.before, &s.node)?;
+        if let Some(authorization) = &s.authorization {
+            observed["authorization_versions"] = authorization.binding.clone();
+        }
+        warm::validate_observation(
+            &observed,
+            &session.start,
+            &s.before,
+            &s.before_image["image"],
+            &session.facts,
+            &s.node,
+            &s.mirrors,
+        )?;
+        document::write_new(&session.directory.join("cache-cleanup.json"), &observed)?;
+        s.cleanup = observed;
+        return Ok(());
     }
     let (observation, comparisons) = resources.cache_observation(redis, &s.node["subjects"])?;
-    resources.cleanup(redis, &observation, &comparisons)
+    s.cleanup = resources.cleanup(redis, &observation, &comparisons)?;
+    Ok(())
 }
 
 fn effects<T: Transport>(session: &Session<'_, T>, s: &Progress) -> Result<Value> {
@@ -161,6 +197,7 @@ fn effects<T: Transport>(session: &Session<'_, T>, s: &Progress) -> Result<Value
             &s.node,
             &producer,
             &s.cleanup,
+            &s.mirrors,
         );
     }
     let effects = model::write_effects(&json!({"before":before,"after":after}))?;

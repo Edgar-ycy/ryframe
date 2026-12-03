@@ -1,5 +1,8 @@
 //! 暖来源的原 Redis 状态保持完整，本轮注销只凭同代生产者和 Redis 后像确认。
-use super::super::{cache, model, resources, warm_effects};
+use super::super::{
+    authorization_versions::{self, RedisMirrors},
+    cache, model, resources, warm_effects,
+};
 use crate::{
     Result,
     recovery::clone::native::{digest, json as document, resources::common},
@@ -24,15 +27,17 @@ pub(super) fn effects(
     node: &Value,
     producer: &Value,
     observation: &Value,
+    mirrors: &RedisMirrors,
 ) -> Result<Value> {
     let intent = common::read_bound(backend, &producer["intent"], "暖来源生产者启动意图")?;
     let completion = common::read_bound(backend, &producer["completion"], "暖来源生产者完成收据")?;
-    let next = warm_effects::compare(
+    let next = warm_effects::compare_with_mirrors(
         &before["redis"],
         &after["redis"],
         &node["session_subjects"],
         document::text(&intent["started_at"], "暖来源生产者启动时间")?,
         document::text(&completion["completed_at"], "暖来源生产者完成时间")?,
+        mirrors,
     )?;
 
     // Redis 已单独逐项核验，四库及对象继续使用同一份现行副作用模型。
@@ -42,6 +47,9 @@ pub(super) fn effects(
     effects["authorization_cache"] = json!({"preserved_keys":observation["preserved_authorization_keys"],
             "expired_snapshot_keys":observation["expired_snapshot_keys"],
             "expired_rate_limit_keys":observation["expired_rate_limit_keys"]});
+    if !mirrors.is_empty() {
+        effects["authorization_cache"]["rebuilt_keys"] = json!(mirrors.len());
+    }
     effects["refresh_sessions"] = next;
     Ok(effects)
 }
@@ -66,7 +74,7 @@ pub(super) fn observation(
     before: &Value,
     facts: &Value,
     node: &Value,
-) -> Result<Value> {
+) -> Result<(Value, RedisMirrors)> {
     let descriptor = &receipt["cache_cleanup"];
     if common::bound_file(backend, descriptor, "暖来源短期键观察")?
         != directory.join("cache-cleanup.json")
@@ -74,45 +82,64 @@ pub(super) fn observation(
         return Err("暖来源短期键观察必须属于同一 verification 目录".into());
     }
     let observed = common::read_bound(backend, descriptor, "暖来源短期键观察")?;
-    validate_observation(&observed, receipt, before, facts, node)?;
-    Ok(observed)
+    let captured = authorization_versions::read(
+        backend,
+        &directory.join("audit"),
+        facts,
+        &receipt["before"],
+        observed.get("authorization_versions"),
+    )?;
+    let mirrors = match captured {
+        Some(captured) => captured.mirrors(&namespace(facts)?, &node["subjects"])?,
+        None => RedisMirrors::new(),
+    };
+    validate_observation(
+        &observed,
+        &receipt["source_generation"],
+        &receipt["before"],
+        before,
+        facts,
+        node,
+        &mirrors,
+    )?;
+    Ok((observed, mirrors))
 }
 
-fn validate_observation(
+pub(super) fn validate_observation(
     observed: &Value,
-    receipt: &Value,
+    start: &Value,
+    before_descriptor: &Value,
     before: &Value,
     facts: &Value,
     node: &Value,
+    mirrors: &RedisMirrors,
 ) -> Result<()> {
-    document::exact(
-        observed,
-        &[
-            "format_version",
-            "kind",
-            "status",
-            "started_at",
-            "cleaned_at",
-            "absent_at_ms",
-            "preserved_authorization_keys",
-            "expired_snapshot_keys",
-            "expired_rate_limit_keys",
-            "remote_writes",
-            "source_generation",
-            "before",
-            "subjects_sha256",
-            "sessions_sha256",
-            "authorization_observation",
-        ],
-        "暖来源短期键自然过期证据",
-    )?;
+    let fields = [
+        "format_version",
+        "kind",
+        "status",
+        "started_at",
+        "cleaned_at",
+        "absent_at_ms",
+        "preserved_authorization_keys",
+        "expired_snapshot_keys",
+        "expired_rate_limit_keys",
+        "remote_writes",
+        "source_generation",
+        "before",
+        "subjects_sha256",
+        "sessions_sha256",
+        "authorization_observation",
+        "authorization_versions",
+    ];
+    let fields = if mirrors.is_empty() {
+        &fields[..fields.len() - 1]
+    } else {
+        &fields[..]
+    };
+    document::exact(observed, fields, "暖来源短期键自然过期证据")?;
     let mut expected_binding = json!({});
-    bind_observation(
-        &mut expected_binding,
-        &receipt["source_generation"],
-        &receipt["before"],
-        node,
-    )?;
+    bind_observation(&mut expected_binding, start, before_descriptor, node)?;
     if expected_binding
         .as_object()
         .is_none_or(|values| values.iter().any(|(key, value)| &observed[key] != value))
@@ -123,13 +150,9 @@ fn validate_observation(
     {
         return Err("暖来源短期键证据没有绑定同一启动、完整像和会话".into());
     }
-    let scope = document::text(
-        &facts["lineage"]["verification"]["scope_id"],
-        "暖来源 scope",
-    )?;
-    let namespace = format!("ryframe:{{{scope}}}:");
+    let namespace = namespace(facts)?;
     let original = document::object(&before["redis"]["existing"], "暖来源 Redis 前像")?;
-    check_authorization(observed, &namespace, original, &node["subjects"])?;
+    check_authorization(observed, &namespace, original, &node["subjects"], mirrors)?;
     let kinds = resources::warm_transient::expected(
         &namespace,
         &facts["lineage"]["tenants"],
@@ -154,11 +177,20 @@ fn validate_observation(
     Ok(())
 }
 
+pub(super) fn namespace(facts: &Value) -> Result<String> {
+    let scope = document::text(
+        &facts["lineage"]["verification"]["scope_id"],
+        "暖来源 scope",
+    )?;
+    Ok(format!("ryframe:{{{scope}}}:"))
+}
+
 fn check_authorization(
     observed: &Value,
     namespace: &str,
     original: &serde_json::Map<String, Value>,
     subjects: &Value,
+    mirrors: &RedisMirrors,
 ) -> Result<()> {
     let authorization = cache::observation(
         &json!({"value":observed["authorization_observation"],"subjects":subjects}),
@@ -170,6 +202,12 @@ fn check_authorization(
         for field in ["tenant_epoch", "user_version"] {
             let key = document::text(&row[field]["key"], "暖来源原授权键")?;
             let value = document::text(&row[field]["value"], "暖来源原授权值")?;
+            if let Some(registered) = mirrors.get(key) {
+                if registered != value || original.contains_key(key) {
+                    return Err("本轮新增授权镜像值与原控制库证据不同".into());
+                }
+                continue;
+            }
             if original.get(key).is_none_or(|entry| {
                 entry["kind"] != "string"
                     || entry["sha256"] != hex::encode(Sha256::digest(value.as_bytes()))

@@ -23,6 +23,12 @@ use std::path::Path;
 
 #[path = "start/publication.rs"]
 mod publication;
+#[cfg(windows)]
+#[path = "start/retained.rs"]
+mod retained;
+#[cfg(windows)]
+#[path = "start/retained_image.rs"]
+mod retained_image;
 
 pub(super) fn run<T: Transport + Sync>(
     frame: &mut Frame<'_>,
@@ -32,8 +38,7 @@ pub(super) fn run<T: Transport + Sync>(
     let plan = Plan::load(frame, request)?;
     #[cfg(windows)]
     frame.hold_sources(&plan.prepared.facts["request"])?;
-    let archive = plan.archive;
-    let segment = plan.segment;
+    let preflight = plan.preflight;
     let config = plan.prepared.config.clone();
     let observation = Observation::create(
         frame,
@@ -64,7 +69,7 @@ pub(super) fn run<T: Transport + Sync>(
     };
     checkpoint()?;
     let (before, image) = observation.capture("before")?;
-    archived_image(&archive, &segment, &image["image"])?;
+    preflight.verify_image(&image["image"])?;
     let lineage = publication::lineage(&observation, &before, &image)?;
     document::write_new(&output.join("dataset-lineage.json"), &lineage)?;
     let frame = observation.frame;
@@ -148,8 +153,24 @@ fn archived_image(archive: &Value, segment: &Value, current: &Value) -> Result<(
 
 pub(super) struct Plan {
     pub prepared: Prepared,
-    pub archive: Value,
-    pub segment: Value,
+    preflight: Preflight,
+}
+
+pub(super) struct Preflight {
+    archive: Value,
+    segment: Value,
+    #[cfg(windows)]
+    retained: Option<retained::Baseline>,
+}
+
+impl Preflight {
+    fn verify_image(&self, current: &Value) -> Result<()> {
+        #[cfg(windows)]
+        if let Some(baseline) = &self.retained {
+            return baseline.verify_image(current);
+        }
+        archived_image(&self.archive, &self.segment, current)
+    }
 }
 
 pub(super) fn preflight(
@@ -157,10 +178,18 @@ pub(super) fn preflight(
     run: &Path,
     attempts: &[Value],
     request: &Path,
-) -> Result<(Value, Value)> {
+) -> Result<Preflight> {
     let descriptor = common::binding(request)?;
     let value = common::read_bound(backend, &descriptor, "正式 START 请求")?;
     coordinator::current_request(&value)?;
+    #[cfg(windows)]
+    if let Some(baseline) = retained::load(backend, run, attempts, &value)? {
+        return Ok(Preflight {
+            archive: Value::Null,
+            segment: Value::Null,
+            retained: Some(baseline),
+        });
+    }
     let archive = history::prelaunch::closed(backend, run, attempts)?;
     partial_request(&archive, &descriptor)?;
     let planned = model(
@@ -185,7 +214,12 @@ pub(super) fn preflight(
         "segment":segment,"request":descriptor,"current_request":common::binding(request)?}),
     )?;
     common::bound_file(backend, &descriptor, "正式 START 请求")?;
-    Ok((archive, segment))
+    Ok(Preflight {
+        archive,
+        segment,
+        #[cfg(windows)]
+        retained: None,
+    })
 }
 
 fn partial_request(archive: &Value, descriptor: &Value) -> Result<()> {
@@ -206,7 +240,7 @@ impl Plan {
             return Err("START 必须由当前干净来源的正式持锁阶段执行".into());
         }
         frame.checkpoint()?;
-        let (archive, segment) = preflight(frame.backend, frame.run, &frame.prefix, request)?;
+        let preflight = preflight(frame.backend, frame.run, &frame.prefix, request)?;
         let descriptor = common::binding(request)?;
         let value = common::read_bound(frame.backend, &descriptor, "正式 START 请求")?;
         let source = history::predecessor(frame.backend, frame.run, frame.state())?;
@@ -230,6 +264,8 @@ impl Plan {
                 &value,
             )?,
         )?;
+        let archive = &preflight.archive;
+        let segment = &preflight.segment;
         if !archive.is_null() {
             let previous = common::read_bound(
                 frame.backend,
@@ -255,8 +291,7 @@ impl Plan {
         frame.checkpoint()?;
         Ok(Self {
             prepared,
-            archive,
-            segment,
+            preflight,
         })
     }
 }
