@@ -148,6 +148,19 @@ fn held_child() -> (crate::process::ManagedChild, Box<dyn std::io::Write + Send>
 
 #[cfg(target_os = "linux")]
 #[test]
+fn linux_identity_treats_pids_outside_pid_t_as_absent() {
+    for pid in [i32::MAX.unsigned_abs() + 1, 4_000_000_001, u32::MAX] {
+        assert!(process(pid).unwrap().is_none());
+        let observed = linux_process_with_image(pid, |_| panic!("无法表示的 PID 不应读取进程映像"));
+        assert!(observed.unwrap().is_none());
+    }
+    for pid in [0, 1] {
+        assert!(process(pid).is_err());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn linux_identity_uses_original_handle_when_exe_disappears_before_reaping() {
     let (mut child, input) = held_child();
     let pid = child.id();

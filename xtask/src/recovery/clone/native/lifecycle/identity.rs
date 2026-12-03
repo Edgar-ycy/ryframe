@@ -239,7 +239,11 @@ fn linux_process_with_image(
     pid: u32,
     read_image: impl FnOnce(&Path) -> io::Result<PathBuf>,
 ) -> Result<Option<Value>> {
-    let target = Pid::from_raw(i32::try_from(pid)?).ok_or("Linux 进程 PID 无效")?;
+    // 超出 Linux pid_t 范围的登记值确定不属于任何进程。
+    let Ok(raw_pid) = i32::try_from(pid) else {
+        return Ok(None);
+    };
+    let target = Pid::from_raw(raw_pid).ok_or("Linux 进程 PID 无效")?;
     let fd = match pidfd_open(target, PidfdFlags::empty()) {
         Ok(fd) => fd,
         Err(rustix::io::Errno::SRCH) => return Ok(None),
