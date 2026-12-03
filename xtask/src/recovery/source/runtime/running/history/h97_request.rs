@@ -56,7 +56,33 @@ pub(super) fn select<'a>(
     guards::rebind::live::transition(backend, &json!({"original":previous,"current":current}))?;
     source["storage"]["storage"] = current;
     source["source_rebind"] = rebind;
-    // R83 及其之前的操作仍交给原历史模型，只有已封存的 R84–R98 单独消费。
-    let closed = prefix.get(83..98).ok_or("h 接续缺少连续的原封存历史")?;
-    Ok(Some(closed))
+    Ok(Some(archived_segment(prefix)?))
+}
+
+fn archived_segment(prefix: &[Value]) -> Result<&[Value]> {
+    // 原 R83 及此前的操作交给原模型，已核定的连续尾段由 ARM 单独消费。
+    prefix
+        .get(83..)
+        .filter(|segment| matches!(segment.len(), 15 | 16))
+        .ok_or_else(|| "h 接续缺少连续的原封存历史".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arm_segment_consumes_the_verified_failed_start_before_the_successor() {
+        let mut prefix = (1..=98)
+            .map(|number| json!({"number":number}))
+            .collect::<Vec<_>>();
+        let original = archived_segment(&prefix).unwrap();
+        assert_eq!(original[0]["number"], 84);
+        assert_eq!(original.last().unwrap()["number"], 98);
+        let failure = json!({"number":99,"mode":"source-generation-start","status":"failed"});
+        prefix.push(failure.clone());
+        assert_eq!(archived_segment(&prefix).unwrap().last(), Some(&failure));
+        prefix.push(json!({"number":100,"mode":"source-generation-start","status":"passed"}));
+        assert!(archived_segment(&prefix).is_err());
+    }
 }

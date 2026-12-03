@@ -164,6 +164,36 @@ pub(super) struct Preflight {
 }
 
 impl Preflight {
+    #[cfg(windows)]
+    pub(super) fn check_prelaunch(
+        &self,
+        backend: &Path,
+        run: &Path,
+        saved: &Value,
+        request: &Path,
+        bridges: &Value,
+    ) -> Result<()> {
+        let Some(retained) = self
+            .retained
+            .as_ref()
+            .filter(|retained| retained.number == 100)
+        else {
+            return Ok(());
+        };
+        let descriptor = common::binding(request)?;
+        let value = common::read_bound(backend, &descriptor, "正式 START 请求")?;
+        let source = history::predecessor(backend, run, saved)?;
+        let prepared = prepare(backend, run, retained.number, &descriptor, &value, &source)?;
+        let execution = Path::new(document::text(&prepared.facts["execution"], "来源执行根")?);
+        let mut scope = crate::recovery::clone::native::bridge::scope::Scope::load(
+            backend,
+            document::array(bridges, "源控制构建桥接")?,
+            &[],
+        )?;
+        scope.hold_windows_sources(&[execution])?;
+        scope.assert_unchanged()
+    }
+
     fn verify_image(&self, current: &Value) -> Result<()> {
         #[cfg(windows)]
         if let Some(baseline) = &self.retained {
@@ -252,17 +282,13 @@ impl Plan {
         if checked["prefix"] != json!(frame.prefix) {
             return Err("START 输入模型没有绑定完整持锁历史前缀".into());
         }
-        let prepared = observation::prepare(
+        let prepared = prepare(
             frame.backend,
             frame.run,
             frame.number,
             &descriptor,
+            &value,
             &source,
-            &frame.run.join(format!("g{:04}", frame.number)),
-            &crate::recovery::source::evidence::generation_request::configuration::directory(
-                frame.backend,
-                &value,
-            )?,
         )?;
         let archive = &preflight.archive;
         let segment = &preflight.segment;
@@ -294,6 +320,28 @@ impl Plan {
             preflight,
         })
     }
+}
+
+fn prepare(
+    backend: &Path,
+    run: &Path,
+    number: u64,
+    descriptor: &Value,
+    request: &Value,
+    source: &Value,
+) -> Result<Prepared> {
+    let config = crate::recovery::source::evidence::generation_request::configuration::directory(
+        backend, request,
+    )?;
+    observation::prepare(
+        backend,
+        run,
+        number,
+        descriptor,
+        source,
+        &run.join(format!("g{number:04}")),
+        &config,
+    )
 }
 
 fn model(action: &str, input: Value) -> Result<Value> {

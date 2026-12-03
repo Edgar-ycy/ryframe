@@ -1,4 +1,4 @@
-//! 将第99代只读查询收据绑定到同一账本、完整前像和派生数据血缘。
+//! 将 h 重启后接续代次的只读查询绑定到同一账本、完整前像和数据血缘。
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -59,10 +59,10 @@ pub(in crate::recovery::source::evidence) fn read(
         return if binding.is_none() {
             Ok(None)
         } else {
-            Err("其他来源代次不能引用第99代授权版本收据".into())
+            Err("其他来源代次不能引用 h 重启接续的授权版本收据".into())
         };
     }
-    let binding = binding.ok_or("第99代缺少同次业务前像的原控制库授权版本收据")?;
+    let binding = binding.ok_or("h 重启接续缺少同次业务前像的原控制库授权版本收据")?;
     if common::bound_file(backend, binding, "来源授权版本收据")? != audit.join(FILE) {
         return Err("来源授权版本收据必须属于同次审计目录".into());
     }

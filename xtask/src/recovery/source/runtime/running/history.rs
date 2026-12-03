@@ -44,10 +44,14 @@ pub(in crate::recovery::source::evidence) fn starts(
     if let Some((prefix, start)) =
         crate::recovery::source::evidence::reboot_interruption::continuation_start(run, attempts)?
     {
-        crate::recovery::source::evidence::reboot_interruption::authorize_continuation(
-            backend, run, prefix,
-        )?
-        .ok_or("第99次 START 缺少第97代封存授权")?;
+        let authority =
+            crate::recovery::source::evidence::reboot_interruption::authorize_continuation(
+                backend, run, prefix,
+            )?
+            .ok_or("h 的接续 START 缺少第97代封存授权")?;
+        if authority["next_start"] != start["number"] {
+            return Err("h 接续 START 与原账本授权序号不同".into());
+        }
         return Ok(vec![start.clone()]);
     }
     prelaunch::starts(backend, run, attempts)

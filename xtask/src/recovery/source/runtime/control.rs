@@ -114,7 +114,18 @@ impl StageRunner for GenerationRunner {
             return Err("源控制预检不能接管正在运行的阶段，保留控制器现场".into());
         }
         if self.mode == "source-generation-start" {
-            start::preflight(&self.backend, run, state::attempts(&saved)?, &self.receipt)?;
+            let preflight =
+                start::preflight(&self.backend, run, state::attempts(&saved)?, &self.receipt)?;
+            #[cfg(windows)]
+            preflight.check_prelaunch(
+                &self.backend,
+                run,
+                &saved,
+                &self.receipt,
+                &initial.value["build_bridges"],
+            )?;
+            #[cfg(not(windows))]
+            let _ = preflight;
         } else if self.mode == "source-generation-stop" {
             preflight_stop(&self.backend, run, &saved, &self.receipt)?;
         } else {

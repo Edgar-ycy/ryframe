@@ -33,7 +33,16 @@ pub(crate) fn quiet(backend: &Path, input: &Value) -> Result<Value> {
     let descriptor = &input["registration"]["producer_lineage"];
     let lineage = common::read_bound(backend, descriptor, "生产者完整谱系")?;
     bindings(backend, &lineage)?;
+    #[cfg(windows)]
+    let tool = crate::recovery::fixture_control::portable_path(&std::env::current_exe()?);
     for item in document::array(&lineage["identities"], "生产者身份集合")? {
+        #[cfg(windows)]
+        crate::recovery::clone::native::seed::source_registration::quiet::require_stopped(
+            backend,
+            &item["identity"],
+            &tool,
+        )?;
+        #[cfg(not(windows))]
         stopped(&item["identity"])?;
     }
     let runtime_descriptor = &input["request"]["runtime"];

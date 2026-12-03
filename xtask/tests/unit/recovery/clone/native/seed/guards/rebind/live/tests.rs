@@ -183,7 +183,17 @@ fn quiet_rejects_runtime_binding_and_living_producer() {
         .unwrap();
     input["registration"]["producer_lineage"] =
         fixture.file("living.json", &json!({"identities":[{"identity":own}]}));
-    assert!(quiet(&fixture.backend, &input).is_err());
+    let error = quiet(&fixture.backend, &input).unwrap_err().to_string();
+    #[cfg(windows)]
+    assert!(
+        error.contains("登记进程尚未停止或当前创建代次不能证明更新"),
+        "{error}"
+    );
+    #[cfg(not(windows))]
+    assert!(
+        error.contains("登记 producer 尚未停止或当前创建代次不明确"),
+        "{error}"
+    );
     input["registration"]["producer_lineage"] =
         common::binding(&fixture.directory.path().join("lineage.json")).unwrap();
     fs::write(

@@ -322,13 +322,14 @@ mod tests {
             stage(83, "seed-runtime", "source-rebind", "passed"),
             stage(97, "seed-runtime", "source-generation-start", "passed"),
             stage(98, "storage-target", "restart", "passed"),
-            stage(99, "seed-runtime", "source-generation-start", "passed"),
-            stage(100, "seed-runtime", "source-generation-stop", "passed"),
-            stage(101, "seed-runtime", "source-export", "passed"),
+            stage(99, "seed-runtime", "source-generation-start", "failed"),
+            stage(100, "seed-runtime", "source-generation-start", "passed"),
+            stage(101, "seed-runtime", "source-generation-stop", "passed"),
+            stage(102, "seed-runtime", "source-export", "passed"),
         ];
         let run = tempfile::tempdir().unwrap();
         let descriptor = json!({"attempt":80});
-        let segment = json!({"records": &baseline[2..4]});
+        let segment = json!({"records": &baseline[2..5]});
         let inspect = |rows: &[Value], current: &Value| {
             let saved = json!({"attempts": rows});
             let context = History {
@@ -368,9 +369,9 @@ mod tests {
             ),
         ] {
             let mut rows = baseline.to_vec();
-            rows.push(stage(102, stage_name, mode, status));
+            rows.push(stage(103, stage_name, mode, status));
             let current = if status == "running" {
-                json!(102)
+                json!(103)
             } else {
                 Value::Null
             };
@@ -378,7 +379,7 @@ mod tests {
             assert!(error.contains(expected), "{error}");
         }
         let mut failed_export = baseline;
-        failed_export[6]["status"] = json!("failed");
+        failed_export[7]["status"] = json!("failed");
         let error = inspect(&failed_export, &Value::Null)
             .unwrap_err()
             .to_string();

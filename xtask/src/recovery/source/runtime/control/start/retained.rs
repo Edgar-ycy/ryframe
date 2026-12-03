@@ -17,6 +17,7 @@ use crate::{
 };
 
 pub(super) struct Baseline {
+    pub(super) number: u64,
     image: Value,
     storage: Value,
 }
@@ -36,8 +37,11 @@ pub(super) fn load(
     let Some(authority) = authorize_continuation(backend, run, attempts)? else {
         return Ok(None);
     };
+    let number = authority["next_start"]
+        .as_u64()
+        .ok_or("原 h 接续序号无效")?;
     crate::local_test_path::validate_local_test_path(
-        &run.join("g0099"),
+        &run.join(format!("g{number:04}")),
         backend,
         crate::local_test_path::LocalTestPathKind::NewDirectory,
     )?;
@@ -46,11 +50,11 @@ pub(super) fn load(
     let rustfs =
         registered::current(backend, run, CloneSide::Target)?.ok_or("缺少当前第98步 RustFS")?;
     if rustfs["attempt"] != 98 || rustfs["restart_result"] != authority["storage"] {
-        return Err("第99次 START 必须采用原第98步 RustFS".into());
+        return Err("原 h 的接续 START 必须采用原第98步 RustFS".into());
     }
     expected["current_storage"] = rustfs.clone();
     if *request != expected {
-        return Err("第99次 START 请求只允许采用已确认的第98步 RustFS 后继".into());
+        return Err("原 h 的接续 START 请求只允许采用已确认的第98步 RustFS 后继".into());
     }
     let redis_result = common::bound_file(backend, &authority["redis"], "S30 Redis 收据")?;
     let fixture = redis_result
@@ -61,6 +65,7 @@ pub(super) fn load(
     let before = common::read_bound(backend, &authority["before"], "第97次完整启动前像")?;
     document::object(&before["image"], "第97次完整启动前像内容")?;
     Ok(Some(Baseline {
+        number,
         image: before["image"].clone(),
         storage: json!({"rustfs":rustfs["storage"],"redis":redis["redis"]}),
     }))
