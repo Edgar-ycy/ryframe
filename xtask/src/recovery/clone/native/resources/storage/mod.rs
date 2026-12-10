@@ -382,6 +382,24 @@ pub(crate) fn status(backend: &Path, run_dir: &Path, side: CloneSide) -> Result<
     }
     let mut result = result;
     result["copy_usable"] = Value::Bool(false);
+    if side == CloneSide::Target && retained_h::awaiting_restart(run_dir, &initial) {
+        let options = StorageOptions {
+            run_dir: run_dir.to_owned(),
+            side,
+            operation: StorageOperation::Restart,
+            request: None,
+        };
+        super::super::lifecycle::manifest::load(backend, &run_dir.join("manifest.json"))
+            .map_err(|error| format!("R100 固定清单预检：{error}"))?;
+        preflight(backend, run_dir, &options)
+            .map_err(|error| format!("R100 存储重启预检：{error}"))?;
+        retained_h::observe_restart(backend, run_dir)
+            .map_err(|error| format!("R100 只读准入：{error}"))?;
+        if common::binding(&run_dir.join("state.json"))? != initial {
+            return Err("R100 只读观察期间复制账本变化".into());
+        }
+        result["restart_preflight"] = json!({"attempt":100,"observation_passed":true});
+    }
     Ok(result)
 }
 

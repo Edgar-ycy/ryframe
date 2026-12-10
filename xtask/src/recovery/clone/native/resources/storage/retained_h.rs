@@ -45,6 +45,15 @@ fn original_run(run: &Path) -> bool {
     })
 }
 
+pub(super) fn awaiting_restart(run: &Path, state: &Value) -> bool {
+    cfg!(windows) && original_run(run) && state["sha256"] == COPY_SHA
+}
+
+pub(super) fn observe_restart(backend: &Path, run: &Path) -> Result<()> {
+    let proof = observe(backend)?;
+    verify_proof(backend, run, &proof)
+}
+
 pub(super) fn preflight(backend: &Path, run: &Path) -> Result<()> {
     if common::binding(&run.join("state.json"))?["sha256"] != COPY_SHA {
         return Err("R100 必须继承原 R99 未启动前缀".into());
@@ -52,28 +61,27 @@ pub(super) fn preflight(backend: &Path, run: &Path) -> Result<()> {
     let saved = state::load(run, true)?;
     let attempts = state::attempts(&saved)?;
     let last = attempts.last().ok_or("R100 缺少 R99 前驱")?;
-    if attempts.len() != 99
-        || last["number"] != 99
-        || last["stage"] != "seed-runtime"
-        || last["mode"] != "source-generation-start"
-        || last["status"] != "failed"
-        || last["error_type"] != "StageError"
-        || !last["result"].is_null()
-        || last["finished_at"] != "2026-12-03T16:35:05.346806+00:00"
-    {
+    if attempts.len() != 99 {
         return Err("R100 前驱不是原 R99 启动前失败".into());
     }
-    for number in [99, 100, 101] {
+    for number in [100, 101] {
         if run.join(format!("g{number:04}")).try_exists()? {
             return Err("R100 前已有来源产品目录，禁止接管".into());
         }
     }
-    let failure = common::binding(&run.join("failure-0099.json"))?;
-    if failure["sha256"] != "cabf01f3b8d2dc8a2b0b784a6d4d761c92a79b69cdeeeacf20b4bf980fed3ca" {
-        return Err("R100 原 R99 失败原件变化".into());
+    verify_previous_failure(backend, run, last)
+}
+
+fn verify_previous_failure(backend: &Path, run: &Path, last: &Value) -> Result<()> {
+    #[cfg(windows)]
+    return crate::recovery::source::evidence::reboot_interruption::verify_r99_prelaunch_failure(
+        backend, run, last,
+    );
+    #[cfg(not(windows))]
+    {
+        let _ = (backend, run, last);
+        Err("原 h R100 仅支持 Windows".into())
     }
-    common::bound_file(backend, &failure, "R99 固定失败")?;
-    Ok(())
 }
 
 pub(in crate::recovery::clone::native::resources) fn acquire(

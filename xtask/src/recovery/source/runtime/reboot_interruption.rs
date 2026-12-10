@@ -14,6 +14,8 @@ mod ledger;
 #[cfg(windows)]
 #[path = "reboot_interruption/prelaunch_99.rs"]
 mod prelaunch_99;
+#[cfg(windows)]
+pub(in crate::recovery) use prelaunch_99::verify as verify_r99_prelaunch_failure;
 
 #[cfg(windows)]
 pub(in crate::recovery::source::evidence) fn authorize_continuation(

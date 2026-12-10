@@ -1,4 +1,4 @@
-//! 核验实际第99次在创建运行目录前失败的固定证据，仅允许相邻第100次。
+//! 核验第 99 次在创建运行目录前失败的固定证据。
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -9,8 +9,9 @@ use crate::{
     recovery::clone::native::{lifecycle::state, resources::common},
 };
 
-const FAILURE: &str = "cabf01f3b8d2dc8a2b0b784a6d4d761c92a79b69cdeeeacf20b4bf980fed3ca";
+const FAILURE: &str = "cabf01f3b8d2dc8a2b0b784a6d4d761c92a79b69cdedeeacf20b4bf980fed3ca";
 const CONTROLLER: &str = "1dc3eaa578cfdb7e967827a10332b869cb08c9de04954eab6a3f57333a153bd6";
+const _: () = assert!(FAILURE.len() == 64 && CONTROLLER.len() == 64);
 
 pub(super) fn failed_start(row: &Value) -> bool {
     row["number"] == 99
@@ -22,7 +23,7 @@ pub(super) fn failed_start(row: &Value) -> bool {
         && row["finished_at"] == "2026-12-03T16:35:05.346806+00:00"
 }
 
-pub(super) fn verify(backend: &Path, run: &Path, row: &Value) -> Result<()> {
+pub(in crate::recovery) fn verify(backend: &Path, run: &Path, row: &Value) -> Result<()> {
     if !failed_start(row) {
         return Err("第99次未形成已核定的启动前失败记录".into());
     }
