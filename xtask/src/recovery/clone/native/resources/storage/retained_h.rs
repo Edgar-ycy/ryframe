@@ -127,7 +127,7 @@ impl Held {
 }
 
 /// 仅读取已发布描述符和历史前缀；不调用 storage/current 或服务历史投影。
-pub(super) fn verify_result(backend: &Path, run: &Path, result: &Value) -> Result<()> {
+pub(in crate::recovery) fn verify_result(backend: &Path, run: &Path, result: &Value) -> Result<()> {
     let special = original_run(run) && result["side"] == "target" && result["attempt"] == 100;
     match (special, result.get(FIELD)) {
         (true, Some(proof)) => {

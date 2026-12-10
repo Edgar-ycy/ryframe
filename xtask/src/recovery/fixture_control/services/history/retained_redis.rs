@@ -20,6 +20,8 @@ pub(in crate::recovery::fixture_control::services) mod admission;
 mod markers;
 #[path = "retained_redis/s31.rs"]
 mod s31;
+#[path = "retained_redis/s32.rs"]
+pub(in crate::recovery::fixture_control::services) mod s32;
 use markers::{verify_marker_authority, verify_marker_confirmation};
 #[cfg(windows)]
 pub(in crate::recovery) use s31::{s30_interruption, verify_s31_admission};
@@ -41,6 +43,7 @@ pub(super) fn validate(
             (ATTEMPT, &history["active_generation"])
         }
         31 => (s31::ATTEMPT, &history["retained_redis_successor"]),
+        32 => (s32::ATTEMPT, &history["retained_redis_successor"]),
         _ => return Err("保留 Redis 后继必须按原移交后的固定代次相邻登记".into()),
     };
     let sources = &item["sources"];
@@ -68,8 +71,10 @@ pub(super) fn validate(
     )?;
     if attempt == ATTEMPT {
         read_successor(run, result)?;
-    } else {
+    } else if attempt == s31::ATTEMPT {
         s31::read(run, result)?;
+    } else {
+        s32::read(run, result)?;
     }
     history["retained_redis_successor"] = item["result"].clone();
     Ok(())
@@ -77,6 +82,10 @@ pub(super) fn validate(
 
 /// 从已校验历史投影的外层结果绑定读取 Redis；运行身份由调用方另行检查。
 pub(in crate::recovery) fn runtime(run: &Path, successor_result: &Value) -> Result<Value> {
+    let s32_path = state::result_path(run, s32::ATTEMPT);
+    if path_is(&successor_result["path"], &s32_path) {
+        return s32::read(run, &bound_at(run, successor_result, &s32_path)?);
+    }
     let s31_path = state::result_path(run, s31::ATTEMPT);
     if path_is(&successor_result["path"], &s31_path) {
         let outer = bound_at(run, successor_result, &s31_path)?;

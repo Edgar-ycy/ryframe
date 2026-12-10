@@ -79,9 +79,14 @@ fn h97_continuation_ignores_an_external_missing_run_without_creating_files() {
     assert!(!run.try_exists().unwrap());
     let records = records();
     assert!(
-        authorize(&crate::workspace::root_dir(), &run, &attempts(&records))
-            .unwrap()
-            .is_none()
+        authorize(
+            &crate::workspace::root_dir(),
+            &run,
+            &attempts(&records),
+            None
+        )
+        .unwrap()
+        .is_none()
     );
     assert!(!run.try_exists().unwrap());
     assert_eq!(

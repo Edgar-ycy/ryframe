@@ -7,6 +7,7 @@ mod source_fixture;
 
 use checkpoint::Point;
 pub(crate) use checkpoint::diagnostic;
+pub(in crate::recovery) use retained_h::verify_result as verify_retained_h_result;
 
 use std::path::Path;
 

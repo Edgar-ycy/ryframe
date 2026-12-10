@@ -14,6 +14,11 @@ use std::{fs, path::Path};
 #[path = "authority/reboot.rs"]
 mod reboot;
 pub(super) use reboot::observe as observe_reboot;
+#[path = "authority/s32.rs"]
+mod s32;
+pub(super) use s32::{
+    check_published_storage, read as read_boot_successor, storage_successor_present,
+};
 
 const COPY: &str = r"D:\project\rustProject\ryframe\.local-tests\worker-source-20261101\backend\.local-tests\c-wkc61101\wkc61111h-p2-r1-continuous-20261111-r1\clone-run";
 const SERVICE: &str = r"D:\project\rustProject\ryframe\.local-tests\worker-source-20261101\backend\.local-tests\r8\.local-tests\g\backend\.local-tests\p\backend\.local-tests\reference-fixture\run-wkc61111h-p2-r1\service-run";
@@ -136,10 +141,12 @@ pub(super) fn read_successor(context: &Context, previous: &Value) -> Result<Auth
 }
 
 pub(super) fn verify_saved(context: &Context, evidence: &Value) -> Result<()> {
-    let authority = if evidence["kind"] == "h-retained-redis-s30-interruption" {
-        read_successor(context, &evidence["previous"])?
-    } else {
-        read(context)?
+    let authority = match evidence["kind"].as_str() {
+        Some("h-retained-redis-s30-interruption") => {
+            read_successor(context, &evidence["previous"])?
+        }
+        Some(s32::KIND) => read_boot_successor(context, &evidence["previous"])?,
+        _ => read(context)?,
     };
     require(
         authority.evidence == *evidence,
@@ -155,7 +162,9 @@ impl Authority {
     /// 仅用于新Redis启动前的准入；启动后调用方改用check_storage。
     pub(super) fn admit(&self, runtime: &mut dyn Runtime, context: &Context) -> Result<Value> {
         self.check_storage(runtime, context)?;
-        let proof = if self.interrupted_successor {
+        let proof = if self.evidence["kind"] == s32::KIND {
+            s32::admit(runtime, context, self)
+        } else if self.interrupted_successor {
             live_successor_admission(runtime, self)
         } else {
             live_admission(runtime, self)
@@ -165,14 +174,14 @@ impl Authority {
         Ok(proof)
     }
 
-    /// 启动后仍核原R98和固定历史，不要求新Redis的端口空闲。
+    /// 启动后仍核原存储代次和固定历史，不要求新 Redis 端口空闲。
     pub(super) fn check_storage(&self, runtime: &mut dyn Runtime, context: &Context) -> Result<()> {
         verify_saved(context, &self.evidence)?;
         if self.interrupted_successor {
             check_copy_before_start()?;
         }
         check_running_storage(runtime, self)
-            .map_err(|error| stage_error(error, "无法核对R98 RustFS实时进程、命令或监听"))?;
+            .map_err(|error| stage_error(error, "无法核对原 RustFS 实时进程、命令或监听"))?;
         verify_saved(context, &self.evidence)
     }
 }

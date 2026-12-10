@@ -176,7 +176,7 @@ impl Preflight {
         let Some(retained) = self
             .retained
             .as_ref()
-            .filter(|retained| retained.number == 100)
+            .filter(|retained| matches!(retained.number, 100 | 101))
         else {
             return Ok(());
         };

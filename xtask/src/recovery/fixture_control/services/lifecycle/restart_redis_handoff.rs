@@ -47,6 +47,9 @@ fn observe(runtime: &mut dyn Runtime, context: &Context) -> Result<Value> {
     let moved = &history["retained_redis_successor"];
     let pending = !history["unsettled"].as_array().is_some_and(Vec::is_empty);
     let attempts = super::state::attempts(&context.value["state"])?;
+    if attempts.len() >= 31 && authority::storage_successor_present()? {
+        return observe_after_storage_restart(runtime, context, moved, pending, attempts);
+    }
     let authority = if pending && attempts.len() == 31 {
         authority::read_successor(context, moved)?
     } else {
@@ -97,4 +100,41 @@ fn observe(runtime: &mut dyn Runtime, context: &Context) -> Result<Value> {
         "admission":admission,
         "remote_writes":0,
     }))
+}
+
+#[cfg(windows)]
+fn observe_after_storage_restart(
+    runtime: &mut dyn Runtime,
+    context: &Context,
+    moved: &Value,
+    pending: bool,
+    attempts: &[Value],
+) -> Result<Value> {
+    let outcome = match (attempts.len(), pending) {
+        (31, false) => {
+            let next = authority::read_boot_successor(context, moved)?;
+            let admission = next.admit(runtime, context)?;
+            serde_json::json!({
+                "status":"retained_redis_interruption_observed",
+                "owner":context.value["sources"]["state_before"],
+                "authority":next.evidence(),"admission":admission,"remote_writes":0,
+            })
+        }
+        (32, true) => {
+            let next = authority::read_boot_successor(context, moved)?;
+            start::observe_failed(runtime, context, &next)?
+        }
+        (32, false) => {
+            let services = super::registered(runtime, context, true)?;
+            let observed = super::handoff::observe_retired(runtime, &services, false)?;
+            authority::check_published_storage(runtime, context, moved)?;
+            serde_json::json!({
+                "status":"retained_redis_running","successor":moved,"services":observed,
+                "remote_writes":0,
+            })
+        }
+        _ => return Err("原 h Redis 跨启动状态缺少已登记的相邻阶段".into()),
+    };
+    context.guard(None)?;
+    Ok(outcome)
 }

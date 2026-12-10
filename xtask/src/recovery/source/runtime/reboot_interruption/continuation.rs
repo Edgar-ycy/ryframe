@@ -21,7 +21,12 @@ const BEFORE_SHA: &str = "b63c9e1897b84ea01dff73846306d8f7d10c6a1aee46399ea2fac6
 const HANDOFF_SHA: &str = "5ce7475e033702e6829164e0d4733940faccaca96c4348d5948eecda79df2b45";
 const REDIS_SHA: &str = "080d1e20a485086aac8d47be7d6575f1b5acff4bee814ca7e2c3a12fd6a35e2d";
 
-pub(super) fn authorize(backend: &Path, run: &Path, attempts: &[Value]) -> Result<Option<Value>> {
+pub(super) fn authorize(
+    backend: &Path,
+    run: &Path,
+    attempts: &[Value],
+    storage_successor: Option<&Value>,
+) -> Result<Option<Value>> {
     if run != Path::new(RUN) || attempts.last().is_none_or(|row| row["number"] != 98) {
         return Ok(None);
     }
@@ -52,9 +57,11 @@ pub(super) fn authorize(backend: &Path, run: &Path, attempts: &[Value]) -> Resul
         database == interruption["inputs"]["database_prefix"],
         "h来源接续的原数据库描述符变化，不能声明已复用",
     )?;
-    let redis = retained_redis(backend, run, &records)?;
+    let redis = retained_redis(backend, run, &records, storage_successor)?;
+    let storage = storage_successor.unwrap_or(&records.storage.0);
+    let storage_attempt = if storage_successor.is_some() { 100 } else { 98 };
     let result = json!({"interruption":interruption_binding,"start":records.start.0,
-        "before":before,"storage":records.storage.0,"redis":redis,
+        "before":before,"storage":storage,"storage_attempt":storage_attempt,"redis":redis,
         "database_prefix":database,"registration":records.registration.0,"rebind":records.rebind.0,
         "copy_prefix":interruption["inputs"]["state"],"archive_owner":owner,
         "running":records.start.1["running"],"database_commands_reused":0,"restore_qualified":false});
@@ -62,6 +69,7 @@ pub(super) fn authorize(backend: &Path, run: &Path, attempts: &[Value]) -> Resul
     for key in [
         "interruption",
         "before",
+        "storage",
         "redis",
         "archive_owner",
         "running",
@@ -238,7 +246,12 @@ fn archived_owner(backend: &Path, destination: &Path, interruption: &Value) -> R
     Ok(binding)
 }
 
-fn retained_redis(backend: &Path, run: &Path, records: &Records) -> Result<Value> {
+fn retained_redis(
+    backend: &Path,
+    run: &Path,
+    records: &Records,
+    storage_successor: Option<&Value>,
+) -> Result<Value> {
     let handoff_binding = &records.storage.1["fixture_handoff"];
     require(
         handoff_binding["sha256"] == HANDOFF_SHA,
@@ -265,10 +278,23 @@ fn retained_redis(backend: &Path, run: &Path, records: &Records) -> Result<Value
                 && row["status"] == "passed"
         })
         .collect::<Vec<_>>();
-    let (first, successor) = match successors.as_slice() {
-        [first] => (*first, *first),
-        [first, successor] if successor["number"] == 31 => (*first, *successor),
-        _ => return Err("h来源接续必须使用原S30或S30的唯一已核定S31".into()),
+    let (first, successor) = match (storage_successor, successors.as_slice()) {
+        (None, [first]) => (*first, *first),
+        (None, [first, successor]) if successor["number"] == 31 => (*first, *successor),
+        (Some(storage), [first, prior, successor])
+            if prior["number"] == 31 && successor["number"] == 32 =>
+        {
+            let outer = common::read_bound(backend, &successor["result"], "来源启动原 S32 结果")?;
+            let generation = common::read_bound(backend, &outer["successor"], "原 S32 后继")?;
+            let authority = common::read_bound(backend, &generation["authority"], "原 S32 准入")?;
+            require(
+                authority["inputs"]["storage"] == *storage
+                    && authority["inputs"]["previous"] == prior["result"],
+                "来源启动的 S32 未继承本次 R100 及原 S31",
+            )?;
+            (*first, *successor)
+        }
+        _ => return Err("h 来源接续缺少与登记 RustFS 代次配对的 Redis 后继".into()),
     };
     let descriptor = &successor["result"];
     require(

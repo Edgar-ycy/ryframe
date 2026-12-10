@@ -48,19 +48,21 @@ pub(super) fn load(
     let start = common::read_bound(backend, &authority["start"], "第97次 START 收据")?;
     let mut expected = common::read_bound(backend, &start["request"], "第97次 START 请求")?;
     let rustfs =
-        registered::current(backend, run, CloneSide::Target)?.ok_or("缺少当前第98步 RustFS")?;
-    if rustfs["attempt"] != 98 || rustfs["restart_result"] != authority["storage"] {
-        return Err("原 h 的接续 START 必须采用原第98步 RustFS".into());
+        registered::current(backend, run, CloneSide::Target)?.ok_or("缺少当前已登记的 RustFS")?;
+    if rustfs["attempt"] != authority["storage_attempt"]
+        || rustfs["restart_result"] != authority["storage"]
+    {
+        return Err("原 h 的接续 START 必须采用本次已核定的 RustFS".into());
     }
     expected["current_storage"] = rustfs.clone();
     if *request != expected {
-        return Err("原 h 的接续 START 请求只允许采用已确认的第98步 RustFS 后继".into());
+        return Err("原 h 的接续 START 请求只允许采用本次已确认的 RustFS 后继".into());
     }
-    let redis_result = common::bound_file(backend, &authority["redis"], "S30 Redis 收据")?;
+    let redis_result = common::bound_file(backend, &authority["redis"], "原 Redis 后继收据")?;
     let fixture = redis_result
         .parent()
         .and_then(Path::parent)
-        .ok_or("S30 收据没有原服务账本")?;
+        .ok_or("Redis 后继收据没有原服务账本")?;
     let redis = retained_redis::runtime(fixture, &authority["redis"])?;
     let before = common::read_bound(backend, &authority["before"], "第97次完整启动前像")?;
     document::object(&before["image"], "第97次完整启动前像内容")?;

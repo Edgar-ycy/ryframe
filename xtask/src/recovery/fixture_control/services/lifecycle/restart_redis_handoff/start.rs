@@ -31,6 +31,7 @@ pub(super) fn run(
     let (next, previous) = match (attempts.len(), retained.is_null()) {
         (29, true) => (30, &history["active_generation"]),
         (30, false) => (31, retained),
+        (31, false) => (32, retained),
         _ => return Err(model::error("原 h Redis 接续缺少唯一相邻前驱")),
     };
     check(
@@ -50,10 +51,10 @@ pub(super) fn run(
         "原夹具仍有控制器",
     )?;
     context.no_unknown()?;
-    let authority = if next == 31 {
-        authority::read_successor(context, previous)?
-    } else {
-        authority::read(context)?
+    let authority = match next {
+        31 => authority::read_successor(context, previous)?,
+        32 => authority::read_boot_successor(context, previous)?,
+        _ => authority::read(context)?,
     };
     let mut sources = context.sources();
     sources["handoff"] = handoff.clone();
@@ -102,7 +103,7 @@ impl Plan {
         previous: &Value,
         next: u64,
     ) -> Result<Self> {
-        let (request, runtime) = if next == 31 {
+        let (request, runtime) = if next >= 31 {
             let runtime = history::retained_redis::runtime(&context.run, previous)?;
             let outer = history::evidence::bound(&context.run, previous)?;
             let generation = history::evidence::bound(&context.run, &outer["successor"])?;
@@ -316,7 +317,7 @@ pub(super) fn observe_failed(
     let last = attempts.last().ok_or("原 Redis 接续缺少阶段记录")?;
     let number = last["number"].as_u64().ok_or("Redis 失败阶段缺少序号")?;
     check(
-        matches!(number, 30 | 31)
+        matches!(number, 30..=32)
             && attempts.len() as u64 == number
             && last["stage"] == "fixture-services"
             && last["mode"] == OPERATION
