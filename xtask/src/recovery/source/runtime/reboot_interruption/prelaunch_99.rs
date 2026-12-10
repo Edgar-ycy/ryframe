@@ -19,7 +19,7 @@ pub(super) fn failed_start(row: &Value) -> bool {
         && row["status"] == "failed"
         && row["error_type"] == "StageError"
         && row["result"].is_null()
-        && row["finished_at"] == "2026-12-04T00:35:05.346806+08:00"
+        && row["finished_at"] == "2026-12-03T16:35:05.346806+00:00"
 }
 
 pub(super) fn verify(backend: &Path, run: &Path, row: &Value) -> Result<()> {

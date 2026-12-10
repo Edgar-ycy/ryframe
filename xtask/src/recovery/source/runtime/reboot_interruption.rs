@@ -168,7 +168,7 @@ mod tests {
         let mut attempts = vec![Value::Null; 98];
         let failed = json!({"number":99,"stage":"seed-runtime","mode":"source-generation-start",
             "status":"failed","error_type":"StageError","result":null,
-            "finished_at":"2026-12-04T00:35:05.346806+08:00"});
+            "finished_at":"2026-12-03T16:35:05.346806+00:00"});
         attempts.push(failed.clone());
         assert!(continuation_start(run, &attempts).unwrap().is_none());
         let start = json!({"number":100,"stage":"seed-runtime","mode":"source-generation-start",
@@ -181,7 +181,8 @@ mod tests {
         for (field, value) in [
             ("error_type", json!("UnknownWrite")),
             ("result", json!({"operation":"unknown"})),
-            ("finished_at", json!("2026-12-04T00:35:06+08:00")),
+            ("finished_at", json!("2026-12-04T00:35:05.346806+08:00")),
+            ("finished_at", json!("2026-12-03T16:35:06.346806+00:00")),
         ] {
             attempts[98][field] = value;
             assert!(continuation_start(run, &attempts).is_err());
