@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -124,8 +124,12 @@ fn valid_public_request_uses_stdin_ignores_legacy_environment_and_hides_paths_fr
     assert!(!stderr.contains("secret-credential"));
 }
 
-fn private_invoke(arguments: &[&str], input: &[u8]) -> std::process::Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_xtask"))
+fn private_invoke(arguments: &[&str], input: &[u8], app_env: Option<&str>) -> std::process::Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+    if let Some(app_env) = app_env {
+        command.env("APP_ENV", app_env);
+    }
+    let mut child = command
         .arg("__prepare-identities")
         .args(arguments)
         .env("RYFRAME_PERFORMANCE_IDENTITIES_PROTOCOL", "private-secret")
@@ -156,7 +160,7 @@ fn private_protocol_rejects_argv_missing_duplicate_and_oversized_input_with_exit
                 .to_vec(),
         ),
     ] {
-        let output = private_invoke(&arguments, &input);
+        let output = private_invoke(&arguments, &input, None);
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
         let error = String::from_utf8(output.stderr).unwrap();
@@ -174,7 +178,7 @@ fn private_plan_uses_native_rust_and_returns_operation_failure_for_invalid_envir
     let input = fixture.environment();
     let output = fixture.directory.join("身份 输出.json");
     let request = serde_json::json!({"format_version":1,"operation":"plan","environment":input,"output":output,"write":true});
-    let result = private_invoke(&[], &serde_json::to_vec(&request).unwrap());
+    let result = private_invoke(&[], &serde_json::to_vec(&request).unwrap(), None);
     assert_eq!(result.status.code(), Some(1));
     assert!(result.stdout.is_empty());
     let error = String::from_utf8(result.stderr).unwrap();
@@ -218,13 +222,59 @@ fn private_environment(fixture: &Fixture) -> PathBuf {
     path
 }
 
+fn sorted_names(directory: &Path) -> Vec<String> {
+    let mut names = fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    names
+}
+
+fn failed_execution_evidence(state: &Path, plan: &serde_json::Value) -> Vec<Vec<u8>> {
+    match fs::symlink_metadata(state) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        result => assert!(result.unwrap().is_dir()),
+    }
+    assert_eq!(sorted_names(state), ["ledger.json", "lock-releases"]);
+    let ledger = fs::read(state.join("ledger.json")).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&ledger).unwrap(),
+        json!({
+            "format_version":1, "plan_sha256":plan["plan_sha256"], "status":"applying",
+            "entries":[], "roles":{}, "users":{}
+        })
+    );
+
+    let releases = state.join("lock-releases");
+    let names = sorted_names(&releases);
+    let [tombstone_name, marker_name] = names.as_slice() else {
+        panic!("失败执行应保留一份锁释放墓碑和标记");
+    };
+    let release_id = tombstone_name.strip_suffix(".lock").unwrap();
+    assert_eq!(marker_name, &format!("{release_id}.released.json"));
+    let tombstone = fs::read(releases.join(tombstone_name)).unwrap();
+    let marker = fs::read(releases.join(marker_name)).unwrap();
+    let lock: serde_json::Value = serde_json::from_slice(&tombstone).unwrap();
+    assert_eq!(lock["kind"], "devex-identity-run-lock");
+    assert_eq!(lock["plan_sha256"], plan["plan_sha256"]);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&marker).unwrap(),
+        json!({
+            "format_version":1, "kind":"devex-identity-run-lock-release", "release_id":release_id,
+            "tombstone_file":tombstone_name, "lock_sha256":hash(&tombstone), "lock":lock
+        })
+    );
+    vec![ledger, tombstone, marker]
+}
+
 #[test]
 fn private_plan_and_all_process_outputs_never_persist_or_print_credentials() {
     let fixture = Fixture::new();
     let input = private_environment(&fixture);
     let output = fixture.directory.join("public-plan.json");
     let request = json!({"format_version":1,"operation":"plan","environment":input,"output":output,"write":true});
-    let result = private_invoke(&[], &serde_json::to_vec(&request).unwrap());
+    let result = private_invoke(&[], &serde_json::to_vec(&request).unwrap(), Some("test"));
     assert!(
         result.status.success(),
         "{}",
@@ -237,12 +287,24 @@ fn private_plan_and_all_process_outputs_never_persist_or_print_credentials() {
         hash(fs::read(&input).unwrap())
     );
     let mut artifacts = vec![bytes, result.stdout, result.stderr];
+    let state = fixture.directory.join("state");
+    let mut apply_evidence = Vec::new();
     for operation in ["apply", "verify"] {
-        let payload = json!({"format_version":1,"operation":operation,"plan":output,"state_dir":fixture.directory.join("state"),"write":true});
-        let failed = private_invoke(&[], &serde_json::to_vec(&payload).unwrap());
-        assert!(!failed.status.success());
+        let payload = json!({"format_version":1,"operation":operation,"plan":output,"state_dir":state,"write":true});
+        let failed = private_invoke(&[], &serde_json::to_vec(&payload).unwrap(), Some("test"));
+        assert_eq!(failed.status.code(), Some(1));
+        assert!(failed.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&failed.stderr).contains("identity_preparation_failed"));
         artifacts.extend([failed.stdout, failed.stderr]);
+
+        let evidence = failed_execution_evidence(&state, &plan);
+        if operation == "apply" {
+            apply_evidence = evidence;
+        } else {
+            assert_eq!(evidence, apply_evidence, "验证失败不得改变原失败证据");
+        }
     }
+    artifacts.extend(apply_evidence);
     for secret in [
         "Process-User-Secret!123",
         "Process-Admin-Secret!123",
@@ -253,7 +315,6 @@ fn private_plan_and_all_process_outputs_never_persist_or_print_credentials() {
             assert!(!String::from_utf8_lossy(artifact).contains(secret));
         }
     }
-    assert!(!fixture.directory.join("state").exists());
 }
 
 #[test]

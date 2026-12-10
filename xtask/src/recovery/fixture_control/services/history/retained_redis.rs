@@ -1,5 +1,5 @@
 //! 只读核验 RustFS 移交之后登记的原夹具 Redis 后继。
-use std::{fs, io, path::Path};
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -16,8 +16,11 @@ use crate::{
 #[cfg(windows)]
 #[path = "retained_redis/admission.rs"]
 pub(in crate::recovery::fixture_control::services) mod admission;
+#[path = "retained_redis/markers.rs"]
+mod markers;
 #[path = "retained_redis/s31.rs"]
 mod s31;
+use markers::{verify_marker_authority, verify_marker_confirmation};
 #[cfg(windows)]
 pub(in crate::recovery) use s31::{s30_interruption, verify_s31_admission};
 
@@ -26,13 +29,6 @@ const MODE: &str = "restart-redis-after-handoff";
 const PREDECESSOR: &str = "31348214014132c902d60977b8b2f4ae6abe50aeb006c2304b709c12a13434a0";
 const HANDOFF: &str = "5ce7475e033702e6829164e0d4733940faccaca96c4348d5948eecda79df2b45";
 const INTERRUPTION: &str = "9f7427ba1efb5d00efee29bb11b3b0e44fd0851501d1213a9151605f947ff567";
-const MARKER_KEYS: &[&str] = &[
-    "ownership_key",
-    "ownership_value",
-    "sentinel_key",
-    "sentinel_value",
-];
-
 pub(super) fn validate(
     run: &Path,
     number: usize,
@@ -326,27 +322,6 @@ fn lower_hex(value: &str, width: usize) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn verify_marker_authority(value: &Value, expected: &str) -> Result<()> {
-    exact(
-        value,
-        &["format_version", "kind", "inputs", "admission", "markers"],
-    )?;
-    exact(&value["markers"], MARKER_KEYS)?;
-    check(
-        value["format_version"] == 1
-            && value["kind"] == "reference-fixture-retained-redis-authority"
-            && value["inputs"].is_object()
-            && value["admission"].is_object()
-            && MARKER_KEYS.iter().all(|key| {
-                value["markers"][*key]
-                    .as_str()
-                    .is_some_and(|field| !field.is_empty())
-            })
-            && digest::plan_hash(&value["markers"])? == expected,
-        "保留 Redis 后继授权未绑定原移交标记",
-    )
-}
-
 fn verify_admission(
     run: &Path,
     outer: &Value,
@@ -429,70 +404,30 @@ fn verify_boot(original: &Value, admission: &Value) -> Result<()> {
     )
 }
 
-fn verify_marker_confirmation(
-    run: &Path,
-    root: &Path,
-    successor: &Value,
-    current: &Value,
-    contract: &str,
-    remote_writes: &Value,
-) -> Result<()> {
-    let confirmation = bound_at(
-        run,
-        &successor["markers_after"],
-        &root.join("markers-after.json"),
-    )?;
-    exact(
-        &confirmation,
-        &[
-            "format_version",
-            "kind",
-            "intent",
-            "process",
-            "run_id",
-            "contract_sha256",
-            "before",
-            "after",
-        ],
-    )?;
-    let process = &current["process"];
-    let run_id = &current["redis"]["run_id"];
-    check(
-        confirmation["format_version"] == 1
-            && confirmation["kind"] == "reference-fixture-retained-redis-marker-confirmation"
-            && confirmation["process"] == *process
-            && confirmation["run_id"] == *run_id
-            && confirmation["contract_sha256"] == contract
-            && confirmation["after"] == "exact",
-        "保留 Redis 后继未确认同一运行代次的精确标记后像",
-    )?;
-    let path = root.join("marker-intent.json");
-    match confirmation["before"].as_str() {
-        Some("empty") => check(
-            *remote_writes == 2
-                && bound_at(run, &confirmation["intent"], &path)?
-                    == json!({
-                        "format_version":1,"kind":"reference-fixture-retained-redis-marker-intent",
-                        "authority":successor["authority"],"process":process,"run_id":run_id,
-                        "contract_sha256":contract,"before":"empty"
-                    }),
-            "空 Redis 前像必须绑定两个已确认标记写入的原意图",
-        ),
-        Some("retained") => {
-            let missing = match fs::symlink_metadata(&path) {
-                Ok(_) => false,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => true,
-                Err(error) => return Err(error.into()),
-            };
-            check(
-                *remote_writes == 0 && confirmation["intent"].is_null() && missing,
-                "已保留标记的 Redis 前像只允许零写入且无恢复意图",
-            )
-        }
-        _ => Err("保留 Redis 后继未登记可接受的标记前像".into()),
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn admission_requires_a_valid_proof_from_the_original_reboot_window() {
+        let record = |boot: u64| {
+            let seconds = i64::try_from(boot / 10_000_000).unwrap() - 11_644_473_600;
+            let nanos = u32::try_from((boot % 10_000_000 / 10) * 1_000).unwrap();
+            let encoded =
+                crate::utc_timestamp::rfc3339_seconds_or_micros_from_order_key((seconds, nanos))
+                    .unwrap();
+            json!({"format_version":1,"kind":"host-boot-proof","source":"GetTickCount64",
+            "margin_seconds":300,"observed_ticks":boot + 36_000_000_000,
+            "uptime_ticks":36_000_000_000_u64,"boot_ticks":boot,"boot_time":encoded})
+        };
+        let boot = 130_000_000_000_000_019;
+        let original = record(boot);
+        let within = record(boot + 600_000_000);
+        super::verify_boot(&original, &within).unwrap();
+        assert!(super::verify_boot(&original, &record(boot + 600_000_001)).is_err());
+        let mut invalid = within;
+        invalid["source"] = json!("/proc/stat");
+        assert!(super::verify_boot(&original, &invalid).is_err());
     }
 }
-
-#[cfg(test)]
-#[path = "retained_redis/tests.rs"]
-mod tests;
