@@ -2,6 +2,7 @@ mod checkpoint;
 pub(crate) mod model;
 pub(crate) mod process;
 pub(crate) mod registered;
+pub(super) mod retained_h;
 mod source_fixture;
 
 use checkpoint::Point;
@@ -24,6 +25,9 @@ use crate::{
 };
 
 pub(crate) fn preflight(backend: &Path, run_dir: &Path, options: &StorageOptions) -> Result<()> {
+    if retained_h::selected(run_dir, options) {
+        retained_h::preflight(backend, run_dir)?;
+    }
     common::local_directory(backend, run_dir, "复制运行目录")?;
     let manifest = manifest(run_dir)?;
     let _ = state::load(run_dir, true)?;
@@ -102,12 +106,19 @@ fn preflight_source(
     Ok(())
 }
 
-pub(crate) fn execute(
+pub(super) fn execute(
     backend: &Path,
     run_dir: &Path,
     number: u64,
     options: &StorageOptions,
+    retained: Option<&retained_h::Held>,
 ) -> Result<Value> {
+    if retained_h::selected(run_dir, options) && retained.is_none() {
+        return Err("R100 缺少入账前持有的双账本准入".into());
+    }
+    if let Some(retained) = retained {
+        retained.check(backend, run_dir)?;
+    }
     let mode = options.operation.as_str();
     let controller = Point::Controller.check(registered::active(
         backend,
@@ -169,6 +180,7 @@ pub(crate) fn execute(
             controller: &controller,
             output: &output,
             number,
+            retained,
         },
         private,
     )
@@ -184,6 +196,7 @@ struct Restart<'a> {
     controller: &'a Value,
     output: &'a Path,
     number: u64,
+    retained: Option<&'a retained_h::Held>,
 }
 
 fn restart(args: Restart<'_>, private: model::Validated) -> Result<Value> {
@@ -197,6 +210,7 @@ fn restart(args: Restart<'_>, private: model::Validated) -> Result<Value> {
         controller,
         output,
         number,
+        retained,
     } = args;
     let private_environment = private.private;
     let source = private.source_fixture;
@@ -206,15 +220,22 @@ fn restart(args: Restart<'_>, private: model::Validated) -> Result<Value> {
         Point::Source.check(source.require_stopped(backend))?;
     }
     let handoff = transferred(backend, run_dir, manifest, side, request, true)?;
-    let handoff_guard = handoff
-        .as_ref()
-        .map(fixture_storage::RustfsHandoff::lock)
-        .transpose()?;
+    let handoff_guard = if retained.is_none() {
+        handoff
+            .as_ref()
+            .map(fixture_storage::RustfsHandoff::lock)
+            .transpose()?
+    } else {
+        None
+    };
     if let Some(handoff) = &handoff {
         handoff.check(backend)?;
         handoff.require_stopped(backend)?;
     }
     let mut guard = || {
+        if let Some(retained) = retained {
+            retained.check(backend, run_dir)?;
+        }
         if &registered::active(backend, run_dir, "restart", number, side)? != controller
             || registered::registration(backend, run_dir, side)?
                 != (request.clone(), descriptor.clone())
@@ -239,8 +260,10 @@ fn restart(args: Restart<'_>, private: model::Validated) -> Result<Value> {
         }
         Point::Producers.check(producers::stopped(backend, run_dir, manifest))?;
         common::directory_identity(backend, &request["data_directory"])?;
-        if let Some((handoff, lock)) = handoff.as_ref().zip(handoff_guard.as_ref()) {
-            lock.check()?;
+        if let Some(handoff) = &handoff {
+            if let Some(lock) = &handoff_guard {
+                lock.check()?;
+            }
             handoff.check(backend)?;
         }
         Ok(())
@@ -306,6 +329,10 @@ impl Restart<'_> {
         }
         if let Some(source) = source {
             result["source_fixture"] = source;
+        }
+        if let Some(retained) = self.retained {
+            retained.check(self.backend, self.run_dir)?;
+            result[retained_h::FIELD] = retained.proof();
         }
         Ok(result)
     }

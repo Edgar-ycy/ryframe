@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{cell::RefCell, path::Path};
 
 use serde_json::Value;
 
@@ -32,7 +32,7 @@ pub(crate) fn run(command: &CloneCommand, backend: &Path) -> Result<Value> {
 }
 
 fn run_storage_stage(backend: &Path, options: &StorageOptions) -> Result<Value> {
-    let runner = ResourceRunner::Storage(options.clone());
+    let runner = ResourceRunner::Storage(options.clone(), RefCell::new(None));
     let stage = format!("storage-{}", options.side.as_str());
     stage::run_named(
         backend,
@@ -44,15 +44,29 @@ fn run_storage_stage(backend: &Path, options: &StorageOptions) -> Result<Value> 
 }
 
 enum ResourceRunner {
-    Storage(StorageOptions),
+    Storage(StorageOptions, RefCell<Option<storage::retained_h::Held>>),
 }
 
 impl StageRunner for ResourceRunner {
     fn preflight(&self, request: &StageRequest<'_>) -> Result<()> {
         match self {
-            Self::Storage(options) => {
+            Self::Storage(options, _) => {
                 ensure_stage(request, &format!("storage-{}", options.side.as_str()))?;
                 storage::preflight(request.backend, request.run_dir, options)
+            }
+        }
+    }
+
+    fn guarded_preflight(&self, request: &StageRequest<'_>) -> Result<()> {
+        match self {
+            Self::Storage(options, held) => {
+                if storage::retained_h::selected(request.run_dir, options) {
+                    *held.borrow_mut() = Some(storage::retained_h::acquire(
+                        request.backend,
+                        request.run_dir,
+                    )?);
+                }
+                Ok(())
             }
         }
     }
@@ -60,9 +74,13 @@ impl StageRunner for ResourceRunner {
     fn execute(&self, request: &StageRequest<'_>) -> Result<Value> {
         let attempt = request.attempt.ok_or("资源执行缺少阶段序号")?;
         match self {
-            Self::Storage(options) => {
-                storage::execute(request.backend, request.run_dir, attempt, options)
-            }
+            Self::Storage(options, held) => storage::execute(
+                request.backend,
+                request.run_dir,
+                attempt,
+                options,
+                held.borrow().as_ref(),
+            ),
         }
     }
 }

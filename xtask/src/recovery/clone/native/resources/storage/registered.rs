@@ -368,6 +368,7 @@ pub(in crate::recovery) fn registered_with_handoff(
             return Err("存储启动尚未取得同一外层发布结果".into());
         }
     }
+    super::retained_h::verify_result(backend, run_dir, &result)?;
     let mut projection = json!({
         "request": descriptor,
         "storage": storage,
