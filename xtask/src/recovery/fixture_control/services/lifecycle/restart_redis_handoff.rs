@@ -57,6 +57,12 @@ fn observe(runtime: &mut dyn Runtime, context: &Context) -> Result<Value> {
         context.guard(None)?;
         return Ok(outcome);
     }
+    if attempts.len() == 31
+        && !moved.is_null()
+        && let Some(outcome) = authority::observe_reboot(runtime, context, &authority, moved)?
+    {
+        return Ok(outcome);
+    }
     if !moved.is_null() {
         if attempts.len() == 30
             && context

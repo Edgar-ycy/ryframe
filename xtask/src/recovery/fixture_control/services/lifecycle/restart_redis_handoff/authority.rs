@@ -11,6 +11,10 @@ use crate::{
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
+#[path = "authority/reboot.rs"]
+mod reboot;
+pub(super) use reboot::observe as observe_reboot;
+
 const COPY: &str = r"D:\project\rustProject\ryframe\.local-tests\worker-source-20261101\backend\.local-tests\c-wkc61101\wkc61111h-p2-r1-continuous-20261111-r1\clone-run";
 const SERVICE: &str = r"D:\project\rustProject\ryframe\.local-tests\worker-source-20261101\backend\.local-tests\r8\.local-tests\g\backend\.local-tests\p\backend\.local-tests\reference-fixture\run-wkc61111h-p2-r1\service-run";
 const REDIS_SHA: &str = "31348214014132c902d60977b8b2f4ae6abe50aeb006c2304b709c12a13434a0";
