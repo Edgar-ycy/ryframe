@@ -23,6 +23,23 @@ use crate::{
     recovery::runtime::start::actor::restrict_environment,
 };
 
+#[cfg(windows)]
+mod candidate;
+#[cfg(windows)]
+pub(super) use candidate::run_candidate;
+
+#[cfg(not(windows))]
+pub(super) fn run_candidate(
+    _backend: &Path,
+    _plan: &Path,
+    _preflight: &Path,
+    _timeout: Duration,
+    _setup: &super::producer::CandidateInputs,
+    _check: impl Fn() -> Result<()>,
+) -> Result<super::producer::Completed> {
+    Err("正式候选数据准备的生产者登记只支持 Windows Job".into())
+}
+
 #[derive(Debug)]
 pub(super) struct ChildFailure {
     pub(super) status: Option<i32>,
@@ -99,7 +116,7 @@ pub(super) fn run(backend: &Path, plan: &Path, preflight: &Path, timeout: Durati
     }
 }
 
-fn command(executable: &Path, backend: &Path, plan: &Path, preflight: &Path) -> Result<Command> {
+fn payload(backend: &Path, plan: &Path, preflight: &Path) -> Result<String> {
     let [backend_text, plan, preflight] = [backend, plan, preflight].map(Path::to_str);
     let payload = super::super::protocol::dataset(&json!({
         "backend": backend_text,
@@ -107,9 +124,14 @@ fn command(executable: &Path, backend: &Path, plan: &Path, preflight: &Path) -> 
         "preflight": preflight,
     }))
     .map_err(|_| "参考数据准备的有界私有请求无效")?;
-    let payload = payload
+    payload
         .as_str()
-        .ok_or("参考数据准备的私有请求必须为 UTF-8 文本")?;
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| "参考数据准备的私有请求必须为 UTF-8 文本".into())
+}
+
+fn command(executable: &Path, backend: &Path, plan: &Path, preflight: &Path) -> Result<Command> {
+    let payload = payload(backend, plan, preflight)?;
     #[cfg(not(windows))]
     {
         let stdin = protocol_stdin(Some(payload.as_bytes()))

@@ -8,11 +8,13 @@ use crate::{Result, recovery::monitoring::execution::ProtectedInputs};
 
 mod binding;
 mod child;
+mod producer;
 
 use binding::Bound;
 
 pub(super) fn run(backend: &Path, request: &Value, plan: &Value) -> Result<Value> {
     let bound = Bound::capture(backend, request, plan)?;
+    let producer = producer::CandidateInputs::load(backend, plan)?;
     let work = files::work(&json!({"plan":plan}), true)?;
     let work = path(&work)?;
     let mut lock = Lock::claim(work)?;
@@ -34,8 +36,18 @@ pub(super) fn run(backend: &Path, request: &Value, plan: &Value) -> Result<Value
         started: &started,
         plan,
     };
-    let result = stage.execute(request, &bound);
+    let mut terminal = None;
+    let result = stage.execute(request, &bound, producer.as_ref(), &mut terminal);
     let result = stage.finish(result);
+    let result = result.and_then(|value| {
+        if let Some(terminal) = terminal {
+            lock.check()?;
+            let producer = producer.as_ref().ok_or("正式候选缺少原数据准备输入")?;
+            terminal.publish(work, &value, producer)?;
+            lock.check()?;
+        }
+        Ok(value)
+    });
     if result.as_ref().is_err_and(|error| {
         error
             .downcast_ref::<child::ChildFailure>()
@@ -64,7 +76,13 @@ impl Stage<'_> {
         Ok(())
     }
 
-    fn execute(&self, request: &Value, bound: &Bound) -> Result<Value> {
+    fn execute(
+        &self,
+        request: &Value,
+        bound: &Bound,
+        producer: Option<&producer::CandidateInputs>,
+        terminal: &mut Option<producer::Terminal>,
+    ) -> Result<Value> {
         self.check()?;
         let tools = self.work.join("dataset-tools.json");
         let preflight = self.work.join("dataset-preflight.json");
@@ -83,7 +101,25 @@ impl Stage<'_> {
         self.check()?;
         let directory = self.work.join("dataset");
         require_absent(&directory)?;
-        child::run(self.backend, &bound.plan_path, &preflight, bound.timeout)?;
+        let dataset_producer = if let Some(producer) = producer {
+            require_absent(&self.work.join(producer::LAUNCH))?;
+            require_absent(&self.work.join(producer::TERMINAL))?;
+            Some(child::run_candidate(
+                self.backend,
+                &bound.plan_path,
+                &preflight,
+                bound.timeout,
+                producer,
+                || {
+                    self.check()?;
+                    bound.check()?;
+                    written.assert_unchanged()
+                },
+            )?)
+        } else {
+            child::run(self.backend, &bound.plan_path, &preflight, bound.timeout)?;
+            None
+        };
         let output = directory.join("result.json");
         unlinked(&output)?;
         let produced = ProtectedInputs::open([output.clone()])?;
@@ -96,6 +132,9 @@ impl Stage<'_> {
         check_document(&preflight, &bound.preflight)?;
         check_result(&result, &bound.preflight, self.plan)?;
         result["source"] = bound.source.clone();
+        if let Some(stopped) = dataset_producer {
+            *terminal = Some(stopped.bind_dataset(&output, produced)?);
+        }
         Ok(result)
     }
 
