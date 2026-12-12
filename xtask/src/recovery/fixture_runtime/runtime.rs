@@ -44,7 +44,7 @@ pub(super) fn configuration_identity(config: &Path) -> Result<(u64, u64)> {
     )
 }
 
-pub(super) struct Runtime {
+pub(in crate::recovery) struct Runtime {
     pub execution: PathBuf,
     pub output: PathBuf,
     pub receipt: Value,
@@ -77,7 +77,11 @@ impl Runtime {
         self.verify()?;
         Ok(protected)
     }
-    pub(super) fn load(backend: &Path, environment: &Path, output: &Path) -> Result<Self> {
+    pub(in crate::recovery) fn load(
+        backend: &Path,
+        environment: &Path,
+        output: &Path,
+    ) -> Result<Self> {
         let boot = bootstrap(backend, environment)?;
         let execution = path(&boot["execution"])?;
         let configuration = path(&boot["config_dir"])?;
@@ -153,7 +157,7 @@ impl Runtime {
         Ok(value)
     }
 
-    pub(super) fn verify(&self) -> Result<()> {
+    pub(in crate::recovery) fn verify(&self) -> Result<()> {
         check(
             configuration_identity(&self.configuration)? == self.configuration_identity,
             "夹具配置目录身份变化",

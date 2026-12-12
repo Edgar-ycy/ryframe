@@ -116,7 +116,7 @@ pub(super) fn run(backend: &Path, plan: &Path, preflight: &Path, timeout: Durati
     }
 }
 
-fn payload(backend: &Path, plan: &Path, preflight: &Path) -> Result<String> {
+pub(super) fn payload(backend: &Path, plan: &Path, preflight: &Path) -> Result<String> {
     let [backend_text, plan, preflight] = [backend, plan, preflight].map(Path::to_str);
     let payload = super::super::protocol::dataset(&json!({
         "backend": backend_text,

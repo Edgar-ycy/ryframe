@@ -10,6 +10,7 @@ use crate::{
 
 mod backup;
 mod dataset;
+pub(in crate::recovery) use dataset::DatasetProof;
 mod files;
 mod local;
 mod model;

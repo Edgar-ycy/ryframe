@@ -34,6 +34,7 @@ pub(crate) use bound::{
 };
 #[path = "controller/archived_start.rs"]
 mod archived_start;
+pub(in crate::recovery) use archived_start::registered_start;
 #[cfg(test)]
 pub(crate) use archived_start::tests::{STOP_ID_START, archive_stopped_fixture, stopped_runtime};
 pub(crate) use archived_start::{ArchivedStop, archived_start_bound, archived_stop_bound};

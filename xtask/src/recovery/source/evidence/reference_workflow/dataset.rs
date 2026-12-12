@@ -9,6 +9,7 @@ use crate::{Result, recovery::monitoring::execution::ProtectedInputs};
 mod binding;
 mod child;
 mod producer;
+pub(in crate::recovery) use producer::DatasetProof;
 
 use binding::Bound;
 

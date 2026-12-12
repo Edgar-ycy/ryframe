@@ -15,6 +15,9 @@ use crate::{
     },
 };
 
+mod saved;
+pub(in crate::recovery) use saved::DatasetProof;
+
 pub(super) const LAUNCH: &str = "dataset-producer-start.json";
 pub(super) const TERMINAL: &str = "dataset-producer.json";
 

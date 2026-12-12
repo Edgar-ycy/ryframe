@@ -12,6 +12,8 @@ mod authorization_versions;
 pub(crate) mod binding;
 #[path = "runtime/cache.rs"]
 mod cache;
+#[path = "evidence/candidate_direct.rs"]
+mod candidate_direct;
 #[path = "evidence/comparison/mod.rs"]
 pub(crate) mod comparison;
 #[path = "runtime/control.rs"]
@@ -205,6 +207,7 @@ fn dispatch(request: &Value) -> Result<Value> {
         Some("restore-dataset-authority") => {
             crate::recovery::runtime::dataset_authority::request(args)
         }
+        Some("candidate-direct-admission") => candidate_direct::request(args),
         Some("runtime-build-read") => crate::recovery::runtime::build::request(args),
         Some("generation-request-rebuild") => generation_request::request(args),
         Some("generation-request-configuration") => generation_configuration(args),

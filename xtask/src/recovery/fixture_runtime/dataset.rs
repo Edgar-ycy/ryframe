@@ -8,6 +8,8 @@ use std::{fs, path::Path};
 mod execute;
 #[path = "dataset/plan.rs"]
 mod plan;
+pub(in crate::recovery) use plan::verify_saved as verify_saved_dataset_plan;
+
 const TIMEOUT_SECONDS: u64 = 43_200;
 
 pub(super) fn run(backend: &Path, operation: &str, args: &Value) -> Result<Value> {

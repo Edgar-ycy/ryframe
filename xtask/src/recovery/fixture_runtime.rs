@@ -59,6 +59,8 @@ mod responses;
 mod review;
 #[path = "fixture_runtime/runtime.rs"]
 mod runtime;
+pub(in crate::recovery) use dataset::verify_saved_dataset_plan;
+pub(in crate::recovery) use runtime::Runtime;
 #[cfg(test)]
 #[path = "../../tests/unit/recovery/fixture_runtime/scenario_tests.rs"]
 mod scenario_tests;

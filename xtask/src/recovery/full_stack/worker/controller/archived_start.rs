@@ -74,6 +74,59 @@ pub(crate) fn archived_start_bound(
     Ok(observed.then(|| json!({"outcome":outcome,"result":frame.result})))
 }
 
+/// 只读回放已归档的启动合同，实际存活与就绪由正式控制器另行观察。
+pub(in crate::recovery) fn registered_start(
+    role: Role,
+    product: &Path,
+    directory: &Path,
+    expected: &Value,
+    ready_url: &str,
+) -> Result<Value> {
+    if !matches!(role, Role::Api | Role::Worker) {
+        return Err("来源准入只允许归档 API 或 Worker 启动".into());
+    }
+    let id = expected["operation_id"]
+        .as_str()
+        .ok_or("角色原操作 ID 无效")?;
+    if !documents::hex(&json!(id), 32) {
+        return Err("角色归档操作 ID 无效".into());
+    }
+    require_no_pending(role, directory)?;
+    let current = runtime::load(role, product, directory)?;
+    let source = operation::source(directory)?;
+    let parent = directory.join(role.archive());
+    let archive = Archive::open(parent.clone(), parent.join(id))?;
+    let frame = archive.frame(directory, product, &source, &current)?;
+    let registered = tree::read(directory, &current, role, true)?.ok_or("缺少原角色进程树")?;
+    if registered != *expected
+        || Role::owner(&frame.owner)? != role
+        || frame.owner["operation_id"] != id
+        || frame.request["operation"] != "start"
+        || frame.request[role.ready()] != ready_url
+        || frame.result["outcome"] != "succeeded"
+        || frame.result["state"] != "running"
+        || frame.result["identity"] != registered["process"]
+        || frame.progress["phase"] != "ready"
+    {
+        return Err("原角色启动归档与已登记进程树和就绪合同不符".into());
+    }
+    let ready = tree::path(directory, role, id, "ready");
+    operation::check_receipt_file(&ready)?;
+    let ready_binding = common::binding(&ready)?;
+    frame.match_tree(role, directory, id, &registered, &operation::read(&ready)?)?;
+    let receipts = archive
+        .files
+        .iter()
+        .map(|file| common::binding(file))
+        .collect::<Result<Vec<_>>>()?;
+    archive.check()?;
+    require_no_pending(role, directory)?;
+    if operation::source(directory)? != source || common::binding(&ready)? != ready_binding {
+        return Err("原角色启动归档或就绪证据在读取期间发生变化".into());
+    }
+    Ok(json!({"native_start_receipts":receipts,"members_ready":ready_binding}))
+}
+
 pub(crate) struct ArchivedStop<'a> {
     pub(crate) executor: &'a Value,
     pub(crate) id: &'a str,

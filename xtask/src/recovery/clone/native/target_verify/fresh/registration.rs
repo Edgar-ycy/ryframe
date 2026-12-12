@@ -115,6 +115,72 @@ impl Registration {
     }
 }
 
+/// 消费已发布初始化快照和原请求，不从当前远端反推历史收据。
+pub(in crate::recovery) struct InitializedSource {
+    pub(in crate::recovery) registration: Value,
+    pub(in crate::recovery) initialized: Value,
+    pub(in crate::recovery) files: Value,
+    pub(in crate::recovery) environment: Value,
+    pub(in crate::recovery) storage: PathBuf,
+    pub(in crate::recovery) original: Value,
+    pub(in crate::recovery) request: Value,
+    registered: Registration,
+}
+
+impl InitializedSource {
+    pub(in crate::recovery) fn read(
+        backend: &Path,
+        registration: &Value,
+        initialized: &Value,
+        files: &Value,
+    ) -> Result<Self> {
+        let registered_file = common::bound_file(backend, registration, "原初始化登记")?;
+        let workspace = registered_file.parent().ok_or("原初始化登记缺少工作区")?;
+        if registered_file != workspace.join("registration.json") {
+            return Err("原初始化登记不是固定文件".into());
+        }
+        let registered = Registration::load(backend, workspace)?;
+        let filename = registered.target.join("initialized.json");
+        if registered.binding != *registration
+            || common::bound_file(backend, initialized, "初始化原结果")? != filename
+        {
+            return Err("原初始化结果与登记工作区不一致".into());
+        }
+        let (original, request) = super::super::published::unlocked_history(backend, &filename)?;
+        let fixed = super::snapshot::verify(
+            backend,
+            workspace,
+            &registered.target,
+            registration,
+            "initialized",
+        )?;
+        if fixed != *files
+            || common::read_bound(backend, &registered.value["request"], "原初始化请求")? != request
+        {
+            return Err("初始化没有绑定原发布快照和同一个请求".into());
+        }
+        let source = Self {
+            registration: registration.clone(),
+            initialized: initialized.clone(),
+            files: files.clone(),
+            environment: registered.value["environment"].clone(),
+            storage: registered.storage.clone(),
+            original,
+            request,
+            registered,
+        };
+        source.check()?;
+        Ok(source)
+    }
+
+    pub(in crate::recovery) fn check(&self) -> Result<()> {
+        self.registered.check(true)?;
+        common::bound_file(&self.registered.backend, &self.initialized, "原初始化结果")?;
+        common::bound_file(&self.registered.backend, &self.files, "原初始化文件清单")?;
+        Ok(())
+    }
+}
+
 pub(crate) struct Workspace {
     path: PathBuf,
     identity: (u64, u64),

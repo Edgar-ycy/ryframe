@@ -48,6 +48,59 @@ impl Context {
     }
 }
 
+pub(super) fn candidate_scale(
+    root: &Path,
+    reference_plan: &crate::recovery::inputs::document::Document,
+    dataset: &crate::recovery::inputs::document::Document,
+) -> Result<Value> {
+    use crate::recovery::inputs::{document, domain};
+    let mut context = Context {
+        root: root.to_owned(),
+        snapshots: Vec::new(),
+    };
+    let proof = dataset::load(
+        &mut context,
+        &json!({"reference_plan":document::binding(reference_plan),"dataset":document::binding(dataset)}),
+    )?;
+    let expected = &proof.plan["dataset"];
+    let size = 4 * 1024 * 1024;
+    if proof.plan["target_side"] != "candidate"
+        || expected["records"] != 100_000
+        || expected["object_count"] != 256
+        || expected["object_bytes"] != size
+        || proof.value["records"] != 100_000
+        || proof.value["object_bytes"] != 256 * size
+        || proof.files != 256
+    {
+        return Err("直接来源的原计划或数据规模与正式要求不符".into());
+    }
+    for tenant in documents::array(&proof.value["tenants"], "正式候选租户")? {
+        for file in documents::array(&tenant["files"], "正式候选对象")? {
+            if file["bytes"] != size {
+                return Err("正式候选业务对象不是 4 MiB".into());
+            }
+        }
+    }
+    for side in ["source", "target"] {
+        let databases = documents::array(&proof.plan[side]["databases"], "正式候选四库")?;
+        if databases.len() != domain::TARGET_DATABASES.len()
+            || !domain::TARGET_DATABASES.iter().all(|(key, kind, mode)| {
+                databases.iter().any(|item| {
+                    item["key"] == *key && item["kind"] == *kind && item["mode"] == *mode
+                })
+            })
+        {
+            return Err("正式候选数据计划未绑定完整四库路由".into());
+        }
+    }
+    context.unchanged()?;
+    Ok(
+        json!({"records":proof.value["records"],"tenants":11,"databases":4,"initialized_buckets":5,
+        "objects":proof.files,"object_bytes":proof.value["object_bytes"],"bytes_per_object":size,
+        "post_samples":proof.post_samples}),
+    )
+}
+
 pub(super) fn derive(args: &Value) -> Result<Value> {
     derive_with(args, &|root, path, value| {
         crate::recovery::clone::native::issue(root, path, value).map(|_| ())

@@ -65,6 +65,44 @@ pub(super) fn build(
         "参考恢复目标必须显式选择 base 或 candidate",
     )?;
     let work = child(runtime, work, true, true)?;
+    rebuild(backend, environment, runtime, &work, side)
+}
+
+pub(in crate::recovery) fn verify_saved(
+    backend: &Path,
+    environment: &Path,
+    runtime: &Runtime,
+    saved: &crate::recovery::inputs::document::Document,
+) -> Result<()> {
+    let work = path(&saved.value["work_dir"])?;
+    validate_local_test_path(
+        &work,
+        &runtime.execution,
+        LocalTestPathKind::ExistingDirectory,
+    )?;
+    if child(runtime, &saved.path, false, false)? != saved.path
+        || canonical(&work)? != work
+        || work.parent() != Some(runtime.output.as_path())
+        || work == saved.path
+        || saved.value["target_side"] != "candidate"
+    {
+        return Err("已完成参考数据计划或工作目录不属于原正式候选运行".into());
+    }
+    let authority = rebuild(backend, environment, runtime, &work, "candidate")?;
+    if authority.value != saved.value {
+        return Err("已完成参考数据计划偏离原审阅和私有运行绑定".into());
+    }
+    authority.verify()?;
+    saved.assert_unchanged()
+}
+
+fn rebuild(
+    backend: &Path,
+    environment: &Path,
+    runtime: &Runtime,
+    work: &Path,
+    side: &str,
+) -> Result<Authority> {
     let bootstrap_file = canonical(environment)?;
     let (bootstrap, bootstrap_guard) = document(&bootstrap_file)?;
     let review_file = path(&bootstrap["plan"]["review"]["path"])?;
@@ -98,7 +136,7 @@ pub(super) fn build(
     )?;
     let value = assemble(
         (&runtime.output, &runtime.receipt["scope_id"]),
-        &work,
+        work,
         side,
         &review,
         &configuration,
