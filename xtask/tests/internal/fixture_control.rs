@@ -445,7 +445,7 @@ fn parses_every_environment_operation_into_typed_requests() {
 }
 
 #[test]
-fn parses_review_and_fixture_request_operations() {
+fn parses_review_operations() {
     let fixture = Fixture::new();
     let review = vec![
         "--template".to_owned(),
@@ -510,7 +510,11 @@ fn parses_review_and_fixture_request_operations() {
         parse_control(command("review", Some("after-reconcile"), write)).unwrap(),
         FixtureControlCommand::Review(FixtureReviewCommand::AfterReconcile(_))
     ));
+}
 
+#[test]
+fn parses_fixture_request_operations() {
+    let fixture = Fixture::new();
     let request = vec![
         "--environment".to_owned(),
         text(&fixture.input),
