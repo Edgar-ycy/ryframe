@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Add a release candidate check for both commits, versions, formal contracts, and bilingual release entries.
+
 - Pin the Distroless Debian 13 runtime image with the fix for CVE-2026-136270. The deployment gate checks the new digest.
 
 - Upgraded the Excel reader dependency `calamine` to fix RUSTSEC-2026-0628. Updated the lockfile to replace the yanked `pin-project-lite` version.

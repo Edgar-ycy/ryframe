@@ -3,7 +3,11 @@ use std::{collections::BTreeSet, fs, path::Path, process::Command};
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::{Result, cli::ReleaseSourceOptions, workspace::root_dir};
+use crate::{
+    Result,
+    cli::{ReleaseSourceOptions, ReleaseSourcePair},
+    workspace::root_dir,
+};
 
 use super::support::{
     canonical_dir, commit_shape, read_json, sha256_file, string_field, write_json,
@@ -18,57 +22,131 @@ pub(crate) struct RepositoryRef {
 
 pub(crate) fn validate(options: &ReleaseSourceOptions, frontend_dir: &Path) -> Result<()> {
     let root = root_dir();
-    let tag = options.tag.as_str();
+    let pair = &options.pair;
+    let tag = pair.tag.as_str();
     let identity = release_identity(tag)?;
-    repository_slug(options.backend_repository.as_str(), "backend")?;
-    repository_slug(options.frontend_repository.as_str(), "frontend")?;
-    commit_sha(options.backend_commit.as_str(), "backend")?;
-    commit_sha(options.frontend_commit.as_str(), "frontend")?;
-    let version = workspace_version(&root)?;
-    if version != identity.1 {
-        return Err(format!(
-            "workspace version is {version:?}, tag requires {:?}",
-            identity.1
-        )
-        .into());
-    }
-    annotated_tag_notes(&root, tag, "backend")?;
-    validate_workspace_packages(&root, &identity.1)?;
-    let mut backend =
-        validate_repository_ref(&root, tag, options.backend_commit.as_str(), "backend")?;
-    backend.repository = options.backend_repository.as_str().to_owned();
-    let backend_openapi =
-        validate_openapi(&root.join("openapi/openapi.json"), &identity.1, "backend")?;
     let frontend = canonical_dir(frontend_dir, "前端目录")?;
-    validate_package_version(&frontend, &identity.1)?;
-    let frontend_openapi = validate_openapi(
-        &frontend.join("openapi/openapi.json"),
-        &identity.1,
-        "frontend",
-    )?;
+    let openapi = validate_pair(&root, &frontend, pair, &identity.1)?;
+    annotated_tag_notes(&root, tag, "backend")?;
+    let mut backend = validate_repository_ref(&root, tag, pair.backend_commit.as_str(), "backend")?;
+    backend.repository = pair.backend_repository.as_str().to_owned();
     annotated_tag_notes(&frontend, tag, "frontend")?;
     let mut frontend_ref =
-        validate_repository_ref(&frontend, tag, options.frontend_commit.as_str(), "frontend")?;
-    frontend_ref.repository = options.frontend_repository.as_str().to_owned();
-    validate_frontend_contract_source(
-        &frontend,
-        options.backend_repository.as_str(),
-        options.backend_commit.as_str(),
-        &frontend_openapi,
-    )?;
-    let manifest = release_manifest(
-        &identity,
-        &backend,
-        &frontend_ref,
-        &backend_openapi,
-        &frontend_openapi,
-    )?;
+        validate_repository_ref(&frontend, tag, pair.frontend_commit.as_str(), "frontend")?;
+    frontend_ref.repository = pair.frontend_repository.as_str().to_owned();
+    let manifest = release_manifest(&identity, &backend, &frontend_ref, &openapi, &openapi)?;
     write_json(&options.manifest_path, &manifest)?;
     println!(
         "Release inputs are consistent: {tag}, backend/frontend/OpenAPI {}; manifest {}",
         identity.1,
         options.manifest_path.display()
     );
+    Ok(())
+}
+
+pub(crate) fn validate_candidate(pair: &ReleaseSourcePair, frontend_dir: &Path) -> Result<()> {
+    let root = root_dir();
+    let frontend = canonical_dir(frontend_dir, "前端目录")?;
+    let (tag, version) = release_identity(pair.tag.as_str())?;
+    let worktrees = [
+        (root.as_path(), pair.backend_commit.as_str(), "后端"),
+        (frontend.as_path(), pair.frontend_commit.as_str(), "前端"),
+    ];
+    for (path, commit, label) in worktrees {
+        verify_candidate_worktree(path, commit, label)?;
+    }
+    match fs::symlink_metadata(frontend.join("openapi/candidate.json")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(_) => return Err("前端仍有 OpenAPI 候选标记，请用固定后端提交正式同步".into()),
+        Err(error) => return Err(error.into()),
+    }
+    let openapi = validate_pair(&root, &frontend, pair, &version)?;
+    for (path, commit, label) in worktrees {
+        for name in ["CHANGELOG.md", "CHANGELOG.en.md"] {
+            let notes = git_text(path, &["show", &format!("{commit}:{name}")])?;
+            require_release_notes(&notes, &tag, &format!("{label} {name}"))?;
+        }
+        verify_candidate_worktree(path, commit, label)?;
+    }
+    println!(
+        "候选 {tag} 来源通过：后端 {}，前端 {}，OpenAPI sha256 {openapi}",
+        pair.backend_commit.as_str(),
+        pair.frontend_commit.as_str(),
+    );
+    Ok(())
+}
+
+fn validate_pair(
+    backend: &Path,
+    frontend: &Path,
+    pair: &ReleaseSourcePair,
+    expected_version: &str,
+) -> Result<String> {
+    repository_slug(pair.backend_repository.as_str(), "backend")?;
+    repository_slug(pair.frontend_repository.as_str(), "frontend")?;
+    commit_sha(pair.backend_commit.as_str(), "backend")?;
+    commit_sha(pair.frontend_commit.as_str(), "frontend")?;
+    let version = workspace_version(backend)?;
+    if version != expected_version {
+        return Err(
+            format!("workspace version is {version:?}, tag requires {expected_version:?}").into(),
+        );
+    }
+    validate_workspace_packages(backend, expected_version)?;
+    validate_package_version(frontend, expected_version)?;
+    let backend_openapi = validate_openapi(
+        &backend.join("openapi/openapi.json"),
+        expected_version,
+        "backend",
+    )?;
+    let frontend_openapi = validate_openapi(
+        &frontend.join("openapi/openapi.json"),
+        expected_version,
+        "frontend",
+    )?;
+    validate_frontend_contract_source(
+        frontend,
+        pair.backend_repository.as_str(),
+        pair.backend_commit.as_str(),
+        &frontend_openapi,
+    )?;
+    require_matching_contract(&backend_openapi, &frontend_openapi)?;
+    Ok(frontend_openapi)
+}
+
+pub(crate) fn verify_candidate_worktree(path: &Path, commit: &str, label: &str) -> Result<()> {
+    let actual = git_text(path, &["rev-parse", "HEAD"])?;
+    if !git_text(path, &["rev-parse", "--show-prefix"])?.is_empty() || actual != commit {
+        return Err(
+            format!("{label}候选工作树的 HEAD 为 {actual}，要求根目录检出 {commit}").into(),
+        );
+    }
+    if !git_text(path, &["status", "--porcelain=v1", "--untracked-files=all"])?.is_empty() {
+        return Err(format!("{label}候选工作树包含未提交文件，请使用干净检出").into());
+    }
+    Ok(())
+}
+
+pub(crate) fn require_release_notes(markdown: &str, tag: &str, label: &str) -> Result<()> {
+    let heading = format!("## [{tag}]");
+    let mut found = false;
+    let mut content = false;
+    let mut inside = false;
+    for line in markdown.lines() {
+        if line.starts_with("## ") {
+            inside = line
+                .strip_prefix(&heading)
+                .is_some_and(|suffix| suffix.trim().is_empty() || suffix.starts_with(" - "));
+            if inside && std::mem::replace(&mut found, true) {
+                return Err(format!("{label} 包含重复的 {tag} 发布说明").into());
+            }
+        } else if inside && !line.trim().is_empty() && line.trim() != "---" {
+            content = true;
+        }
+    }
+    if !content {
+        return Err(format!("{label} 缺少 {tag} 的发布说明正文").into());
+    }
     Ok(())
 }
 
@@ -303,12 +381,7 @@ pub(crate) fn release_manifest(
     backend_openapi: &str,
     frontend_openapi: &str,
 ) -> Result<Value> {
-    if backend_openapi != frontend_openapi {
-        return Err(format!(
-            "backend and frontend OpenAPI hashes differ: {backend_openapi} != {frontend_openapi}"
-        )
-        .into());
-    }
+    require_matching_contract(backend_openapi, frontend_openapi)?;
     Ok(json!({
         "backend": {
             "commit": backend.commit,
@@ -328,6 +401,15 @@ pub(crate) fn release_manifest(
         "release": {"tag": identity.0, "version": identity.1},
         "schema_version": 1,
     }))
+}
+
+fn require_matching_contract(backend: &str, frontend: &str) -> Result<()> {
+    if backend != frontend {
+        return Err(
+            format!("backend and frontend OpenAPI hashes differ: {backend} != {frontend}").into(),
+        );
+    }
+    Ok(())
 }
 
 fn git_text(repository: &Path, args: &[&str]) -> Result<String> {

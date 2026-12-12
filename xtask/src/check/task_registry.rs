@@ -106,6 +106,7 @@ pub(crate) enum TaskExecutor {
     CiDeploymentPrometheus,
     CiDeploymentImage,
     ReleaseSource,
+    ReleaseCandidate,
     ReleaseCi,
     PerfCgroupRun,
     PerfCgroupCleanup,

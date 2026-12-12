@@ -1,6 +1,6 @@
 use super::{TaskDefinition, TaskExecutor, TaskRepository, TaskStage, TaskWorkingDirectory};
 
-pub(super) const TASKS: [TaskDefinition; 2] = [
+pub(super) const TASKS: [TaskDefinition; 3] = [
     task_definition!(
         ReleaseSource,
         "release.source",
@@ -12,6 +12,19 @@ pub(super) const TASKS: [TaskDefinition; 2] = [
         None,
         &[],
         &["显式指定的发布清单"],
+        &[]
+    ),
+    task_definition!(
+        ReleaseCandidate,
+        "release.candidate",
+        "verify_release_candidate",
+        "检查候选工作树、提交、版本、OpenAPI 与双语发布说明",
+        CrossRepository,
+        Contract,
+        Backend,
+        None,
+        &[],
+        &[],
         &[]
     ),
     task_definition!(

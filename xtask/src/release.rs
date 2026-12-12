@@ -20,6 +20,7 @@ pub(crate) mod source;
 pub(crate) mod support;
 
 const SOURCE_TASKS: &[TaskExecutor] = &[TaskExecutor::ReleaseSource];
+const CANDIDATE_TASKS: &[TaskExecutor] = &[TaskExecutor::ReleaseCandidate];
 const CI_TASKS: &[TaskExecutor] = &[TaskExecutor::ReleaseCi];
 
 pub(crate) fn run(command: &ReleaseCommand, frontend_dir: &Path) -> Result<()> {
@@ -37,6 +38,7 @@ pub(crate) fn plan(command: &ReleaseCommand) -> Result<TaskPlan> {
     validate_command(command)?;
     TaskPlan::sequence(match command {
         ReleaseCommand::Source(_) => SOURCE_TASKS,
+        ReleaseCommand::Candidate(_) => CANDIDATE_TASKS,
         ReleaseCommand::Ci(_) => CI_TASKS,
     })
 }
@@ -55,6 +57,12 @@ fn execute(command: &ReleaseCommand, plan: &TaskPlan, frontend_dir: &Path) -> Re
                 };
                 source::validate(options, frontend_dir)?;
             }
+            TaskExecutor::ReleaseCandidate => {
+                let ReleaseCommand::Candidate(options) = command else {
+                    return Err("发布候选检查收到错误的命令类型".into());
+                };
+                source::validate_candidate(&options.pair, frontend_dir)?;
+            }
             TaskExecutor::ReleaseCi => {
                 let ReleaseCommand::Ci(options) = command else {
                     return Err("发布 CI 任务收到错误的命令类型".into());
@@ -72,6 +80,7 @@ fn validate_command(command: &ReleaseCommand) -> Result<()> {
         ReleaseCommand::Source(options) => {
             support::validate_absolute(&options.manifest_path, "发布清单")
         }
+        ReleaseCommand::Candidate(_) => Ok(()),
         ReleaseCommand::Ci(options) => match &options.operation {
             ReleaseCiOperation::Evidence(options) => {
                 support::validate_absolute(&options.output, "发布 CI 证据")
@@ -89,6 +98,7 @@ fn validate_command(command: &ReleaseCommand) -> Result<()> {
 fn command_label(command: &ReleaseCommand) -> &'static str {
     match command {
         ReleaseCommand::Source(_) => "source",
+        ReleaseCommand::Candidate(_) => "candidate",
         ReleaseCommand::Ci(_) => "ci",
     }
 }
