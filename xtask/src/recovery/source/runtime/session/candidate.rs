@@ -6,6 +6,9 @@ use std::{
 
 use serde_json::{Value, json};
 
+#[path = "candidate/posts.rs"]
+mod posts;
+
 use super::{Session, diagnostic};
 use crate::{
     Result,
@@ -175,7 +178,10 @@ impl<T: Transport + Sync> CandidateSession<'_, T> {
             &self.admission.dataset.dataset.value,
             &image,
         )?;
-        require_initial_image(&self.admission, &image["image"], &tenants)?;
+        let expected = require_initial_image(&self.admission, &image["image"], &tenants)?;
+        checkpoint()?;
+        posts::verify(&context, self.transport, &expected)?;
+        checkpoint()?;
         self.boundary()?;
         Ok(CandidateBefore {
             descriptor,
@@ -349,7 +355,8 @@ pub(in crate::recovery::source::evidence) fn candidate_binding(
     {
         return Err("候选 API 配置或运行目录与真实数据计划不一致".into());
     }
-    let mut selected = selected.clone();
+    let identity = app_configuration::public_configuration(&admission.backend, &configuration)?;
+    let mut selected = inventory_source(selected, &configuration, identity)?;
     selected["databases"] = request["databases"].clone();
     Ok((configuration, selected))
 }
@@ -404,7 +411,7 @@ pub(in crate::recovery::source::evidence) fn require_initial_image(
     admission: &Admission,
     image: &Value,
     tenants: &[Value],
-) -> Result<()> {
+) -> Result<BTreeMap<String, u64>> {
     let dataset = &admission.dataset.dataset.value;
     let roots = document::exact(&image["objects"], BUCKETS, "候选初始完整五桶")?;
     let scope = document::text(&dataset["source_scope_id"], "候选数据源 scope")?;
@@ -440,33 +447,7 @@ pub(in crate::recovery::source::evidence) fn require_initial_image(
     }
     require_initialized_markers(admission, image)?;
     let initialized = &admission.initialized.original["inventory"]["observations"];
-    require_inserted_posts(initialized, &image["databases"], tenants)
-}
-
-fn require_inserted_posts(initialized: &Value, observed: &Value, tenants: &[Value]) -> Result<()> {
-    for (key, image) in document::object(observed, "候选实际四库")? {
-        let database = &image["target"]["database"];
-        let name = document::text(&database["database"], "候选物理库名称")?;
-        let existing = initialized[name]["tables"]["sys_post"]["rows"]
-            .as_u64()
-            .ok_or("原初始化记录缺少岗位基线")?;
-        let expected = tenants
-            .iter()
-            .filter(|tenant| tenant["database"] == key.as_str())
-            .try_fold(existing, |total, tenant| {
-                let count = tenant["records"].as_u64().ok_or("候选租户岗位数无效")?;
-                total.checked_add(count).ok_or("候选岗位记录数溢出")
-            })?;
-        let tables = document::array(&database["tables"], "候选四库原始表")?;
-        let actual = tables
-            .iter()
-            .find(|table| table["table"] == "sys_post")
-            .and_then(|table| table["rows"].as_u64());
-        if actual != Some(expected) {
-            return Err("候选初始像的分库岗位记录数与初始化和数据集不同".into());
-        }
-    }
-    Ok(())
+    posts::expected(initialized, &image["databases"], tenants)
 }
 
 fn require_initialized_markers(admission: &Admission, image: &Value) -> Result<()> {
@@ -493,27 +474,38 @@ fn require_initialized_markers(admission: &Admission, image: &Value) -> Result<(
     Ok(())
 }
 
+// 数据计划带公开连接身份。先与绑定文件逐项核对，再构造库存所需的文件绑定。
+fn inventory_source(plan: &Value, configuration: &Value, mut identity: Value) -> Result<Value> {
+    identity["configuration"] = configuration.clone();
+    if plan["s3"] != identity {
+        return Err("候选对象端点、区域或配置与数据计划不一致".into());
+    }
+    let mut selected = plan.clone();
+    selected["s3"] = json!({"configuration":configuration});
+    Ok(selected)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn candidate_before_checks_post_delta_per_original_database() -> Result<()> {
-        let initialized = json!({"seed_a":{"tables":{"sys_post":{"rows":2}}},
-            "seed_b":{"tables":{"sys_post":{"rows":0}}}});
-        let tenants = [
-            json!({"database":"shared","records":30}),
-            json!({"database":"dedicated-a","records":7}),
-        ];
-        let entry = |name, rows| {
-            json!({"target":{"database":{
-                "database":name,"tables":[{"table":"sys_post","rows":rows}]
-            }}})
-        };
-        let image = json!({"shared":entry("seed_a",32),"dedicated-a":entry("seed_b",7)});
-        require_inserted_posts(&initialized, &image, &tenants)?;
-        let drift = json!({"shared":entry("seed_a",31),"dedicated-a":entry("seed_b",8)});
-        assert!(require_inserted_posts(&initialized, &drift, &tenants).is_err());
+    fn candidate_inventory_binds_the_public_object_identity_before_projection() -> Result<()> {
+        let binding = json!({"sha256":"a"});
+        let identity = json!({"endpoint":"http://localhost:9000","region":"local"});
+        let mut plan = json!({"scope_id":"seed","s3":{"endpoint":"http://localhost:9000",
+            "region":"local","configuration":binding}});
+        assert_eq!(
+            inventory_source(&plan, &binding, identity.clone())?,
+            json!({"scope_id":"seed","s3":{"configuration":binding}})
+        );
+        for field in ["endpoint", "region", "configuration", "unknown"] {
+            let mut changed = plan.clone();
+            changed["s3"][field] = json!("changed");
+            assert!(inventory_source(&changed, &binding, identity.clone()).is_err());
+        }
+        plan["s3"] = json!({"configuration":binding});
+        assert!(inventory_source(&plan, &binding, identity).is_err());
         Ok(())
     }
 }
