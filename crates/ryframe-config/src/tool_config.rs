@@ -106,6 +106,8 @@ pub struct GeneratorSettings {
 impl ToolSettings {
     pub fn load(root: &Path) -> AppResult<Self> {
         let mut values = toml::Value::Table(Default::default());
+        let mut loaded = Vec::new();
+        let mut build_jobs_file = "config/tools.toml";
         for relative in ["config/tools.toml", ".local-tests/tools.toml"] {
             let path = root.join(relative);
             let text = match fs::read_to_string(&path) {
@@ -127,18 +129,29 @@ impl ToolSettings {
                     error.span()
                 ))
             })?;
+            if overlay
+                .get("verification")
+                .and_then(|verification| verification.get("build_jobs"))
+                .is_some()
+            {
+                build_jobs_file = relative;
+            }
             merge(&mut values, overlay);
+            loaded.push(relative);
         }
         if let Some(jobs) = values.get("verification").and_then(|v| v.get("build_jobs"))
             && jobs.as_integer().is_none_or(|n| !(1..=64).contains(&n))
         {
-            return Err(AppError::Config(
-                "工具配置 config/tools.toml 或 .local-tests/tools.toml 的 verification.build_jobs 必须是 1 到 64 的整数；内存不足时在本机工具文件中设为 1".into(),
-            ));
+            return Err(AppError::Config(format!(
+                "工具配置 {build_jobs_file} 的 verification.build_jobs 必须是 1 到 64 的整数。内存不足时可在该文件中设为 1"
+            )));
         }
-        let settings: Self = values.try_into().map_err(|_: toml::de::Error| AppError::Config(
-            "工具配置字段或类型错误：检查 config/tools.toml 和 .local-tests/tools.toml 的字段名与类型，路径以当前后端根目录解析".into()
-        ))?;
+        let settings: Self = values.try_into().map_err(|_: toml::de::Error| {
+            AppError::Config(format!(
+                "工具配置 {} 的字段或类型错误。请检查字段名和字段类型，路径以当前后端根目录解析",
+                loaded.join("、")
+            ))
+        })?;
         Ok(settings)
     }
 
@@ -230,11 +243,8 @@ mod tests {
                 .build_jobs,
             4
         );
-        fs::write(
-            root.path().join("config/tools.toml"),
-            "[verification]\nbuild_jobs=8\n",
-        )
-        .unwrap();
+        let public = root.path().join("config/tools.toml");
+        fs::write(&public, "[verification]\nbuild_jobs=8\n").unwrap();
         let local = root.path().join(".local-tests/tools.toml");
         fs::write(&local, "[verification]\nbuild_jobs=1\n").unwrap();
         assert_eq!(
@@ -260,6 +270,12 @@ mod tests {
                 .build_jobs,
             8
         );
+        fs::remove_dir(root.path().join(".local-tests")).unwrap();
+        fs::write(&public, "[verification]\nbuild_jobs=0\n").unwrap();
+        let error = ToolSettings::load(root.path()).unwrap_err().to_string();
+        assert!(error.contains("config/tools.toml"));
+        assert!(error.contains("verification.build_jobs"));
+        assert!(!error.contains(".local-tests"));
     }
 
     #[test]
