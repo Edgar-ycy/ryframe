@@ -144,6 +144,33 @@ Idempotency-Key: <retryable-key>
 
 ID 排序去重后必须为 1–100 条。整批先校验租户、申请人、终态和 lease，再标记删除；受理后立即从列表、未读和下载接口消失。对象删除失败会在内部重试，记录不会在网页复活。
 
+## 生成订单接口
+
+用 README 中的 `new-business` 命令新建 `order-business` 后，用下面的代码替换新建的 `crates/order-business/src/resources/mod.rs` 文件内容，包括其中的空 `descriptors()`。已有其他资源时请保留它们，在原函数的列表里追加 `Order` 的描述符。
+
+```rust
+#[derive(ryframe_sdk::ResourceModel)]
+#[resource(name = "order", title = "订单", table = "biz_order", database = "tenant")]
+pub struct Order {
+    #[resource(primary_key)]
+    pub tenant_id: String,
+    #[resource(primary_key, generated)]
+    pub id: i64,
+    #[resource(unique, filter, sort)]
+    pub code: String,
+    #[resource(read_only)]
+    pub created_at: ryframe_sdk::time::OffsetDateTime,
+    #[resource(read_only)]
+    pub updated_at: ryframe_sdk::time::OffsetDateTime,
+}
+
+pub fn descriptors() -> Vec<ryframe_sdk::ResourceDescriptor> {
+    vec![<Order as ryframe_sdk::ResourceModel>::descriptor()]
+}
+```
+
+在后端根目录运行 `cargo generate -- resource --package order-business` 预览，再执行 `cargo generate -- resource --package order-business --model Order --write`。再次运行预览，核对手写模型和扩展没有变化。生成后仍需按开发指南执行数据库迁移。
+
 ## 契约验证
 
 OpenAPI 改变后运行 `cargo xtask generate api --write` 刷新前端派生契约，再执行前端消费者自检与浏览器 smoke。契约工具使用实际前端 Git 工作树中唯一已登记的生成入口。改名时，将原入口的删除和新入口的新增一起暂存。若调用方提示 operation 不存在或 DTO 不匹配，先重新同步契约，再检查后端导出的 operation ID。

@@ -144,6 +144,33 @@ Idempotency-Key: <retryable-key>
 
 After sorting and deduplication, there must be 1–100 IDs. The entire batch is first checked for tenant, requester, terminal state, and lease, then marked for deletion. Once accepted, records immediately disappear from the list and from the unread and download APIs. Object deletion failures are retried internally, and records do not reappear on the web page.
 
+## Generating the Order API
+
+After creating `order-business` with the `new-business` command in the README, replace the contents of the new `crates/order-business/src/resources/mod.rs` file, including the empty `descriptors()` function, with the following code. If the module already contains resources, keep them and append the `Order` descriptor to the existing list.
+
+```rust
+#[derive(ryframe_sdk::ResourceModel)]
+#[resource(name = "order", title = "订单", table = "biz_order", database = "tenant")]
+pub struct Order {
+    #[resource(primary_key)]
+    pub tenant_id: String,
+    #[resource(primary_key, generated)]
+    pub id: i64,
+    #[resource(unique, filter, sort)]
+    pub code: String,
+    #[resource(read_only)]
+    pub created_at: ryframe_sdk::time::OffsetDateTime,
+    #[resource(read_only)]
+    pub updated_at: ryframe_sdk::time::OffsetDateTime,
+}
+
+pub fn descriptors() -> Vec<ryframe_sdk::ResourceDescriptor> {
+    vec![<Order as ryframe_sdk::ResourceModel>::descriptor()]
+}
+```
+
+From the backend root, run `cargo generate -- resource --package order-business` to preview the changes, then run `cargo generate -- resource --package order-business --model Order --write`. Preview again and verify that the hand-written model and extensions are unchanged. Apply the database migrations in the development guide after generation.
+
 ## Contract Validation
 
 After OpenAPI changes, run `cargo xtask generate api --write` to refresh the frontend's derived contract, then run the frontend consumer self-check and browser smoke checks. The contract tool uses the sole registered generator entry in the actual frontend Git worktree. When renaming it, stage the old entry removal and the new entry addition together. If a caller reports a missing operation or mismatched DTO, resynchronize the contract first, then check the operation IDs exported by the backend.
