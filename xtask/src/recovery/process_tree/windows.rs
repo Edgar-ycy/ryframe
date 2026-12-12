@@ -31,7 +31,10 @@ impl Group {
         command: std::process::Command,
         _session_timeout: Duration,
     ) -> Result<Self> {
-        let mut child = ChildGroup::new()?.spawn(command)?;
+        Self::from_child(ChildGroup::new()?.spawn(command)?)
+    }
+
+    pub(in crate::recovery) fn from_child(mut child: ManagedChild) -> Result<Self> {
         let supervisor = match capture_supervisor(&mut child) {
             Ok(member) => member,
             Err(error) => return reject_child(child, error),
@@ -79,6 +82,17 @@ impl Group {
         }
         Ok(())
     }
+    pub(in crate::recovery) fn observe_supervisor(
+        &mut self,
+    ) -> Result<Option<std::process::ExitStatus>> {
+        self.capture()?;
+        Ok(self
+            .child
+            .as_mut()
+            .ok_or("原 Job 句柄已经释放")?
+            .try_wait()?)
+    }
+
     pub(in crate::recovery) fn supervisor_exited(&self) -> Result<bool> {
         let member = self
             .members

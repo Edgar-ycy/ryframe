@@ -27,7 +27,7 @@ use std::{
 #[path = "supervisor/linux_members.rs"]
 mod linux_members;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn sample_members(child: &crate::process::ManagedChild, members: &mut Vec<Value>) -> Result<()> {
     for pid in child.member_pids()? {
         if let Some(identity) = common::process_identity(pid)?
@@ -112,6 +112,28 @@ fn monitor_operation(
         Ok(op)
     }
 }
+fn spawn_supervisor(
+    role: Role,
+    args: &Value,
+    directory: &Path,
+    environment: Option<&super::environment::Environment>,
+) -> Result<crate::process::ManagedChild> {
+    #[cfg(windows)]
+    let (mut command, input, request) = launch::supervisor(args, directory)?;
+    #[cfg(not(windows))]
+    let mut command = launch::command("supervise", args, directory)?;
+    if role == Role::Frontend {
+        command.stdout(Stdio::inherit()).stderr(Stdio::inherit());
+    }
+    if let Some(environment) = environment {
+        environment.apply(&mut command)?;
+    }
+    let child = ChildGroup::new()?.spawn(command)?;
+    #[cfg(windows)]
+    let child = send_supervisor_request(child, input, &request)?;
+    Ok(child)
+}
+
 pub(super) fn monitor(args: &Value) -> Result<Value> {
     let (role, backend, directory, id) = inputs(args)?;
     let monitor = process::current()?;
@@ -119,22 +141,18 @@ pub(super) fn monitor(args: &Value) -> Result<Value> {
     let environment = preparation::step(&op, &monitor, Stage::RuntimeInput, || {
         super::environment::Environment::operation(&op.request)
     })?;
-    let mut child = preparation::step(&op, &monitor, Stage::MemberSpawn, || {
-        #[cfg(windows)]
-        let (mut command, input, request) = launch::supervisor(args, &directory)?;
-        #[cfg(not(windows))]
-        let mut command = launch::command("supervise", args, &directory)?;
-        if role == Role::Frontend {
-            command.stdout(Stdio::inherit()).stderr(Stdio::inherit());
-        }
-        if let Some(environment) = &environment {
-            environment.apply(&mut command)?;
-        }
-        let child = ChildGroup::new()?.spawn(command)?;
-        #[cfg(windows)]
-        let child = send_supervisor_request(child, input, &request)?;
-        Ok(child)
+    let child = preparation::step(&op, &monitor, Stage::MemberSpawn, || {
+        spawn_supervisor(role, args, &directory, environment.as_ref())
     })?;
+    #[cfg(windows)]
+    let mut group = preparation::step(&op, &monitor, Stage::MemberIdentity, || {
+        crate::recovery::process_tree::Group::from_child(child)
+    })?;
+    #[cfg(windows)]
+    let supervisor = group.identity().clone();
+    #[cfg(not(windows))]
+    let mut child = child;
+    #[cfg(not(windows))]
     let supervisor = preparation::step(&op, &monitor, Stage::MemberIdentity, || {
         common::process_identity(child.id())?.ok_or_else(|| "角色监督进程登记前退出".into())
     })?;
@@ -143,6 +161,7 @@ pub(super) fn monitor(args: &Value) -> Result<Value> {
         linux_members::Members::new(child.id(), &supervisor)
     })?;
     let ready = json!({"format_version":1,"operation_id":id,"directory":directory,"role":role.name(),"scope_id":op.request["scope_id"],"supervisor":supervisor,"monitor":monitor});
+    #[cfg(not(windows))]
     let mut members = vec![supervisor.clone()];
     let result: Result<()> = (|| {
         preparation::step(&op, &monitor, Stage::ReadyPublication, || {
@@ -153,9 +172,13 @@ pub(super) fn monitor(args: &Value) -> Result<Value> {
             preparation::step(&op, &monitor, Stage::MemberObservation, || {
                 held.sample(&child, &mut members)
             })?;
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(windows, target_os = "linux")))]
             sample_members(&child, &mut members)?;
-            if let Some(status) = child.try_wait()? {
+            #[cfg(windows)]
+            let status = group.observe_supervisor()?;
+            #[cfg(not(windows))]
+            let status = child.try_wait()?;
+            if let Some(status) = status {
                 preparation::record_supervisor_exit(&op, &monitor, status);
                 break;
             }
@@ -164,14 +187,22 @@ pub(super) fn monitor(args: &Value) -> Result<Value> {
         Ok(())
     })();
     // 即使直接子进程自然退出，也必须关闭仍留在 Job/group 内的后代。
+    #[cfg(windows)]
+    let cleanup = group.close();
+    #[cfg(windows)]
+    let members = group.members();
+    #[cfg(not(windows))]
     let cleanup = stop_child(&mut child);
+    #[cfg(not(windows))]
     drop(child);
-    let mut error = result.err().or_else(|| cleanup.err());
+    let error = result.err().or_else(|| cleanup.err());
+    #[cfg(not(windows))]
+    let mut error = error;
     #[cfg(target_os = "linux")]
     if let Err(wait_error) = held.wait_for_exit() {
         error.get_or_insert(wait_error);
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     wait_for_members(&members, &mut error)?;
     let proof = json!({"format_version":1,"operation_id":id,"directory":directory,"role":role.name(),"scope_id":op.request["scope_id"],"supervisor":supervisor,"monitor":monitor,"status":if error.is_none(){"stopped"}else{"failed"},"members":members,"error_type":error.as_ref().map(|_|"MemberCleanupFailed")});
     operation::write_new(&tree::path(&directory, role, &id, "stopped"), &proof)?;
@@ -201,7 +232,7 @@ fn send_supervisor_request(
     Ok(child)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn wait_for_members(
     members: &[Value],
     error: &mut Option<Box<dyn std::error::Error>>,
