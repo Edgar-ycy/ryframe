@@ -299,7 +299,9 @@ fn run_workspace_gates(
     let budget = context.jobs;
     let test_jobs = match mode {
         TaskExecutionMode::Ci => ci_test_jobs_from(context.test_jobs, cfg!(windows), budget.total)?,
-        TaskExecutionMode::Check(_) => default_test_jobs_from(cfg!(windows), budget.backend),
+        TaskExecutionMode::Check(_) => {
+            default_test_jobs_from(cfg!(windows), budget.backend).min(budget.backend)
+        }
     };
     println!(
         "Workspace 门禁并发：总计={}，主 Workspace 编译={}，测试={}，资源 Workspace={}",
@@ -331,19 +333,25 @@ fn run_backend_workspace(context: &VerifyExecutionContext, test_jobs: usize) -> 
 }
 
 fn run_workspace_branches(context: &VerifyExecutionContext, test_jobs: usize) -> Result<()> {
+    let backend = || run_backend_workspace(context, test_jobs);
+    let resource = || {
+        resource_workspace_compilation(
+            &context.root,
+            &context.frontend_dir,
+            context.targets.resource.as_str(),
+            context.jobs.resource,
+        )
+    };
+    if context.jobs.total == 1 {
+        backend()?;
+        return resource();
+    }
     run_parallel_tasks(
         &context.root,
         "backend-workspace",
-        || run_backend_workspace(context, test_jobs),
+        backend,
         "resource-workspace",
-        || {
-            resource_workspace_compilation(
-                &context.root,
-                &context.frontend_dir,
-                context.targets.resource.as_str(),
-                context.jobs.resource,
-            )
-        },
+        resource,
     )
 }
 

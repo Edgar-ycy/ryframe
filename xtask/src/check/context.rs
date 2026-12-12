@@ -54,15 +54,29 @@ impl VerifyExecutionContext {
     pub(super) fn new(frontend_dir: &Path, full: bool) -> Result<Self> {
         // 与前端 Playwright 配置一致，以非空 CI 环境变量作为 CI 判定。
         let ci_value = env::var_os("CI");
-        let ci = ci_environment_from(ci_value.as_deref());
+        Self::with_ci(frontend_dir, full, ci_environment_from(ci_value.as_deref()))
+    }
+
+    fn with_ci(frontend_dir: &Path, full: bool, ci: bool) -> Result<Self> {
+        let root = root_dir();
+        let available = thread::available_parallelism().map_or(4, usize::from);
+        let jobs = if ci {
+            verify_job_budget_from(None, available)?
+        } else {
+            let settings = ryframe_config::ToolSettings::load(&root)?;
+            verify_job_budget_from(
+                Some(&settings.verification.build_jobs.to_string()),
+                available,
+            )?
+        };
         let cargo_target = env::var_os("CARGO_TARGET_DIR")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
         Ok(Self {
-            root: root_dir(),
+            root,
             frontend_dir: frontend_dir.to_path_buf(),
             include_frontend: true,
-            jobs: verify_job_budget()?,
+            jobs,
             test_jobs: None,
             targets: verify_target_policy_from(full, ci, cargo_target.as_deref()),
             base_sha: None,
@@ -71,10 +85,7 @@ impl VerifyExecutionContext {
     }
 
     pub(crate) fn new_ci(frontend_dir: &Path) -> Result<Self> {
-        let mut context = Self::new(frontend_dir, true)?;
-        context.targets = ci_target_policy()?;
-        context.ci = true;
-        Ok(context)
+        Self::with_ci(frontend_dir, true, true)
     }
 
     /// 智能门禁因共享面变更扩大为完整门禁时，立即切换到完整 target 策略。
@@ -163,9 +174,4 @@ pub(crate) fn verify_job_budget_from(
         backend,
         resource: (total - backend).max(1),
     })
-}
-
-pub(super) fn verify_job_budget() -> Result<VerifyJobBudget> {
-    let available = thread::available_parallelism().map_or(4, usize::from);
-    verify_job_budget_from(None, available)
 }

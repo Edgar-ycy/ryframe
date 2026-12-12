@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- 本地完整门禁采用现有构建并发配置，单作业模式串行运行主 Workspace 和资源 Workspace。
+
 ## [v1.0.0]
 
 - 冻结首个正式版本的 Workspace 版本与 OpenAPI，启用稳定版迁移保护。

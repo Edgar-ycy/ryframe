@@ -274,9 +274,9 @@ fn backend_packages(context: &VerifyExecutionContext, packages: &BTreeSet<String
     let root = &context.root;
     let registry = load_feature_registry(root)?;
     let compile_jobs = context.jobs.total;
-    let test_jobs = default_test_jobs_from(cfg!(windows), compile_jobs);
+    let test_jobs = default_test_jobs_from(cfg!(windows), compile_jobs).min(compile_jobs);
     for &operation in SMART_BACKEND_OPERATIONS {
-        let jobs = cargo_operation_jobs(operation, cfg!(windows), compile_jobs);
+        let jobs = cargo_operation_jobs(operation, cfg!(windows), compile_jobs).min(compile_jobs);
         let args = backend_package_operation_args(
             operation,
             packages,

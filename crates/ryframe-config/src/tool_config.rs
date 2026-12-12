@@ -19,7 +19,7 @@ pub struct ToolSettings {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct VerificationSettings {
-    /// 维护工具、API 和 Worker 的 Cargo 构建并发，范围为 1 到 64。
+    /// 本地门禁、维护工具、API 和 Worker 的 Cargo 构建并发，范围为 1 到 64。
     pub build_jobs: u8,
     pub linux_observer: Option<LinuxObserverSettings>,
     pub windows_redis: Option<WindowsRedisSettings>,

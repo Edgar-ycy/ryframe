@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- The complete local gate honors the existing build concurrency setting and runs the main and resource workspaces in sequence with one job.
+
 ## [v1.0.0]
 
 - Freeze the workspace version and OpenAPI for the first stable version and activate stable migration protection.
