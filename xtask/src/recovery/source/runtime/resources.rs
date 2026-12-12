@@ -145,6 +145,14 @@ impl<T: Transport> Resources<'_, T> {
             "stdout":self.redact(&String::from_utf8_lossy(stdout))?,"stderr":stderr});
         if bind_query {
             receipt["stdin_sha256"] = json!(hex::encode(Sha256::digest(sql.as_bytes())));
+            // 固定查询中的十六进制标识、数字也可能命中脱敏规则。禁止发布未脱敏正文。
+            if let Ok(raw) = std::str::from_utf8(stdout)
+                && receipt["stdout"] != raw
+            {
+                let normalized = raw.trim().lines().collect::<Vec<_>>().join("\n");
+                receipt["stdout"] =
+                    json!({"sha256":hex::encode(Sha256::digest(normalized.as_bytes()))});
+            }
         }
         let key = document::text(&database["key"], "来源审计数据库 key")?;
         let receipt_path = self.output.join(format!(

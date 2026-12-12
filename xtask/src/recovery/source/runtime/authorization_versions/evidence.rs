@@ -103,7 +103,12 @@ pub(in crate::recovery::source::evidence) fn read_candidate(
         &facts["request"]["tools"]["mysql"]["path"],
         "来源 MySQL 客户端",
     )?);
-    let rows = command_rows(&recorded, &query, &mysql_command(tool, &database)?)?;
+    let rows = command_rows(
+        &recorded,
+        &query,
+        &mysql_command(tool, &database)?,
+        &saved["rows"],
+    )?;
     if saved != receipt(facts, before, command.clone(), rows.clone()) {
         return Err("来源授权版本收据脱离原 START、血缘、完整前像或实际查询结果".into());
     }
@@ -113,7 +118,12 @@ pub(in crate::recovery::source::evidence) fn read_candidate(
     })
 }
 
-fn command_rows(command: &Value, query: &Query, expected: &[String]) -> Result<Value> {
+fn command_rows(
+    command: &Value,
+    query: &Query,
+    expected: &[String],
+    saved: &Value,
+) -> Result<Value> {
     document::exact(
         command,
         &[
@@ -134,7 +144,33 @@ fn command_rows(command: &Value, query: &Query, expected: &[String]) -> Result<V
         return Err("来源授权版本查询未按登记的控制库、客户端和只读语句完成".into());
     }
     document::text(&command["stderr"], "来源授权版本查询诊断")?;
+    if command["stdout"].is_object() {
+        return verified_digest_rows(query, &command["stdout"], saved);
+    }
     query.rows(document::text(&command["stdout"], "来源授权版本查询结果")?.trim())
+}
+
+// SQL 按租户和用户的 HEX 排序，且每个租户仅一个主体。重建原输出后仍执行全部行校验。
+fn verified_digest_rows(query: &Query, digest: &Value, saved: &Value) -> Result<Value> {
+    let mut lines = Vec::new();
+    for row in document::array(saved, "已登记授权版本行")? {
+        let tenant = hex::encode_upper(document::text(&row["tenant_id"], "授权租户")?);
+        let user = hex::encode_upper(document::text(&row["username"], "授权用户")?);
+        let id = document::text(&row["user_id"], "授权用户 ID")?;
+        let epoch = &row["tenant_authorization_epoch"];
+        let version = &row["user_authorization_version"];
+        lines.push(format!("{tenant}\t{user}\t{id}\t{epoch}\t{version}"));
+    }
+    lines.sort_unstable();
+    let raw = lines.join("\n");
+    if digest != &json!({"sha256":sha256_hex(raw.as_bytes())}) {
+        return Err("授权版本行与原始只读查询输出摘要不同".into());
+    }
+    let rows = query.rows(&raw)?;
+    if rows != *saved {
+        return Err("授权版本行与登记主体顺序或字段不同".into());
+    }
+    Ok(rows)
 }
 
 fn database(facts: &Value) -> Result<Value> {
@@ -179,9 +215,26 @@ mod tests {
         let recorded = json!({"command":expected,"returncode":0,"error_type":null,
             "stdout":stdout,"stderr":"","stdin_sha256":sha256_hex(query.sql().as_bytes())});
         assert_eq!(
-            command_rows(&recorded, &query, &expected).unwrap()[10]["user_id"],
+            command_rows(&recorded, &query, &expected, &Value::Null).unwrap()[10]["user_id"],
             "11"
         );
+        let rows = query.rows(&stdout).unwrap();
+        let mut protected = recorded.clone();
+        protected["stdout"] = json!({"sha256":sha256_hex(stdout.trim().as_bytes())});
+        assert_eq!(
+            command_rows(&protected, &query, &expected, &rows).unwrap(),
+            rows
+        );
+        let mut drift = rows.clone();
+        drift[0]["user_authorization_version"] = json!(3);
+        assert!(command_rows(&protected, &query, &expected, &drift).is_err());
+        let invalid = stdout.replace("\t1\t2\n", "\t0\t2\n");
+        protected["stdout"] = json!({"sha256":sha256_hex(invalid.trim().as_bytes())});
+        let mut invalid_rows = rows.clone();
+        for row in invalid_rows.as_array_mut().unwrap() {
+            row["tenant_authorization_epoch"] = json!(0);
+        }
+        assert!(command_rows(&protected, &query, &expected, &invalid_rows).is_err());
         for (field, changed) in [
             ("returncode", json!(1)),
             ("error_type", json!("TransportError")),
@@ -191,7 +244,10 @@ mod tests {
         ] {
             let mut drift = recorded.clone();
             drift[field] = changed;
-            assert!(command_rows(&drift, &query, &expected).is_err(), "{field}");
+            assert!(
+                command_rows(&drift, &query, &expected, &Value::Null).is_err(),
+                "{field}"
+            );
         }
     }
 }
