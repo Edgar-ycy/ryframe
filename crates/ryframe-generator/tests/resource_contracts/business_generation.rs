@@ -2,6 +2,9 @@ use std::{collections::BTreeSet, fs, path::Path};
 
 use ryframe_generator::business::{BusinessGenerateOptions, generate_business_package};
 
+#[path = "../support/source_workspace.rs"]
+mod source_workspace;
+
 #[test]
 fn business_crate_generation_is_local_read_only_by_default_and_repeatable() {
     assert_business_generation(false);
@@ -17,10 +20,7 @@ fn assert_business_generation(auto_increment: bool) {
         .ancestors()
         .nth(2)
         .expect("生成器应位于框架 crates 目录");
-    let workspace = tempfile::Builder::new()
-        .prefix("business-generation-")
-        .tempdir_in(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"))
-        .expect("应创建隔离业务工作区");
+    let workspace = source_workspace::create("business-generation-").expect("应创建隔离业务工作区");
     let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ryframe-sdk");
     fs::create_dir_all(workspace.path().join("order-business/src/resources"))
         .expect("应创建业务源码目录");

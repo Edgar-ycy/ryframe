@@ -5,6 +5,8 @@ use sea_orm::TransactionTrait;
 mod frontend_git;
 #[path = "support/resource_workspace.rs"]
 mod resource_workspace_control;
+#[path = "support/source_workspace.rs"]
+mod source_workspace;
 
 #[path = "mysql_schema_import/business_evolution.rs"]
 mod business_evolution;
@@ -146,10 +148,8 @@ async fn selected_tables_preserve_types_defaults_indexes_and_foreign_keys() {
             .map_err(|error| error.to_string())?;
         assert_eq!(item.foreign_keys[0].referenced_table, "biz_order");
         assert_eq!(item.foreign_keys[0].columns, ["order_id"]);
-        let workspace = tempfile::Builder::new()
-            .prefix("mysql-import-batch-")
-            .tempdir_in(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"))
-            .map_err(|error| error.to_string())?;
+        let workspace =
+            source_workspace::create("mysql-import-batch-").map_err(|error| error.to_string())?;
         std::fs::create_dir_all(workspace.path().join("src/resources"))
             .map_err(|error| error.to_string())?;
         std::fs::write(
