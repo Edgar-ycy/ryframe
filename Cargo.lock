@@ -2874,7 +2874,6 @@ dependencies = [
  "axum",
  "futures-util",
  "hex",
- "opentelemetry",
  "redis",
  "rustls",
  "ryframe-adapters",
@@ -2897,7 +2896,6 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-appender",
- "tracing-opentelemetry",
  "tracing-subscriber",
 ]
 

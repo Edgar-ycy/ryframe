@@ -20,7 +20,7 @@ use ryframe_api::{
 };
 use ryframe_application::ports::backup::BackupHealthCache;
 use ryframe_config::{AppConfig, JobWorkerMode, RedisMode, StorageBackend};
-use ryframe_db::ControlDatabaseCluster;
+use ryframe_db::{ControlDatabaseCluster, database_monitor};
 use ryframe_kernel::Localizer;
 
 struct UploadCircuitBreakerBridge {
@@ -244,7 +244,7 @@ pub fn assemble(assembly: AppStateAssembly) -> ryframe_api::AppState {
         .as_ref()
         .is_some_and(|redis| redis.mode != RedisMode::Disabled);
     let monitor = ryframe_api::monitor::MonitorState {
-        database: super::readiness::database_monitor(database),
+        database: database_monitor(database),
         cache: Arc::new(CacheMonitorBridge {
             redis: redis_client.clone(),
             redis_configured,

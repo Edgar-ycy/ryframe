@@ -10,7 +10,7 @@ pub mod connection;
 #[cfg(feature = "repositories")]
 pub mod data_scope;
 #[cfg(feature = "repositories")]
-pub mod database_monitor;
+mod database_monitor;
 #[cfg(feature = "connection")]
 mod db_result;
 #[cfg(feature = "repositories")]
@@ -42,7 +42,7 @@ pub use cluster::{
     ReadConsistency, SelectedDatabase,
 };
 #[cfg(feature = "repositories")]
-pub use database_monitor::SeaOrmDatabaseMonitor;
+pub use database_monitor::database_monitor;
 #[cfg(feature = "connection")]
 pub use db_result::DbResultExt;
 #[cfg(feature = "repositories")]

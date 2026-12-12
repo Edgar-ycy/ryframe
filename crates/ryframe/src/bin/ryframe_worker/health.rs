@@ -27,7 +27,7 @@ pub(super) async fn start_health_server(
     let readiness =
         DependencyHealthCache::new(redis_required, false, process_readiness::CACHE_MAX_AGE);
     let readiness_task = process_readiness::spawn(
-        process_readiness::database_monitor(database),
+        ryframe_db::database_monitor(database),
         redis,
         None,
         readiness.clone(),

@@ -1,37 +1,18 @@
 use std::sync::Arc;
 
-use async_trait::async_trait;
-use ryframe_application::{
-    JobHandler, MessageDispatchJobHandler, MessageRetentionJobHandler, MessageWakeupPublisher,
-};
+use ryframe_adapters::redis_client::redis_message_wakeup_publisher;
+use ryframe_application::{JobHandler, MessageDispatchJobHandler, MessageRetentionJobHandler};
 
 use super::super::JobWorkerDependencies;
-
-struct RedisMessageWakeupPublisher {
-    client: ryframe_adapters::RedisClient,
-}
-
-#[async_trait]
-impl MessageWakeupPublisher for RedisMessageWakeupPublisher {
-    async fn publish(&self, message_id: i64) -> Result<(), String> {
-        self.client
-            .publish(
-                ryframe_application::system::operations::MESSAGE_DISPATCH_REDIS_CHANNEL,
-                message_id.to_string(),
-            )
-            .await
-            .map(|_| ())
-            .map_err(|error| error.to_string())
-    }
-}
 
 pub(super) fn handlers(dependencies: &JobWorkerDependencies) -> Vec<Arc<dyn JobHandler>> {
     if !dependencies.messaging_enabled {
         return Vec::new();
     }
-    let wakeup = dependencies.redis.clone().map(|client| {
-        Arc::new(RedisMessageWakeupPublisher { client }) as Arc<dyn MessageWakeupPublisher>
-    });
+    let wakeup = dependencies
+        .redis
+        .as_ref()
+        .map(redis_message_wakeup_publisher);
     vec![
         Arc::new(
             MessageDispatchJobHandler::new(dependencies.message.clone(), wakeup)

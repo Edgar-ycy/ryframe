@@ -4,7 +4,9 @@ use ryframe_adapters::{
     RedisClient,
     excel::{spreadsheet_document_processor, spreadsheet_writer_factory},
     file_upload::file_content_processor,
-    redis_authorization_cache, tenant_config_archive,
+    redis_authorization_cache,
+    redis_client::redis_job_wakeup_transport,
+    tenant_config_archive,
 };
 use ryframe_application::{
     AuthorizationCache, JobQueue, JobScheduleService,
@@ -220,7 +222,7 @@ fn build_content_services(
     }
     let job_queue = Arc::new(
         JobQueue::new(ryframe_db::application_ports::jobs::queue(database.clone()))
-            .with_wakeup_transport(super::jobs::job_wakeup_transport(redis_client)),
+            .with_wakeup_transport(redis_client.map(redis_job_wakeup_transport)),
     );
     ContentServices {
         config,

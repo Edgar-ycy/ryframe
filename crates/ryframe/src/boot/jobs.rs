@@ -1,11 +1,9 @@
 use std::sync::Arc;
 
-use async_trait::async_trait;
-use futures_util::StreamExt;
 use ryframe_adapters::RedisClient;
 use ryframe_application::{
-    CallbackScheduleMetricsObserver, JobQueue, JobWakeupStream, JobWakeupTransport, JobWorker,
-    JobWorkerPolicy, MultiTenancyPolicy, ScheduleMetricsObserver, ScheduledJobTargetRegistry,
+    CallbackScheduleMetricsObserver, JobQueue, JobWorker, JobWorkerPolicy, MultiTenancyPolicy,
+    ScheduleMetricsObserver, ScheduledJobTargetRegistry,
     ports::jobs::ExecutionTenantScope,
     system::{
         identity::UserImportService,
@@ -19,43 +17,6 @@ use super::background_services::BackgroundServices;
 
 mod handlers;
 mod targets;
-
-struct RedisJobWakeupTransport {
-    client: RedisClient,
-}
-
-#[async_trait]
-impl JobWakeupTransport for RedisJobWakeupTransport {
-    async fn publish(&self, channel: &str, payload: &str) -> Result<(), String> {
-        self.client
-            .publish(channel, payload)
-            .await
-            .map(|_| ())
-            .map_err(|error| error.to_string())
-    }
-
-    async fn subscribe(&self, channel: &str) -> Result<JobWakeupStream, String> {
-        let subscription = self
-            .client
-            .subscribe(channel)
-            .await
-            .map_err(|error| error.to_string())?;
-        let messages = subscription.into_on_message().map(|message| {
-            message
-                .get_payload::<String>()
-                .map_err(|error| error.to_string())
-        });
-        Ok(Box::pin(messages) as JobWakeupStream)
-    }
-}
-
-pub fn job_wakeup_transport(client: Option<&RedisClient>) -> Option<Arc<dyn JobWakeupTransport>> {
-    client.map(|client| {
-        Arc::new(RedisJobWakeupTransport {
-            client: client.clone(),
-        }) as Arc<dyn JobWakeupTransport>
-    })
-}
 
 /// 构造内置后台任务处理器所需的业务服务。
 pub struct JobWorkerDependencies {

@@ -2,55 +2,14 @@ use std::{sync::Arc, time::Duration};
 
 use ryframe_adapters::RedisClient;
 use ryframe_application::ports::health::{
-    DatabaseMonitor, DatabaseNodeHealth, DatabaseTopologyHealth, DependencyHealthCache,
-    DependencyStatus,
+    DatabaseMonitor, DependencyHealthCache, DependencyStatus,
 };
 use ryframe_application::system::content::FileService;
-use ryframe_db::{ControlDatabaseCluster, SeaOrmDatabaseMonitor};
 use tokio::{sync::watch, task::JoinHandle};
 
 pub const PROBE_INTERVAL: Duration = Duration::from_secs(5);
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 pub const CACHE_MAX_AGE: Duration = Duration::from_secs(15);
-
-struct DatabaseMonitorBridge {
-    monitor: SeaOrmDatabaseMonitor,
-}
-
-#[async_trait::async_trait]
-impl DatabaseMonitor for DatabaseMonitorBridge {
-    async fn ping(&self) -> bool {
-        self.monitor.ping().await
-    }
-
-    async fn active_connections(&self) -> Option<i64> {
-        self.monitor.active_connections().await
-    }
-
-    async fn topology_health(&self) -> DatabaseTopologyHealth {
-        let health = self.monitor.topology_health().await;
-        DatabaseTopologyHealth {
-            primary_healthy: health.primary_healthy,
-            replicas: health.replicas.into_iter().map(map_node_health).collect(),
-            sources: health.sources.into_iter().map(map_node_health).collect(),
-        }
-    }
-}
-
-fn map_node_health(health: ryframe_db::DatabaseNodeHealth) -> DatabaseNodeHealth {
-    DatabaseNodeHealth {
-        name: health.name,
-        healthy: health.healthy,
-        consecutive_failures: health.consecutive_failures,
-        consecutive_successes: health.consecutive_successes,
-    }
-}
-
-pub fn database_monitor(database: ControlDatabaseCluster) -> Arc<dyn DatabaseMonitor> {
-    Arc::new(DatabaseMonitorBridge {
-        monitor: SeaOrmDatabaseMonitor::new(database),
-    })
-}
 
 /// 启动后台依赖探测，供 HTTP 就绪端点读取内存快照。
 pub fn spawn(

@@ -5,8 +5,10 @@
 mod connection;
 mod telemetry;
 mod transaction;
+mod wakeup;
 
 pub use transaction::RedisTransactionConnection;
+pub use wakeup::{redis_job_wakeup_transport, redis_message_wakeup_publisher};
 
 use std::{sync::Arc, time::Duration};
 

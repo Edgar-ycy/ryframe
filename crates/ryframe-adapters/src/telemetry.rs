@@ -42,6 +42,9 @@ use crate::metrics::{
 
 pub use ryframe_config::TelemetryConfig;
 
+mod trace_context;
+pub use trace_context::trace_context_port;
+
 const TELEMETRY_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 链路追踪守卫

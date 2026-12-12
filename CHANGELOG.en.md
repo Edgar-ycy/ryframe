@@ -8,6 +8,8 @@
 
 - Moved file storage, file content processing, Excel, and tenant configuration ZIP ports into the adapters crate. The Worker retains its separate image-processing feature boundary.
 
+- Moved database monitoring into the database crate, and trace context and the job and message wakeup ports into the adapters crate.
+
 - Moved Redis login protection, refresh sessions, online sessions, and authorization caching into the adapters crate. Each login failure updates the counter and sliding expiration in one Redis write.
 
 - Formal restore inputs can bind one candidate build and the unique source export. The historical comparison entry point still validates both versions.
