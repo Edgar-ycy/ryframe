@@ -38,16 +38,7 @@ impl Attributes {
                 }
                 continue;
             }
-            let mut tokens = Vec::new();
-            tokenize(attribute, source, &mut tokens)?;
-            let mut parser = MetaParser {
-                tokens: &tokens,
-                index: 0,
-            };
-            let meta = parser.parse()?;
-            if parser.index != tokens.len() {
-                return Err("属性含未解析的 token，无法证明测试可达性".into());
-            }
+            let meta = read_meta(attribute, source)?;
             result.apply(&meta, variant, true)?;
         }
         Ok(result)
@@ -88,6 +79,73 @@ impl Attributes {
             _ => {}
         }
         Ok(())
+    }
+}
+
+fn read_meta(attribute: Node<'_>, source: &str) -> Result<Meta, String> {
+    let mut tokens = Vec::new();
+    tokenize(attribute, source, &mut tokens)?;
+    let mut parser = MetaParser {
+        tokens: &tokens,
+        index: 0,
+    };
+    let meta = parser.parse()?;
+    if parser.index != tokens.len() {
+        return Err("属性含未解析的 token，无法证明测试可达性".into());
+    }
+    Ok(meta)
+}
+
+pub(crate) fn excluded_from_production(nodes: &[Node<'_>], source: &str) -> bool {
+    nodes.iter().any(|node| {
+        node.named_child(0)
+            .filter(|attribute| attribute.kind() == "attribute")
+            .and_then(|attribute| {
+                let name = attribute
+                    .named_child(0)
+                    .and_then(|name| text(name, source).ok())?;
+                if matches!(name, "cfg" | "cfg_attr") {
+                    read_meta(attribute, source).ok()
+                } else {
+                    None
+                }
+            })
+            .is_some_and(|meta| excludes_production(&meta))
+    })
+}
+
+fn excludes_production(meta: &Meta) -> bool {
+    match meta {
+        Meta::List(name, arguments) if name == "cfg" && arguments.len() == 1 => {
+            production_value(&arguments[0]) == Some(false)
+        }
+        Meta::List(name, arguments) if name == "cfg_attr" && arguments.len() >= 2 => {
+            production_value(&arguments[0]) == Some(true)
+                && arguments[1..].iter().any(excludes_production)
+        }
+        _ => false,
+    }
+}
+
+fn production_value(meta: &Meta) -> Option<bool> {
+    match meta {
+        Meta::Atom(name) if name == "test" => Some(false),
+        Meta::List(name, arguments) if name == "not" && arguments.len() == 1 => {
+            production_value(&arguments[0]).map(|value| !value)
+        }
+        Meta::List(name, arguments) if name == "all" || name == "any" => {
+            let decisive = name == "any";
+            let mut unknown = false;
+            for argument in arguments {
+                match production_value(argument) {
+                    Some(value) if value == decisive => return Some(decisive),
+                    Some(_) => {}
+                    None => unknown = true,
+                }
+            }
+            (!unknown).then_some(!decisive)
+        }
+        _ => None,
     }
 }
 

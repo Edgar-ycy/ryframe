@@ -7,6 +7,8 @@ use toml::{Table, Value};
 
 use crate::check::local_date;
 
+#[path = "ast/boot_ports.rs"]
+mod boot_ports;
 #[path = "ast/changed.rs"]
 pub(crate) mod changed;
 #[path = "ast/parser.rs"]
@@ -29,8 +31,9 @@ pub(super) struct UnsafeSyntaxRecord {
     context: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct AstResponse {
+    boot_ports: boot_ports::BootPorts,
     functions: Vec<FunctionRecord>,
     unsafe_syntax: Vec<UnsafeSyntaxRecord>,
     errors: Vec<String>,
@@ -62,6 +65,7 @@ pub(crate) struct FunctionPolicy {
 pub(crate) struct AstStats {
     pub(crate) checked_unsafe_sources: usize,
     pub(crate) unsafe_violations: usize,
+    pub(crate) boot_port_violations: usize,
     pub(crate) checked_functions: usize,
     pub(crate) function_violations: usize,
     pub(crate) excluded_frozen_functions: usize,
@@ -80,10 +84,12 @@ pub(crate) fn validate_ast(
     errors.extend(response.errors.iter().cloned());
     let checked_unsafe_sources = sources.len() + templates.len();
     let unsafe_violations = validate_no_unsafe(&response.unsafe_syntax, errors);
+    let boot_port_violations = response.boot_ports.validate(errors);
     let Some(policy) = parse_policy(function_size, errors) else {
         return AstStats {
             checked_unsafe_sources,
             unsafe_violations,
+            boot_port_violations,
             ..AstStats::default()
         };
     };
@@ -104,6 +110,7 @@ pub(crate) fn validate_ast(
     AstStats {
         checked_unsafe_sources,
         unsafe_violations,
+        boot_port_violations,
         checked_functions,
         function_violations,
         excluded_frozen_functions,

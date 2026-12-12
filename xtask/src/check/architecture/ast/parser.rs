@@ -83,7 +83,9 @@ fn parse_source(
         return;
     }
     if !template {
-        functions(path, source_text, tree.root_node(), &mut response.functions);
+        let root = tree.root_node();
+        functions(path, source_text, root, &mut response.functions);
+        response.boot_ports.collect(path, source_text, root);
     }
     unsafe_tokens(path, tree.root_node(), &mut response.unsafe_syntax);
 }
@@ -183,6 +185,146 @@ mod tests {
             &mut response,
         );
         response
+    }
+
+    #[test]
+    fn production_boot_ports_resolve_application_traits_and_preserve_foreign_bindings() {
+        let sources = [
+            (
+                "crates/ryframe-application/src/lib.rs",
+                r#"
+mod inner;
+pub use inner::Worker as RootWorker;
+pub mod system {
+    pub mod operations {
+        pub use super::super::inner::*;
+    }
+}
+pub mod unrelated {
+    pub trait Notification {}
+}
+"#,
+            ),
+            (
+                "crates/ryframe-application/src/inner.rs",
+                "pub trait Worker<T> {}",
+            ),
+            (
+                "crates/ryframe/src/boot/example.rs",
+                r#"
+use ryframe_application::{self as app, system::operations::{self as ops, Worker as Renamed}};
+use app::system::operations::*;
+impl ::ryframe_application::RootWorker<()> for Qualified {}
+impl Renamed<()> for Imported {}
+impl ops::Worker<()> for ModuleAlias {}
+impl Worker<()> for Glob {}
+impl OuterReceiver { fn run() { use app::RootWorker as Port; impl Port<()> for InnerReceiver {} } }
+#[cfg(feature = "bin-api")]
+mod false_positives {
+    use ryframe_application::unrelated::*;
+    use ryframe_api::Worker;
+    impl Worker<()> for ApiBridge {}
+    impl ryframe_api::Worker<()> for ExplicitBridge {}
+    trait RootWorker {}
+    impl RootWorker for LocalReceiver {}
+    impl Database { }
+}
+mod shadowed {
+    use ryframe_application::system::operations::*;
+    use ryframe_api::Worker;
+    impl Worker<()> for ForeignWins {}
+}
+mod unrelated_glob {
+    use ryframe_application::unrelated::*;
+    use ryframe_api::ports::*;
+    impl Worker<()> for ForeignGlob {}
+}
+"#,
+            ),
+            (
+                "crates/ryframe/src/reset/example.rs",
+                "impl ryframe_application::RootWorker<()> for NonBoot {}",
+            ),
+        ];
+        let errors = validate_boot_source(&sources);
+        assert_eq!(
+            errors,
+            [
+                "组合根不得实现应用端口：crates/ryframe/src/boot/example.rs:4 ryframe_application::inner::Worker for Qualified",
+                "组合根不得实现应用端口：crates/ryframe/src/boot/example.rs:5 ryframe_application::inner::Worker for Imported",
+                "组合根不得实现应用端口：crates/ryframe/src/boot/example.rs:6 ryframe_application::inner::Worker for ModuleAlias",
+                "组合根不得实现应用端口：crates/ryframe/src/boot/example.rs:7 ryframe_application::inner::Worker for Glob",
+                "组合根不得实现应用端口：crates/ryframe/src/boot/example.rs:8 ryframe_application::inner::Worker for InnerReceiver",
+            ]
+        );
+    }
+
+    #[test]
+    fn production_boot_ports_exclude_only_proven_test_cfg() {
+        let sources = [
+            ("crates/ryframe-application/src/lib.rs", "pub trait Port {}"),
+            (
+                "crates/ryframe/src/boot/mod.rs",
+                r#"
+use ryframe_application::Port;
+#[cfg(test)]
+// 属性跨注释仍绑定到模块。
+mod external_fake;
+#[cfg(test)]
+mod inline_fake { impl ryframe_application::Port for TestOnlyModule {} }
+#[cfg(all(test, feature = "bin-worker"))]
+impl Port for TestOnlyImpl {}
+#[cfg_attr(not(test), cfg(test))]
+impl Port for TestOnlyConditional {}
+#[cfg(any(test, feature = "bin-api"))]
+impl Port for FeatureImpl {}
+#[cfg_attr(windows, cfg(test))]
+impl Port for OtherPlatformImpl {}
+#[cfg(not(test))]
+impl Port for ProductionImpl {}
+#[cfg(test)]
+mod selectable;
+#[cfg(not(test))]
+mod selectable;
+"#,
+            ),
+            (
+                "crates/ryframe/src/boot/external_fake.rs",
+                "impl ryframe_application::Port for TestOnlyExternal {}",
+            ),
+            (
+                "crates/ryframe/src/boot/inner_fake.rs",
+                "#![cfg(test)]\nimpl ryframe_application::Port for TestOnlyFile {}",
+            ),
+            (
+                "crates/ryframe/src/boot/selectable.rs",
+                "impl ryframe_application::Port for ProductionModule {}",
+            ),
+        ];
+        let errors = validate_boot_source(&sources);
+        assert_eq!(
+            errors,
+            [
+                "组合根不得实现应用端口：crates/ryframe/src/boot/mod.rs:13 ryframe_application::Port for FeatureImpl",
+                "组合根不得实现应用端口：crates/ryframe/src/boot/mod.rs:15 ryframe_application::Port for OtherPlatformImpl",
+                "组合根不得实现应用端口：crates/ryframe/src/boot/mod.rs:17 ryframe_application::Port for ProductionImpl",
+                "组合根不得实现应用端口：crates/ryframe/src/boot/selectable.rs:1 ryframe_application::Port for ProductionModule",
+            ]
+        );
+    }
+
+    fn validate_boot_source(sources: &[(&str, &str)]) -> Vec<String> {
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .unwrap();
+        let mut response = AstResponse::default();
+        for (file, source) in sources {
+            parse_source(&mut parser, file, source.as_bytes(), false, &mut response);
+        }
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        response.boot_ports.validate(&mut response.errors);
+        response.errors
     }
 
     #[test]

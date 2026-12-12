@@ -142,6 +142,10 @@ pub(crate) fn run(root: &Path, base_sha: Option<&str>) -> Result<()> {
         "Rust unsafe AST gate passed (source_files={}, violations={}).",
         ast_stats.checked_unsafe_sources, ast_stats.unsafe_violations
     );
+    println!(
+        "Boot application port AST gate passed (violations={}).",
+        ast_stats.boot_port_violations
+    );
     println!("Workspace unsafe lint inheritance passed (packages={unsafe_lint_packages}).");
     println!("Tenant-data architecture boundaries are valid.");
     Ok(())

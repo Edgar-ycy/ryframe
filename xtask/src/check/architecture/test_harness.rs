@@ -6,7 +6,7 @@ use toml::Table;
 use super::super::{support::relative_posix, workspace::Packages};
 
 #[path = "test_harness/attributes.rs"]
-mod attributes;
+pub(crate) mod attributes;
 #[path = "test_harness/graph.rs"]
 mod graph;
 
