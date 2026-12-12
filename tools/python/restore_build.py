@@ -38,8 +38,8 @@ def registered_source(coordinator: Path, source_backend: Path, expected_head: st
         (Path(product["path"]), product["inventory"]) if product is not None else None)
 
 
-def build_command(role: str) -> list[str]:
-    return _native("command", Path(__file__).resolve().parents[2], role)
+def build_commands() -> dict:
+    return _native("commands", Path(__file__).resolve().parents[2])
 
 
 def build_context(root: Path, *, environment=None) -> dict:

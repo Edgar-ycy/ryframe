@@ -37,8 +37,7 @@ def execution(value):
 
 def build_context():
     return {
-        "commands": {role: restore_build.build_command(role) for role in restore_build.ROLES},
-        "profile": "dev", "target": "x86_64-pc-windows-msvc", "jobs": "4",
+        **restore_build.build_commands(), "target": "x86_64-pc-windows-msvc",
         "toolchain": {"cargo": "cargo fixture", "rustc": "rustc fixture"},
         "environment": {"variables": [], "sha256": source_inventory.canonical_digest([])},
     }
@@ -188,7 +187,7 @@ class SourceFingerprintsTests(unittest.TestCase):
         original = inventory(tool="d")
         receipt = build_receipt(original)
         changed = build_context()
-        changed["jobs"] = "8"
+        changed["jobs"] = "8" if changed["jobs"] != "8" else "4"
         with patch.object(sources, "capture_inventory", return_value=inventory(tool="e")), \
                 patch.object(restore_build, "build_context", return_value=changed), \
                 self.assertRaisesRegex(ValueError, "构建命令、工具链"):
@@ -206,13 +205,13 @@ class SourceFingerprintsTests(unittest.TestCase):
         self.set_current(inventory(tool="d"))
         self.probe = self.enterContext(patch.object(sources, "current_execution_source", side_effect=lambda _: self.current))
         self.enterContext(patch.object(sources, "capture_inventory", side_effect=lambda _: copy.deepcopy(self.current_inventory)))
-        self.enterContext(patch.object(restore_build, "build_context", return_value=build_context()))
+        context = build_context()
+        self.enterContext(patch.object(restore_build, "build_context", return_value=context))
         artifacts = {}
-        for role, (feature, name) in restore_build.ROLES.items():
+        for role, (_, name) in restore_build.ROLES.items():
             binary = self.local / f"{name}.exe"
             binary.write_bytes(("fixed " + role).encode())
-            command = ["cargo", "build", "--locked", "-p", "ryframe", "--no-default-features",
-                       "--features", feature, "--bin", name, "--jobs", "4", "--message-format=json"]
+            command = context["commands"][role].copy()
             artifacts[role] = {"executable": str(binary), "command": command,
                                **restore_build.file_digest(binary)}
         self.receipt = build_receipt(self.original, artifacts)
@@ -491,6 +490,8 @@ class SourceFingerprintsTests(unittest.TestCase):
         context = restore_build._native("context", self.root)
         self.receipt["sources"] = source_inventory.build_source_domains(actual, "backend")
         self.receipt["build"] = context
+        for role, artifact in self.receipt["artifacts"].items():
+            artifact["command"] = context["commands"][role].copy()
         self.build_path.write_text(json.dumps(self.receipt), encoding="utf-8")
         self.inventory_path.write_text(json.dumps(actual), encoding="utf-8")
         # SHA、完整来源和上下文均真实匹配，必须由 dirty 条件拒绝；桥接不能替代正式验收。

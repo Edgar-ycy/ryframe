@@ -146,11 +146,19 @@ pub(in crate::recovery) fn from_inputs(
         .iter()
         .map(|entry| entry["name"].clone())
         .collect::<Vec<_>>();
-    Ok(
-        json!({"commands":{"api":super::build_command("api",jobs)?,"worker":super::build_command("worker",jobs)?},
-        "profile":"dev","target":target,"jobs":jobs.to_string(),"toolchain":{"cargo":cargo,"rustc":rustc},
-        "environment":{"variables":variables,"sha256":digest::plan_hash(&json!(entries))?}}),
-    )
+    let mut context = commands(jobs)?;
+    context["target"] = json!(target);
+    context["toolchain"] = json!({"cargo":cargo,"rustc":rustc});
+    context["environment"] =
+        json!({"variables":variables,"sha256":digest::plan_hash(&json!(entries))?});
+    Ok(context)
+}
+
+pub(in crate::recovery) fn commands(jobs: u8) -> Result<Value> {
+    Ok(json!({
+        "commands":{"api":super::build_command("api",jobs)?,"worker":super::build_command("worker",jobs)?},
+        "profile":"dev","jobs":jobs.to_string()
+    }))
 }
 
 fn selected(name: &str) -> bool {

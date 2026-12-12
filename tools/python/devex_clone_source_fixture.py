@@ -12,7 +12,9 @@ from unittest.mock import patch
 import test_devex_clone as clone_fixture
 import devex_clone_export as export
 import devex_clone_source_proof as proof
-from restore_build import ROLES, build_command, file_digest
+from artifact_digests import protect_binaries
+from rate_limit_tool import tool_binding
+from restore_build import ROLES, build_commands, file_digest
 from full_stack_runtime import configuration_digest
 from source_inventory import build_source_domains, canonical_digest
 from restore_reference_io import DATA_HEADER
@@ -21,6 +23,8 @@ from restore_reference_plan import BUCKETS, configuration_binding
 
 class SourceFixture:
     def __init__(self, test):
+        if binding := tool_binding():
+            test.enterContext(protect_binaries([{key: binding[key] for key in ("path", "sha256")}]))
         self.case = clone_fixture.CloneTests()
         self.case.setUp()
         test.addCleanup(self.case.doCleanups)
@@ -51,8 +55,7 @@ class SourceFixture:
         self.build = {
             "format_version": 2, "kind": "restore-backend-build",
             "sources": build_source_domains(source_inventory, "backend"),
-            "build": {"commands": {role: build_command(role) for role in ROLES},
-                      "profile": "dev", "target": "fixture", "jobs": "4",
+            "build": {**build_commands(), "target": "fixture",
                       "toolchain": {"cargo": "fixture", "rustc": "fixture"},
                       "environment": {"variables": [], "sha256": canonical_digest([])}},
             "artifacts": {},
@@ -62,7 +65,7 @@ class SourceFixture:
             path = self.local / (executable + ".exe")
             path.write_bytes(executable.encode())
             self.build["artifacts"][role] = {"executable": str(path), **file_digest(path),
-                "command": build_command(role)}
+                "command": self.build["build"]["commands"][role].copy()}
             identities[role] = {"pid": number, "started": "12345", "executable": str(path)}
         with patch.dict(os.environ, {"APP_ENV": "test"}):
             api_configuration = configuration_digest(self.backend, self.backend / "config")

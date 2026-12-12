@@ -19,10 +19,10 @@ pub(in crate::recovery) fn request(args: &Value) -> Result<Value> {
             bridge::validate_build_context(value)?;
             Ok(value.clone())
         }
-        "command" => Ok(json!(bridge::build_command(
-            document::text(value, "构建角色")?,
-            bridge::build_jobs(root)?
-        )?)),
+        "commands" => {
+            require_null(value)?;
+            bridge::build_context::commands(bridge::build_jobs(root)?)
+        }
         "jobs" => {
             require_null(value)?;
             Ok(json!(bridge::build_jobs(root)?))

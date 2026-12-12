@@ -128,6 +128,8 @@ class SourceExportTests(unittest.TestCase):
             return item(command, **kwargs)
         with patch.dict(os.environ, controller, clear=True):
             item.build["build"] = restore_build.build_context(item.backend, environment=controller)
+            for role, artifact in item.build["artifacts"].items():
+                artifact["command"] = item.build["build"]["commands"][role].copy()
             item.request["backend_build"] = item.bind(Path(item.request["backend_build"]["path"]), item.build)
             item.save_request()
             with patch.object(proof, "verify_source", devex_provenance.verify_source), \
