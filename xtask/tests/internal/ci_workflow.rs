@@ -7,6 +7,8 @@ mod artifacts;
 #[path = "ci_workflow_gates.rs"]
 mod gates;
 
+const PLAN_TOOL: &str = "./target/xtask-run/debug/xtask";
+
 fn fixture_configuration(job: &YamlValue) -> (usize, toml::Value) {
     let (index, step) = command(job, "cargo xtask check ci full-stack-config");
     let selected = argument(step, "--template");
@@ -123,6 +125,114 @@ fn frontend_gates_bind_the_checked_out_commit() {
     }
 }
 
+fn assert_plan_execution_context(ci: &YamlValue, plan: &YamlValue) {
+    assert_eq!(text(plan, "runs-on"), "ubuntu-24.04");
+    let direct_calls = ci
+        .get("jobs")
+        .unwrap()
+        .as_mapping()
+        .unwrap()
+        .iter()
+        .flat_map(|(_, job)| steps(job))
+        .filter_map(|step| step.get("run").and_then(YamlValue::as_str))
+        .map(|run| run.matches(PLAN_TOOL).count())
+        .sum::<usize>();
+    assert_eq!(direct_calls, 3, "仅 Plan 的三个步骤可复用当前二进制");
+    let defaults = plan.get("defaults").unwrap().get("run").unwrap();
+    assert_eq!(text(defaults, "working-directory"), "backend");
+    assert!(defaults.get("shell").is_none());
+}
+
+#[test]
+fn plan_reuses_only_its_own_xtask_between_sibling_checkouts() {
+    let ci = workflow("ci.yml");
+    let plan = job(&ci, "plan");
+    assert_plan_execution_context(&ci, plan);
+    // 固定完整步骤序列，禁止在构建与复用之间插入其他命令或恢复缓存。
+    let [
+        backend,
+        install,
+        build,
+        language,
+        select,
+        frontend,
+        fmt,
+        lint,
+        checks,
+    ] = steps(plan)
+    else {
+        panic!("Plan 必须在同一检出中构建一次并复用三次");
+    };
+    for (index, step) in steps(plan).iter().enumerate() {
+        assert!(step.get("working-directory").is_none());
+        assert!(step.get("continue-on-error").is_none());
+        if index < 4 {
+            assert!(step.get("if").is_none());
+        } else {
+            assert_eq!(
+                text(step, "if"),
+                "${{ steps.plan.outputs.preflight == 'true' }}"
+            );
+        }
+    }
+    for (step, action) in [
+        (backend, "actions/checkout@"),
+        (install, "dtolnay/rust-toolchain@"),
+        (frontend, "actions/checkout@"),
+        (fmt, "dtolnay/rust-toolchain@"),
+        (lint, "docker://rhysd/actionlint@sha256:"),
+    ] {
+        assert!(uses(step, action));
+        assert!(step.get("run").is_none());
+    }
+    assert_eq!(text(backend.get("with").unwrap(), "path"), "backend");
+    assert_eq!(text(frontend, "id"), "preflight-frontend-checkout");
+    let checkout = frontend.get("with").unwrap();
+    assert_eq!(text(checkout, "path"), "frontend");
+    assert_eq!(
+        text(checkout, "repository"),
+        "${{ steps.preflight-frontend-ref.outputs.repository }}"
+    );
+    assert_eq!(
+        text(checkout, "ref"),
+        "${{ steps.preflight-frontend-ref.outputs.ref }}"
+    );
+    assert_eq!(text(build, "id"), "plan");
+    assert_eq!(text(select, "id"), "preflight-frontend-ref");
+    assert_eq!(text(select, "shell"), "bash");
+    let source_env = select.get("env").unwrap();
+    assert_eq!(text(source_env, "EVENT_NAME"), "${{ github.event_name }}");
+    assert_eq!(
+        text(source_env, "BASE_SHA"),
+        "${{ github.event.pull_request.base.sha }}"
+    );
+    for step in [build, language, checks] {
+        assert!(step.get("shell").is_none());
+    }
+    let base = r#"--base-sha "${{ github.event.pull_request.base.sha || (github.ref_type == 'branch' && github.event.before) || '' }}""#;
+    let source = r#"--event-name "$EVENT_NAME" --event "$GITHUB_EVENT_PATH" --base-sha "$BASE_SHA" --prefer-marker --release-ref "$GITHUB_REF""#;
+    for (step, expected) in [
+        (build, format!("cargo xtask check ci plan {base}")),
+        (
+            language,
+            format!("{PLAN_TOOL} check language --min-rust-percent 80"),
+        ),
+        (
+            select,
+            format!("{PLAN_TOOL} check ci frontend-source {source}"),
+        ),
+        (
+            checks,
+            format!(
+                "{PLAN_TOOL} check ci preflight --part checks --frontend-dir ../frontend {base}"
+            ),
+        ),
+    ] {
+        assert!(step.get("uses").is_none());
+        assert_eq!(text(step, "run"), expected);
+    }
+}
+
 #[test]
 fn ci_preflight_python_uses_the_plan_checkout_and_runs_only_the_python_part() {
     let ci = workflow("ci.yml");
@@ -183,16 +293,21 @@ fn ci_preflight_python_uses_the_plan_checkout_and_runs_only_the_python_part() {
     assert_eq!(text(setup.get("with").unwrap(), "python-version"), "3.12");
     assert_eq!(argument(execution, "--frontend-dir"), "../frontend");
     assert_eq!(argument(execution, "--part"), "python");
-    let (_, checks) = command(plan, "cargo xtask check ci preflight");
-    assert_eq!(argument(checks, "--part"), "checks");
+    command(
+        plan,
+        &format!("{PLAN_TOOL} check ci preflight --part checks"),
+    );
 }
 
 #[test]
 fn commit_range_expressions_do_not_use_tag_before_as_a_commit_baseline() {
     let ci = workflow("ci.yml");
     let expected = "${{github.event.pull_request.base.sha||(github.ref_type=='branch'&&github.event.before)||''}}";
-    for action in ["plan", "preflight"] {
-        let (_, step) = command(job(&ci, "plan"), &format!("cargo xtask check ci {action}"));
+    for prefix in [
+        "cargo xtask check ci plan",
+        &format!("{PLAN_TOOL} check ci preflight"),
+    ] {
+        let (_, step) = command(job(&ci, "plan"), prefix);
         assert_eq!(github_value(step, r"--base-sha(?:\s+|=)"), expected);
     }
     let (_, python) = command(
@@ -262,6 +377,11 @@ fn frontend_selection_precedes_checkout_and_the_consumer_uses_exact_source_input
                             "check",
                             "ci",
                             "frontend-source",
+                        ]) || run.split_whitespace().take(4).eq([
+                            PLAN_TOOL,
+                            "check",
+                            "ci",
+                            "frontend-source",
                         ])
                     })
             }) {
@@ -283,7 +403,11 @@ fn frontend_selection_precedes_checkout_and_the_consumer_uses_exact_source_input
         }
     }
     let ci = workflow("ci.yml");
-    for name in ["plan", "rust-gate", "resource-gate", "windows-smoke"] {
+    command(
+        job(&ci, "plan"),
+        &format!("{PLAN_TOOL} check ci frontend-source"),
+    );
+    for name in ["rust-gate", "resource-gate", "windows-smoke"] {
         command(job(&ci, name), "cargo xtask check ci frontend-source");
     }
     let (_, consumer) = command(

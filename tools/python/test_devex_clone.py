@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from devex_clone import read_json, verify_plan, write_plan
-from artifact_digests import filesystem_path
+from artifact_digests import filesystem_path, protect_binaries
+from rate_limit_tool import tool_binding
 from devex_clone_model import create_plan, local_path, object_plan
 from devex_clone_rows import EXCLUDED, rows, reject_physical, schema_catalog, validate_state
 from devex_clone_schedule import canonical_value, schedule_row_sha256
@@ -37,6 +38,9 @@ def sql_value(value):
 
 class CloneTests(unittest.TestCase):
     def setUp(self):
+        # 仅在单个离线用例内持有协调器原件，业务文件和账本仍逐次核验。
+        if binding := tool_binding():
+            self.enterContext(protect_binaries([{key: binding[key] for key in ("path", "sha256")}]))
         location = REPO / ".local-tests/t"
         location.mkdir(parents=True, exist_ok=True)
         temporary = WorkspaceDirectory(dir=location, prefix="")
