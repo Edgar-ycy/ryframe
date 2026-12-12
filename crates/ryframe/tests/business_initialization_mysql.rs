@@ -491,8 +491,10 @@ async fn ledger_write_failure_preserves_ddl_and_requires_authoritative_recheck()
         assert!(error.contains("DDL 已执行并通过结构校验") && error.contains("账本写入失败") && error.contains("不自动重放"), "{error}");
         mysql::require_count(&database, "SELECT COUNT(*) AS value FROM ryframe_business_migration", 0).await?;
         mysql::require_count(&database, "SELECT COUNT(*) AS value FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='biz_sql_example'", 1).await?;
+        mysql::execute(&database, "INSERT INTO biz_sql_example(code) VALUES ('keep-after-ddl')").await?;
         assert!(migration.up(&database).await.unwrap_err().to_string().contains("已存在"));
-        Ok(())
+        database.execute_unprepared("DROP TRIGGER deny_business_receipt").await.map_err(mysql::db_error)?;
+        adoption::recover_unregistered_ddl(&database, &migration).await
     }).await;
 }
 

@@ -171,6 +171,72 @@ async fn existing_latest(database: &DatabaseConnection) -> Result<(), String> {
     .await
 }
 
+pub(super) async fn recover_unregistered_ddl(
+    database: &DatabaseConnection,
+    initial: &dyn BusinessMigration,
+) -> Result<(), String> {
+    let scope = BusinessMigrationScope::Control;
+    let rows = business_rows(database).await?;
+    assert_eq!(rows.len(), 1);
+    let before = inventory(database).await?;
+    // 先按故障发生时的完整迁移集核对已落地的表，禁止提前把下一版也登记为接管。
+    let plan = preview_business_adoption(database, scope, initial.module(), &[initial])
+        .await
+        .map_err(message)?;
+    assert!(plan.manifest.ledger.existed);
+    assert_eq!(
+        inspect_business_adoption(database, &plan, &[initial])
+            .await
+            .map_err(message)?,
+        BusinessAdoptionState::Unapplied
+    );
+    assert_eq!(inventory(database).await?, before);
+    let outcome = apply_business_adoption(database, &plan, &[initial])
+        .await
+        .map_err(message)?;
+    assert_eq!(outcome.registered, 1);
+    assert!(!outcome.already_applied && !outcome.metadata_ddl_attempted);
+    assert_eq!(
+        inspect_business_adoption(database, &plan, &[initial])
+            .await
+            .map_err(message)?,
+        BusinessAdoptionState::Applied
+    );
+    assert_eq!(business_rows(database).await?, rows);
+
+    let next = next_migration();
+    next.up(database).await.map_err(message)?;
+    verify_business_migrations(database, scope, &[initial, &next])
+        .await
+        .map_err(message)?;
+    assert_eq!(
+        initial.status(database).await.map_err(message)?.origin,
+        Some(BusinessMigrationOrigin::Adopted)
+    );
+    assert_eq!(
+        next.status(database).await.map_err(message)?.origin,
+        Some(BusinessMigrationOrigin::Executed)
+    );
+    let after = inventory(database).await?;
+    let applied_at = timestamps(database).await?;
+    assert_eq!(applied_at.len(), 2);
+    assert_eq!(business_rows(database).await?, rows);
+
+    initial.up(database).await.map_err(message)?;
+    next.up(database).await.map_err(message)?;
+    verify_business_migrations(database, scope, &[initial, &next])
+        .await
+        .map_err(message)?;
+    assert_eq!(inventory(database).await?, after);
+    assert_eq!(timestamps(database).await?, applied_at);
+    assert_eq!(business_rows(database).await?, rows);
+    mysql::require_count(
+        database,
+        "SELECT COUNT(*) AS value FROM biz_sql_example WHERE code='keep-after-ddl' AND memo IS NULL",
+        1,
+    ).await
+}
+
 pub(super) async fn empty_ledger(database: &DatabaseConnection) -> Result<(), String> {
     let initial = migration(false).with_initialization_sql(&[DDL]);
     let statements = business_initialization_statements(&[&initial], &[]).map_err(message)?;
