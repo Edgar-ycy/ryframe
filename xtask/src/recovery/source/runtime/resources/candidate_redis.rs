@@ -248,7 +248,17 @@ pub(in crate::recovery::source::evidence) fn verify_projection(
         let family = primary
             .get(&super::warm_redis::family_key(namespace, sid))
             .ok_or("候选在线设备缺少同一原刷新会话族")?;
-        if family["family"]["revoked"] != false
+        // 改密撤销刷新族后，在线设备和在线索引可保留到清理时。
+        // 两类设备都须与原族完全匹配，只有未撤销的族参与下方刷新索引重建。
+        let absolute = value["absolute_exp_ms"]
+            .as_i64()
+            .filter(|ms| *ms > 0)
+            .ok_or("候选在线设备缺少绝对期限")?;
+        if !family["family"]["revoked"].is_boolean()
+            || family["family"]["sid_sha256"] != sid
+            || !value["expires_at_ms"]
+                .as_i64()
+                .is_some_and(|ms| (absolute..=absolute.saturating_add(999)).contains(&ms))
             || family["family"]["tenant_id"] != tenant
             || family["family"]["user_id"] != json!(user)
             || family["expires_at_ms"] != value["absolute_exp_ms"]
@@ -329,7 +339,7 @@ fn verify_membership(
         || value["user_id"] != json!(user)
         || value["members"] != json!(expected)
     {
-        return Err("候选索引成员与实际非撤销会话不一致".into());
+        return Err("候选索引成员与实际在线设备或活跃刷新族不一致".into());
     }
     let latest = expected.iter().try_fold(0_i64, |latest, sid| {
         let family = primary
@@ -431,6 +441,45 @@ mod tests {
             entries[format!("{namespace}{name}")] = json!({"kind":kind,"tenant_id":tenant,"user_id":user,"expires_at_ms":2001,"members":[sid]});
         }
         verify_projection(namespace, &family, &entries)?;
+        // 同一用户改密后再次登录，旧设备仍可见于在线索引，但不能参与刷新。
+        let old = "b".repeat(64);
+        let old_key = super::super::warm_redis::family_key(namespace, &old);
+        let old_device = format!("{namespace}{ONLINE_EVIDENCE}{old}");
+        let mut family = family;
+        family[&old_key] = json!({"expires_at_ms":1000,"family":{"sid_sha256":old,"tenant_id":tenant,"user_id":7,"revoked":true}});
+        entries[&old_device] = json!({"kind":"online-session","tenant_id":tenant,"user_id":7,"sid_sha256":old,"sha256":"d".repeat(64),"absolute_exp_ms":1000,"expires_at_ms":1999});
+        for name in [
+            format!("{ONLINE_TENANT}{tenant}"),
+            format!("{ONLINE_USER}{tenant}:7"),
+        ] {
+            entries[format!("{namespace}{name}")]["members"] = json!([old, sid]);
+        }
+        verify_projection(namespace, &family, &entries)?;
+        for name in [
+            format!("{REFRESH_TENANT}{tenant}"),
+            format!("{REFRESH_USER}{tenant}:7"),
+        ] {
+            let mut invalid = entries.clone();
+            invalid[format!("{namespace}{name}")]["members"] = json!([old, sid]);
+            assert!(verify_projection(namespace, &family, &invalid).is_err());
+        }
+        for (field, changed) in [
+            ("user_id", json!(9)),
+            ("tenant_id", json!("seed-a-02")),
+            ("absolute_exp_ms", json!(999)),
+            ("expires_at_ms", json!(2000)),
+        ] {
+            let mut invalid = entries.clone();
+            invalid[&old_device][field] = changed;
+            assert!(verify_projection(namespace, &family, &invalid).is_err());
+        }
+        let mut missing = family.clone();
+        missing.as_object_mut().unwrap().remove(&old_key);
+        assert!(verify_projection(namespace, &missing, &entries).is_err());
+        let before = json!({"candidate_session_entries":entries});
+        let mut after = before.clone();
+        after["candidate_session_entries"][&old_device]["sha256"] = json!("e".repeat(64));
+        assert!(verify_after(&before, &after, &json!([])).is_err());
         entries[device]["user_id"] = json!(8);
         assert!(verify_projection(namespace, &family, &entries).is_err());
         Ok(())
