@@ -220,8 +220,28 @@ fn parse_ordered_schema(content: &str) -> Result<OrderedCatalog> {
             return Err("schema 表或列重复/缺失".into());
         }
     }
+    // 控制库快照在建表之后追加已审查的迁移，旧快照仍按原列序读取。
+    for change in Regex::new(r"(?ims)^\s*(ALTER\s+TABLE\b[^;]*;)")?.captures_iter(content) {
+        let statement = change[1].split_whitespace().collect::<Vec<_>>().join(" ");
+        if statement
+            == "ALTER TABLE `sys_user` ADD CONSTRAINT `fk_user_avatar_file` FOREIGN KEY (`avatar_file_id`) REFERENCES `sys_file` (`id`) ON UPDATE CASCADE ON DELETE RESTRICT;"
+        {
+            continue;
+        }
+        if statement != NOTICE_REVISION {
+            return Err("快照含未审查的 ALTER TABLE，须核对复制目录".into());
+        }
+        let columns = result.get_mut("sys_notice").ok_or("公告追加迁移缺少原表")?;
+        if columns.iter().any(|(name, _)| name == "revision") {
+            return Err("公告版本列重复".into());
+        }
+        columns.push(("revision".into(), "BIGINT".into()));
+    }
     Ok(result)
 }
+
+const NOTICE_REVISION: &str =
+    "ALTER TABLE `sys_notice` ADD COLUMN `revision` BIGINT UNSIGNED NOT NULL DEFAULT 1;";
 
 fn parse_generated(root: &Path, content: &str) -> Result<(OrderedCatalog, Vec<PathBuf>)> {
     let descriptor = Regex::new(
@@ -300,4 +320,28 @@ fn read_text(path: &Path) -> Result<String> {
     }
     String::from_utf8(fs::read(path)?)
         .map_err(|_| format!("复制目录输入必须是 UTF-8：{}", path.display()).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_preserves_notice_revision_order_and_rejects_unreviewed_changes() {
+        let sql = include_str!("../../../../../sql/ryframe_config.sql");
+        let current = parse_ordered_schema(sql).unwrap();
+        let mut expected = parse_ordered_schema(&sql.replace(NOTICE_REVISION, "")).unwrap();
+        let original = expected.get_mut("sys_notice").unwrap();
+        assert!(!original.iter().any(|(name, _)| name == "revision"));
+        original.push(("revision".into(), "BIGINT".into()));
+        assert_eq!(current, expected);
+        assert!(parse_ordered_schema(&format!("{sql}\n{NOTICE_REVISION}")).is_err());
+        assert!(
+            parse_ordered_schema(
+                &sql.replace(NOTICE_REVISION, &NOTICE_REVISION.replace("BIGINT", "INT"))
+            )
+            .is_err()
+        );
+        assert!(parse_ordered_schema(NOTICE_REVISION).is_err());
+    }
 }
