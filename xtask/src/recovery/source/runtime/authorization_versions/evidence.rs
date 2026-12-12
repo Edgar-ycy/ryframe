@@ -230,7 +230,7 @@ mod tests {
         assert!(command_rows(&protected, &query, &expected, &drift).is_err());
         let invalid = stdout.replace("\t1\t2\n", "\t0\t2\n");
         protected["stdout"] = json!({"sha256":sha256_hex(invalid.trim().as_bytes())});
-        let mut invalid_rows = rows.clone();
+        let mut invalid_rows = rows;
         for row in invalid_rows.as_array_mut().unwrap() {
             row["tenant_authorization_epoch"] = json!(0);
         }
