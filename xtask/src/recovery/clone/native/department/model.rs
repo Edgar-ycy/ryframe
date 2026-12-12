@@ -33,14 +33,6 @@ pub(super) fn execute(
                 document::boolean(&args_value["write"], "部门写入权限")?,
             )
         }
-        "created-response" => {
-            exact_args(args_value, &["action", "target", "value"])?;
-            created_response(
-                &args_value["action"],
-                &args_value["target"],
-                &args_value["value"],
-            )
-        }
         "image" | "classify" => {
             exact_args(args_value, &["action", "observed", "target"])?;
             if method == "image" {
@@ -73,7 +65,7 @@ pub(super) fn execute(
                 &args_value["principal"],
             )
         }
-        "intent" | "reconciliation" | "confirmation" | "action-history" => {
+        "intent" | "reconciliation" | "confirmation" => {
             history::dispatch(backend, run, method, args_value)
         }
         "identity-plan"

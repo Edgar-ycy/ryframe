@@ -17,17 +17,9 @@ pub(super) fn dispatch(backend: &Path, run: &Path, method: &Value, args: &Value)
         "intent" => &["plan", "action", "attempt"],
         "confirmation" => &["plan", "action", "target", "attempt"],
         "reconciliation" => &["plan", "action", "target", "attempt", "filename"],
-        "action-history" => &["plan", "action", "target", "attempts"],
         _ => return Err("未知部门历史操作".into()),
     };
     model::exact_args(args, fields)?;
-    if method == "action-history" {
-        let attempts = document::array(&args["attempts"], "部门尝试目录")?
-            .iter()
-            .map(|value| Ok(PathBuf::from(document::text(value, "部门尝试路径")?)))
-            .collect::<Result<Vec<_>>>()?;
-        return action_history(backend, run, &args["action"], &args["target"], &attempts);
-    }
     let attempt = Path::new(document::text(&args["attempt"], "部门尝试路径")?);
     attempt_path(backend, run, &args["action"], attempt)?;
     match method {

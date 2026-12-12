@@ -44,10 +44,6 @@ def identity_projection(backend, request, *, allow_absent):
         "allow_absent": allow_absent})
 
 
-def prerequisite_path(directory):
-    return directory / "seed-runtime/departments/identity-prerequisite.json"
-
-
 def plan_path(directory):
     return directory / "seed-runtime/department-plan.json"
 
@@ -92,10 +88,6 @@ def template_authorization(target, value, expected, *, directory):
     return _native_model("template-authorization", {"target": target, "value": value, "principal": expected}, directory=directory)
 
 
-def created_response(action, target, value, *, directory):
-    return _native_model("created-response", {"action": action, "target": target, "value": value}, directory=directory)
-
-
 def image(action, observed, target, *, directory):
     return _native_model("image", {"action": action, "observed": observed, "target": target}, directory=directory)
 
@@ -112,11 +104,6 @@ def intent(backend, directory, plan, action, attempt):
 def reconciliation(backend, directory, plan, action, target, attempt, filename):
     return _native_model("reconciliation", {"plan": plan, "action": action, "target": target,
         "attempt": str(attempt), "filename": str(filename)}, backend=backend, directory=directory)
-
-
-def action_history(backend, directory, plan, action, target, attempts):
-    return _native_model("action-history", {"plan": plan, "action": action, "target": target,
-        "attempts": [str(path) for path in attempts]}, backend=backend, directory=directory)
 
 
 def confirmation(backend, directory, plan, action, target, attempt):
