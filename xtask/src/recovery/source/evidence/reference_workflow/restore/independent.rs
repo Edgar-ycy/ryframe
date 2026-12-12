@@ -130,14 +130,12 @@ fn run_writes(
     )?);
     #[cfg(not(windows))]
     let backup: Option<HeldArtifacts> = None;
-    let result = (|| {
-        #[cfg(windows)]
-        let export = Some(HeldPayloads::open(
-            window.stage.backend,
-            snapshot.source_export(),
-        )?);
-        #[cfg(not(windows))]
-        let export: Option<HeldPayloads> = None;
+    #[cfg(windows)]
+    let export = HeldPayloads::open(window.stage.backend, snapshot.source_export()).map(Some);
+    #[cfg(not(windows))]
+    let export: Result<Option<HeldPayloads>> = Ok(None);
+    // 打开导出原件失败时仍须核验已持有的备份原件。
+    let result = export.and_then(|export| {
         let result = window.run(
             tasks,
             &|checks| snapshot.check_runtime(&checkpoint(checks)?),
@@ -153,7 +151,7 @@ fn run_writes(
             result,
             export.as_ref().map_or(Ok(()), HeldPayloads::check_end),
         )
-    })();
+    });
     combine(
         result,
         backup.as_ref().map_or(Ok(()), HeldArtifacts::check_end),
