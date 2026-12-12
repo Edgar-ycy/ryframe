@@ -288,6 +288,7 @@ fn archived_stop_checks_exact_generation_and_closed_port_before_publishing() -> 
     let pending = fs::read(op.path.join("result.json"))?;
     drop(guard);
     let different = ArchivedStop {
+        held_guard: None,
         executor: &executor,
         id,
         generation: StopGeneration {
@@ -319,6 +320,7 @@ fn archived_stop_checks_exact_generation_and_closed_port_before_publishing() -> 
             &directory,
             &environment,
             &ArchivedStop {
+                held_guard: None,
                 executor,
                 id,
                 generation: StopGeneration { start_id, identity },
@@ -343,6 +345,109 @@ fn archived_stop_checks_exact_generation_and_closed_port_before_publishing() -> 
     );
     assert_eq!(count.get(), 1);
     assert_eq!(fs::read(archive.join("result.json"))?, before);
+    assert!(!directory.join(role.lock()).exists());
+    Ok(())
+}
+
+#[test]
+fn recorded_stop_borrows_only_the_matching_guard_and_retains_unknown_result() -> Result<()> {
+    use crate::recovery::full_stack::worker::controller::{StopTarget, stop_bound_recorded};
+
+    let (_temporary, directory) = temporary()?;
+    let role = Role::Worker;
+    let (environment, product, executor) = stopped_runtime(&directory, 49152)?;
+    let held = ProcessGuard::acquire_named(&directory, "worker-control.guard")?;
+    let wrong = ProcessGuard::acquire_named(&directory, "api-control.guard")?;
+    let (op, _) = recorded_stop_fixture(&directory, &executor, ID)?;
+    let path = op.path.join("result.json");
+    let unknown = op.result("unknown", Value::Null, Some("原停止未确认"), false)?;
+    let bytes = serde_json::to_vec(&unknown)?;
+    fs::write(&path, &bytes)?;
+
+    let try_stop = |held_guard| {
+        stop_bound_recorded(
+            role,
+            &directory,
+            &directory,
+            1.0,
+            &environment,
+            StopTarget {
+                held_guard,
+                generation: StopGeneration {
+                    start_id: STOP_ID_START,
+                    identity: &product,
+                },
+                record: &|_| panic!("已有未知停止时不能新建意图"),
+                publish: &|| panic!("未知停止不能发布成功"),
+            },
+        )
+        .unwrap_err()
+        .to_string()
+    };
+    assert!(try_stop(None).contains("拒绝并发操作"));
+    assert!(try_stop(Some(&wrong)).contains("不属于明确父目录和名称"));
+    assert!(try_stop(Some(&held)).contains("尚有未完成控制证据"));
+
+    let reconciled = super::super::reconcile_recorded_stop(
+        role,
+        &directory,
+        &directory,
+        &environment,
+        &ArchivedStop {
+            held_guard: Some(&held),
+            executor: &executor,
+            id: ID,
+            generation: StopGeneration {
+                start_id: STOP_ID_START,
+                identity: &product,
+            },
+        },
+    );
+    assert!(reconciled.unwrap_err().to_string().contains("仍未知或失败"));
+    assert_eq!(fs::read(path)?, bytes);
+    assert!(!directory.join(role.archive()).join(ID).exists());
+    held.check_named(&directory, "worker-control.guard")?;
+    Ok(())
+}
+
+#[test]
+fn archived_stop_borrows_the_same_guard_through_publication() -> Result<()> {
+    use std::{cell::Cell, net::TcpListener};
+
+    let (_temporary, directory) = temporary()?;
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let (environment, product, _) = stopped_runtime(&directory, listener.local_addr()?.port())?;
+    let role = Role::Worker;
+    let guard = ProcessGuard::acquire_named(&directory, "worker-control.guard")?;
+    let executor = process::current()?;
+    let (op, result) = recorded_stop_fixture(&directory, &executor, ID)?;
+    assert_eq!(op.archive()?, result);
+    let count = Cell::new(0);
+    let stop = ArchivedStop {
+        held_guard: Some(&guard),
+        executor: &executor,
+        id: ID,
+        generation: StopGeneration {
+            start_id: STOP_ID_START,
+            identity: &product,
+        },
+    };
+    let publish = || {
+        assert!(Guard::acquire(role, &directory).is_err());
+        count.set(count.get() + 1);
+        Ok(())
+    };
+    assert!(
+        archived_stop_bound(role, &directory, &directory, &environment, &stop, publish).is_err()
+    );
+    assert_eq!(count.get(), 0);
+    drop(listener);
+    assert_eq!(
+        archived_stop_bound(role, &directory, &directory, &environment, &stop, publish)?,
+        Some(result)
+    );
+    assert_eq!(count.get(), 1);
+    guard.check_named(&directory, "worker-control.guard")?;
     assert!(!directory.join(role.lock()).exists());
     Ok(())
 }

@@ -1,0 +1,274 @@
+//! 在同一互斥下复用已完成 STOP 的原件并复核现场闭口。
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use super::{
+    Frame, Locks, Selection, VerifiedCandidateRuntime, archive, finish, ledger, require_same_image,
+};
+use crate::{
+    Result,
+    recovery::{
+        clone::native::{
+            export::transport::SystemTransport, json as document,
+            lifecycle::lock::owner_observation, resources::common, target_verify::guard::Inputs,
+        },
+        source::evidence::{
+            images,
+            ready::policy::receipts::{candidate_schema, verify_seal},
+            session::OBJECT_BYTES,
+        },
+    },
+    utc_timestamp::rfc3339_order_key,
+};
+
+pub(in crate::recovery) fn with_stopped<T>(
+    backend: &Path,
+    descriptor: &Value,
+    body: impl FnOnce(&StoppedCandidate<'_>) -> Result<T>,
+) -> Result<T> {
+    let stop = common::read_bound(backend, descriptor, "原候选正式 STOP 收据")?;
+    let selection = Selection::read(backend, &stop["source_runtime"])?;
+    ledger::read_passed(&selection, descriptor)?;
+    let locks = Locks::acquire(&selection)?;
+    let result = (|| {
+        let frame = Frame::open(&selection, &locks, &SystemTransport)?;
+        let stopped = StoppedCandidate::open(frame, descriptor, &stop)?;
+        stopped.boundary()?;
+        let result = body(&stopped);
+        finish(result, stopped.boundary())
+    })();
+    let checked = selection
+        .check()
+        .and_then(|()| locks.check(&selection))
+        .and_then(|()| locks.fixture_owner.release());
+    finish(result, checked)
+}
+
+/// 复核已发布 STOP 账本与两个原角色的终态，不要求原存储服务在线。
+pub(in crate::recovery) fn verify_frozen_stop(backend: &Path, descriptor: &Value) -> Result<Value> {
+    let stop = common::read_bound(backend, descriptor, "候选冻结 STOP")?;
+    let selection = Selection::read(backend, &stop["source_runtime"])?;
+    let stage = ledger::read_passed(&selection, descriptor)?;
+    let source_runtime = common::read_bound(backend, selection.descriptor, "候选冻结 v4 封口")?;
+    let directory = selection
+        .source
+        .parent()
+        .ok_or("候选冻结 v4 缺少原验证目录")?;
+    candidate_schema(
+        &json!({"backend":backend,"directory":directory,"value":source_runtime}),
+        false,
+    )?;
+    verify_seal(
+        backend,
+        directory,
+        &source_runtime,
+        &selection.intent["controller"],
+    )?;
+    require_result(&selection, &source_runtime, &stop)?;
+    let runtime = common::read_bound(
+        backend,
+        &selection.intent["admission"]["runtime"],
+        "候选原生运行归档",
+    )?;
+    let execution = Path::new(document::text(&runtime["backend_root"], "原候选执行后端")?);
+    let guards = Locks::acquire_roles(&selection)?;
+    let checkpoint = || {
+        if ledger::read_passed(&selection, descriptor)? != stage {
+            return Err("候选冻结 STOP 原账本变化".into());
+        }
+        Ok(())
+    };
+    if archive::verify_pair(&selection, execution, &guards, &checkpoint)? != stop["runtime_roles"] {
+        return Err("候选冻结 STOP 与两角色完整退出归档不同".into());
+    }
+    verify_seal(
+        backend,
+        directory,
+        &source_runtime,
+        &selection.intent["controller"],
+    )?;
+    checkpoint()?;
+    Ok(stop)
+}
+
+pub(in crate::recovery) struct StoppedCandidate<'a> {
+    frame: Frame<'a, SystemTransport>,
+    descriptor: &'a Value,
+    stop: &'a Value,
+    stage_state: Value,
+    protected: Inputs,
+    before: Value,
+    after: Value,
+}
+
+impl<'a> StoppedCandidate<'a> {
+    fn open(
+        frame: Frame<'a, SystemTransport>,
+        descriptor: &'a Value,
+        stop: &'a Value,
+    ) -> Result<Self> {
+        let selection = frame.selection;
+        require_result(selection, &frame.verified.receipt, stop)?;
+        let stage_state = ledger::read_passed(selection, descriptor)?;
+        let held_paths = [
+            descriptor,
+            &stage_state,
+            &stop["stop_before"],
+            &stop["after"],
+            &stop["runtime_evidence"],
+            &stop["runtime_roles"]["api"],
+            &stop["runtime_roles"]["worker"],
+        ]
+        .map(|binding| common::bound_file(selection.backend, binding, "候选 STOP 原只读输入"));
+        let protected = Inputs::open(held_paths.into_iter().collect::<Result<Vec<_>>>()?)?;
+        let authority = images::Authority::Candidate {
+            admission: &selection.authority,
+            max_object_bytes: OBJECT_BYTES,
+        };
+        let read_image = |field| {
+            images::verify_authority(
+                selection.backend,
+                &stop[field],
+                &frame.verified.selected,
+                authority,
+            )
+        };
+        let before = read_image("stop_before")?;
+        let after = read_image("after")?;
+        require_same_image(&frame.verified.after, &before)?;
+        require_same_image(&before, &after)?;
+        Ok(Self {
+            frame,
+            descriptor,
+            stop,
+            stage_state,
+            protected,
+            before,
+            after,
+        })
+    }
+
+    pub(in crate::recovery) fn runtime(&self) -> &VerifiedCandidateRuntime {
+        &self.frame.verified
+    }
+
+    pub(in crate::recovery) fn stop(&self) -> &Value {
+        self.stop
+    }
+
+    pub(in crate::recovery) fn before(&self) -> &Value {
+        &self.before
+    }
+
+    pub(in crate::recovery) fn after(&self) -> &Value {
+        &self.after
+    }
+
+    pub(in crate::recovery) fn checkpoint(&self) -> Result<()> {
+        let selection = self.frame.selection;
+        self.frame.check()?;
+        self.protected.check()?;
+        if owner_observation(&selection.closeout)?.is_some() {
+            return Err("原 STOP 账本出现其他控制器".into());
+        }
+        archive::check_closed(
+            selection,
+            &self.runtime().admission.runtime.execution,
+            &self.stop["runtime_roles"],
+            &self.runtime().selected,
+        )?;
+        self.frame.locks.check(selection)
+    }
+
+    pub(in crate::recovery) fn observe_storage(&self) -> Result<Value> {
+        self.checkpoint()?;
+        let storage = self.runtime().admission.observe_storage()?;
+        if storage != self.after()["image"]["storage"] {
+            return Err("候选 STOP 后原存储服务代次变化".into());
+        }
+        self.checkpoint()?;
+        Ok(storage)
+    }
+
+    pub(in crate::recovery) fn boundary(&self) -> Result<()> {
+        let selection = self.frame.selection;
+        self.checkpoint()?;
+        self.frame.scope.assert_unchanged()?;
+        if ledger::read_passed(selection, self.descriptor)? != self.stage_state
+            || common::read_bound(selection.backend, self.descriptor, "原候选 STOP 结果")?
+                != *self.stop
+            || archive::verify_pair(
+                selection,
+                &self.runtime().admission.runtime.execution,
+                &self.frame.locks.roles,
+                &|| self.checkpoint(),
+            )? != self.stop["runtime_roles"]
+        {
+            return Err("原候选 STOP 账本或完整角色退出归档变化".into());
+        }
+        self.observe_storage()?;
+        self.checkpoint()
+    }
+}
+
+fn require_result(selection: &Selection<'_>, receipt: &Value, stop: &Value) -> Result<()> {
+    document::exact(
+        stop,
+        &[
+            "format_version",
+            "kind",
+            "status",
+            "source_runtime",
+            "candidate_admission",
+            "dataset_lineage",
+            "stop_before",
+            "after",
+            "runtime_evidence",
+            "runtime_roles",
+            "remote_writes",
+            "restore_qualified",
+        ],
+        "候选正式 STOP",
+    )?;
+    if stop["format_version"] != 1
+        || stop["kind"] != "restore-candidate-direct-source-stop"
+        || stop["status"] != "candidate_direct_source_stopped"
+        || stop["source_runtime"] != *selection.descriptor
+        || stop["candidate_admission"] != selection.authority
+        || stop["dataset_lineage"] != receipt["dataset_lineage"]
+        || stop["remote_writes"] != 0
+        || stop["restore_qualified"] != false
+    {
+        return Err("候选 STOP 未绑定本次已封口运行与原数据血缘".into());
+    }
+    document::exact(&stop["runtime_roles"], &["api", "worker"], "候选停止角色")?;
+    for (binding, path) in [
+        (&stop["runtime_roles"]["api"], "api-stop.json"),
+        (&stop["runtime_roles"]["worker"], "worker-stop.json"),
+        (&stop["stop_before"], "stop-before/image.json"),
+        (&stop["after"], "after/image.json"),
+        (&stop["runtime_evidence"], "runtime-evidence.json"),
+    ] {
+        if common::bound_file(selection.backend, binding, "候选 STOP 固定证据")?
+            != selection.closeout.join(path)
+        {
+            return Err("候选 STOP 证据不属于同一原生阶段目录".into());
+        }
+    }
+    let quiescence =
+        common::read_bound(selection.backend, &stop["runtime_evidence"], "候选停止观察")?;
+    let observed = document::text(&quiescence["observed_stopped_at"], "候选停止实际时刻")?;
+    let sealed = document::text(
+        &receipt["candidate_closure"]["verified_at"],
+        "原候选封口时刻",
+    )?;
+    let expected = json!({"format_version":1,"kind":"restore-candidate-direct-quiescence",
+        "source_runtime":selection.descriptor,"candidate_admission":selection.authority,
+        "runtime":selection.intent["admission"]["runtime"],"roles":stop["runtime_roles"],
+        "ports_idle":["api","worker"],"observed_stopped_at":observed});
+    if quiescence != expected || rfc3339_order_key(observed)? < rfc3339_order_key(sealed)? {
+        return Err("候选关闭证据与运行代次或原封口时间不同".into());
+    }
+    Ok(())
+}

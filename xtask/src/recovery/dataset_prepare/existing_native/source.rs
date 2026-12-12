@@ -5,12 +5,9 @@ use super::{
 use crate::{
     Result,
     local_test_path::{LocalTestPathKind, validate_local_test_path},
-    recovery::{
-        clone::native::{
-            digest, input::BUCKETS, lifecycle::state, resources::common as bindings,
-            s3::protocol::validate_key, seed::generation::coordinator,
-        },
-        inputs::source_runtime::{is_retry_directory, is_verification_directory},
+    recovery::clone::native::{
+        digest, input::BUCKETS, lifecycle::state, resources::common as bindings,
+        s3::protocol::validate_key, seed::generation::coordinator,
     },
 };
 use serde_json::{Value, json};
@@ -80,8 +77,24 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     }
     let (lineage_snapshot, lineage) =
         common::Snapshot::read(&root, &lineage_path, 16 * 1024 * 1024, "派生数据血缘")?;
-    validate_lineage(&lineage)?;
-    let warm = warm_sessions(&root, &run, generation, &lineage_path, &lineage)?;
+    let candidate = lineage["kind"] == "restore-candidate-direct-dataset-lineage";
+    let candidate_inputs = || {
+        crate::recovery::source::evidence::candidate_lineage::authorize_child(
+            &root,
+            &execution,
+            &run,
+            generation,
+            &lineage,
+            &common::path(&args, "--configuration")?,
+        )
+    };
+    let warm = if candidate {
+        candidate_inputs()?;
+        true
+    } else {
+        validate_lineage(&lineage)?;
+        warm_sessions(&root, &run, generation, &lineage_path, &lineage)?
+    };
     validate_verification_mode(&run, Some(warm))?;
     let contract_path = common::path(&args, "--contract")?;
     let (contract_snapshot, contract) =
@@ -134,7 +147,9 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         common::unchanged(&root, &snapshots, &configuration_snapshots)
     })?;
     common::unchanged(&root, &snapshots, &configuration_snapshots)?;
-    if warm && !warm_sessions(&root, &run, generation, &lineage_path, &lineage)? {
+    if candidate {
+        candidate_inputs()?;
+    } else if warm && !warm_sessions(&root, &run, generation, &lineage_path, &lineage)? {
         return Err("来源会话摘要的正式暖态绑定发生变化".into());
     }
     let mut result = json!({
@@ -266,7 +281,11 @@ fn runtime(
         catalog,
         password,
         existing::Options {
-            network: 18,
+            network: if lineage["kind"] == "restore-candidate-direct-dataset-lineage" {
+                19
+            } else {
+                18
+            },
             request_interval_ms: lineage["verification"]["request_interval_ms"]
                 .as_u64()
                 .ok_or("请求节奏缺失")?,
@@ -571,12 +590,4 @@ fn digest(value: &str, length: usize) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
-pub(super) fn validate_verification_mode(directory: &Path, warm: Option<bool>) -> Result<()> {
-    if !is_verification_directory(directory) {
-        return Err("来源已有数据必须绑定同代验证目录".into());
-    }
-    if is_retry_directory(directory) && warm == Some(false) {
-        return Err("来源前置失败接续的生产者仅支持已登记暖态".into());
-    }
-    Ok(())
-}
+pub(super) use common::validate_verification_mode;

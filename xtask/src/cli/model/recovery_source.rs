@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-pub(crate) const SOURCE_USAGE: &str = "用法：cargo xtask check recovery source verify --source-generation <同代启动收据> --output <新验证收据> --write\n  cargo xtask check recovery source verify-recover --source-generation <同代启动收据> --output <失败现场内待新建的 source-runtime.json> --write\n  cargo xtask check recovery source verify-before-retry --source-generation <同代启动收据绝对路径> --predecessor <已登记前驱文件绝对路径> --output <同代 verification-retry/source-runtime.json 绝对路径> --write\n  cargo xtask check recovery source verify-before-retry --plan\n  cargo xtask check recovery source verify-before-resume --source-generation <同代启动收据绝对路径> --predecessor <原外层受管退出收据 exit.json 的绝对路径> --output <同代 verification-retry-resume/source-runtime.json 绝对路径> --write\n  cargo xtask check recovery source comparison-capture --b0-backend <绝对目录> --b0-adapter-backend <绝对目录> --b0-frontend <绝对目录> --b0-backend-build <收据> --b0-backend-environment <配置> --b0-frontend-build <收据> --b1-backend <绝对目录> --b1-frontend <绝对目录> --b1-backend-build <收据> --b1-backend-environment <配置> --b1-frontend-build <收据> --source-export-result <导出结果> --output <新来源清单> --write\n  cargo xtask check recovery source comparison-verify --receipt <来源清单>\n  cargo xtask check recovery source candidate-capture --candidate-backend <绝对目录> --candidate-frontend <绝对目录> --candidate-backend-build <收据> --candidate-backend-environment <配置> --candidate-frontend-build <收据> --source-export-result <导出结果> --output <新来源清单> --write";
+pub(crate) const SOURCE_USAGE: &str = "用法：cargo xtask check recovery source verify --source-generation <同代启动收据> --output <新验证收据> --write\n  cargo xtask check recovery source verify-recover --source-generation <同代启动收据> --output <失败现场内待新建的 source-runtime.json> --write\n  cargo xtask check recovery source verify-before-retry --source-generation <同代启动收据绝对路径> --predecessor <已登记前驱文件绝对路径> --output <同代 verification-retry/source-runtime.json 绝对路径> --write\n  cargo xtask check recovery source verify-before-retry --plan\n  cargo xtask check recovery source verify-before-resume --source-generation <同代启动收据绝对路径> --predecessor <原外层受管退出收据 exit.json 的绝对路径> --output <同代 verification-retry-resume/source-runtime.json 绝对路径> --write\n  cargo xtask check recovery source comparison-capture --b0-backend <绝对目录> --b0-adapter-backend <绝对目录> --b0-frontend <绝对目录> --b0-backend-build <收据> --b0-backend-environment <配置> --b0-frontend-build <收据> --b1-backend <绝对目录> --b1-frontend <绝对目录> --b1-backend-build <收据> --b1-backend-environment <配置> --b1-frontend-build <收据> --source-export-result <导出结果> --output <新来源清单> --write\n  cargo xtask check recovery source comparison-verify --receipt <来源清单>\n  cargo xtask check recovery source candidate-stop --receipt <同代 verification/source-runtime.json> [--write]\n  cargo xtask check recovery source candidate-export --receipt <已通过候选 STOP 收据> --write\n  cargo xtask check recovery source candidate-export-inspect --ledger <同一候选导出账本目录>\n  cargo xtask check recovery source candidate-relationship --review <候选审阅> --candidate-environment <候选挂接配置> --source-export-result <正式导出> --id <ID> --output <新关系> --write\n  cargo xtask check recovery source candidate-capture --candidate-backend <绝对目录> --candidate-frontend <绝对目录> --candidate-backend-build <收据> --candidate-backend-environment <配置> --candidate-frontend-build <收据> --source-export-result <导出结果> --output <新来源清单> --write";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SourceOperation {
@@ -8,6 +8,10 @@ pub(crate) enum SourceOperation {
     VerifyRecover,
     VerifyBeforeRetry,
     VerifyBeforeResume,
+    CandidateStop,
+    CandidateExport,
+    CandidateExportInspect,
+    CandidateRelationship,
     ComparisonCapture,
     ComparisonVerify,
     CandidateCapture,
@@ -22,6 +26,10 @@ impl SourceOperation {
             Self::VerifyBeforeResume => "verify-before-resume",
             Self::ComparisonCapture => "comparison-capture",
             Self::ComparisonVerify => "comparison-verify",
+            Self::CandidateStop => "candidate-stop",
+            Self::CandidateExport => "candidate-export",
+            Self::CandidateExportInspect => "candidate-export-inspect",
+            Self::CandidateRelationship => "candidate-relationship",
             Self::CandidateCapture => "candidate-capture",
         }
     }
@@ -88,6 +96,15 @@ pub(crate) struct SourceComparisonCaptureOptions {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SourceCandidateRelationshipOptions {
+    pub(crate) review: PathBuf,
+    pub(crate) environment: PathBuf,
+    pub(crate) source_export_result: PathBuf,
+    pub(crate) id: String,
+    pub(crate) output: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SourceCandidateCaptureOptions {
     pub(crate) backend: PathBuf,
     pub(crate) frontend: PathBuf,
@@ -108,5 +125,9 @@ pub(crate) enum SourceCommand {
     VerifyBeforeRetryPlan,
     ComparisonCapture(Box<SourceComparisonCaptureOptions>),
     ComparisonVerify { receipt: PathBuf },
+    CandidateStop { receipt: PathBuf, write: bool },
+    CandidateExport { receipt: PathBuf },
+    CandidateExportInspect { ledger: PathBuf },
+    CandidateRelationship(SourceCandidateRelationshipOptions),
     CandidateCapture(Box<SourceCandidateCaptureOptions>),
 }

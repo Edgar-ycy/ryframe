@@ -1,6 +1,9 @@
 //! 只读核对正式候选首次来源的原始登记，现场就绪由持锁控制器另行观察。
 use std::path::{Path, PathBuf};
 
+pub(super) const REQUEST_KIND: &str = "restore-candidate-direct-verification-request";
+const INTENT_KIND: &str = "restore-candidate-direct-session-intent";
+
 use serde_json::{Value, json};
 
 use crate::{
@@ -13,6 +16,7 @@ use crate::{
         },
         fixture_control::{portable_path, services::lifecycle::query},
         fixture_runtime::{Runtime, verify_saved_dataset_plan},
+        full_stack::worker::{controller, role::Role},
         inputs::document::{self, Document},
     },
 };
@@ -115,7 +119,7 @@ impl Admission {
         Ok(admission)
     }
 
-    fn check(&self) -> Result<()> {
+    pub(super) fn check(&self) -> Result<()> {
         self.initialized
             .check()
             .map_err(|_| "CandidateDirectRegistration: 原初始化绑定发生变化")?;
@@ -135,7 +139,49 @@ impl Admission {
         Ok(())
     }
 
-    fn summary(&self) -> Result<Value> {
+    pub(super) fn check_current_inputs(&self) -> Result<()> {
+        self.storage.check(&self.backend)?;
+        common::bound_file(
+            &self.backend,
+            &self.initialized.environment,
+            "候选原私有运行环境",
+        )?;
+        for role in &self.roles {
+            role.check_current()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn observe_role(&self, role: Role) -> Result<()> {
+        let expected = match role {
+            Role::Api => &self.roles[0],
+            Role::Worker => &self.roles[1],
+            Role::Frontend => return Err("候选现场只允许已归档的 API 和 Worker".into()),
+        };
+        let actual = controller::observe_bound(
+            role,
+            &self.runtime.execution,
+            &self.runtime.output,
+            &self.initialized.environment,
+        )?;
+        if actual["state"] != "running" || actual["identity"] != *expected.identity() {
+            return Err("候选运行角色的存活、监听或创建身份与原归档不符".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn observe_storage(&self) -> Result<Value> {
+        self.storage.check(&self.backend)?;
+        query::observe_arm_generation(
+            &self.backend,
+            &self.initialized.storage,
+            &self.storage.generation,
+        )?;
+        self.storage.check(&self.backend)?;
+        Ok(self.storage.current.clone())
+    }
+
+    pub(super) fn summary(&self) -> Result<Value> {
         Ok(json!({
             "format_version":1,
             "kind":"restore-candidate-direct-admission",
@@ -160,6 +206,86 @@ impl Admission {
             "restore_qualified":false
         }))
     }
+}
+
+pub(super) fn from_request(backend: &Path, request: &Value) -> Result<Admission> {
+    document::exact(
+        request,
+        &[
+            "format_version",
+            "kind",
+            "registration",
+            "initialized",
+            "initialized_files",
+            "dataset_producer",
+        ],
+        "候选正式验证请求",
+    )?;
+    if request["format_version"] != 1 || request["kind"] != REQUEST_KIND {
+        return Err("候选正式验证请求版本不同".into());
+    }
+    Admission::read(Inputs {
+        backend,
+        registration: &request["registration"],
+        initialized: &request["initialized"],
+        initialized_files: &request["initialized_files"],
+        dataset_producer: &request["dataset_producer"],
+    })
+}
+
+pub(super) fn read_intent(backend: &Path, descriptor: &Value) -> Result<Value> {
+    let path = common::bound_file(backend, descriptor, "候选会话原意图")?;
+    let value = common::read_bound(backend, descriptor, "候选会话原意图")?;
+    document::exact(
+        &value,
+        &[
+            "format_version",
+            "kind",
+            "admission",
+            "coordinator_source",
+            "controller",
+            "api_configuration",
+            "worker_configuration",
+            "private_environment",
+        ],
+        "候选会话原意图",
+    )?;
+    if value["format_version"] != 1
+        || value["kind"] != INTENT_KIND
+        || path.file_name().and_then(|name| name.to_str()) != Some("candidate-admission.json")
+        || value["admission"]["kind"] != "restore-candidate-direct-admission"
+        || value["admission"]["format_version"] != 1
+    {
+        return Err("候选会话意图类型、版本或路径不同".into());
+    }
+    Ok(value)
+}
+
+pub(super) fn require_live_intent(backend: &Path, intent: &Value) -> Result<()> {
+    use crate::recovery::clone::native::lifecycle::lock::{ProcessGuard, owner_observation};
+    let admission = &intent["admission"];
+    let manifest = common::bound_file(backend, &admission["service_manifest"], "候选原服务清单")?;
+    let run = manifest.parent().ok_or("候选原服务清单缺少账本")?;
+    let (_, owner) = owner_observation(run)?.ok_or("候选源服务控制锁缺失")?;
+    let expected = common::validate_process_identity(&intent["controller"])?;
+    let pid = expected["pid"]
+        .as_u64()
+        .and_then(|pid| u32::try_from(pid).ok())
+        .ok_or("候选控制器 PID 无效")?;
+    if owner["identity"] != expected
+        || common::process_identity(pid)? != Some(expected)
+        || common::bound_file(backend, &admission["service_state"], "候选原服务状态")?
+            != run.join("state.json")
+    {
+        return Err("候选原控制器或实际运行代次变化".into());
+    }
+    ProcessGuard::require_existing_named_held(run, "run-control.guard")?;
+    let runtime = common::bound_file(backend, &admission["runtime"], "候选角色运行文件")?;
+    let directory = runtime.parent().ok_or("候选角色缺少原运行目录")?;
+    for name in ["api-control.guard", "worker-control.guard"] {
+        ProcessGuard::require_existing_named_held(directory, name)?;
+    }
+    Ok(())
 }
 
 pub(super) fn request(args: &Value) -> Result<Value> {
@@ -219,6 +345,8 @@ struct Storage {
     manifest: Value,
     state: Value,
     evidence: Value,
+    generation: Value,
+    current: Value,
 }
 
 impl Storage {
@@ -266,6 +394,8 @@ impl Storage {
             manifest,
             state,
             evidence: services["evidence"].clone(),
+            generation: context["history"]["active_generation"].clone(),
+            current: json!({"rustfs":services["storage"],"redis":services["runtime"]["redis"]}),
         };
         result.check(backend)?;
         Ok(result)

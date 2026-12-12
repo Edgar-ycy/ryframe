@@ -29,6 +29,7 @@ struct Options {
     write: bool,
     independent_b1: bool,
     candidate_backup: bool,
+    candidate_relationship: Option<PathBuf>,
     source_export_result: Option<PathBuf>,
     source_generation: Option<PathBuf>,
     inventory: Option<PathBuf>,
@@ -95,6 +96,7 @@ fn set_value(options: &mut Options, name: &str, value: &str) -> Result<(), CliEr
         "--source-export-result" => set_path(&mut options.source_export_result, name, value),
         "--source-generation" => set_path(&mut options.source_generation, name, value),
         "--inventory" => set_path(&mut options.inventory, name, value),
+        "--candidate-relationship" => set_path(&mut options.candidate_relationship, name, value),
         "--backup-receipt" => set_path(&mut options.backup_receipt, name, value),
         "--comparison-sources" => set_path(&mut options.comparison_sources, name, value),
         "--candidate-sources" => set_path(&mut options.candidate_sources, name, value),
@@ -144,6 +146,17 @@ fn build_candidate_backup(mut options: Options) -> Result<RecoveryInputsCommand,
     let source_export_result = input(&mut options.source_export_result, "--source-export-result")?;
     let source_generation = input(&mut options.source_generation, "--source-generation")?;
     let inventory = input(&mut options.inventory, "--inventory")?;
+    let candidate_relationship = options
+        .candidate_relationship
+        .take()
+        .map(|pathbuf| {
+            path(
+                pathbuf,
+                LocalTestPathKind::ExistingFile,
+                "--candidate-relationship",
+            )
+        })
+        .transpose()?;
     let id = identifier(&mut options.id, "--id")?;
     let work_dir = path(
         required(&mut options.work_dir, "--work-dir")?,
@@ -154,6 +167,7 @@ fn build_candidate_backup(mut options: Options) -> Result<RecoveryInputsCommand,
     ensure_empty(&options, "reference --candidate-backup")?;
     Ok(RecoveryInputsCommand::CandidateBackupReference(
         CandidateBackupReferenceOptions {
+            candidate_relationship,
             source_export_result,
             source_generation,
             inventory,
@@ -261,6 +275,10 @@ fn ensure_empty(options: &Options, operation: &str) -> Result<(), CliError> {
         ("--write", options.write),
         ("--independent-b1", options.independent_b1),
         ("--candidate-backup", options.candidate_backup),
+        (
+            "--candidate-relationship",
+            options.candidate_relationship.is_some(),
+        ),
         (
             "--source-export-result",
             options.source_export_result.is_some(),

@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Direct release candidates support sealed source verification, managed stop, one export, and backup registration, with separately isolated functional and measurement targets.
+
 - Windows independent restores reuse verified frozen SQL dumps and object bodies under the original restore lock, with full verification at both boundaries and continued live checks.
 
 - Tool configuration errors identify the files actually read. Developers can adjust build parallelism in the checked-in tool configuration.

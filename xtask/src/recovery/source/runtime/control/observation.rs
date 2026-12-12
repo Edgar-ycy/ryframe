@@ -274,7 +274,7 @@ impl<'a, 'b, T: Transport + Sync> Observation<'a, 'b, T> {
             backend: self.frame.backend,
             execution: Path::new(document::text(&facts["execution"], "恢复执行根")?),
             request: &facts["source"]["seed_target"],
-            generation: &facts["request"],
+            generation: super::super::resources::Generation::Copied(&facts["request"]),
             environment: &self.environment,
             output: &output,
             transport: self.transport,

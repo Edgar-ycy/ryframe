@@ -14,6 +14,9 @@ use super::{
 use crate::recovery::clone::native::export::frozen::{self, HeldPayloads};
 use crate::{Result, utc_timestamp::UtcOrderKey};
 
+#[path = "backup_direct.rs"]
+pub(in crate::recovery) mod direct;
+
 pub(crate) fn verify_frozen_source(backend: &Path, backup: &Backup) -> Result<()> {
     verify_frozen_source_with_payloads(backend, backup, None)
 }
@@ -28,20 +31,37 @@ pub(super) fn verify_frozen_source_with_payloads(
     for field in ["completed_at", "retention_until", "artifacts"] {
         inventory.remove(field);
     }
-    let published = crate::recovery::source::evidence::comparison::published::verified(
-        backend,
-        &result["source_export"]["result"],
-        None,
-    )?;
-    let verified = verify_published_source_with_payloads(
-        backend,
-        &result["reference_plan"],
-        &Value::Object(inventory),
-        &result["source_generation"],
-        &published,
-        false,
-        held,
-    )?;
+    let inventory = Value::Object(inventory);
+    let verified = if direct::is_direct(&result["source_export"]) {
+        let published =
+            crate::recovery::clone::native::export::candidate_direct::read_published_with_payloads(
+                backend,
+                &result["source_export"]["result"],
+                held,
+            )?;
+        direct::verify_published(
+            backend,
+            &result["reference_plan"],
+            &inventory,
+            &result["source_generation"],
+            &published,
+        )?
+    } else {
+        let published = crate::recovery::source::evidence::comparison::published::verified(
+            backend,
+            &result["source_export"]["result"],
+            None,
+        )?;
+        verify_published_source_with_payloads(
+            backend,
+            &result["reference_plan"],
+            &inventory,
+            &result["source_generation"],
+            &published,
+            false,
+            held,
+        )?
+    };
     if verified["source_export"] != result["source_export"] {
         return Err("备份引用的共享导出与已发布来源不同".into());
     }
@@ -287,6 +307,9 @@ pub(crate) fn validate_source_identity(
     export: &Value,
     generation: &Value,
 ) -> Result<()> {
+    if direct::is_direct(export) {
+        return direct::validate_identity(backend, plan, export, generation);
+    }
     let export = exact(
         export,
         &[

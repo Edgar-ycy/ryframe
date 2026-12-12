@@ -12,6 +12,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(in crate::recovery::source::evidence) const CANDIDATE_RUNTIME_KIND: &str =
+    "restore-candidate-direct-source-runtime";
+pub(in crate::recovery::source::evidence) const CANDIDATE_PENDING: &str =
+    "candidate-runtime.pending.json";
+pub(in crate::recovery::source::evidence) const CANDIDATE_FINAL: &str = "source-runtime.json";
+const CANDIDATE_CLOSURE: &str = "candidate_closure";
+
 const PRODUCER: &[(&str, &str)] = &[
     ("intent", "source-producer-intent.json"),
     ("process", "source-producer.json"),
@@ -106,16 +113,27 @@ pub(super) fn root_entries(recovered: bool) -> BTreeSet<&'static str> {
 }
 
 pub(super) fn schema(args: &Value) -> Result<Value> {
+    schema_for(args, None)
+}
+
+pub(in crate::recovery::source::evidence) fn candidate_schema(
+    args: &Value,
+    pending: bool,
+) -> Result<Value> {
+    schema_for(args, Some(pending))
+}
+
+fn schema_for(args: &Value, candidate: Option<bool>) -> Result<Value> {
     documents::exact(args, &["backend", "directory", "value"], "来源运行收据参数")?;
     let (backend, directory) = directory(args)?;
     let value = &args["value"];
     let recovered = value.get("recovery").is_some();
     let warm = value["format_version"].as_u64() == Some(4);
-    documents::exact(
-        value,
-        &source_runtime::fields(recovered, value.get("retry").is_some()),
-        "来源运行收据",
-    )?;
+    let mut fields = source_runtime::fields(recovered, value.get("retry").is_some());
+    if candidate == Some(false) {
+        fields.push(CANDIDATE_CLOSURE);
+    }
+    documents::exact(value, &fields, "来源运行收据")?;
     let actual = crate::recovery::runtime::dataset_authority::reads::entries(&directory)?
         .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
         .collect::<std::io::Result<BTreeSet<_>>>()?;
@@ -123,6 +141,9 @@ pub(super) fn schema(args: &Value) -> Result<Value> {
         .into_iter()
         .map(str::to_owned)
         .collect::<BTreeSet<_>>();
+    if candidate == Some(true) {
+        expected.remove(CANDIDATE_FINAL);
+    }
     let attempt_entries = super::cache_attempt::entries(&backend, &directory)?;
     if warm {
         if recovered || !attempt_entries.is_empty() {
@@ -147,7 +168,13 @@ pub(super) fn schema(args: &Value) -> Result<Value> {
     let retry = source_runtime::is_retry_directory(&directory);
     if !source_runtime::is_verification_directory(&directory)
         || !matches!(value["format_version"].as_u64(), Some(3 | 4))
-        || value["kind"] != "restore-source-runtime"
+        || value["kind"]
+            != if candidate.is_some() {
+                CANDIDATE_RUNTIME_KIND
+            } else {
+                "restore-source-runtime"
+            }
+        || candidate.is_some() && (!warm || recovered || retry)
         || value["status"] != "source_runtime_verified"
         || value["restore_qualified"] != false
         || actual != expected
@@ -215,6 +242,13 @@ pub(super) fn login(args: &Value) -> Result<Value> {
 
 /// 组合根已取得代次事实与完整前后像；在发布成功前解释全部证据与副作用。
 pub(super) fn final_check(args: &Value) -> Result<Value> {
+    final_check_with(args, false)
+}
+
+pub(in crate::recovery::source::evidence) fn final_check_with(
+    args: &Value,
+    pending: bool,
+) -> Result<Value> {
     documents::exact(
         args,
         &[
@@ -273,8 +307,106 @@ pub(super) fn final_check(args: &Value) -> Result<Value> {
     }
     times.extend([&cleanup["cleaned_at"], &receipt["verified_at"]]);
     model::time_order(&json!({"label":"来源运行收据时间","values":times}))?;
-    if common::binding(&directory.join("source-runtime.json"))? != args["descriptor"] {
+    let file = if pending {
+        candidate_pending(&directory)?
+    } else {
+        directory.join(CANDIDATE_FINAL)
+    };
+    if common::binding(&file)? != args["descriptor"] {
         return Err("来源运行收据在核验期间变化".into());
     }
     Ok(Value::Null)
+}
+
+pub(in crate::recovery::source::evidence) fn candidate_pending(
+    directory: &Path,
+) -> Result<PathBuf> {
+    Ok(directory
+        .parent()
+        .ok_or("候选验证缺少原代次目录")?
+        .join(CANDIDATE_PENDING))
+}
+
+pub(in crate::recovery::source::evidence) fn seal_candidate(
+    pending: &Value,
+    descriptor: &Value,
+    controller: &Value,
+) -> Value {
+    let mut final_receipt = pending.clone();
+    final_receipt[CANDIDATE_CLOSURE] = json!({"format_version":1,"kind":"restore-candidate-direct-runtime-closure","pending":descriptor,"controller":controller,"verified_at":now_rfc3339(),"run_lock_released":true});
+    final_receipt
+}
+
+pub(in crate::recovery::source::evidence) fn verify_seal(
+    backend: &Path,
+    directory: &Path,
+    receipt: &Value,
+    controller: &Value,
+) -> Result<()> {
+    let seal = &receipt[CANDIDATE_CLOSURE];
+    documents::exact(
+        seal,
+        &[
+            "format_version",
+            "kind",
+            "pending",
+            "controller",
+            "verified_at",
+            "run_lock_released",
+        ],
+        "正式候选运行封口",
+    )?;
+    if seal["format_version"] != 1
+        || seal["kind"] != "restore-candidate-direct-runtime-closure"
+        || seal["run_lock_released"] != true
+        || seal["controller"] != *controller
+        || common::bound_file(backend, &seal["pending"], "候选封存前验证收据")?
+            != candidate_pending(directory)?
+    {
+        return Err("候选正式运行缺少同一控制器释放原运行锁的正向封口".into());
+    }
+    let mut expected = receipt.clone();
+    expected
+        .as_object_mut()
+        .ok_or("候选正式运行收据必须是对象")?
+        .remove(CANDIDATE_CLOSURE);
+    if common::read_bound(backend, &seal["pending"], "候选封存前验证收据")? != expected {
+        return Err("候选正式运行收据与已验证封存前原件不同".into());
+    }
+    model::time_order(
+        &json!({"label":"候选运行正向封口","values":[receipt["verified_at"],seal["verified_at"]]}),
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_runtime_receipt_alone_cannot_authorize_stop() {
+        let unsealed = json!({"format_version":4,"kind":CANDIDATE_RUNTIME_KIND,"status":"source_runtime_verified","verified_at":"2026-12-12T12:00:00Z"});
+        let controller = json!({"pid":9,"started":"123"});
+        let binding = json!({"path":"unverified.json","bytes":1,"sha256":"0"});
+        assert!(
+            verify_seal(
+                Path::new("."),
+                Path::new("verification"),
+                &unsealed,
+                &controller
+            )
+            .is_err()
+        );
+        let sealed = seal_candidate(&unsealed, &binding, &controller);
+        assert_eq!(sealed[CANDIDATE_CLOSURE]["pending"], binding);
+        assert!(
+            verify_seal(
+                Path::new("."),
+                Path::new("verification"),
+                &sealed,
+                &json!({"pid":10})
+            )
+            .is_err()
+        );
+    }
 }

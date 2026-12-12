@@ -37,7 +37,7 @@ pub(in crate::recovery) fn publish_candidate(
 pub(in crate::recovery) fn verify_candidate(backend: &Path, value: &Value) -> Result<Value> {
     let selected = candidate::arm(value)?;
     let export = &value["source_export"];
-    shape::export(export)?;
+    shape::candidate_export(export)?;
     shape::arm("b1", selected, export)?;
     let paths = CandidateArmPaths {
         backend: &path(&selected["roots"]["source_backend"])?,
@@ -55,9 +55,9 @@ pub(in crate::recovery) fn verify_candidate(backend: &Path, value: &Value) -> Re
 
 fn capture(backend: &Path, result: &Value, paths: &CandidateArmPaths<'_>) -> Result<Value> {
     let backend = repository(backend)?;
-    let export = published::identity(&backend, result)?;
+    let export = candidate_identity(&backend, result)?;
     let selected = arms::capture_candidate(paths, &export)?;
-    if published::identity(&backend, result)? != export
+    if candidate_identity(&backend, result)? != export
         || arms::capture_candidate(paths, &export)? != selected
     {
         return Err("独立候选采集期间源码、构建或共享导出变化".into());
@@ -65,4 +65,13 @@ fn capture(backend: &Path, result: &Value, paths: &CandidateArmPaths<'_>) -> Res
     Ok(json!({
         "format_version":1,"kind":candidate::KIND,"source_export":export,"candidate":selected
     }))
+}
+
+fn candidate_identity(backend: &Path, descriptor: &Value) -> Result<Value> {
+    use crate::recovery::clone::native::export::candidate_direct;
+    let selected = common::read_bound(backend, descriptor, "候选原正式导出")?;
+    if selected["kind"] == candidate_direct::IDENTIFICATION {
+        return Ok(candidate_direct::read_published(backend, descriptor)?.identity);
+    }
+    published::identity(backend, descriptor)
 }

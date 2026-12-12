@@ -105,7 +105,7 @@ fn collision(
     Ok(json!({"predecessor":predecessor,"successor":successor}))
 }
 
-fn normalize_databases(projection: &mut Value) -> Result<()> {
+pub(super) fn normalize_databases(projection: &mut Value) -> Result<()> {
     let databases = projection["databases"]
         .as_array_mut()
         .ok_or("正式候选碰撞投影缺少数据库")?;

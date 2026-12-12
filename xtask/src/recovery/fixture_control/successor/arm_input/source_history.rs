@@ -1,5 +1,5 @@
 //! 绑定原来源账本的实际字节，允许在同一账本上验证已收尾的追加。
-use super::{Bound, common, document, value_path};
+use super::{Bound, common, document};
 use crate::{
     Result,
     recovery::clone::native::lifecycle::{identity, state},
@@ -26,8 +26,8 @@ pub(super) fn require_ready(bound: &Bound<'_>) -> Result<()> {
 }
 
 fn read_ready<'a>(bound: &'a Bound<'_>) -> Result<(&'a Path, document::Document)> {
-    let run = value_path(&bound.source.source["directory"])?;
-    let (_, current) = document::bound_file(bound.backend, &bound.source.state, "共享导出原账本")?;
+    let run = bound.source.run()?;
+    let (_, current) = document::bound_file(bound.backend, bound.source.state(), "共享导出原账本")?;
     require_source_state(run, &current.path, &current.value)?;
     Ok((run, current))
 }
@@ -59,7 +59,7 @@ pub(super) fn capture(bound: &Bound<'_>, output: &Path) -> Result<SourceHistory>
 
 pub(super) fn verify(bound: &Bound<'_>, intent: &Value, output: &Path) -> Result<SourceHistory> {
     let directory = &intent["source_run"];
-    let run = value_path(&bound.source.source["directory"])?;
+    let run = bound.source.run()?;
     if common::directory_identity(bound.backend, directory)? != run {
         return Err("独立 B1 ARM 原来源物理运行目录已变化".into());
     }
@@ -77,8 +77,20 @@ pub(super) fn verify(bound: &Bound<'_>, intent: &Value, output: &Path) -> Result
         "原来源状态快照",
     )?;
     require_source_state(run, &original.path, &snapshot.value)?;
+    if bound.direct_mode().is_some() {
+        if &intent["source_state"] != bound.source.state() {
+            return Err("直建 ARM 原唯一导出账本已变化".into());
+        }
+        let history = SourceHistory {
+            snapshot,
+            directory: directory.clone(),
+        };
+        history.check(bound.backend)?;
+        bound.source.check(bound.backend)?;
+        return Ok(history);
+    }
     let current = state::historical(run, &intent["source_state"], true)?;
-    if current["current"] != bound.source.state {
+    if &current["current"] != bound.source.state() {
         return Err("独立 B1 ARM 来源账本在原历史与共享导出核对间变化".into());
     }
     let current_state = &current["state"];

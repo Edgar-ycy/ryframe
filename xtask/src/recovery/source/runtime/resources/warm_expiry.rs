@@ -31,14 +31,31 @@ impl<T: Transport> Resources<'_, T> {
         node: &Value,
         mirrors: &RedisMirrors,
     ) -> Result<Value> {
-        if !warm_redis::applies(self.generation) {
+        if !self.generation.warm_copied()
+            && !matches!(self.generation, super::Generation::Candidate(_))
+        {
             return Err("来源短期 Redis 键只允许在已登记暖来源观察".into());
         }
         let inputs = self.inputs();
         let scope = inputs.target_scope()?;
         let namespace = format!("ryframe:{{{scope}}}:");
-        let stable = stable_keys(before, &namespace, &node["session_subjects"], mirrors)?;
-        let mut plan = warm_transient::expected(&namespace, identities, &node["subjects"])?;
+        let candidate = matches!(self.generation, super::Generation::Candidate(_));
+        let mut stable = stable_keys(before, &namespace, &node["session_subjects"], mirrors)?;
+        if candidate {
+            stable.extend(
+                document::object(
+                    &before["candidate_session_entries"],
+                    "候选现用在线设备和索引",
+                )?
+                .keys()
+                .cloned(),
+            );
+        }
+        let mut plan = if matches!(self.generation, super::Generation::Candidate(_)) {
+            warm_transient::candidate(&namespace, scope, identities, &node["subjects"])?
+        } else {
+            warm_transient::expected(&namespace, identities, &node["subjects"])?
+        };
         plan.retain(|key, _| !stable.contains(key));
         let original = document::object(&before["existing"], "暖来源 Redis 基线")?;
         let preserved_authorization_keys = original
@@ -63,7 +80,14 @@ impl<T: Transport> Resources<'_, T> {
         loop {
             let image =
                 warm_redis::read_markers(&inputs, &mut |parts| client.transaction_command(parts))?;
-            let short = present(&image, before, &namespace, &stable, &plan)?;
+            let short = present(
+                &image,
+                before,
+                &namespace,
+                &stable,
+                &plan,
+                candidate.then_some(scope),
+            )?;
             let now = warm_redis::server_time_ms(&client.transaction_command(&["TIME"])?)?;
             observe(&mut client, &plan, &short, &mut expiries, first, now)?;
             let after = warm_redis::server_time_ms(&client.transaction_command(&["TIME"])?)?;
@@ -137,6 +161,7 @@ fn present(
     namespace: &str,
     stable: &BTreeSet<String>,
     plan: &Plan,
+    candidate_scope: Option<&str>,
 ) -> Result<BTreeSet<String>> {
     if image["owner"] != before["owner"] || image["sentinel"] != before["sentinel"] {
         return Err("暖来源短期键观察期间原归属标记变化".into());
@@ -145,7 +170,12 @@ fn present(
     let mut short = BTreeSet::new();
     for key in document::array(&image["keys"], "暖来源 Redis 实际键")? {
         let key = document::text(key, "暖来源 Redis 键")?;
-        let name = warm_redis::observed_key(namespace, key)?;
+        let name = match candidate_scope
+            .and_then(|scope| super::candidate_redis::evidence_name(namespace, scope, key))
+        {
+            Some(name) => name,
+            None => warm_redis::observed_key(namespace, key)?,
+        };
         if stable.contains(&name) {
             actual.insert(name);
         } else if plan.contains_key(key) {
@@ -248,7 +278,7 @@ mod tests {
         let stable = BTreeSet::from([owner.clone()]);
         let before = json!({"owner":"owner","sentinel":"sentinel"});
         let mut observed = json!({"keys":[owner,allowed],"owner":"owner","sentinel":"sentinel"});
-        let short = present(&observed, &before, namespace, &stable, &plan).unwrap();
+        let short = present(&observed, &before, namespace, &stable, &plan, None).unwrap();
         assert_eq!(short, BTreeSet::from([allowed.clone()]));
         let expiries = BTreeMap::from([(
             allowed,
@@ -260,6 +290,6 @@ mod tests {
         assert!(absence(&BTreeSet::new(), &expiries, 199).is_err());
         assert!(absence(&BTreeSet::new(), &expiries, 200).is_ok());
         observed["keys"][1] = json!(format!("{namespace}unknown"));
-        assert!(present(&observed, &before, namespace, &stable, &plan).is_err());
+        assert!(present(&observed, &before, namespace, &stable, &plan, None).is_err());
     }
 }

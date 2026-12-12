@@ -62,6 +62,26 @@ pub(crate) fn directory(backend: &Path, request: &Value) -> Result<PathBuf> {
 
 pub(crate) fn for_start(backend: &Path, start: &Value) -> Result<(PathBuf, Value)> {
     let receipt = common::read_bound(backend, start, "来源原START")?;
+    if receipt["kind"] == "restore-candidate-direct-session-intent" {
+        let intent = super::super::candidate_direct::read_intent(backend, start)?;
+        let role = common::read_bound(
+            backend,
+            &intent["admission"]["runtime"],
+            "候选原 API 运行登记",
+        )?;
+        let execution = PathBuf::from(document::text(&role["backend_root"], "候选源执行根")?);
+        let directory = Path::new(document::text(
+            &role["api_config_dir"],
+            "候选源 API 应用配置目录",
+        )?);
+        let configuration = capture(&execution, directory)?;
+        if configuration != intent["api_configuration"]
+            || role["scope_id"] != intent["admission"]["scope_id"]
+        {
+            return Err("候选业务生产者原 API 配置或作用域发生变化".into());
+        }
+        return Ok((execution, configuration));
+    }
     let request = common::read_bound(backend, &receipt["request"], "来源原请求")?;
     let binding = verify(backend, &request)?;
     let guard = if request["format_version"].as_u64() == Some(1) {

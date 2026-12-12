@@ -1,0 +1,226 @@
+//! STOP 只登记并核对同一候选角色的原生停止操作和完整退出证据。
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+
+use super::{Selection, ledger};
+use crate::{
+    Result,
+    recovery::{
+        clone::native::{
+            json as document,
+            lifecycle::{identity, lock::ProcessGuard},
+            resources::common,
+            target_verify::authority::require_closed,
+        },
+        fixture_control::services::lifecycle::readonly::NativeRuntime,
+        full_stack::worker::{controller, role::Role},
+    },
+};
+
+pub(super) fn stop(
+    selection: &Selection<'_>,
+    execution: &Path,
+    role: Role,
+    guard: &ProcessGuard,
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<()> {
+    let frame = RoleFrame::read(selection, execution, role)?;
+    checkpoint()?;
+    let result = controller::stop_bound_recorded(
+        role,
+        execution,
+        &selection.runtime,
+        60.0,
+        &selection.intent["private_environment"],
+        controller::StopTarget {
+            generation: frame.generation()?,
+            held_guard: Some(guard),
+            record: &|id| {
+                checkpoint()?;
+                frame.record(id)?;
+                checkpoint()
+            },
+            publish: &|| {
+                let proof = frame.verify_native(guard, checkpoint)?;
+                document::write_new(&frame.receipt(), &proof)?;
+                checkpoint()
+            },
+        },
+    )?;
+    if result["state"] != "stopped" || result["outcome"] != "succeeded" {
+        return Err("候选停止未取得原生角色成功终态，保留现场".into());
+    }
+    frame.verify_saved(guard, checkpoint)?;
+    Ok(())
+}
+
+pub(super) fn verify_pair(
+    selection: &Selection<'_>,
+    execution: &Path,
+    guards: &[ProcessGuard; 2],
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<Value> {
+    let mut proofs = Map::new();
+    for (role, guard) in [Role::Api, Role::Worker].into_iter().zip(guards) {
+        let frame = RoleFrame::read(selection, execution, role)?;
+        let proof = frame.verify_saved(guard, checkpoint)?;
+        proofs.insert(role.name().to_owned(), proof);
+    }
+    Ok(Value::Object(proofs))
+}
+
+pub(super) fn check_closed(
+    selection: &Selection<'_>,
+    execution: &Path,
+    roles: &Value,
+    source: &Value,
+) -> Result<()> {
+    let backend = selection.backend;
+    let runtime = common::read_bound(
+        backend,
+        &selection.intent["admission"]["runtime"],
+        "候选原两角色运行",
+    )?;
+    for (role, endpoint) in [
+        (Role::Api, &source["api_url"]),
+        (Role::Worker, &runtime["worker_ready_url"]),
+    ] {
+        let frame = RoleFrame::read(selection, execution, role)?;
+        let value = common::read_bound(backend, &roles[role.name()], "候选原退出归档")?;
+        if value["start_tree"] != frame.original["tree"]
+            || NativeRuntime::new(execution).complete_registered_tree(&frame.tree)?
+                != value["completion"]
+        {
+            return Err("候选角色实际完整退出证据与已封存 STOP 不同".into());
+        }
+        require_closed(document::text(endpoint, "候选角色端口")?)?;
+    }
+    Ok(())
+}
+
+struct RoleFrame<'a> {
+    selection: &'a Selection<'a>,
+    execution: &'a Path,
+    role: Role,
+    original: &'a Value,
+    tree: Value,
+}
+
+impl<'a> RoleFrame<'a> {
+    fn read(selection: &'a Selection<'a>, execution: &'a Path, role: Role) -> Result<Self> {
+        let original = &selection.intent["admission"]["roles"][role.name()];
+        let tree = common::read_bound(execution, &original["tree"], "原候选角色树")?;
+        let process = common::read_bound(execution, &original["process"], "原候选角色进程")?;
+        if tree["runtime_directory"] != json!(selection.runtime)
+            || tree["role"] != role.name()
+            || tree["scope_id"] != selection.intent["admission"]["scope_id"]
+            || tree["process"] != process["identity"]
+        {
+            return Err("候选停止的原角色、目录或内核身份不同".into());
+        }
+        Ok(Self {
+            selection,
+            execution,
+            role,
+            original,
+            tree,
+        })
+    }
+
+    fn generation(&self) -> Result<controller::StopGeneration<'_>> {
+        Ok(controller::StopGeneration {
+            start_id: document::text(&self.tree["operation_id"], "候选原角色启动操作")?,
+            identity: &self.tree["process"],
+        })
+    }
+
+    fn intent_path(&self) -> PathBuf {
+        self.selection
+            .closeout
+            .join(format!("{}-stop-intent.json", self.role.name()))
+    }
+
+    fn receipt(&self) -> PathBuf {
+        self.selection
+            .closeout
+            .join(format!("{}-stop.json", self.role.name()))
+    }
+
+    fn intent(&self, id: &str, controller: &Value) -> Value {
+        json!({"format_version":1,"kind":"restore-candidate-direct-role-stop-intent",
+            "source_runtime":self.selection.descriptor,"candidate_admission":self.selection.authority,
+            "role":self.role.name(),"controller":controller,"stop_operation":id,
+            "start_operation":self.tree["operation_id"],"tree":self.original["tree"],
+            "process":self.original["process"]})
+    }
+
+    fn record(&self, id: &str) -> Result<()> {
+        let executor = identity::current()?;
+        if executor != ledger::recorded_controller(self.selection)? {
+            return Err("候选角色 STOP 不是该代账本的原执行者".into());
+        }
+        document::write_new(&self.intent_path(), &self.intent(id, &executor))
+    }
+
+    fn verify_native(
+        &self,
+        guard: &ProcessGuard,
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<Value> {
+        let selection = self.selection;
+        let path = self.intent_path();
+        let intent_binding = common::binding(&path)?;
+        let intent = common::read_bound(selection.backend, &intent_binding, "候选原生 STOP 意图")?;
+        let id = document::text(&intent["stop_operation"], "候选原生 STOP 操作")?;
+        if intent != self.intent(id, &ledger::recorded_controller(selection)?) {
+            return Err("候选原生 STOP 意图与固定角色绑定不同".into());
+        }
+        let archived = controller::archived_stop_bound(
+            self.role,
+            self.execution,
+            &selection.runtime,
+            &selection.intent["private_environment"],
+            &controller::ArchivedStop {
+                executor: &intent["controller"],
+                id,
+                generation: self.generation()?,
+                held_guard: Some(guard),
+            },
+            checkpoint,
+        )?
+        .ok_or("候选 STOP 缺少该预留操作的原生归档")?;
+        let directory = selection.runtime.join(self.role.archive()).join(id);
+        let result = common::binding(&directory.join("result.json"))?;
+        if common::read_bound(self.execution, &result, "候选原角色停止结果")? != archived
+            || common::binding(&path)? != intent_binding
+        {
+            return Err("候选原 STOP 操作退出或意图绑定在后验时变化".into());
+        }
+        let completion = NativeRuntime::new(self.execution).complete_registered_tree(&self.tree)?;
+        checkpoint()?;
+        Ok(
+            json!({"format_version":1,"kind":"restore-candidate-direct-role-stopped",
+            "role":self.role.name(),"intent":intent_binding,"start_tree":self.original["tree"],
+            "native_owner":common::binding(&directory.join("owner.json"))?,
+            "native_request":common::binding(&directory.join("request.json"))?,
+            "native_result":result,"completion":completion}),
+        )
+    }
+
+    fn verify_saved(
+        &self,
+        guard: &ProcessGuard,
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<Value> {
+        let path = self.receipt();
+        let binding = common::binding(&path)?;
+        if common::read_bound(self.selection.backend, &binding, "候选已封存角色停止结果")?
+            != self.verify_native(guard, checkpoint)?
+            || common::binding(&path)? != binding
+        {
+            return Err("候选已封存角色停止结果与原生完整退出不同".into());
+        }
+        Ok(binding)
+    }
+}

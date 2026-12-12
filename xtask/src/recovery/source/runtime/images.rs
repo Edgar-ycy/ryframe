@@ -48,8 +48,47 @@ const FIELDS: &[&str] = &[
     "image",
     "image_sha256",
     "scale",
-    "source_registration",
 ];
+
+#[derive(Clone, Copy)]
+pub(super) enum Authority<'a> {
+    Copied {
+        predecessor: &'a Value,
+        registration: &'a Value,
+    },
+    Candidate {
+        admission: &'a Value,
+        max_object_bytes: u64,
+    },
+}
+
+impl<'a> Authority<'a> {
+    fn fields(self) -> (&'static str, &'static str, &'a Value) {
+        match self {
+            Self::Copied { registration, .. } => (
+                "seed-source-generation-image",
+                "source_registration",
+                registration,
+            ),
+            Self::Candidate { admission, .. } => (
+                "candidate-direct-source-image",
+                "source_admission",
+                admission,
+            ),
+        }
+    }
+
+    fn max_object_bytes(self) -> Result<u64> {
+        match self {
+            Self::Copied { predecessor, .. } => predecessor["max_object_bytes"].as_u64(),
+            Self::Candidate {
+                max_object_bytes, ..
+            } => Some(max_object_bytes),
+        }
+        .filter(|bytes| *bytes > 0)
+        .ok_or_else(|| "来源对象大小上限无效".into())
+    }
+}
 
 pub(super) fn verify(
     backend: &Path,
@@ -58,42 +97,55 @@ pub(super) fn verify(
     predecessor: &Value,
     registration: &Value,
 ) -> Result<Value> {
+    verify_authority(
+        backend,
+        descriptor,
+        selected,
+        Authority::Copied {
+            predecessor,
+            registration,
+        },
+    )
+}
+
+pub(super) fn verify_authority(
+    backend: &Path,
+    descriptor: &Value,
+    selected: &Value,
+    authority: Authority<'_>,
+) -> Result<Value> {
     let path = common::bound_file(backend, descriptor, "来源完整像")?;
     let directory = path.parent().ok_or("来源完整像缺少目录")?;
     #[cfg(windows)]
     {
-        let request = window::Request {
-            backend,
-            directory,
-            descriptor,
-            selected,
-            predecessor,
-            registration,
+        let content = |held: &held::Image| {
+            verify_content(backend, directory, descriptor, selected, authority, held)
         };
-        window::verify(request, |held| {
-            verify_content(
-                backend,
-                directory,
-                descriptor,
-                selected,
+        match authority {
+            Authority::Copied {
                 predecessor,
                 registration,
-                held,
-            )
-        })
+            } => window::verify(
+                window::Request {
+                    backend,
+                    directory,
+                    descriptor,
+                    selected,
+                    predecessor,
+                    registration,
+                },
+                content,
+            ),
+            Authority::Candidate { .. } => {
+                window::verify_once(backend, directory, descriptor, content)
+            }
+        }
     }
     #[cfg(not(windows))]
     {
         let before = tree::snapshot(backend, directory, false)?;
         let held = Inputs::open(tree::files(directory, &before)?)?;
-        let value = verify_content(
-            backend,
-            directory,
-            descriptor,
-            selected,
-            predecessor,
-            registration,
-        )?;
+        let value = verify_content(backend, directory, descriptor, selected, authority)?;
         held.check()?;
         verify_snapshot(backend, directory, &before)?;
         common::bound_file(backend, descriptor, "来源完整像")?;
@@ -106,12 +158,14 @@ fn verify_content(
     directory: &Path,
     descriptor: &Value,
     selected: &Value,
-    predecessor: &Value,
-    registration: &Value,
+    authority: Authority<'_>,
     #[cfg(windows)] held: &held::Image,
 ) -> Result<Value> {
     let value = common::read_bound(backend, descriptor, "来源完整像")?;
-    document::exact(&value, FIELDS, "来源完整像")?;
+    let (kind, field, original) = authority.fields();
+    let mut fields = FIELDS.to_vec();
+    fields.push(field);
+    document::exact(&value, &fields, "来源完整像")?;
     document::exact(
         &value["image"],
         &[
@@ -131,14 +185,14 @@ fn verify_content(
     )?;
     document::exact(&value["image"]["objects"], BUCKETS, "来源五桶像")?;
     if value["format_version"].as_u64() != Some(1)
-        || value["kind"] != "seed-source-generation-image"
+        || value["kind"] != kind
         || value["image_sha256"] != digest::plan_hash(&value["image"])?
         || value["scale"] != scale(&value["image"])?
-        || value["source_registration"] != *registration
+        || value[field] != *original
     {
         return Err("source-generation 完整像类型、来源登记或摘要不同".into());
     }
-    common::bound_file(backend, registration, "来源原登记结果")?;
+    common::bound_file(backend, original, "来源原登记结果")?;
     let runtime = document::read(
         &Path::new(document::text(&selected["runtime_dir"], "来源 runtime")?).join("runtime.json"),
     )?;
@@ -159,7 +213,7 @@ fn verify_content(
         directory,
         &value,
         selected,
-        predecessor,
+        authority.max_object_bytes()?,
         #[cfg(windows)]
         held,
     )?;
@@ -248,17 +302,13 @@ fn verify_objects(
     directory: &Path,
     value: &Value,
     selected: &Value,
-    predecessor: &Value,
+    max: u64,
     #[cfg(windows)] held: &held::Image,
 ) -> Result<()> {
     let mut observed = BUCKETS
         .iter()
         .map(|bucket| ((*bucket).to_owned(), BTreeMap::<String, Value>::new()))
         .collect::<BTreeMap<_, _>>();
-    let max = predecessor["max_object_bytes"]
-        .as_u64()
-        .filter(|bytes| *bytes > 0)
-        .ok_or("来源对象大小上限无效")?;
     for descriptor in document::array(&value["object_evidence"], "完整对象证据")? {
         let path = common::bound_file(backend, descriptor, "完整对象采集证据")?;
         let raw = common::read_bound(backend, descriptor, "完整对象采集证据")?;

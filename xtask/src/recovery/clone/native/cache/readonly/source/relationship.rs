@@ -8,9 +8,27 @@ const HISTORICAL_KIND: &str = "devex-clone-seed-review-successor";
 
 #[path = "relationship_candidate.rs"]
 mod candidate;
-pub(in crate::recovery) use candidate::{
-    admit_target, build_candidate, candidate_environment, is_candidate,
+pub(in crate::recovery) use candidate::{build_candidate, candidate_environment, is_candidate};
+#[path = "relationship_direct.rs"]
+mod direct_relationship;
+pub(in crate::recovery) use direct_relationship::{
+    direct, direct_bound, direct_candidate_environment, is_direct, publish as publish_direct,
+    require_direct_measurement_disjoint,
 };
+
+pub(in crate::recovery) fn admit_target(
+    backend: &Path,
+    request: &Value,
+    environment: &Value,
+) -> Result<()> {
+    let descriptor = &request["candidate_relationship"];
+    let value = common::read_bound(backend, descriptor, "正式候选关系")?;
+    if is_direct(&value) {
+        return direct_candidate_environment(backend, &direct(backend, descriptor)?)?
+            .check_request(request, environment);
+    }
+    candidate::admit_target(backend, request, environment)
+}
 
 pub(in crate::recovery) fn recognizes(value: &Value) -> bool {
     value["kind"] == HISTORICAL_KIND || is_candidate(value)
@@ -290,6 +308,13 @@ fn require_disjoint(before: &Value, after: &Value) -> Result<()> {
 }
 
 fn side_projection(review: &Value, label: &str, sides: &[&str]) -> Result<Value> {
+    let mut result = scope_projection(review, label, sides)?;
+    add_services(&mut result, review, label)?;
+    sort_projection(&mut result)?;
+    Ok(result)
+}
+
+fn scope_projection(review: &Value, label: &str, sides: &[&str]) -> Result<Value> {
     let mut result =
         json!({"scopes":[],"databases":[],"redis":[],"objects":[],"paths":[],"sockets":[]});
     for &side in sides {
@@ -348,8 +373,6 @@ fn side_projection(review: &Value, label: &str, sides: &[&str]) -> Result<Value>
             )?;
         }
     }
-    add_services(&mut result, review, label)?;
-    sort_projection(&mut result)?;
     Ok(result)
 }
 

@@ -26,7 +26,7 @@ impl crate::recovery::clone::native::export::transport::Transport for OrdinaryTr
 
 #[test]
 fn ordinary_transport_cleanup_rejects_without_resource_calls_or_attempt_publication() {
-    use crate::recovery::source::evidence::resources::Resources;
+    use crate::recovery::source::evidence::resources::{Generation, Resources};
     let backend = crate::workspace::root_dir();
     let local = backend.join(".local-tests");
     std::fs::create_dir_all(&local).unwrap();
@@ -43,7 +43,7 @@ fn ordinary_transport_cleanup_rejects_without_resource_calls_or_attempt_publicat
         backend: &backend,
         execution: &backend,
         request: &request,
-        generation: &Value::Null,
+        generation: Generation::Copied(&Value::Null),
         environment: &environment,
         output: &output,
         transport: &transport,

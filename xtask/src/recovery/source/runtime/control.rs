@@ -16,6 +16,8 @@ use crate::{
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+#[path = "control/candidate_direct.rs"]
+pub(crate) mod candidate_direct;
 #[path = "control/configuration.rs"]
 mod configuration;
 #[path = "control/dual_close.rs"]

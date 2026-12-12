@@ -33,6 +33,13 @@ use running::builds::held::HeldBuilds;
 #[path = "session/held.rs"]
 mod held;
 
+#[path = "session/candidate.rs"]
+mod candidate;
+pub(super) use candidate::{
+    CandidateBefore, CandidatePending, CandidateSession, OBJECT_BYTES, candidate_binding,
+    require_initial_image, role_configuration,
+};
+
 #[derive(Clone, Copy)]
 pub(in crate::recovery::source) enum Mode<'a> {
     Verify,
@@ -314,7 +321,7 @@ impl<'a, T: Transport> Session<'a, T> {
             backend: self.backend,
             execution: self.execution()?,
             request: &self.facts["source"]["seed_target"],
-            generation: &self.facts["request"],
+            generation: super::resources::Generation::Copied(&self.facts["request"]),
             environment: &self.environment,
             output,
             transport: self.transport,

@@ -68,10 +68,10 @@ impl<'a> IndependentB1Receipt<'a> {
         };
         let (_, source_request) = document::bound_file(
             backend,
-            &bound.source.source["source_request"],
+            bound.source.request_binding(),
             "共享导出原来源请求",
         )?;
-        if source_request.value != bound.source.source["request"] {
+        if &source_request.value != bound.source.request() {
             return Err("独立 B1 ARM 的原来源请求与共享导出历史不同".into());
         }
         let receipt = Self {
@@ -120,7 +120,7 @@ impl<'a> IndependentB1Receipt<'a> {
     }
 
     pub(in crate::recovery) fn source_export(&self) -> &Value {
-        &self.bound.source.identity
+        self.bound.source.identity()
     }
 
     pub(in crate::recovery) fn initialized(&self) -> Result<(&Value, document::Document)> {

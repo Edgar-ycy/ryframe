@@ -244,6 +244,7 @@ impl Pair<'_> {
             TIMEOUT,
             inputs.environment,
             controller::StopTarget {
+                held_guard: None,
                 generation: controller::StopGeneration {
                     start_id: &current.token,
                     identity: &current.identity,

@@ -27,6 +27,14 @@ pub(in crate::recovery::source::evidence) fn capture<T: Transport>(
     if !is_continuation_runtime(facts) {
         return Ok(None);
     }
+    capture_candidate(resources, facts, before).map(Some)
+}
+
+pub(in crate::recovery::source::evidence) fn capture_candidate<T: Transport>(
+    resources: &Resources<'_, T>,
+    facts: &Value,
+    before: &Value,
+) -> Result<Captured> {
     let database = database(facts)?;
     let query = query(facts, &database)?;
     let (stdout, command) = resources.mysql(&database, query.sql(), true)?;
@@ -39,13 +47,7 @@ pub(in crate::recovery::source::evidence) fn capture<T: Transport>(
     let path = resources.output.join(FILE);
     document::write_new(&path, &proof)?;
     let binding = common::binding(&path)?;
-    read(
-        resources.backend,
-        resources.output,
-        facts,
-        before,
-        Some(&binding),
-    )
+    read_candidate(resources.backend, resources.output, facts, before, &binding)
 }
 
 pub(in crate::recovery::source::evidence) fn read(
@@ -63,6 +65,16 @@ pub(in crate::recovery::source::evidence) fn read(
         };
     }
     let binding = binding.ok_or("h 重启接续缺少同次业务前像的原控制库授权版本收据")?;
+    read_candidate(backend, audit, facts, before, binding).map(Some)
+}
+
+pub(in crate::recovery::source::evidence) fn read_candidate(
+    backend: &Path,
+    audit: &Path,
+    facts: &Value,
+    before: &Value,
+    binding: &Value,
+) -> Result<Captured> {
     if common::bound_file(backend, binding, "来源授权版本收据")? != audit.join(FILE) {
         return Err("来源授权版本收据必须属于同次审计目录".into());
     }
@@ -95,10 +107,10 @@ pub(in crate::recovery::source::evidence) fn read(
     if saved != receipt(facts, before, command.clone(), rows.clone()) {
         return Err("来源授权版本收据脱离原 START、血缘、完整前像或实际查询结果".into());
     }
-    Ok(Some(Captured {
+    Ok(Captured {
         binding: binding.clone(),
         rows,
-    }))
+    })
 }
 
 fn command_rows(command: &Value, query: &Query, expected: &[String]) -> Result<Value> {

@@ -101,6 +101,14 @@ pub(super) fn candidate_scale(
     )
 }
 
+pub(super) fn candidate_tenants(
+    plan: &Value,
+    dataset: &Value,
+    image: &Value,
+) -> Result<Vec<Value>> {
+    projection::tenants(plan, dataset, image)
+}
+
 pub(super) fn derive(args: &Value) -> Result<Value> {
     derive_with(args, &|root, path, value| {
         crate::recovery::clone::native::issue(root, path, value).map(|_| ())

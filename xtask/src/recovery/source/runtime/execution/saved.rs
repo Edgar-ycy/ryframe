@@ -4,6 +4,9 @@ use super::super::{
     verification_attempt,
 };
 use super::warm;
+
+#[path = "saved/candidate.rs"]
+pub(in crate::recovery::source::evidence) mod candidate;
 use crate::{
     Result,
     recovery::{

@@ -1,5 +1,5 @@
 //! 从原复制账本取得存储代次，再观察实际二进制、内核、argv、监听与 Redis 配置。
-use super::{Resources, Transport, document};
+use super::{Generation, Resources, Transport, document};
 use crate::{
     Result,
     cli::CloneSide,
@@ -79,9 +79,28 @@ impl<T: Transport> Resources<'_, T> {
         Ok(storage)
     }
 
+    pub(in crate::recovery::source::evidence) fn settle_candidate_redis(
+        &self,
+        redis: &Value,
+        dataset: &crate::recovery::source::evidence::reference_workflow::DatasetProof,
+    ) -> Result<Value> {
+        if !matches!(self.generation, Generation::Candidate(_)) {
+            return Err("仅正式候选首次数据允许观察原数据生产 Redis 临时状态".into());
+        }
+        super::candidate_redis::observe_settlement(
+            &self.inputs(),
+            redis,
+            self.execution,
+            dataset,
+            self.checkpoint,
+        )
+    }
+
     pub(crate) fn redis_state(&self, redis: &Value) -> Result<Value> {
         (self.checkpoint)()?;
-        let result = if super::warm_redis::applies(self.generation) {
+        let result = if matches!(self.generation, Generation::Candidate(_)) {
+            super::warm_redis::capture_candidate(&self.inputs(), redis)?
+        } else if self.generation.warm_copied() {
             super::warm_redis::capture(&self.inputs(), redis)?
         } else {
             crate::recovery::clone::native::target_verify::redis::state_with_observer(

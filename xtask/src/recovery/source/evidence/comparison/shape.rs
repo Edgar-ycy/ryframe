@@ -94,6 +94,49 @@ pub(super) fn export(value: &Value) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn candidate_export(value: &Value) -> Result<()> {
+    if value["kind"] != crate::recovery::clone::native::export::candidate_direct::IDENTIFICATION {
+        return export(value);
+    }
+    document::exact(
+        value,
+        &[
+            "kind",
+            "result",
+            "source_generation",
+            "source_request",
+            "export",
+            "export_sha256",
+            "generation_sha256",
+            "logical_inventory_sha256",
+            "identity_sha256",
+        ],
+        "正式候选直建导出身份",
+    )?;
+    for field in ["result", "source_generation", "source_request", "export"] {
+        binding(&value[field])?;
+    }
+    for field in [
+        "export_sha256",
+        "generation_sha256",
+        "logical_inventory_sha256",
+        "identity_sha256",
+    ] {
+        sha(&value[field])?;
+    }
+    let mut unsigned = value.clone();
+    unsigned
+        .as_object_mut()
+        .ok_or("候选导出身份须为对象")?
+        .remove("identity_sha256");
+    if value["export_sha256"] != value["export"]["sha256"]
+        || value["identity_sha256"] != json!(digest::plan_hash(&unsigned)?)
+    {
+        return Err("直建候选导出或身份摘要无效".into());
+    }
+    Ok(())
+}
+
 pub(super) fn arm(name: &str, value: &Value, export: &Value) -> Result<()> {
     document::exact(
         value,

@@ -20,9 +20,17 @@ pub(super) struct Registered {
 }
 
 impl Registered {
-    pub(super) fn check(&self, execution: &std::path::Path) -> Result<()> {
+    pub(super) fn identity(&self) -> &Value {
+        &self.receipt.value["identity"]
+    }
+
+    pub(super) fn check_current(&self) -> Result<()> {
         self.receipt.assert_unchanged()?;
-        self.tree.assert_unchanged()?;
+        self.tree.assert_unchanged()
+    }
+
+    pub(super) fn check(&self, execution: &std::path::Path) -> Result<()> {
+        self.check_current()?;
         let receipts = document::array(&self.archived["native_start_receipts"], "原角色启动归档")?;
         for file in receipts
             .iter()

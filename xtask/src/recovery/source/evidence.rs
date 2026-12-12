@@ -14,6 +14,8 @@ pub(crate) mod binding;
 mod cache;
 #[path = "evidence/candidate_direct.rs"]
 mod candidate_direct;
+#[path = "evidence/candidate_lineage.rs"]
+pub(in crate::recovery) mod candidate_lineage;
 #[path = "evidence/comparison/mod.rs"]
 pub(crate) mod comparison;
 #[path = "runtime/control.rs"]
@@ -72,6 +74,9 @@ mod verification_attempt;
 #[path = "runtime/warm_effects.rs"]
 mod warm_effects;
 
+pub(in crate::recovery) use execution::saved::candidate::{
+    VerifiedCandidateRuntime, read_sealed as candidate_verified_runtime,
+};
 pub(in crate::recovery) use images::verify_saved_object_captures;
 pub(in crate::recovery) use images::{inspect_object, object_capture_result};
 pub(crate) use ready::policy::cache_transaction::cleanup as cleanup_source_cache;

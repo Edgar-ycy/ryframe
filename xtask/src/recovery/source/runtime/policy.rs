@@ -33,7 +33,7 @@ mod operations_tests;
 #[path = "policy/producer.rs"]
 mod producer;
 #[path = "policy/receipts.rs"]
-mod receipts;
+pub(in crate::recovery::source::evidence) mod receipts;
 #[path = "policy/recovery.rs"]
 mod recovery;
 #[path = "policy/recovery_create.rs"]

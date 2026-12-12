@@ -5,6 +5,7 @@ use serde_json::Value;
 use super::lifecycle::{manifest, stage::StageRequest};
 use crate::Result;
 
+pub(in crate::recovery) mod candidate_direct;
 pub(crate) mod capture;
 pub(crate) mod database;
 mod evidence;

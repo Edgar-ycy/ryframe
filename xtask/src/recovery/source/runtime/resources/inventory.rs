@@ -1,5 +1,5 @@
 //! 四库采集直接复用正式双轮 collector；派生参数只用于读端口，不发布或改写原请求。
-use super::{Resources, Transport, document, json};
+use super::{Generation, Resources, Transport, document, json};
 use crate::{
     Result,
     recovery::clone::native::{
@@ -29,10 +29,21 @@ impl<T: Transport> Resources<'_, T> {
         // 原初始化请求保持不可变；明确执行根和当前维护构建来自父层已验证 generation。
         let mut port = self.request.clone();
         port["execution_backend"] = json!({"path":self.execution});
-        port["config_dir"] = json!(super::super::generation_request::configuration::directory(
-            self.backend,
-            self.generation
-        )?);
+        let (configuration_directory, configuration) = match self.generation {
+            Generation::Copied(request) => (
+                super::super::generation_request::configuration::directory(self.backend, request)?,
+                (request["format_version"].as_u64() == Some(2))
+                    .then_some(&request["configuration"]),
+            ),
+            Generation::Candidate(binding) => (
+                std::path::PathBuf::from(document::text(
+                    &binding["directory"],
+                    "候选 API 配置目录",
+                )?),
+                Some(binding),
+            ),
+        };
+        port["config_dir"] = json!(configuration_directory);
         port["maintenance_build"] = maintenance.clone();
         let inputs = StorageInputs {
             backend: self.backend,
@@ -47,8 +58,7 @@ impl<T: Transport> Resources<'_, T> {
             tools,
             maintenance,
             scope,
-            configuration: (self.generation["format_version"].as_u64() == Some(2))
-                .then_some(&self.generation["configuration"]),
+            configuration,
         };
         let checkpoint = || (self.checkpoint)();
         let captured = if let Some(resume) = self.resume {

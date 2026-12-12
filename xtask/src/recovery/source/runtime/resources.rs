@@ -27,6 +27,8 @@ use crate::{
 
 #[path = "resources/cache.rs"]
 mod cache;
+#[path = "resources/candidate_redis.rs"]
+pub(super) mod candidate_redis;
 #[path = "resources/inventory.rs"]
 mod inventory;
 #[path = "resources/storage.rs"]
@@ -38,11 +40,30 @@ pub(super) mod warm_redis;
 #[path = "resources/warm_transient.rs"]
 pub(super) mod warm_transient;
 
+#[derive(Clone, Copy)]
+pub(super) enum Generation<'a> {
+    Copied(&'a Value),
+    Candidate(&'a Value),
+}
+
+impl Generation<'_> {
+    fn copied(&self) -> Option<&Value> {
+        match self {
+            Self::Copied(value) => Some(value),
+            Self::Candidate(_) => None,
+        }
+    }
+
+    fn warm_copied(&self) -> bool {
+        self.copied().is_some_and(warm_redis::applies)
+    }
+}
+
 pub(super) struct Resources<'a, T> {
     pub backend: &'a Path,
     pub execution: &'a Path,
     pub request: &'a Value,
-    pub generation: &'a Value,
+    pub generation: Generation<'a>,
     pub environment: &'a BTreeMap<String, String>,
     pub output: &'a Path,
     pub transport: &'a T,
@@ -148,15 +169,19 @@ impl<T: Transport> Resources<'_, T> {
         let value = binding::redact(
             &json!({"backend":self.backend,"databases":self.request["target"]["databases"],"text":text}),
         )?;
-        let configuration = if self.generation["format_version"].as_u64() == Some(2) {
-            super::generation_request::configuration::verify(self.backend, self.generation)?
-        } else {
-            let directory = request::config_directory(self.backend, self.request)?;
-            app_configuration::configuration_value(
-                self.execution,
-                Path::new(document::text(&directory["path"], "历史来源绑定配置目录")?),
-                "test",
-            )?
+        let configuration = match self.generation {
+            Generation::Candidate(configuration) => configuration.clone(),
+            Generation::Copied(request) if request["format_version"].as_u64() == Some(2) => {
+                super::generation_request::configuration::verify(self.backend, request)?
+            }
+            Generation::Copied(_) => {
+                let directory = request::config_directory(self.backend, self.request)?;
+                app_configuration::configuration_value(
+                    self.execution,
+                    Path::new(document::text(&directory["path"], "历史来源绑定配置目录")?),
+                    "test",
+                )?
+            }
         };
         let objects = app_configuration::private_configuration(self.backend, &configuration)?;
         let mut text = document::text(&value, "安全 MySQL 诊断")?.to_owned();

@@ -1,13 +1,18 @@
 //! 后继 arm 只从已验证的共享导出与对应 fresh 工作区派生，预览不写入。
-use super::{arm_target, output_value};
+use super::{
+    arm_input::{direct, require_disjoint_paths},
+    arm_target, output_value,
+};
 use crate::{
     Result,
     cli::{FixtureArmMode, FixtureSuccessorArm},
     local_test_path::LocalTestPathKind,
     recovery::{
         clone::native::{
-            cache::binding::source::relationship, digest, input, json as document,
-            lifecycle::manifest, resources::common,
+            cache::{binding::source::relationship, handoff::locks::registered_target},
+            digest, input, json as document,
+            lifecycle::manifest,
+            resources::common,
         },
         inputs::publish,
         runtime::dataset_authority::reads::Window,
@@ -38,6 +43,11 @@ pub(in crate::recovery::fixture_control) fn run(
     if let Some(output) = output {
         output_value(output, backend, "arm-request 输出")?;
     }
+    let successor = file_binding(backend, &options.successor, "arm 审阅关系")?;
+    if direct::recognizes(backend, &successor)? {
+        let window = Window::direct()?;
+        return window.finish(run_direct(backend, options, &successor));
+    }
     let first = observe(backend, options)?;
     if let Some(output) = output {
         publish::publish_verified(output, &first.request, || {
@@ -53,6 +63,14 @@ fn summary(request: &Value, side: &str, written: bool) -> Result<Value> {
         (Some(INDEPENDENT_B1_KIND), false) => "independent_b1_arm_request_planned",
         (Some(CANDIDATE_KIND), true) => "candidate_recovery_arm_request_published",
         (Some(CANDIDATE_KIND), false) => "candidate_recovery_arm_request_planned",
+        (Some(direct::FUNCTIONAL_KIND), true) => "candidate_direct_arm_request_published",
+        (Some(direct::FUNCTIONAL_KIND), false) => "candidate_direct_arm_request_planned",
+        (Some(direct::MEASUREMENT_KIND), true) => {
+            "candidate_direct_measurement_arm_request_published"
+        }
+        (Some(direct::MEASUREMENT_KIND), false) => {
+            "candidate_direct_measurement_arm_request_planned"
+        }
         (_, true) => "successor_arm_request_published",
         (_, false) => "successor_arm_request_planned",
     };
@@ -68,6 +86,13 @@ fn observe(backend: &Path, options: &FixtureSuccessorArm) -> Result<Observation>
 }
 
 fn build(backend: &Path, options: &FixtureSuccessorArm) -> Result<Observation> {
+    validate_options(options)?;
+    let successor = file_binding(backend, &options.successor, "arm 审阅关系")?;
+    let export = file_binding(backend, &options.source_export_result, "arm 共享导出结果")?;
+    build_historical(backend, options, successor, export)
+}
+
+fn validate_options(options: &FixtureSuccessorArm) -> Result<()> {
     input::name(&options.id)?;
     let side = options.side.as_str();
     if !matches!(side, "base" | "candidate") {
@@ -76,8 +101,15 @@ fn build(backend: &Path, options: &FixtureSuccessorArm) -> Result<Observation> {
     if options.mode != FixtureArmMode::Historical && side != "candidate" {
         return Err("独立 ARM 只能选择 candidate".into());
     }
-    let successor = file_binding(backend, &options.successor, "arm 审阅关系")?;
-    let export = file_binding(backend, &options.source_export_result, "arm 共享导出结果")?;
+    Ok(())
+}
+
+fn build_historical(
+    backend: &Path,
+    options: &FixtureSuccessorArm,
+    successor: Value,
+    export: Value,
+) -> Result<Observation> {
     let source = published::verified(backend, &export, Some(&successor))?;
     let relation = &source.source["review_successor"];
     if relationship::is_candidate(relation) != (options.mode == FixtureArmMode::CandidateRecovery) {
@@ -120,6 +152,77 @@ fn build(backend: &Path, options: &FixtureSuccessorArm) -> Result<Observation> {
         request: request_with_mode(request, review, options.mode),
         export_identity: source.identity,
         source_state: source.state,
+        target_generation: target.generation,
+        target_state: target.state,
+    })
+}
+
+fn run_direct(
+    backend: &Path,
+    options: &FixtureSuccessorArm,
+    relationship: &Value,
+) -> Result<Value> {
+    validate_options(options)?;
+    let mode = direct::Mode::from_options(options.mode)?;
+    let export = file_binding(backend, &options.source_export_result, "arm 原候选导出结果")?;
+    let source = direct::Source::read(backend, relationship, &export)?;
+    let first = build_direct(backend, options, relationship, &source, mode)?;
+    if let Some(output) = options.output.as_deref() {
+        publish::publish_verified(output, &first.request, || {
+            Ok(build_direct(backend, options, relationship, &source, mode)? == first)
+        })?;
+    }
+    summary(
+        &first.request,
+        options.side.as_str(),
+        options.output.is_some(),
+    )
+}
+
+fn build_direct(
+    backend: &Path,
+    options: &FixtureSuccessorArm,
+    relationship: &Value,
+    source: &direct::Source,
+    mode: direct::Mode,
+) -> Result<Observation> {
+    let (target, review) =
+        arm_target::observe_direct(backend, &options.workspace, source, mode, false)?;
+    let copy = crate::local_test_path::validate_local_test_path(
+        &options.copy_directory,
+        backend,
+        LocalTestPathKind::NewDirectory,
+    )?;
+    let storage = registered_target(backend, &target.registration, &target.generation)?;
+    for output in std::iter::once(copy.as_path()).chain(options.output.as_deref()) {
+        for protected in [
+            &options.workspace,
+            &storage,
+            &options.source_export_result,
+            &options.successor,
+        ] {
+            require_disjoint_paths(output, protected)?;
+        }
+        source.protect_output(output, &review, mode)?;
+    }
+    if let Some(output) = options.output.as_deref() {
+        require_disjoint_paths(output, &copy)?;
+    }
+    source.check(backend)?;
+    let request = json!({
+        "format_version":1, "kind":mode.kind(), "id":options.id,
+        "direct_relationship":relationship, "source_export":source.identity,
+        "initialized":target.initialized, "target_registration":target.registration,
+        "target_initialized_files":target.files, "target_environment":target.environment,
+        "copy_directory":manifest::path_text(&copy.components().collect::<PathBuf>(), "arm 复制目录")?,
+        "build_bridges":source.bridges(),
+        "independent_b1_review":review.binding,
+        "independent_b1_collision_projection":review.collision_projection,
+    });
+    Ok(Observation {
+        request,
+        export_identity: source.identity.clone(),
+        source_state: source.state.clone(),
         target_generation: target.generation,
         target_state: target.state,
     })

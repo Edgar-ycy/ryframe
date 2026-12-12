@@ -29,16 +29,52 @@ pub(super) fn effects(
     observation: &Value,
     mirrors: &RedisMirrors,
 ) -> Result<Value> {
+    effects_with_policy(
+        backend,
+        before,
+        after,
+        node,
+        producer,
+        observation,
+        warm_effects::MirrorPolicy::Historical(mirrors),
+    )
+}
+
+pub(super) fn effects_with_policy(
+    backend: &Path,
+    before: &Value,
+    after: &Value,
+    node: &Value,
+    producer: &Value,
+    observation: &Value,
+    policy: warm_effects::MirrorPolicy<'_>,
+) -> Result<Value> {
+    let mirror_count = match &policy {
+        warm_effects::MirrorPolicy::Historical(mirrors)
+        | warm_effects::MirrorPolicy::Candidate { mirrors, .. } => mirrors.len(),
+    };
     let intent = common::read_bound(backend, &producer["intent"], "暖来源生产者启动意图")?;
     let completion = common::read_bound(backend, &producer["completion"], "暖来源生产者完成收据")?;
-    let next = warm_effects::compare_with_mirrors(
-        &before["redis"],
-        &after["redis"],
-        &node["session_subjects"],
-        document::text(&intent["started_at"], "暖来源生产者启动时间")?,
-        document::text(&completion["completed_at"], "暖来源生产者完成时间")?,
-        mirrors,
-    )?;
+    let started = document::text(&intent["started_at"], "暖来源生产者启动时间")?;
+    let finished = document::text(&completion["completed_at"], "暖来源生产者完成时间")?;
+    let next = match policy {
+        warm_effects::MirrorPolicy::Historical(mirrors) => warm_effects::compare_with_mirrors(
+            &before["redis"],
+            &after["redis"],
+            &node["session_subjects"],
+            started,
+            finished,
+            mirrors,
+        ),
+        direct => warm_effects::compare(
+            &before["redis"],
+            &after["redis"],
+            &node["session_subjects"],
+            started,
+            finished,
+            direct,
+        ),
+    }?;
 
     // Redis 已单独逐项核验，四库及对象继续使用同一份现行副作用模型。
     let mut compared = after.clone();
@@ -47,8 +83,8 @@ pub(super) fn effects(
     effects["authorization_cache"] = json!({"preserved_keys":observation["preserved_authorization_keys"],
             "expired_snapshot_keys":observation["expired_snapshot_keys"],
             "expired_rate_limit_keys":observation["expired_rate_limit_keys"]});
-    if !mirrors.is_empty() {
-        effects["authorization_cache"]["rebuilt_keys"] = json!(mirrors.len());
+    if mirror_count != 0 {
+        effects["authorization_cache"]["rebuilt_keys"] = json!(mirror_count);
     }
     effects["refresh_sessions"] = next;
     Ok(effects)
@@ -114,6 +150,46 @@ pub(super) fn validate_observation(
     node: &Value,
     mirrors: &RedisMirrors,
 ) -> Result<()> {
+    validate(
+        observed,
+        (start, before_descriptor),
+        before,
+        facts,
+        node,
+        mirrors,
+        !mirrors.is_empty(),
+    )
+}
+
+pub(super) fn validate_candidate(
+    observed: &Value,
+    start: &Value,
+    before_descriptor: &Value,
+    before: &Value,
+    facts: &Value,
+    node: &Value,
+    mirrors: &RedisMirrors,
+) -> Result<()> {
+    validate(
+        observed,
+        (start, before_descriptor),
+        before,
+        facts,
+        node,
+        mirrors,
+        true,
+    )
+}
+
+fn validate(
+    observed: &Value,
+    (start, before_descriptor): (&Value, &Value),
+    before: &Value,
+    facts: &Value,
+    node: &Value,
+    mirrors: &RedisMirrors,
+    authorization_versions_required: bool,
+) -> Result<()> {
     let fields = [
         "format_version",
         "kind",
@@ -132,7 +208,7 @@ pub(super) fn validate_observation(
         "authorization_observation",
         "authorization_versions",
     ];
-    let fields = if mirrors.is_empty() {
+    let fields = if !authorization_versions_required {
         &fields[..fields.len() - 1]
     } else {
         &fields[..]
@@ -153,11 +229,23 @@ pub(super) fn validate_observation(
     let namespace = namespace(facts)?;
     let original = document::object(&before["redis"]["existing"], "暖来源 Redis 前像")?;
     check_authorization(observed, &namespace, original, &node["subjects"], mirrors)?;
-    let kinds = resources::warm_transient::expected(
-        &namespace,
-        &facts["lineage"]["tenants"],
-        &node["subjects"],
-    )?;
+    let kinds = if facts["lineage"]["kind"] == "restore-candidate-direct-dataset-lineage" {
+        resources::warm_transient::candidate(
+            &namespace,
+            document::text(
+                &facts["lineage"]["verification"]["scope_id"],
+                "候选原 seed scope",
+            )?,
+            &facts["lineage"]["tenants"],
+            &node["subjects"],
+        )?
+    } else {
+        resources::warm_transient::expected(
+            &namespace,
+            &facts["lineage"]["tenants"],
+            &node["subjects"],
+        )?
+    };
     let absent = observed["absent_at_ms"]
         .as_i64()
         .filter(|n| *n > 0)

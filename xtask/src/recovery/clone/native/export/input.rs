@@ -281,9 +281,36 @@ impl Context {
 }
 
 pub(crate) fn validate_request(backend: &Path, request: &Value) -> Result<()> {
+    validate_request_shape(
+        backend,
+        request,
+        "devex-clone-source-export",
+        &["mysql", "mysqldump", "node"],
+    )
+}
+
+pub(super) const CANDIDATE_REQUEST: &str = "restore-candidate-direct-export-request";
+
+pub(super) fn validate_candidate_request(backend: &Path, request: &Value) -> Result<()> {
+    validate_request_shape(backend, request, CANDIDATE_REQUEST, &["mysql", "mysqldump"])
+}
+
+pub(super) fn validate_saved_request(backend: &Path, request: &Value) -> Result<()> {
+    if request["kind"] == CANDIDATE_REQUEST {
+        return validate_candidate_request(backend, request);
+    }
+    validate_request(backend, request)
+}
+
+fn validate_request_shape(
+    backend: &Path,
+    request: &Value,
+    kind: &str,
+    tool_keys: &[&str],
+) -> Result<()> {
     let value = exact(request, REQUEST_FIELDS, "源导出请求")?;
     if value.get("format_version").and_then(Value::as_u64) != Some(1)
-        || value.get("kind").and_then(Value::as_str) != Some("devex-clone-source-export")
+        || value.get("kind").and_then(Value::as_str) != Some(kind)
     {
         return Err("源导出请求类型无效".into());
     }
@@ -300,11 +327,7 @@ pub(crate) fn validate_request(backend: &Path, request: &Value) -> Result<()> {
     if maximum == 0 {
         return Err("源导出对象大小上限必须大于零".into());
     }
-    let tools = exact(
-        value.get("tools").unwrap(),
-        &["mysql", "mysqldump", "node"],
-        "源导出外部工具",
-    )?;
+    let tools = exact(value.get("tools").unwrap(), tool_keys, "源导出外部工具")?;
     for item in tools.values() {
         let item = exact(item, &["path", "sha256"], "源导出外部工具")?;
         let path = PathBuf::from(text(item.get("path").unwrap(), "外部工具路径")?);
@@ -514,4 +537,41 @@ fn registration_attempt(run: &Path, number: u64) -> Result<Value> {
         return Err("来源登记必须属于当前 seed-runtime/source-register 运行代次".into());
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod candidate_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn direct_capture_request_kind_cannot_cross_into_legacy_execution() {
+        let candidate = REQUEST_FIELDS
+            .iter()
+            .map(|name| (name.to_string(), Value::Null))
+            .collect::<serde_json::Map<_, _>>();
+        let mut candidate = Value::Object(candidate);
+        candidate["format_version"] = json!(1);
+        candidate["kind"] = json!(CANDIDATE_REQUEST);
+        let root = Path::new(".");
+        assert!(
+            validate_request(root, &candidate)
+                .unwrap_err()
+                .to_string()
+                .contains("源导出请求类型无效")
+        );
+        assert!(
+            validate_saved_request(root, &candidate)
+                .unwrap_err()
+                .to_string()
+                .contains("源导出 ID")
+        );
+        candidate["kind"] = json!("devex-clone-source-export");
+        assert!(
+            validate_candidate_request(root, &candidate)
+                .unwrap_err()
+                .to_string()
+                .contains("源导出请求类型无效")
+        );
+    }
 }

@@ -7,7 +7,9 @@ use super::{inputs, model, native, path, proof, readonly::BackupDatabases, text}
 use crate::Result;
 use inputs::document::{self, Document};
 use native::{
-    export::transport::{SystemTransport, Transport},
+    export::transport::{
+        CommandOutput, CommandSpec, CommandTimeout, StderrDigest, SystemTransport, Transport,
+    },
     resources::common,
     target_verify::guard::Inputs,
 };
@@ -37,25 +39,31 @@ pub(super) fn run(
         "共享导出发布",
     )?;
     let protected = hold_inputs([reference, &raw, &generation, &published])?;
+    if inputs::backup::direct::is_direct(&published.value) {
+        return run_direct(
+            backend,
+            reference,
+            work,
+            request,
+            &inventory,
+            [&raw, &generation, &published],
+            &protected,
+        );
+    }
     let verify_source =
         || verify_source(backend, plan, &inventory, [&raw, &generation, &published]);
     let source = verify_source()?;
     let stopped = || require_stopped(backend, &plan["source"], common::process_identity);
     stopped()?;
-    let databases = BackupDatabases::capture(backend, path(&request["plan"])?, plan, work)?;
-    let storage = objects::Storage {
+    let stage = Stage {
         backend,
-        source: &plan["source"],
+        reference: plan,
+        work,
+        inventory: &inventory,
+        plan_path: path(&request["plan"])?,
         transport: &SystemTransport,
     };
-    databases.verify(&SystemTransport)?;
-    storage.verify_owners(work)?;
-    let root = work.join("backup");
-    fs::create_dir(&root)?;
-    let mut artifacts = dump_databases(&root, plan, &inventory, &databases, &SystemTransport)?;
-    storage.store_buckets(&root, &inventory, &mut artifacts)?;
-    let result = publish(backend, &root, plan, &inventory, artifacts, &source, || {
-        databases.check()?;
+    let result = stage.copy(&source, || {
         stopped()?;
         let verified = verify_source()?;
         protected.check()?;
@@ -63,6 +71,205 @@ pub(super) fn run(
     })?;
     protected.check()?;
     Ok(result)
+}
+
+fn run_direct(
+    backend: &Path,
+    reference: &Document,
+    work: &Path,
+    request: &Value,
+    inventory: &Value,
+    [raw, generation, publication]: [&Document; 3],
+    protected: &Inputs,
+) -> Result<Value> {
+    use crate::recovery::source::evidence::control::candidate_direct::with_stopped;
+    let generation_binding = document::binding(generation);
+    let publication_binding = document::binding(publication);
+    let plan = &reference.value;
+    with_stopped(backend, &generation_binding, |stopped| {
+        let held = direct_payloads(backend, &publication.value["export"])?;
+        let read = || {
+            native::export::candidate_direct::read_published_stopped(
+                backend,
+                &publication_binding,
+                stopped,
+                held.as_ref(),
+            )
+        };
+        let published = read()?;
+        inputs::backup::direct::require_inputs(&published, generation, raw)?;
+        let source = inputs::backup::direct::verify_published(
+            backend,
+            plan,
+            inventory,
+            &generation_binding,
+            &published,
+        )?;
+        let storage = stopped.observe_storage()?;
+        let checkpoint = || {
+            #[cfg(windows)]
+            protected.check_identities()?;
+            #[cfg(not(windows))]
+            protected.checkpoint()?;
+            if stopped.observe_storage()? != storage {
+                return Err("候选备份读取期间原存储或受管角色发生变化".into());
+            }
+            Ok(())
+        };
+        let transport = BackupReads {
+            plan,
+            checkpoint: &checkpoint,
+        };
+        let stage = Stage {
+            backend,
+            reference: plan,
+            work,
+            inventory,
+            plan_path: path(&request["plan"])?,
+            transport: &transport,
+        };
+        let result = stage.copy(&source, || {
+            // Windows 在本次锁内终检原 SQL/对象载荷，后继近端核验复用持有的正文证明。
+            if let Some(held) = &held {
+                held.check_end()?;
+            }
+            let final_origin = read()?;
+            stopped.boundary()?;
+            protected.check()?;
+            inputs::backup::direct::verify_published(
+                backend,
+                plan,
+                inventory,
+                &generation_binding,
+                &final_origin,
+            )
+        })?;
+        protected.check()?;
+        Ok(result)
+    })
+}
+
+fn direct_payloads(
+    backend: &Path,
+    descriptor: &Value,
+) -> Result<Option<native::export::frozen::HeldPayloads>> {
+    #[cfg(windows)]
+    {
+        native::export::frozen::HeldPayloads::open(backend, descriptor).map(Some)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (backend, descriptor);
+        Ok(None)
+    }
+}
+
+struct Stage<'a, T> {
+    backend: &'a Path,
+    reference: &'a Value,
+    work: &'a Path,
+    inventory: &'a Value,
+    plan_path: &'a Path,
+    transport: &'a T,
+}
+
+impl<T: Transport> Stage<'_, T> {
+    fn copy(&self, source: &Value, verify_source: impl FnOnce() -> Result<Value>) -> Result<Value> {
+        let databases =
+            BackupDatabases::capture(self.backend, self.plan_path, self.reference, self.work)?;
+        let storage = objects::Storage {
+            backend: self.backend,
+            source: &self.reference["source"],
+            transport: self.transport,
+        };
+        databases.verify(self.transport)?;
+        storage.verify_owners(self.work)?;
+        let root = self.work.join("backup");
+        fs::create_dir(&root)?;
+        let mut artifacts = dump_databases(
+            &root,
+            self.reference,
+            self.inventory,
+            &databases,
+            self.transport,
+        )?;
+        storage.store_buckets(&root, self.inventory, &mut artifacts)?;
+        publish(
+            self.backend,
+            &root,
+            self.reference,
+            self.inventory,
+            artifacts,
+            source,
+            || {
+                databases.check()?;
+                verify_source()
+            },
+        )
+    }
+}
+
+struct BackupReads<'a> {
+    plan: &'a Value,
+    checkpoint: &'a dyn Fn() -> Result<()>,
+}
+
+impl BackupReads<'_> {
+    fn command(&self, spec: &CommandSpec) -> Result<()> {
+        let args = &spec.args;
+        let mysql = Path::new(text(&self.plan["tools"]["mysql"]["path"])?);
+        let dump = Path::new(text(&self.plan["tools"]["mysqldump"]["path"])?);
+        let read = if spec.program == mysql {
+            use native::target_verify::database::evidence::verification_sql;
+            let identity = verification_sql("identity")?;
+            let ownership = verification_sql("ownership")?;
+            args.last()
+                .is_some_and(|sql| sql == identity || sql == ownership)
+                && args
+                    .get(args.len().saturating_sub(2))
+                    .is_some_and(|flag| flag == "--execute")
+        } else if spec.program == dump {
+            ["--no-create-info", "--skip-lock-tables", "--skip-triggers"]
+                .into_iter()
+                .all(|flag| args.iter().any(|arg| flag == arg))
+        } else {
+            false
+        };
+        if !read || spec.stdin.is_some() {
+            return Err("直建候选备份仅允许两项原已登记 MySQL 工具执行固定只读操作".into());
+        }
+        Ok(())
+    }
+
+    fn checked<R>(&self, read: impl FnOnce() -> Result<R>) -> Result<R> {
+        (self.checkpoint)()?;
+        let result = read();
+        let (result, ()) = CommandTimeout::preserve(result, (self.checkpoint)())?;
+        result
+    }
+}
+
+impl Transport for BackupReads<'_> {
+    fn run(&self, spec: CommandSpec) -> Result<CommandOutput> {
+        self.command(&spec)?;
+        self.checked(|| SystemTransport.run(spec))
+    }
+
+    fn run_mysql_verification(&self, spec: CommandSpec) -> Result<(CommandOutput, StderrDigest)> {
+        self.command(&spec)?;
+        self.checked(|| SystemTransport.run_mysql_verification(spec))
+    }
+
+    fn run_private(&self, _: CommandSpec) -> Result<CommandOutput> {
+        Err("直建候选备份拒绝私有 SQL 执行入口".into())
+    }
+
+    fn s3(&self, request: native::s3::Request) -> Result<Value> {
+        if !matches!(&request.operation, native::s3::Operation::Get { .. }) {
+            return Err("直建候选正式备份只允许读取原对象和归属".into());
+        }
+        self.checked(|| SystemTransport.s3(request))
+    }
 }
 
 fn hold_inputs<const N: usize>(documents: [&Document; N]) -> Result<Inputs> {
@@ -199,3 +406,47 @@ fn publish(
 #[cfg(test)]
 #[path = "../../../../../tests/unit/recovery/source/evidence/reference_workflow/backup.rs"]
 mod tests;
+
+#[cfg(test)]
+mod direct_tests {
+    use super::*;
+    use native::export::transport::StdoutTarget;
+    use std::{cell::Cell, collections::BTreeMap, path::PathBuf, time::Duration};
+
+    #[test]
+    fn direct_backup_read_boundary_checks_failed_reads_and_rejects_unbound_queries() -> Result<()> {
+        let plan =
+            json!({"tools":{"mysql":{"path":"mysql-test"},"mysqldump":{"path":"dump-test"}}});
+        let checks = Cell::new(0);
+        let checkpoint = || {
+            checks.set(checks.get() + 1);
+            Ok(())
+        };
+        let reader = BackupReads {
+            plan: &plan,
+            checkpoint: &checkpoint,
+        };
+        let mut command = CommandSpec {
+            program: PathBuf::from("mysql-test"),
+            args: vec![
+                "--execute".into(),
+                "SELECT @@server_uuid, DATABASE();".into(),
+            ],
+            cwd: PathBuf::new(),
+            environment: BTreeMap::new(),
+            stdin: None,
+            stdout: StdoutTarget::Capture,
+            work_dir: PathBuf::new(),
+            label: "test".into(),
+            timeout: Duration::ZERO,
+        };
+        reader.command(&command)?;
+        command.args[1] = "SELECT 10;".into();
+        assert!(reader.command(&command).is_err());
+        command.program = PathBuf::from("unbound-executable");
+        assert!(reader.command(&command).is_err());
+        assert!(reader.checked::<()>(|| Err("读取结果未知".into())).is_err());
+        assert_eq!(checks.get(), 2);
+        Ok(())
+    }
+}

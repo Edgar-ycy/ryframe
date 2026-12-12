@@ -173,7 +173,7 @@ impl SavedObjectInputs {
             return Err("已保存对象的导出收据在建立保护时变化".into());
         }
         let request = json_io::read(&request_path)?;
-        super::input::validate_request(backend, &request)?;
+        super::input::validate_saved_request(backend, &request)?;
         validate_shape(
             backend,
             &request,

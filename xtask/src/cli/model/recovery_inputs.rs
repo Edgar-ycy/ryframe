@@ -73,6 +73,7 @@ pub(crate) struct ReferenceInputOptions {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CandidateBackupReferenceOptions {
+    pub(crate) candidate_relationship: Option<PathBuf>,
     pub(crate) source_export_result: PathBuf,
     pub(crate) source_generation: PathBuf,
     pub(crate) inventory: PathBuf,

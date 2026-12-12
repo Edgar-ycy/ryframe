@@ -6,6 +6,9 @@ use super::super::{
     warm_effects,
 };
 use super::warm;
+
+#[path = "normal/candidate.rs"]
+pub(super) mod candidate;
 use crate::utc_timestamp::now_rfc3339;
 use crate::{
     Result,

@@ -133,14 +133,7 @@ pub(super) struct Request<'a> {
 
 impl Request<'_> {
     fn verify_full(self, content: impl FnOnce(&Image) -> Result<Value>) -> Result<(Value, Image)> {
-        let snapshot = tree::snapshot(self.backend, self.directory, false)?;
-        let mut image = Image::open(self.directory, &snapshot)?;
-        let value = content(&image)?;
-        image.verify_final_snapshot(self.backend)?;
-        self.verify_descriptor()?;
-        image.check_identities()?;
-        image.mark_receipts_verified();
-        Ok((value, image))
+        verify_full(self.backend, self.directory, self.descriptor, content)
     }
 
     fn verify_held(
@@ -164,6 +157,31 @@ impl Request<'_> {
         common::bound_file(self.backend, self.descriptor, "来源完整像")?;
         Ok(())
     }
+}
+
+pub(super) fn verify_once(
+    backend: &Path,
+    directory: &Path,
+    descriptor: &Value,
+    content: impl FnOnce(&Image) -> Result<Value>,
+) -> Result<Value> {
+    verify_full(backend, directory, descriptor, content).map(|(value, _)| value)
+}
+
+fn verify_full(
+    backend: &Path,
+    directory: &Path,
+    descriptor: &Value,
+    content: impl FnOnce(&Image) -> Result<Value>,
+) -> Result<(Value, Image)> {
+    let snapshot = tree::snapshot(backend, directory, false)?;
+    let mut image = Image::open(directory, &snapshot)?;
+    let value = content(&image)?;
+    image.verify_final_snapshot(backend)?;
+    common::bound_file(backend, descriptor, "来源完整像")?;
+    image.check_identities()?;
+    image.mark_receipts_verified();
+    Ok((value, image))
 }
 
 struct Binding {

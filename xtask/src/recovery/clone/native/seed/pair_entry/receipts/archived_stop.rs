@@ -208,6 +208,7 @@ impl PendingStop {
     pub(super) fn original<'a>(&'a self, owner: &'a Value) -> Result<controller::ArchivedStop<'a>> {
         self.protected.check()?;
         Ok(controller::ArchivedStop {
+            held_guard: None,
             executor: &owner["identity"],
             id: &self.id,
             generation: controller::StopGeneration {
@@ -344,6 +345,7 @@ fn project(
         runtime,
         &frame.runtime.handoff["api_environment"],
         &controller::ArchivedStop {
+            held_guard: None,
             executor: &reservation.executor,
             id: &reservation.id,
             generation: controller::StopGeneration {
@@ -471,6 +473,7 @@ fn read_projected(
         &frame.runtime.runtime,
         &frame.runtime.handoff["api_environment"],
         &controller::ArchivedStop {
+            held_guard: None,
             executor: &reservation.executor,
             id: &reservation.id,
             generation: controller::StopGeneration {

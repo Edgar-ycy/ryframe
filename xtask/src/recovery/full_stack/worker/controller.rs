@@ -246,7 +246,7 @@ fn once(
     if action == "start" {
         super::check_result_deadline(role, deadline)?;
     }
-    let guard = guard(role, directory, Duration::ZERO)?;
+    let guard = bound::ControlGuard::acquire(role, directory, binding)?;
     if binding.is_some() || ci_api {
         bound::require_no_pending(role, directory)?;
     }
@@ -311,7 +311,7 @@ fn once(
         }
         return Ok(result);
     }
-    start(backend, &runtime, &source, &op, guard, deadline)
+    start(backend, &runtime, &source, &op, guard.owned()?, deadline)
 }
 pub(super) fn reserved_start(
     reservation: &super::start::Reservation,

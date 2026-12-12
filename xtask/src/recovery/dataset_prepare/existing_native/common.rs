@@ -207,3 +207,14 @@ pub(super) fn reference_dataset(
     crate::recovery::clone::native::s3::app_configuration::unchanged(snapshots)?;
     Ok(reference["dataset"].clone())
 }
+
+pub(super) fn validate_verification_mode(directory: &Path, warm: Option<bool>) -> Result<()> {
+    if !crate::recovery::inputs::source_runtime::is_verification_directory(directory) {
+        return Err("来源已有数据必须绑定同代验证目录".into());
+    }
+    if crate::recovery::inputs::source_runtime::is_retry_directory(directory) && warm == Some(false)
+    {
+        return Err("来源前置失败接续的生产者仅支持已登记暖态".into());
+    }
+    Ok(())
+}

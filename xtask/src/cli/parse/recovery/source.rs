@@ -9,12 +9,19 @@ use crate::{
 };
 
 use super::super::super::model::{
-    CliError, SOURCE_USAGE, SourceCandidateCaptureOptions, SourceCommand,
-    SourceComparisonCaptureOptions, SourceOperation, SourceVerifyOptions, SourceVerifyRetryOptions,
-    is_source_runtime_output, is_source_runtime_resume_output, is_source_runtime_retry_output,
+    CliError, SOURCE_USAGE, SourceCommand, SourceComparisonCaptureOptions, SourceOperation,
+    SourceVerifyOptions, SourceVerifyRetryOptions, is_source_runtime_output,
+    is_source_runtime_resume_output, is_source_runtime_retry_output,
 };
 
-const NAMED: [&str; 20] = [
+#[path = "source/candidate.rs"]
+mod candidate;
+
+const NAMED: [&str; 24] = [
+    "--review",
+    "--candidate-environment",
+    "--id",
+    "--ledger",
     "--source-generation",
     "--output",
     "--b0-backend",
@@ -78,7 +85,7 @@ pub(super) fn parse(args: &[String]) -> Result<SourceCommand, CliError> {
         return Ok(SourceCommand::VerifyBeforeRetryPlan);
     }
     validate_write(operation, parsed.write)?;
-    build_command(operation, &parsed.values)
+    build_command(operation, &parsed.values, parsed.write)
 }
 
 struct ParsedOptions<'a> {
@@ -152,6 +159,10 @@ fn parse_operation(value: &str) -> Result<SourceOperation, CliError> {
         "verify-before-resume" => Ok(SourceOperation::VerifyBeforeResume),
         "comparison-capture" => Ok(SourceOperation::ComparisonCapture),
         "comparison-verify" => Ok(SourceOperation::ComparisonVerify),
+        "candidate-stop" => Ok(SourceOperation::CandidateStop),
+        "candidate-export" => Ok(SourceOperation::CandidateExport),
+        "candidate-export-inspect" => Ok(SourceOperation::CandidateExportInspect),
+        "candidate-relationship" => Ok(SourceOperation::CandidateRelationship),
         "candidate-capture" => Ok(SourceOperation::CandidateCapture),
         _ => Err(CliError::new(format!(
             "未知 recovery source 子操作：{value}"
@@ -160,11 +171,18 @@ fn parse_operation(value: &str) -> Result<SourceOperation, CliError> {
 }
 
 fn validate_write(operation: SourceOperation, write: bool) -> Result<(), CliError> {
-    let read_only = matches!(operation, SourceOperation::ComparisonVerify);
+    if operation == SourceOperation::CandidateStop {
+        return Ok(());
+    }
+    let read_only = matches!(
+        operation,
+        SourceOperation::ComparisonVerify | SourceOperation::CandidateExportInspect
+    );
     if read_only && write {
-        Err(CliError::new(
-            "source comparison-verify 是只读操作，不接受 --write",
-        ))
+        Err(CliError::new(format!(
+            "source {} 是只读操作，不接受 --write",
+            operation.as_str()
+        )))
     } else if !read_only && !write {
         Err(CliError::new(format!(
             "source {} 会发布验证证据，必须显式传入 --write",
@@ -178,6 +196,7 @@ fn validate_write(operation: SourceOperation, write: bool) -> Result<(), CliErro
 fn build_command(
     operation: SourceOperation,
     values: &BTreeMap<&str, &str>,
+    write: bool,
 ) -> Result<SourceCommand, CliError> {
     match operation {
         SourceOperation::Verify => verify(values),
@@ -186,7 +205,38 @@ fn build_command(
         SourceOperation::VerifyBeforeResume => verify_before_resume(values),
         SourceOperation::ComparisonCapture => comparison_capture(values),
         SourceOperation::ComparisonVerify => comparison_verify(values),
-        SourceOperation::CandidateCapture => candidate_capture(values),
+        SourceOperation::CandidateStop => {
+            ensure_only(values, &["--receipt"], operation.as_str())?;
+            let receipt = local_path(
+                required(values, "--receipt")?,
+                &root_dir(),
+                LocalTestPathKind::ExistingFile,
+                "正式候选来源验证收据",
+            )?;
+            Ok(SourceCommand::CandidateStop { receipt, write })
+        }
+        SourceOperation::CandidateExport => {
+            ensure_only(values, &["--receipt"], operation.as_str())?;
+            let receipt = local_path(
+                required(values, "--receipt")?,
+                &root_dir(),
+                LocalTestPathKind::ExistingFile,
+                "正式候选来源 STOP 收据",
+            )?;
+            Ok(SourceCommand::CandidateExport { receipt })
+        }
+        SourceOperation::CandidateExportInspect => {
+            ensure_only(values, &["--ledger"], operation.as_str())?;
+            let ledger = local_path(
+                required(values, "--ledger")?,
+                &root_dir(),
+                LocalTestPathKind::ExistingDirectory,
+                "候选来源导出账本目录",
+            )?;
+            Ok(SourceCommand::CandidateExportInspect { ledger })
+        }
+        SourceOperation::CandidateRelationship => candidate::relationship(values),
+        SourceOperation::CandidateCapture => candidate::capture(values),
     }
 }
 
@@ -388,61 +438,6 @@ fn comparison_verify(values: &BTreeMap<&str, &str>) -> Result<SourceCommand, Cli
             "来源比较清单",
         )?,
     })
-}
-
-fn candidate_capture(values: &BTreeMap<&str, &str>) -> Result<SourceCommand, CliError> {
-    ensure_only(
-        values,
-        &[
-            "--candidate-backend",
-            "--candidate-frontend",
-            "--candidate-backend-build",
-            "--candidate-backend-environment",
-            "--candidate-frontend-build",
-            "--source-export-result",
-            "--output",
-        ],
-        "candidate-capture",
-    )?;
-    let root = root_dir();
-    let backend = external_directory(required(values, "--candidate-backend")?, "候选后端")?;
-    let frontend = external_directory(required(values, "--candidate-frontend")?, "候选前端")?;
-    Ok(SourceCommand::CandidateCapture(Box::new(
-        SourceCandidateCaptureOptions {
-            backend_build: repository_receipt(
-                required(values, "--candidate-backend-build")?,
-                &root,
-                &backend,
-                LocalTestPathKind::ExistingFile,
-                "候选后端构建收据",
-            )?,
-            backend_environment: local_path(
-                required(values, "--candidate-backend-environment")?,
-                &backend,
-                LocalTestPathKind::ExistingFile,
-                "候选后端构建环境",
-            )?,
-            frontend_build: frontend_receipt(
-                required(values, "--candidate-frontend-build")?,
-                &frontend,
-                "候选前端构建收据",
-            )?,
-            source_export_result: local_path(
-                required(values, "--source-export-result")?,
-                &root,
-                LocalTestPathKind::ExistingFile,
-                "来源导出结果",
-            )?,
-            output: local_path(
-                required(values, "--output")?,
-                &root,
-                LocalTestPathKind::OutputFile,
-                "候选来源清单",
-            )?,
-            backend,
-            frontend,
-        },
-    )))
 }
 
 fn ensure_only(

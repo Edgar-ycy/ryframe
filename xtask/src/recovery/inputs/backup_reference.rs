@@ -40,6 +40,27 @@ fn project(backend: &Path, options: &CandidateBackupReferenceOptions) -> Result<
         stop.path.clone(),
         original.path.clone(),
     ])?;
+    if backup::direct::is_direct(&export.value) {
+        let relationship = options
+            .candidate_relationship
+            .as_deref()
+            .ok_or("直建备份参考缺少同一候选关系")?;
+        let result = project_direct(
+            backend,
+            options,
+            &work,
+            relationship,
+            [&export, &stop, &original],
+        );
+        guard.check()?;
+        for input in [&export, &stop, &original] {
+            input.assert_unchanged()?;
+        }
+        return result;
+    }
+    if options.candidate_relationship.is_some() {
+        return Err("候选直建关系不能替代历史共享导出关系".into());
+    }
     let publication = published::verified(backend, &document::binding(&export), None)?;
     let relation = &publication.source["review_successor"];
     require_candidate_stop(&publication, &document::binding(&stop))?;
@@ -63,13 +84,7 @@ fn project(backend: &Path, options: &CandidateBackupReferenceOptions) -> Result<
     );
     validate_plan(&value, backend)?;
     let protected = protected_paths(&publication, &value, [&export, &stop, &original, &request])?;
-    deny_overlap(&work, &protected)?;
-    if let Some(output) = &options.publication {
-        validate_publication_path(&work, &output.output)?;
-        let output = canonical_path_from_parent(&output.output, "备份参考计划输出")?;
-        deny_overlap(&output, &protected)?;
-        deny_overlap(&output, &[work])?;
-    }
+    require_safe_publication(options, &work, &protected)?;
     let inventory = with_backup_id(&original.value, &value["id"])?;
     inventory::validate(&value, &inventory)?;
     backup::verify_published_source(
@@ -87,6 +102,112 @@ fn project(backend: &Path, options: &CandidateBackupReferenceOptions) -> Result<
         input.assert_unchanged()?;
     }
     Ok(value)
+}
+
+fn project_direct(
+    backend: &Path,
+    options: &CandidateBackupReferenceOptions,
+    work: &Path,
+    relation_path: &Path,
+    [export, stop, original]: [&document::Document; 3],
+) -> Result<Value> {
+    let publication =
+        crate::recovery::clone::native::export::candidate_direct::read_published_with_payloads(
+            backend,
+            &document::binding(export),
+            None,
+        )?;
+    let stopper = document::binding(stop);
+    backup::direct::require_inputs(&publication, stop, original)?;
+    let relation_file = document::read(relation_path, backend, "同源候选备份参考关系")?;
+    let relation =
+        relationship::direct_bound(backend, &document::binding(&relation_file), &publication)?;
+    if relation != relation_file.value {
+        return Err("直建候选备份参考的原关系与已核验文件不同".into());
+    }
+    let candidate = relationship::direct_candidate_environment(backend, &relation)?;
+    let request = super::source::load_candidate(backend, &publication.identity["source_request"])?;
+    if request.value != publication.request {
+        return Err("直建备份参考使用了不同的原来源请求".into());
+    }
+    let source = SourceProjection::load(backend, &request)?;
+    let value = reference_value(
+        &options.id,
+        RestoreInputSide::Candidate,
+        work,
+        &source,
+        candidate.target.clone(),
+    );
+    validate_plan(&value, backend)?;
+    let protected = direct_paths(
+        &value,
+        &relation,
+        [export, stop, original, &request, &relation_file],
+    )?;
+    require_safe_publication(options, work, &protected)?;
+    let inventory = with_backup_id(&original.value, &value["id"])?;
+    inventory::validate(&value, &inventory)?;
+    backup::direct::verify_published(backend, &value, &inventory, &stopper, &publication)?;
+    source.assert_unchanged(backend, &request)?;
+    candidate.check()?;
+    request.assert_unchanged()?;
+    relation_file.assert_unchanged()?;
+    Ok(value)
+}
+
+fn direct_paths(
+    plan: &Value,
+    relation: &Value,
+    [publication, stop, inventory, request, relation_file]: [&document::Document; 5],
+) -> Result<Vec<PathBuf>> {
+    let root = publication
+        .path
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("直建导出缺少固定账本根")?;
+    let mut paths = vec![
+        publication.path.clone(),
+        stop.path.clone(),
+        inventory.path.clone(),
+        request.path.clone(),
+        relation_file.path.clone(),
+        root.to_owned(),
+    ];
+    let stop_root = stop
+        .path
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("直建来源缺少原停止账本")?;
+    paths.push(stop_root.to_owned());
+    let environment =
+        document::binding_shape(&relation["candidate_environment"], "冻结候选私有环境")?;
+    let env = environment
+        .path
+        .parent()
+        .ok_or("冻结候选私有环境缺少目录")?;
+    paths.push(env.to_owned());
+    append_collisions(
+        &mut paths,
+        &relation["collision_projection"],
+        &["seed", "candidate"],
+    )?;
+    append_side_paths(&mut paths, plan)?;
+    Ok(paths)
+}
+
+fn require_safe_publication(
+    options: &CandidateBackupReferenceOptions,
+    work: &Path,
+    protected: &[PathBuf],
+) -> Result<()> {
+    deny_overlap(work, protected)?;
+    if let Some(output) = &options.publication {
+        validate_publication_path(work, &output.output)?;
+        let output = canonical_path_from_parent(&output.output, "备份参考计划输出")?;
+        deny_overlap(&output, protected)?;
+        deny_overlap(&output, &[work.to_owned()])?;
+    }
+    Ok(())
 }
 
 fn require_candidate_stop(publication: &Verified, stop: &Value) -> Result<()> {
@@ -128,32 +249,47 @@ fn protected_paths(
     plan: &Value,
     inputs: [&document::Document; 4],
 ) -> Result<Vec<PathBuf>> {
-    let path = |value: &Value| -> Result<PathBuf> {
-        Ok(PathBuf::from(document::text(
-            value,
-            "正式候选备份受保护路径",
-        )?))
-    };
     let mut protected = inputs
         .into_iter()
-        .map(|document| document.path.clone())
+        .map(|paper| paper.path.clone())
         .collect::<Vec<_>>();
-    protected.push(path(&publication.source["directory"])?);
-    protected.push(path(&publication.identity["review_successor"]["path"])?);
+    protected.push(protected_path(&publication.source["directory"])?);
+    protected.push(protected_path(
+        &publication.identity["review_successor"]["path"],
+    )?);
     let collision = &publication.source["review_successor"]["collision_projection"];
-    for role in ["predecessor", "successor"] {
-        for resource in document::array(&collision[role]["paths"], "正式候选碰撞路径")? {
-            protected.push(path(&resource["identity"])?);
-        }
-    }
-    for role in ["source", "target"] {
-        protected.push(path(&plan[role]["runtime_dir"])?);
-        protected.push(path(&plan[role]["s3"]["configuration"]["directory"])?);
-        for database in document::array(&plan[role]["databases"], "正式候选四库")? {
-            protected.push(path(&database["defaults_file"])?);
-        }
-    }
+    append_collisions(&mut protected, collision, &["predecessor", "successor"])?;
+    append_side_paths(&mut protected, plan)?;
     Ok(protected)
+}
+
+fn protected_path(value: &Value) -> Result<PathBuf> {
+    Ok(PathBuf::from(document::text(
+        value,
+        "正式候选备份受保护路径",
+    )?))
+}
+
+fn append_collisions(paths: &mut Vec<PathBuf>, collision: &Value, roles: &[&str]) -> Result<()> {
+    for role in roles {
+        for resource in document::array(&collision[*role]["paths"], "正式候选碰撞路径")? {
+            paths.push(protected_path(&resource["identity"])?);
+        }
+    }
+    Ok(())
+}
+
+fn append_side_paths(paths: &mut Vec<PathBuf>, plan: &Value) -> Result<()> {
+    for role in ["source", "target"] {
+        paths.push(protected_path(&plan[role]["runtime_dir"])?);
+        paths.push(protected_path(
+            &plan[role]["s3"]["configuration"]["directory"],
+        )?);
+        for database in document::array(&plan[role]["databases"], "正式候选四库")? {
+            paths.push(protected_path(&database["defaults_file"])?);
+        }
+    }
+    Ok(())
 }
 
 fn deny_overlap(path: &Path, protected: &[PathBuf]) -> Result<()> {

@@ -20,6 +20,55 @@ pub(in crate::recovery::source::evidence) fn expected(
     if namespace != NAMESPACE {
         return Err("来源短期 Redis 键计划仅接受原暖态 namespace".into());
     }
+    expected_for(namespace, identities, subjects, ORIGIN_TENANT_SCOPE, 18)
+}
+
+pub(in crate::recovery::source::evidence) fn candidate(
+    namespace: &str,
+    scope: &str,
+    identities: &Value,
+    subjects: &Value,
+) -> Result<BTreeMap<String, (&'static str, i64)>> {
+    crate::recovery::clone::native::resources::common::scope_id(scope)?;
+    if namespace != format!("ryframe:{{{scope}}}:") {
+        return Err("候选短期 Redis 键必须属于实际 seed 命名空间".into());
+    }
+    expected_for(namespace, identities, subjects, scope, 19)
+}
+
+pub(super) fn dataset_rate_keys(
+    namespace: &str,
+    scope: &str,
+    tenants: &Value,
+) -> Result<BTreeSet<String>> {
+    let tenants = document::array(tenants, "候选原数据身份顺序")?;
+    if tenants.len() != ACTORS || namespace != format!("ryframe:{{{scope}}}:") {
+        return Err("候选原数据身份与命名空间不一致".into());
+    }
+    let mut keys = BTreeSet::new();
+    for (index, identity) in tenants.iter().enumerate() {
+        let tenant = document::text(&identity["tenant_id"], "候选原数据租户")?;
+        let username = document::text(&identity["username"], "候选原数据用户名")?.trim();
+        if tenant != tenant_for(scope, index)
+            || username.is_empty()
+            || username.chars().any(char::is_control)
+        {
+            return Err("候选原数据身份顺序或格式不一致".into());
+        }
+        for key in rate_keys(tenant, username, index, 18) {
+            keys.insert(format!("{namespace}v0.5:rate-limit:{key}"));
+        }
+    }
+    Ok(keys)
+}
+
+fn expected_for(
+    namespace: &str,
+    identities: &Value,
+    subjects: &Value,
+    tenant_scope: &str,
+    network: u8,
+) -> Result<BTreeMap<String, (&'static str, i64)>> {
     let identities = document::array(identities, "来源短期 Redis 键计划的血缘身份")?;
     if identities.len() != ACTORS {
         return Err("来源短期 Redis 键计划必须绑定十一项顺序身份".into());
@@ -33,7 +82,10 @@ pub(in crate::recovery::source::evidence) fn expected(
     for (index, (identity, subject)) in identities.iter().zip(plan).enumerate() {
         let tenant = document::text(&identity["tenant_id"], "来源短期键租户")?;
         let user = document::text(&subject["user_id"], "来源短期键用户")?;
-        if tenant != tenant_for(index) || subject["tenant_id"] != tenant || !users.insert(user) {
+        if tenant != tenant_for(tenant_scope, index)
+            || subject["tenant_id"] != tenant
+            || !users.insert(user)
+        {
             return Err("来源短期 Redis 键身份有重复或与血缘执行顺序不符".into());
         }
         let username = document::text(&identity["username"], "来源短期键的血缘用户名")?.trim();
@@ -42,7 +94,7 @@ pub(in crate::recovery::source::evidence) fn expected(
         }
         let snapshot = document::text(&subject["keys"]["snapshot"], "来源授权快照键")?;
         keys.insert(snapshot.to_owned(), ("hash", SNAPSHOT_TTL_MS));
-        for key in rate_keys(tenant, username, index) {
+        for key in rate_keys(tenant, username, index, network) {
             keys.insert(
                 format!("{namespace}v0.5:rate-limit:{key}"),
                 ("string", RATE_TTL_MS),
@@ -55,16 +107,16 @@ pub(in crate::recovery::source::evidence) fn expected(
     Ok(keys)
 }
 
-fn tenant_for(index: usize) -> String {
+fn tenant_for(scope: &str, index: usize) -> String {
     if index == 0 {
         "system".into()
     } else {
-        format!("{ORIGIN_TENANT_SCOPE}-{index:02}")
+        format!("{scope}-{index:02}")
     }
 }
 
-fn rate_keys(tenant: &str, username: &str, index: usize) -> [String; 6] {
-    let ip = format!("198.18.20.{}", index + 1);
+fn rate_keys(tenant: &str, username: &str, index: usize, network: u8) -> [String; 6] {
+    let ip = format!("198.{network}.20.{}", index + 1);
     let principal = principal_digest(tenant, &username.to_lowercase());
     [
         format!("global:ip:{ip}"),
@@ -151,7 +203,9 @@ mod tests {
     }
 
     fn actors() -> (Value, Value) {
-        let tenants: Vec<_> = (0..ACTORS).map(tenant_for).collect();
+        let tenants: Vec<_> = (0..ACTORS)
+            .map(|index| tenant_for(ORIGIN_TENANT_SCOPE, index))
+            .collect();
         let identities: Vec<_> = tenants
             .iter()
             .map(|tenant| json!({"tenant_id":tenant,"username":"  DeMo_Name  "}))

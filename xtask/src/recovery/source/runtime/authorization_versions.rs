@@ -12,7 +12,7 @@ use crate::{
 
 #[path = "authorization_versions/evidence.rs"]
 mod evidence;
-pub(super) use evidence::{capture, read};
+pub(super) use evidence::{capture, capture_candidate, read, read_candidate};
 
 pub(super) type RedisMirrors = BTreeMap<String, String>;
 
@@ -22,6 +22,27 @@ pub(super) struct Captured {
 }
 
 impl Captured {
+    pub(super) fn candidate_mirrors(
+        &self,
+        namespace: &str,
+        subjects: &Value,
+        before: &Value,
+    ) -> Result<RedisMirrors> {
+        let baseline = document::object(&before["existing"], "候选 Redis 完整前像")?;
+        let mut new = self.mirrors(namespace, subjects)?;
+        for (key, expected) in &new {
+            if let Some(entry) = baseline.get(key)
+                && (entry["kind"] != "string"
+                    || !entry["expires_at_ms"].is_null()
+                    || entry["sha256"] != crate::contract::sha256_hex(expected.as_bytes()))
+            {
+                return Err("候选 Redis 原授权值与同代控制库证据不同".into());
+            }
+        }
+        new.retain(|key, _| !baseline.contains_key(key));
+        Ok(new)
+    }
+
     pub(super) fn mirrors(&self, namespace: &str, subjects: &Value) -> Result<RedisMirrors> {
         let plan = model::cache_plan(&json!({"namespace":namespace,"subjects":subjects}))?;
         let mut mirrors = RedisMirrors::new();

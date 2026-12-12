@@ -2,12 +2,13 @@
 use super::{
     super::{documents, environment::Environment, guard::Guard, preparation, receipts, runtime},
     Role,
-    bound::{StopGeneration, require_no_pending},
+    bound::{ControlGuard, StopGeneration, require_no_pending},
     operation, process, tree,
 };
 use crate::{
     Result,
     recovery::clone::native::{
+        lifecycle::lock::ProcessGuard,
         resources::common,
         target_verify::{authority::require_closed, guard::Inputs},
     },
@@ -131,6 +132,7 @@ pub(crate) struct ArchivedStop<'a> {
     pub(crate) executor: &'a Value,
     pub(crate) id: &'a str,
     pub(crate) generation: StopGeneration<'a>,
+    pub(crate) held_guard: Option<&'a ProcessGuard>,
 }
 
 /// 保持角色互斥直到原停止历史发布完毕；这里只读取角色收据和内核状态。
@@ -154,11 +156,14 @@ pub(crate) fn archived_stop_bound(
     if !present(&path)? {
         return Ok(None);
     }
-    let guard = Guard::acquire_existing(role, directory)?;
+    let guard = match stop.held_guard {
+        Some(guard) => ControlGuard::from_held(role, directory, guard)?,
+        None => ControlGuard::Owned(Guard::acquire_existing(role, directory)?),
+    };
     require_no_pending(role, directory)?;
     let environment = Environment::capture(environment)?;
     let archive = Archive::open(parent, path)?;
-    if archive.files.len() != 3 || process::alive(stop.executor)? {
+    if archive.files.len() != 3 || !eligible_executor(stop)? {
         return Err("原停止归档包含其他收据或原执行者仍在运行".into());
     }
     let source = operation::source(directory)?;
@@ -180,6 +185,9 @@ pub(crate) fn archived_stop_bound(
     let check = || {
         require_no_pending(role, directory)?;
         guard.check()?;
+        if stop.held_guard.is_some() && !eligible_executor(stop)? {
+            return Err("归档停止原执行者不再符合持锁或已退出条件".into());
+        }
         environment.check()?;
         archive.check()?;
         protected.check()?;
@@ -196,6 +204,12 @@ pub(crate) fn archived_stop_bound(
     publish()?;
     check()?;
     Ok(Some(frame.result))
+}
+
+fn eligible_executor(stop: &ArchivedStop<'_>) -> Result<bool> {
+    // 同一执行者可在保留原内核互斥时核对本次成功归档。
+    Ok(!process::alive(stop.executor)?
+        || (stop.held_guard.is_some() && process::current()? == *stop.executor))
 }
 
 fn present(path: &Path) -> Result<bool> {

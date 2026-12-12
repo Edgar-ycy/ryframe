@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use crate::recovery::clone::native::export::candidate_direct as candidate_export;
+
 use crate::{
     Result,
     cli::{
@@ -46,6 +48,27 @@ pub(super) fn run(command: &SourceCommand, root: &Path) -> Result<()> {
         }
         SourceCommand::ComparisonVerify { receipt } => {
             evidence::comparison::run_verify(root, receipt)?
+        }
+        SourceCommand::CandidateStop { receipt, write } => {
+            let binding = crate::recovery::clone::native::resources::common::binding(receipt)?;
+            evidence::control::candidate_direct::run(root, &binding, *write)?
+        }
+        SourceCommand::CandidateExport { receipt } => {
+            let binding = crate::recovery::clone::native::resources::common::binding(receipt)?;
+            candidate_export::run(root, &binding)?
+        }
+        SourceCommand::CandidateExportInspect { ledger } => {
+            candidate_export::inspect_complete(root, ledger)?
+        }
+        SourceCommand::CandidateRelationship(options) => {
+            crate::recovery::clone::native::cache::binding::source::relationship::publish_direct(
+                root,
+                &options.review,
+                &options.environment,
+                &options.source_export_result,
+                &options.id,
+                &options.output,
+            )?
         }
         SourceCommand::CandidateCapture(options) => evidence::comparison::publish_candidate(
             root,
@@ -136,6 +159,30 @@ pub(crate) fn validate_command(command: &SourceCommand, root: &Path) -> Result<(
         SourceCommand::ComparisonCapture(options) => validate_capture(options, root),
         SourceCommand::ComparisonVerify { receipt } => {
             local(receipt, root, LocalTestPathKind::ExistingFile)
+        }
+        SourceCommand::CandidateStop { receipt, .. } => {
+            local(receipt, root, LocalTestPathKind::ExistingFile)?;
+            if is_source_runtime_output(receipt) {
+                Ok(())
+            } else {
+                Err("候选来源停止只接受同代 verification/source-runtime.json".into())
+            }
+        }
+        SourceCommand::CandidateExport { receipt } => {
+            local(receipt, root, LocalTestPathKind::ExistingFile)
+        }
+        SourceCommand::CandidateExportInspect { ledger } => {
+            local(ledger, root, LocalTestPathKind::ExistingDirectory)
+        }
+        SourceCommand::CandidateRelationship(options) => {
+            local(&options.review, root, LocalTestPathKind::ExistingFile)?;
+            local(&options.environment, root, LocalTestPathKind::ExistingFile)?;
+            local(
+                &options.source_export_result,
+                root,
+                LocalTestPathKind::ExistingFile,
+            )?;
+            local(&options.output, root, LocalTestPathKind::OutputFile)
         }
         SourceCommand::CandidateCapture(options) => validate_candidate_capture(options, root),
         SourceCommand::Help(_) => Err("source 帮助没有可执行请求".into()),

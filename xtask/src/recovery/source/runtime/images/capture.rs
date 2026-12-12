@@ -7,7 +7,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{document, objects, schema};
+use super::{Authority, document, objects, schema};
 use crate::utc_timestamp::now_rfc3339;
 use crate::{
     Result,
@@ -29,6 +29,37 @@ pub(in crate::recovery::source::evidence) fn run<T: Transport + Sync>(
     source: &Value,
     scope: &Scope,
 ) -> Result<Value> {
+    let run = Path::new(document::text(&source["directory"], "原复制账本")?);
+    let authority = Authority::Copied {
+        predecessor: &source["request"],
+        registration: &source["review_successor"]["source_result"],
+    };
+    collect(resources, context, authority, scope, &|| {
+        resources.storage_identity(run)
+    })
+    .map(|(descriptor, _)| descriptor)
+}
+
+pub(in crate::recovery::source::evidence) fn candidate<T: Transport + Sync>(
+    resources: &Resources<'_, T>,
+    context: &Context,
+    authority: Authority<'_>,
+    scope: &Scope,
+    storage: &dyn Fn() -> Result<Value>,
+) -> Result<(Value, Value)> {
+    if !matches!(authority, Authority::Candidate { .. }) {
+        return Err("候选初始完整像必须使用候选准入证明".into());
+    }
+    collect(resources, context, authority, scope, storage)
+}
+
+fn collect<T: Transport + Sync>(
+    resources: &Resources<'_, T>,
+    context: &Context,
+    authority: Authority<'_>,
+    scope: &Scope,
+    observed_storage: &dyn Fn() -> Result<Value>,
+) -> Result<(Value, Value)> {
     let output = context.output();
     if output != resources.output
         || context.execution_backend != resources.execution
@@ -39,8 +70,7 @@ pub(in crate::recovery::source::evidence) fn run<T: Transport + Sync>(
     }
     (resources.checkpoint)()?;
     fs::create_dir(&output)?;
-    let run = Path::new(document::text(&source["directory"], "原复制账本")?);
-    let storage = resources.storage_identity(run)?;
+    let storage = observed_storage()?;
     let redis_generation = &storage["redis"];
     let redis = resources.redis_state(redis_generation)?;
     let models = schema::models(resources.execution)?;
@@ -77,7 +107,7 @@ pub(in crate::recovery::source::evidence) fn run<T: Transport + Sync>(
         object_owner::owner_proofs(context, resources.transport, &output, "owners-after")?;
     if inventory::logical(&before)? != inventory::logical(&after)?
         || owner_image(&owners)? != owner_image(&repeated)?
-        || resources.storage_identity(run)? != storage
+        || observed_storage()? != storage
         || resources.redis_state(redis_generation)? != redis
         || database::schema_snapshot(context, &models, resources.transport, "after")? != columns
     {
@@ -86,20 +116,15 @@ pub(in crate::recovery::source::evidence) fn run<T: Transport + Sync>(
     let image = json!({"databases":captured["databases"],"schema":columns,
         "objects":object_images(resources.backend, &evidence)?,"owners":owner_image(&owners)?,
         "redis":redis,"storage":storage});
-    let value = receipt(context, source, &image, &evidence, &owners, &repeated)?;
+    let value = receipt(context, authority, &image, &evidence, &owners, &repeated)?;
     scope.assert_unchanged()?;
     (resources.checkpoint)()?;
     document::write_new(&output.join("image.json"), &value)?;
     let binding = common::binding(&output.join("image.json"))?;
-    super::verify(
-        resources.backend,
-        &binding,
-        context.source(),
-        &source["request"],
-        &source["review_successor"]["source_result"],
-    )?;
+    let verified =
+        super::verify_authority(resources.backend, &binding, context.source(), authority)?;
     (resources.checkpoint)()?;
-    Ok(binding)
+    Ok((binding, verified))
 }
 
 fn owner_image(rows: &[Value]) -> Result<Vec<Value>> {
@@ -135,7 +160,7 @@ fn object_images(backend: &Path, descriptors: &[Value]) -> Result<Value> {
 
 fn receipt(
     context: &Context,
-    source: &Value,
+    authority: Authority<'_>,
     image: &Value,
     objects: &[Value],
     owners: &[Value],
@@ -170,14 +195,14 @@ fn receipt(
             common::binding(&output.join(document::text(&row["file"], "ownership 原始文件")?))
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(
-        json!({"format_version":1,"kind":"seed-source-generation-image",
-        "source_registration":source["review_successor"]["source_result"],
+    let (kind, field, original) = authority.fields();
+    let mut value = json!({"format_version":1,"kind":kind,
         "inventory":common::binding(&output.join("databases/inventory.json"))?,"raw_inventories":raw,
         "object_evidence":objects,"owner_evidence":owners,"logical_inventories":phase_bindings("")?,
         "inventory_origins":phase_bindings("-targets")?,"schema_evidence":schemas,"image":image,
-        "image_sha256":digest::plan_hash(image)?,"scale":super::scale(image)?}),
-    )
+        "image_sha256":digest::plan_hash(image)?,"scale":super::scale(image)?});
+    value[field] = original.clone();
+    Ok(value)
 }
 
 /// 由实际读取的同代事实构造采集上下文；配置和环境来自持锁资源窗口。

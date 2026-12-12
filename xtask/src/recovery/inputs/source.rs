@@ -33,6 +33,14 @@ pub(crate) const REQUEST_FIELDS: [&str; 12] = [
     "max_object_bytes",
 ];
 
+const CANDIDATE_REQUEST: &str = "restore-candidate-direct-export-request";
+
+pub(super) fn load_candidate(backend: &Path, descriptor: &Value) -> Result<Document> {
+    let (_, request) = super::document::bound_file(backend, descriptor, "直建候选原导出请求")?;
+    validate_request(backend, &request.value, true)?;
+    Ok(request)
+}
+
 pub(crate) fn load(backend: &Path, descriptor: &Value) -> Result<Document> {
     let (_, document) = super::document::bound_file(backend, descriptor, "共享源导出请求")?;
     validate(backend, &document.value)?;
@@ -40,9 +48,19 @@ pub(crate) fn load(backend: &Path, descriptor: &Value) -> Result<Document> {
 }
 
 pub(crate) fn validate(backend: &Path, request: &Value) -> Result<()> {
+    validate_request(backend, request, false)
+}
+
+fn validate_request(backend: &Path, request: &Value, candidate: bool) -> Result<()> {
+    let original = request;
+    let kind = if candidate {
+        CANDIDATE_REQUEST
+    } else {
+        "devex-clone-source-export"
+    };
     let request = exact(request, &REQUEST_FIELDS, "源导出请求")?;
     if request.get("format_version") != Some(&Value::from(1))
-        || request.get("kind").and_then(Value::as_str) != Some("devex-clone-source-export")
+        || request.get("kind").and_then(Value::as_str) != Some(kind)
     {
         return Err("源导出请求类型无效".into());
     }
@@ -55,7 +73,11 @@ pub(crate) fn validate(backend: &Path, request: &Value) -> Result<()> {
     integer(request.get("max_object_bytes").unwrap(), "对象大小上限")?;
     let tools = exact(
         request.get("tools").unwrap(),
-        &["mysql", "mysqldump", "node"],
+        if candidate {
+            &["mysql", "mysqldump"]
+        } else {
+            &["mysql", "mysqldump", "node"]
+        },
         "源导出工具",
     )?;
     for tool in tools.values() {
@@ -64,8 +86,13 @@ pub(crate) fn validate(backend: &Path, request: &Value) -> Result<()> {
     for field in ["backend_build", "runtime", "producers_registry"] {
         super::document::bound_file(backend, request.get(field).unwrap(), "源导出输入")?;
     }
+    let execution = candidate
+        .then(|| {
+            crate::recovery::clone::native::export::input::execution_backend(backend, original)
+        })
+        .transpose()?;
     let (_, maintenance) = super::document::bound_file(
-        backend,
+        execution.as_deref().unwrap_or(backend),
         request.get("maintenance_build").unwrap(),
         "源维护构建",
     )?;
