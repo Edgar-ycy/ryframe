@@ -58,12 +58,17 @@ pub(super) fn query_paths(
     if commands.iter().any(|item| item != command) {
         return Err("恢复登录审计缺少原同一控制库查询命令".into());
     }
+    let authorization = authorization_command(directory, inputs, &audit_pattern)?;
     let allowed_pattern = regex::Regex::new(&format!("^(?:audit|recovery-audit)/{pattern}$"))?;
     for name in candidates {
         if !allowed_pattern.is_match(name) {
             return Err("恢复登录审计包含未知文件或子目录".into());
         }
         let value = read_record(&relative(directory, name))?;
+        if Some(name) == authorization {
+            check_authorization(&value, command)?;
+            continue;
+        }
         documents::exact(
             &value,
             &["command", "returncode", "error_type", "stdout", "stderr"],
@@ -78,6 +83,71 @@ pub(super) fn query_paths(
             return Err("恢复登录审计改变了原查询命令或记录格式".into());
         }
         allowed.insert(name.into());
+    }
+    Ok(())
+}
+
+// 授权版本查询属于生产者启动前的固定输入，不允许动态补入或用登录审计命令替代。
+fn authorization_command<'a>(
+    directory: &Path,
+    inputs: &'a [Value],
+    pattern: &regex::Regex,
+) -> Result<Option<&'a str>> {
+    const FILE: &str = "audit/authorization-versions.json";
+    if !inputs.iter().any(|row| row["path"] == FILE) {
+        return Ok(None);
+    }
+    let receipt = read_record(&relative(directory, FILE))?;
+    if receipt["kind"] != "restore-source-authorization-versions" || receipt["format_version"] != 1
+    {
+        return Err("来源授权版本收据类别无效".into());
+    }
+    let bound = &receipt["command"];
+    for name in inputs
+        .iter()
+        .filter_map(|row| row["path"].as_str())
+        .filter(|name| pattern.is_match(name))
+    {
+        let path = relative(directory, name);
+        if Path::new(documents::text(&bound["path"], "原授权版本命令")?) == path
+            && descriptor(&path)? == *bound
+        {
+            return Ok(Some(name));
+        }
+    }
+    Err("授权查询命令不属于原生产者输入或已变化".into())
+}
+
+fn check_authorization(value: &Value, command: &Value) -> Result<()> {
+    documents::exact(
+        value,
+        &[
+            "command",
+            "returncode",
+            "error_type",
+            "stdout",
+            "stderr",
+            "stdin_sha256",
+        ],
+        "授权版本控制库查询记录",
+    )?;
+    let digest = |v: &Value| {
+        v.as_str().is_some_and(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+    };
+    let stdout = &value["stdout"];
+    if value["command"] != *command
+        || value["returncode"] != 0
+        || !value["error_type"].is_null()
+        || !value["stderr"].is_string()
+        || !digest(&value["stdin_sha256"])
+        || !(stdout.is_string()
+            || (stdout.as_object().is_some_and(|o| o.len() == 1) && digest(&stdout["sha256"])))
+    {
+        return Err("授权版本控制库查询命令或摘要格式不符".into());
     }
     Ok(())
 }

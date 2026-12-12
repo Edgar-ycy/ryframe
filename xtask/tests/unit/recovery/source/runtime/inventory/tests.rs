@@ -312,3 +312,33 @@ fn reused_database_prefix_rejects_origin_drift_and_requires_a_frozen_manifest() 
 }
 
 use sha2::Digest;
+
+#[test]
+fn frozen_authorization_query_cannot_grant_dynamic_audit_exceptions() {
+    let temporary = fixture();
+    let root = temporary.path();
+    let login = format!("audit/mysql-shared-control-{}.command.json", "a".repeat(32));
+    let auth = format!("audit/mysql-shared-control-{}.command.json", "b".repeat(32));
+    let extra = format!("audit/mysql-shared-control-{}.command.json", "c".repeat(32));
+    let mut query = json!({"command":["mysql","--defaults-file=bound.cnf"],"returncode":0,"error_type":null,"stdout":"rows","stderr":""});
+    write(root, &login, &query);
+    query["stdin_sha256"] = json!("a".repeat(64));
+    query["stdout"] = json!({"sha256":"b".repeat(64)});
+    write(root, &auth, &query);
+    assert!(verify_inputs(root, &inputs(root)).is_err());
+    let proof = "audit/authorization-versions.json";
+    write(
+        root,
+        proof,
+        &json!({"format_version":1,"kind":"restore-source-authorization-versions","command":descriptor(&root.join(&auth)).unwrap()}),
+    );
+    let frozen = inputs(root);
+    verify_inputs(root, &frozen).unwrap();
+    write(root, &extra, &query);
+    assert!(verify_inputs(root, &frozen).is_err());
+    fs::remove_file(root.join(&extra)).unwrap();
+    query["stdout"] = json!({"sha256":"c".repeat(64)});
+    fs::write(root.join(&auth), serde_json::to_vec(&query).unwrap()).unwrap();
+    assert!(verify_inputs(root, &frozen).is_err());
+    assert!(verify_inputs(root, &inputs(root)).is_err());
+}
