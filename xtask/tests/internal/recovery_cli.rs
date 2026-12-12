@@ -306,6 +306,7 @@ fn independent_b1_reference_input_requires_candidate_and_excludes_ordinary_fresh
 #[test]
 fn candidate_backup_reference_uses_only_published_source_and_catalog_inputs() {
     let fixture = RecoveryArgumentFixture::new("candidate-backup-reference");
+    let relation = fixture.file("relationship.json");
     let export = fixture.file("export.json");
     let stop = fixture.file("stop.json");
     let inventory = fixture.file("inventory.json");
@@ -330,7 +331,10 @@ fn candidate_backup_reference_uses_only_published_source_and_catalog_inputs() {
     let parse = |extra: &[&str]| parse_recovery_owned([input.clone(), strings(extra)].concat());
     assert!(matches!(parse(&[]), Ok(RecoveryCommand::Inputs(
         RecoveryInputsCommand::CandidateBackupReference(options)
-    )) if options.publication.is_none()));
+    )) if options.publication.is_none() && options.candidate_relationship.is_none()));
+    assert!(matches!(parse(&["--candidate-relationship", &relation]),
+        Ok(RecoveryCommand::Inputs(RecoveryInputsCommand::CandidateBackupReference(options)))
+        if options.candidate_relationship.as_deref() == Some(std::path::Path::new(&relation))));
     assert!(
         matches!(parse(&["--output", &output, "--write"]), Ok(RecoveryCommand::Inputs(
         RecoveryInputsCommand::CandidateBackupReference(options)
@@ -345,6 +349,13 @@ fn candidate_backup_reference_uses_only_published_source_and_catalog_inputs() {
         strings(&["--output", &output]),
         strings(&["--source-generation", &stop]),
         strings(&["--candidate-backup"]),
+        strings(&["--candidate-relationship", &work]),
+        strings(&[
+            "--candidate-relationship",
+            &relation,
+            "--candidate-relationship",
+            &relation,
+        ]),
     ] {
         assert!(parse_recovery_owned([input.clone(), extra].concat()).is_err());
     }
