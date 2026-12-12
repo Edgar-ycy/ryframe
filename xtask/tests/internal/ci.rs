@@ -199,6 +199,7 @@ fn ci_plan_and_each_independent_job_share_the_same_task_specs() {
         (
             CiCommand::Preflight(Default::default()),
             &[
+                TaskExecutor::FeatureRegistry,
                 TaskExecutor::CargoFormat,
                 TaskExecutor::PythonEnvironment,
                 TaskExecutor::PythonTests,
@@ -323,7 +324,9 @@ fn ci_preflight_parts_partition_the_original_job_and_keep_order() {
     ];
     assert_eq!(ids(&python), python_ids);
     assert_eq!(python.tasks[1].dependencies, ["python.environment"]);
-    assert_eq!(checks.tasks.len(), 5);
+    assert_eq!(checks.tasks.len(), 6);
+    assert_eq!(checks.tasks[0].executor, TaskExecutor::FeatureRegistry);
+    assert_eq!(full.tasks[0].executor, TaskExecutor::FeatureRegistry);
     assert!(
         ids(&checks).into_iter().eq(full_ids
             .iter()

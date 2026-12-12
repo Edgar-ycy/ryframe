@@ -16,6 +16,7 @@ use crate::{
 use super::{FULL_CI_EVENTS, INTEGRATION_PACKAGES, WINDOWS_RUST_GATE_PROFILE};
 
 const PREFLIGHT_TASKS: &[TaskExecutor] = &[
+    TaskExecutor::FeatureRegistry,
     TaskExecutor::CargoFormat,
     TaskExecutor::PythonEnvironment,
     TaskExecutor::PythonTests,

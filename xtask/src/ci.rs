@@ -205,6 +205,18 @@ fn write_github_outputs(plan: &[CiJob]) -> Result<()> {
     Ok(())
 }
 
+fn timed_windows_step(label: &str, run: impl FnOnce() -> Result<()>) -> Result<()> {
+    let start = std::time::Instant::now();
+    println!("Windows 门禁开始：{label}");
+    let result = run();
+    let status = if result.is_ok() { "通过" } else { "失败" };
+    println!(
+        "Windows 门禁{status}：{label}，耗时 {} ms",
+        start.elapsed().as_millis()
+    );
+    result
+}
+
 fn windows_smoke(context: &VerifyExecutionContext) -> Result<()> {
     let jobs = ci_test_jobs_from(
         context.test_jobs,
@@ -212,23 +224,29 @@ fn windows_smoke(context: &VerifyExecutionContext) -> Result<()> {
         std::thread::available_parallelism().map_or(4, usize::from),
     )?;
     for package in ["ryframe", "xtask"] {
+        timed_windows_step(package, || {
+            run_owned(
+                &context.root,
+                "cargo",
+                &windows_check_args(package, &context.targets.backend),
+            )
+        })?;
+    }
+    timed_windows_step("process_windows", || {
         run_owned(
             &context.root,
             "cargo",
-            &windows_check_args(package, &context.targets.backend),
-        )?;
-    }
-    run_owned(
-        &context.root,
-        "cargo",
-        &windows_process_test_args(&context.targets.backend, jobs),
-    )?;
-    resource_workspace_compilation(
-        &context.root,
-        &context.frontend_dir,
-        &context.targets.resource,
-        jobs,
-    )
+            &windows_process_test_args(&context.targets.backend, jobs),
+        )
+    })?;
+    timed_windows_step("资源 Workspace", || {
+        resource_workspace_compilation(
+            &context.root,
+            &context.frontend_dir,
+            &context.targets.resource,
+            jobs,
+        )
+    })
 }
 
 pub(crate) fn windows_check_args(package: &str, target_dir: &str) -> Vec<String> {
