@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Windows independent restores reuse verified frozen SQL dumps and object bodies under the original restore lock, with full verification at both boundaries and continued live checks.
+
 - Tool configuration errors identify the files actually read. Developers can adjust build parallelism in the checked-in tool configuration.
 
 - Moved file storage, file content processing, Excel, and tenant configuration ZIP ports into the adapters crate. The Worker retains its separate image-processing feature boundary.

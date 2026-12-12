@@ -70,7 +70,7 @@ pub(super) fn run(
             |stopped| {
                 run_with_storage(&active, &snapshot, &|| {
                     owner(work, inputs.plan)?;
-                    snapshot.check_runtime(&stopped(None)?)
+                    snapshot.check_runtime(&stopped(Default::default())?)
                 })
             },
         )
@@ -212,7 +212,7 @@ impl Snapshot {
             selection.selected.target.clone(),
         )?;
         let (evidence, _) = match owner {
-            Some(owner) => independent::verify_owned(backend, &frame, owner, None)?,
+            Some(owner) => independent::verify_owned(backend, &frame, owner, Default::default())?,
             None => independent::verify(backend, &frame, None)?,
         };
         verify_independent_projection(

@@ -12,12 +12,15 @@ use crate::{
     recovery::{
         clone::native::{catalog, digest, json as document, sql},
         inputs::document::{Document, bound_file},
-        source::evidence::saved_object_captures,
+        source::evidence::verify_saved_object_captures,
     },
 };
 
 mod facts;
+mod held;
 mod objects;
+
+pub(in crate::recovery) use held::HeldPayloads;
 
 pub(crate) struct FrozenExport {
     pub(crate) request: Value,
@@ -53,7 +56,18 @@ impl FrozenExport {
 
 /// 复核指定冻结导出，不查询源端口、构建新产物或要求源码当前 HEAD。
 pub(crate) fn verify(backend: &Path, descriptor: &Value) -> Result<FrozenExport> {
+    verify_with_payloads(backend, descriptor, None)
+}
+
+pub(in crate::recovery) fn verify_with_payloads(
+    backend: &Path,
+    descriptor: &Value,
+    held: Option<&HeldPayloads>,
+) -> Result<FrozenExport> {
     let inputs = SavedObjectInputs::load(backend, descriptor)?;
+    if let Some(held) = held {
+        held.check(backend, descriptor, &inputs)?;
+    }
     let bound = Evidence::load(&inputs)?;
     let execution = input::execution_backend(backend, &inputs.request)?;
     let catalog = Models::load_saved(&execution)?;
@@ -65,8 +79,8 @@ pub(crate) fn verify(backend: &Path, descriptor: &Value) -> Result<FrozenExport>
         &inputs.export,
         &inputs.root,
     )?;
-    let authority = saved_object_captures(&json!({"backend":backend,"export":descriptor}))?;
-    dumps(&inputs, &catalog)?;
+    let authority = verify_saved_object_captures(backend, descriptor, held)?;
+    dumps(&inputs, &catalog, held)?;
     let captures = objects::verify(
         backend,
         &inputs.root,
@@ -91,6 +105,9 @@ pub(crate) fn verify(backend: &Path, descriptor: &Value) -> Result<FrozenExport>
     }
     inputs.check()?;
     let captures = captures.finish()?;
+    if let Some(held) = held {
+        held.check(backend, descriptor, &inputs)?;
+    }
     Ok(FrozenExport {
         request: inputs.request,
         generation,
@@ -188,10 +205,17 @@ fn receipts(
     Ok([build, maintenance, runtime, api, worker])
 }
 
-fn dumps(inputs: &SavedObjectInputs, models: &Models) -> Result<()> {
+fn dumps(inputs: &SavedObjectInputs, models: &Models, held: Option<&HeldPayloads>) -> Result<()> {
     let source = &inputs.request["source"];
     let dumps = document::array(&inputs.export["databases"], "源数据库转储")?;
     let bound = facts::dumps(source, dumps, &inputs.inventory, models)?;
+    // 同一导出、请求、库存与 catalog 已重验，持有窗口首尾完整解析原 SQL。
+    if let Some(held) = held {
+        for item in bound {
+            held.bound_file(&inputs.root, item)?;
+        }
+        return Ok(());
+    }
     for item in &bound {
         bound_dump(&inputs.root, item)?;
     }

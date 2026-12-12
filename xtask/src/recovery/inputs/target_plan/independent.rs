@@ -8,13 +8,14 @@ use crate::{
     cli::RestoreInputSide,
     local_test_path::{LocalTestPathKind, validate_absolute_path},
     recovery::{
-        clone::native::cache::binding::source::relationship::paths_overlap,
+        clone::native::{
+            cache::binding::source::relationship::paths_overlap, export::frozen::HeldPayloads,
+        },
         fixture_control::portable_path,
         inputs::{
-            backup,
+            RestoreChecks, backup,
             document::{self, Document},
             independent_b1::{Verification, Verified},
-            inventory::HeldArtifacts,
             reference::{self, CheckWorkOwner},
         },
     },
@@ -30,7 +31,7 @@ pub(in crate::recovery) fn verify<'a>(
     frame: &Frame<'a>,
     output: Option<&Path>,
 ) -> Result<(Verified<'a>, Value)> {
-    verify_with(backend, frame, Verification::Unowned(output))
+    verify_with(backend, frame, Verification::Unowned(output), None)
 }
 
 /// 开始登记控制器只重读已发布目标，回调借用本次占有的目录。
@@ -38,7 +39,7 @@ pub(in crate::recovery) fn verify_owned<'a>(
     backend: &'a Path,
     frame: &Frame<'a>,
     check_owner: &'a CheckWorkOwner<'a>,
-    held_backup: Option<&HeldArtifacts>,
+    checks: RestoreChecks<'_>,
 ) -> Result<(Verified<'a>, Value)> {
     if frame.target.is_none() {
         return Err("独立 B1 已占有工作目录只允许重验原正式目标计划".into());
@@ -48,8 +49,9 @@ pub(in crate::recovery) fn verify_owned<'a>(
         frame,
         Verification::Owned {
             owner: check_owner,
-            backup: held_backup,
+            backup: checks.backup,
         },
+        checks.export,
     )
 }
 
@@ -57,6 +59,7 @@ fn verify_with<'a>(
     backend: &'a Path,
     frame: &Frame<'a>,
     verification: Verification<'a, '_>,
+    held_export: Option<&HeldPayloads>,
 ) -> Result<(Verified<'a>, Value)> {
     frame.check()?;
     let [backup_file, sources, arm, fresh, product] = frame.evidence.as_slice() else {
@@ -73,7 +76,7 @@ fn verify_with<'a>(
     let value = capture_independent_b1(backend, &evidence, product)?;
     require_readback(frame.target.as_ref(), &value)?;
     frame.check_bindings(&value)?;
-    backup::verify_frozen_source(backend, &evidence.backup)?;
+    backup::verify_frozen_source_with_payloads(backend, &evidence.backup, held_export)?;
     evidence.verify_sources()?;
     frame.verify_fresh_inventory(backend, &evidence.arm.target_request.document.value)?;
     evidence.check()?;

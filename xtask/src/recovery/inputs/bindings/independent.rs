@@ -49,7 +49,8 @@ pub(in crate::recovery) fn with_completed_target<T>(
     let frame = Frame::published(backend, reference, target.clone())?;
     let completed = CompletedIndependentRestore::read(backend, reference, target, backup)?;
     let check_work = |selected: &Path, projected: &Value| completed.check_work(selected, projected);
-    let (evidence, _) = independent::verify_owned(backend, &frame, &check_work, None)?;
+    let (evidence, _) =
+        independent::verify_owned(backend, &frame, &check_work, Default::default())?;
     let [original_backup, _, _, _, product] = frame.evidence.as_slice() else {
         return Err("独立 B1 数据绑定缺少原目标计划证据".into());
     };

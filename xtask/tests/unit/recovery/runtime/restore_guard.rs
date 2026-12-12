@@ -96,7 +96,7 @@ fn independent_stopped_runtime_refuses_an_ordinary_registered_reference() -> Res
         &inputs,
         None,
         &|_, _| panic!("普通登记不能调用独立工作目录归属回调"),
-        None,
+        RestoreChecks::default(),
     );
     assert_eq!(
         error.unwrap_err().to_string(),
@@ -150,11 +150,12 @@ fn independent_stopped_runtime_rechecks_the_same_owner_before_during_and_after()
     let owner_path = fixture.control.join(REGISTRATION_LOCK).join("owner.json");
     let owner_bytes = std::cell::RefCell::new(None);
     let checks = Cell::new(0);
-    let result = with_independent_owner(
+    let result = with_checked_owner(
         &fixture.control,
         &fixture.binding,
-        |owner, backup| {
-            assert!(backup.is_none());
+        |owner, inputs| {
+            assert!(inputs.backup.is_none());
+            assert!(inputs.export.is_none());
             owner.check()?;
             let bytes = fs::read(&owner_path)?;
             let mut previous = owner_bytes.borrow_mut();
@@ -175,7 +176,7 @@ fn independent_stopped_runtime_rechecks_the_same_owner_before_during_and_after()
         },
         |checkpoint| {
             assert_eq!(checks.get(), 1);
-            assert_eq!(checkpoint(None)?, fixture.binding);
+            assert_eq!(checkpoint(RestoreChecks::default())?, fixture.binding);
             assert_eq!(checks.get(), 2);
             Ok("完成")
         },
@@ -189,7 +190,10 @@ fn independent_stopped_runtime_rechecks_the_same_owner_before_during_and_after()
 #[cfg(windows)]
 #[test]
 fn independent_restore_uses_held_backup_only_inside_owner_even_on_failure() -> Result<()> {
-    use crate::recovery::inputs::domain::{BUCKETS, file_sha256};
+    use crate::recovery::inputs::{
+        domain::{BUCKETS, file_sha256},
+        inventory::HeldArtifacts,
+    };
 
     let fixture = Fixture::new();
     let root = fixture.control.join("evidence/backup");
@@ -206,21 +210,28 @@ fn independent_restore_uses_held_backup_only_inside_owner_even_on_failure() -> R
     }
     let manifest = json!({"databases":[],"artifacts":artifacts});
     let calls = Cell::new(0);
-    let error = with_independent_owner(
+    let error = with_checked_owner(
         &fixture.control,
         &fixture.binding,
-        |owner, backup| {
+        |owner, inputs| {
             owner.check()?;
             let call = calls.replace(calls.get() + 1);
-            assert_eq!(backup.is_some(), call == 1);
-            if let Some(backup) = backup {
+            assert_eq!(inputs.backup.is_some(), call == 1);
+            assert!(inputs.export.is_none());
+            if let Some(backup) = inputs.backup {
                 backup.verify(&root, &manifest)?;
             }
             Ok(())
         },
         |checkpoint| -> Result<()> {
             let backup = HeldArtifacts::open(&root, &manifest)?;
-            assert_eq!(checkpoint(Some(&backup))?, fixture.binding);
+            assert_eq!(
+                checkpoint(RestoreChecks {
+                    backup: Some(&backup),
+                    ..RestoreChecks::default()
+                })?,
+                fixture.binding
+            );
             Err("模拟恢复写入失败".into())
         },
     )

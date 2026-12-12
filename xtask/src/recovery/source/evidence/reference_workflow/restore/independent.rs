@@ -12,6 +12,7 @@ use super::{
     model, path, receipts,
 };
 use crate::recovery::{
+    clone::native::export::frozen::HeldPayloads,
     inputs::{RestoreChecks, inventory::HeldArtifacts},
     runtime::restore_guard::registered_stopped_independent_runtime,
 };
@@ -64,10 +65,10 @@ fn execute(
     request: &Value,
     snapshot: &ApplySnapshot,
     claim: &OwnedWork,
-    checkpoint: &dyn Fn(Option<&HeldArtifacts>) -> Result<Value>,
+    checkpoint: &dyn Fn(RestoreChecks<'_>) -> Result<Value>,
     evidence: &mut Map<String, Value>,
 ) -> Result<Value> {
-    let runtime = checkpoint(None)?;
+    let runtime = checkpoint(RestoreChecks::default())?;
     snapshot.check_runtime(&runtime)?;
     stage.check()?;
     let plan = snapshot.plan();
@@ -103,29 +104,58 @@ fn execute(
             target: &target,
             scope: &scope,
         };
-        #[cfg(windows)]
-        let backup = Some(HeldArtifacts::open(snapshot.root(), &manifest.value)?);
-        #[cfg(not(windows))]
-        let backup: Option<HeldArtifacts> = None;
-        let checks = RestoreChecks {
-            backup: backup.as_ref(),
-            source: None,
-        };
-        let result = window.run(
-            &tasks,
-            &|checks| snapshot.check_runtime(&checkpoint(checks.backup)?),
-            checks,
-            evidence,
-            || snapshot.check_final(stage.backend, request, claim),
-        );
-        combine(
-            result,
-            backup.as_ref().map_or(Ok(()), HeldArtifacts::check_end),
-        )?;
+        run_writes(&window, &tasks, snapshot, checkpoint, evidence, || {
+            snapshot.check_final(stage.backend, request, claim)
+        })?;
         model::restore_result(&json!({
             "record":snapshot.record().value,"bindings":snapshot.bindings(),
             "runtime":runtime,"images":evidence,
         }))
     })();
     storage.finish(combine(result, scope.assert_unchanged()))
+}
+
+fn run_writes(
+    window: &Execution<'_>,
+    tasks: &Value,
+    snapshot: &ApplySnapshot,
+    checkpoint: &dyn Fn(RestoreChecks<'_>) -> Result<Value>,
+    evidence: &mut Map<String, Value>,
+    verify_final: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    #[cfg(windows)]
+    let backup = Some(HeldArtifacts::open(
+        window.inputs.root,
+        &window.inputs.manifest.value,
+    )?);
+    #[cfg(not(windows))]
+    let backup: Option<HeldArtifacts> = None;
+    let result = (|| {
+        #[cfg(windows)]
+        let export = Some(HeldPayloads::open(
+            window.stage.backend,
+            snapshot.source_export(),
+        )?);
+        #[cfg(not(windows))]
+        let export: Option<HeldPayloads> = None;
+        let result = window.run(
+            tasks,
+            &|checks| snapshot.check_runtime(&checkpoint(checks)?),
+            RestoreChecks {
+                backup: backup.as_ref(),
+                export: export.as_ref(),
+                ..RestoreChecks::default()
+            },
+            evidence,
+            verify_final,
+        );
+        combine(
+            result,
+            export.as_ref().map_or(Ok(()), HeldPayloads::check_end),
+        )
+    })();
+    combine(
+        result,
+        backup.as_ref().map_or(Ok(()), HeldArtifacts::check_end),
+    )
 }

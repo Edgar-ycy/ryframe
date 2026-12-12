@@ -1,5 +1,10 @@
 //! 完整像只重读既有对象证据；不向 S3 请求，不赋予当前资源或复制成功资格。
-use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use serde_json::{Value, json};
 
@@ -7,6 +12,7 @@ use crate::{
     Result,
     recovery::clone::native::{
         digest,
+        export::frozen::HeldPayloads,
         input::BUCKETS,
         json as document, metadata,
         resources::common,
@@ -81,7 +87,15 @@ pub(super) fn verify(
     expected: &Value,
     max_bytes: u64,
 ) -> Result<Value> {
-    verify_bound(backend, selected, directory, expected, max_bytes, None)
+    verify_evidence(
+        backend,
+        selected,
+        directory,
+        expected,
+        max_bytes,
+        None,
+        BodyEvidence::File,
+    )
 }
 
 #[cfg(windows)]
@@ -100,28 +114,16 @@ pub(super) fn verify_held(
         expected,
         max_bytes,
         None,
-        Some(image),
+        BodyEvidence::Image(image),
     )
 }
 
-fn verify_bound(
-    backend: &Path,
-    selected: &Value,
-    directory: &Path,
-    expected: &Value,
-    max_bytes: u64,
-    proofs: Option<&mut saved::ProofDigest>,
-) -> Result<Value> {
-    verify_evidence(
-        backend,
-        selected,
-        directory,
-        expected,
-        max_bytes,
-        proofs,
-        #[cfg(windows)]
-        None,
-    )
+#[derive(Clone, Copy)]
+enum BodyEvidence<'a> {
+    File,
+    Export(&'a HeldPayloads),
+    #[cfg(windows)]
+    Image(&'a super::held::Image),
 }
 
 fn verify_evidence(
@@ -131,7 +133,7 @@ fn verify_evidence(
     expected: &Value,
     max_bytes: u64,
     proofs: Option<&mut saved::ProofDigest>,
-    #[cfg(windows)] image: Option<&super::held::Image>,
+    body_evidence: BodyEvidence<'_>,
 ) -> Result<Value> {
     common::local_directory(backend, directory, "完整像对象证据")?;
     reject_failure(directory)?;
@@ -152,15 +154,9 @@ fn verify_evidence(
         .as_u64()
         .filter(|bytes| *bytes <= max_bytes)
         .ok_or("对象大小超过已登记上限")?;
-    let body = common::common_file(backend, &directory.join("object.bin"), "对象采集载荷")?;
-    if fs::metadata(&body)?.len() != bytes {
-        return Err("对象实际载荷大小不等于已登记大小".into());
-    }
+    let body = object_body_path(backend, directory, body_evidence, bytes)?;
     let mut files = evidence_names();
-    #[cfg(windows)]
-    let guard_body = image.is_none();
-    #[cfg(not(windows))]
-    let guard_body = true;
+    let guard_body = matches!(body_evidence, BodyEvidence::File);
     let receipt_paths = || {
         files
             .iter()
@@ -168,9 +164,9 @@ fn verify_evidence(
             .map(|name| directory.join(name))
     };
     #[cfg(windows)]
-    let reuse_receipts = match image {
-        Some(image) => image.reuse_receipts(receipt_paths())?,
-        None => false,
+    let reuse_receipts = match body_evidence {
+        BodyEvidence::Image(image) => image.reuse_receipts(receipt_paths())?,
+        _ => false,
     };
     #[cfg(not(windows))]
     let reuse_receipts = false;
@@ -190,13 +186,12 @@ fn verify_evidence(
     let head = document::read(&directory.join("head-before.json"))?;
     let get = document::read(&directory.join("get.json"))?;
     let repeated = document::read(&directory.join("head-after.json"))?;
-    #[cfg(windows)]
-    let actual = match image {
-        Some(image) => image.object_body(&body, bytes)?,
-        None => digest::file(&body)?,
+    let actual = match body_evidence {
+        BodyEvidence::File => digest::file(&body)?,
+        BodyEvidence::Export(held) => held.body_digest(&body)?,
+        #[cfg(windows)]
+        BodyEvidence::Image(image) => image.object_body(&body, bytes)?,
     };
-    #[cfg(not(windows))]
-    let actual = digest::file(&body)?;
     let calculated = result(
         &request,
         &head,
@@ -221,6 +216,27 @@ fn verify_evidence(
     app_configuration::public_configuration(backend, configuration)?;
     reject_failure(directory)?;
     Ok(calculated)
+}
+
+fn object_body_path(
+    backend: &Path,
+    directory: &Path,
+    body_evidence: BodyEvidence<'_>,
+    bytes: u64,
+) -> Result<PathBuf> {
+    let body = directory.join("object.bin");
+    let body = match body_evidence {
+        BodyEvidence::Export(_) => crate::local_test_path::validate_local_test_path(
+            &body,
+            backend,
+            crate::local_test_path::LocalTestPathKind::ExistingFile,
+        )?,
+        _ => common::common_file(backend, &body, "对象采集载荷")?,
+    };
+    if fs::metadata(&body)?.len() != bytes {
+        return Err("对象实际载荷大小不等于已登记大小".into());
+    }
+    Ok(body)
 }
 
 fn evidence_names() -> Vec<String> {

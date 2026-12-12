@@ -515,7 +515,7 @@ mod tests {
                 &fixture.target_plan,
                 RestoreChecks {
                     backup: Some(&held),
-                    source: None,
+                    ..RestoreChecks::default()
                 },
             )
         };

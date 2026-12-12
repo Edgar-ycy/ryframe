@@ -154,6 +154,11 @@ impl ApplySnapshot {
         self.snapshot.inputs().manifest
     }
 
+    #[cfg(windows)]
+    pub(in super::super) fn source_export(&self) -> &Value {
+        &self.snapshot.inputs().backup_receipt.value["result"]["source_export"]["export"]
+    }
+
     pub(in super::super) fn record(&self) -> &Document {
         &self.record
     }

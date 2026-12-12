@@ -28,7 +28,9 @@ pub(super) mod window;
 pub(super) mod inventory;
 #[path = "images/objects.rs"]
 mod objects;
-pub(in crate::recovery) use objects::saved::request as saved_object_captures;
+pub(in crate::recovery) use objects::saved::{
+    request as saved_object_captures, verify as verify_saved_object_captures,
+};
 pub(in crate::recovery) use objects::{inspect as inspect_object, result as object_capture_result};
 #[path = "images/schema.rs"]
 pub(super) mod schema;

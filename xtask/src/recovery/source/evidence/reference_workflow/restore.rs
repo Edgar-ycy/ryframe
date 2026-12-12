@@ -203,6 +203,7 @@ impl Stage<'_> {
                 let checks = RestoreChecks {
                     backup: backup.as_ref(),
                     source: source.as_ref(),
+                    ..RestoreChecks::default()
                 };
                 let result = window.run(
                     &tasks,

@@ -49,7 +49,8 @@ pub(in crate::recovery) fn with_begun_independent_target<T>(
     };
     verify_registration(registration, reference, target)?;
     let frame = Frame::published(backend, reference, target.clone())?;
-    let (evidence, _) = independent::verify_owned(backend, &frame, &check_work, None)?;
+    let (evidence, _) =
+        independent::verify_owned(backend, &frame, &check_work, Default::default())?;
     let [backup_receipt, _, _, _, product] = frame.evidence.as_slice() else {
         return Err("独立 B1 原开始登记缺少五项原目标计划证据".into());
     };

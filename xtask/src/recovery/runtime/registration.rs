@@ -31,7 +31,6 @@ use crate::{
             bindings::with_completed_target,
             document::{self, Document},
             independent_b1::Verified,
-            inventory::HeldArtifacts,
             publish::publish_verified,
             reference::{self, CheckWorkOwner},
             target::TargetRequest,
@@ -104,13 +103,13 @@ pub(super) fn verify_independent_not_started(
     target: &Document,
     registration: &Document,
     check_owner: &CheckWorkOwner<'_>,
-    held_backup: Option<&HeldArtifacts>,
+    checks: RestoreChecks<'_>,
 ) -> Result<()> {
     if !reference::is_independent_b1(&reference.value) {
         return Err("独立 B1 开始登记必须使用原独立参考计划".into());
     }
     let frame = Frame::published(backend, reference, target.clone())?;
-    let (evidence, _) = independent::verify_owned(backend, &frame, check_owner, held_backup)?;
+    let (evidence, _) = independent::verify_owned(backend, &frame, check_owner, checks)?;
     verify_independent_projection(
         backend,
         reference,

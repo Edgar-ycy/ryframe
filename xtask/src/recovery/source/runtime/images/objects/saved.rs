@@ -8,7 +8,7 @@ use crate::{
     Result,
     recovery::clone::native::{
         digest,
-        export::{SavedObjectInputs, bound_relative, inventory},
+        export::{SavedObjectInputs, bound_relative, frozen::HeldPayloads, inventory},
         input::BUCKETS,
         json as document,
     },
@@ -37,8 +37,21 @@ impl ProofDigest {
 pub(in crate::recovery) fn request(args: &Value) -> Result<Value> {
     document::exact(args, &["backend", "export"], "保存对象采集核验请求")?;
     let backend = Path::new(document::text(&args["backend"], "协调后端目录")?);
-    let inputs = SavedObjectInputs::load(backend, &args["export"])?;
-    let result = verify_captures(backend, &inputs);
+    verify(backend, &args["export"], None)
+}
+
+pub(in crate::recovery) fn verify(
+    backend: &Path,
+    descriptor: &Value,
+    held: Option<&HeldPayloads>,
+) -> Result<Value> {
+    let inputs = SavedObjectInputs::load(backend, descriptor)?;
+    let result = (|| {
+        if let Some(held) = held {
+            held.require_binding(backend, descriptor, &inputs)?;
+        }
+        verify_captures(backend, &inputs, held)
+    })();
     let checked = inputs.check();
     match (result, checked) {
         (Ok(proofs), Ok(())) => Ok(proofs.response()),
@@ -49,7 +62,11 @@ pub(in crate::recovery) fn request(args: &Value) -> Result<Value> {
     }
 }
 
-fn verify_captures(backend: &Path, inputs: &SavedObjectInputs) -> Result<ProofDigest> {
+fn verify_captures(
+    backend: &Path,
+    inputs: &SavedObjectInputs,
+    held: Option<&HeldPayloads>,
+) -> Result<ProofDigest> {
     let source = &inputs.request["source"];
     let scope = document::text(&source["scope_id"], "来源 scope")?;
     let prefix = format!("{scope}/");
@@ -88,7 +105,15 @@ fn verify_captures(backend: &Path, inputs: &SavedObjectInputs) -> Result<ProofDi
             let binding = expected
                 .remove(&(name.to_owned(), logical_key.to_owned()))
                 .ok_or("源对象导出重复或超出完整 inventory")?;
-            verify_entry(backend, inputs, entry, name, &binding, max, &mut proofs)?;
+            verify_entry(
+                backend,
+                inputs,
+                entry,
+                name,
+                &binding,
+                max,
+                (&mut proofs, held),
+            )?;
         }
     }
     if buckets.len() != BUCKETS.len() || !expected.is_empty() {
@@ -104,7 +129,7 @@ fn verify_entry(
     bucket: &str,
     expected: &Value,
     max: u64,
-    proofs: &mut ProofDigest,
+    (proofs, held): (&mut ProofDigest, Option<&HeldPayloads>),
 ) -> Result<()> {
     let root = &inputs.root;
     let receipt_name = document::text(&entry["capture"]["file"], "对象采集路径")?;
@@ -112,7 +137,10 @@ fn verify_entry(
     let directory = receipt.parent().ok_or("对象采集缺少目录")?;
     let artifact = &entry["artifact"];
     document::exact(artifact, &["file", "bytes", "sha256"], "源导出对象载荷")?;
-    let body = digest::safe_file(root, document::text(&artifact["file"], "对象载荷路径")?)?;
+    let body = match held {
+        Some(held) => held.bound_file(root, artifact)?,
+        None => digest::safe_file(root, document::text(&artifact["file"], "对象载荷路径")?)?,
+    };
     if receipt.file_name().and_then(|name| name.to_str()) != Some("capture.json")
         || directory == root
         || body != directory.join("object.bin")
@@ -120,13 +148,14 @@ fn verify_entry(
     {
         return Err("对象字节与采集收据不属于同一明确目录".into());
     }
-    let value = super::verify_bound(
+    let value = super::verify_evidence(
         backend,
         &inputs.request["source"],
         directory,
         expected,
         max,
         Some(proofs),
+        held.map_or(super::BodyEvidence::File, super::BodyEvidence::Export),
     )?;
     if value["bucket"] != bucket
         || value["key"] != entry["key"]

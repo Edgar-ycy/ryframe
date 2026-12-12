@@ -11,21 +11,36 @@ use super::{
     inventory::{self, HeldArtifacts},
     source,
 };
+use crate::recovery::clone::native::export::frozen::{self, HeldPayloads};
 use crate::{Result, utc_timestamp::UtcOrderKey};
 
 pub(crate) fn verify_frozen_source(backend: &Path, backup: &Backup) -> Result<()> {
+    verify_frozen_source_with_payloads(backend, backup, None)
+}
+
+pub(super) fn verify_frozen_source_with_payloads(
+    backend: &Path,
+    backup: &Backup,
+    held: Option<&HeldPayloads>,
+) -> Result<()> {
     let result = &backup.result;
     let mut inventory = object(&backup.manifest, "备份清单")?.clone();
     for field in ["completed_at", "retention_until", "artifacts"] {
         inventory.remove(field);
     }
-    let verified = verify_source(
+    let published = crate::recovery::source::evidence::comparison::published::verified(
+        backend,
+        &result["source_export"]["result"],
+        None,
+    )?;
+    let verified = verify_published_source_with_payloads(
         backend,
         &result["reference_plan"],
         &Value::Object(inventory),
         &result["source_generation"],
-        &result["source_export"]["result"],
+        &published,
         false,
+        held,
     )?;
     if verified["source_export"] != result["source_export"] {
         return Err("备份引用的共享导出与已发布来源不同".into());
@@ -55,13 +70,25 @@ pub(super) fn verify_published_source(
     published: &crate::recovery::source::evidence::comparison::published::Verified,
     live: bool,
 ) -> Result<Value> {
-    use crate::recovery::{
-        clone::native::export, source::evidence::reference_workflow::proof::backup_source,
-    };
+    verify_published_source_with_payloads(
+        backend, plan, inventory, generation, published, live, None,
+    )
+}
+
+fn verify_published_source_with_payloads(
+    backend: &Path,
+    plan: &Value,
+    inventory: &Value,
+    generation: &Value,
+    published: &crate::recovery::source::evidence::comparison::published::Verified,
+    live: bool,
+    held: Option<&HeldPayloads>,
+) -> Result<Value> {
+    use crate::recovery::source::evidence::reference_workflow::proof::backup_source;
     if live {
         published.check_live(backend)?;
     }
-    let exported = export::frozen::verify(backend, &published.identity["export"])?;
+    let exported = frozen::verify_with_payloads(backend, &published.identity["export"], held)?;
     let read = |descriptor, label| super::document::bound_file(backend, descriptor, label);
     let (_, request) = read(&published.identity["source_request"], "正式备份原来源请求")?;
     if request.value != exported.request {

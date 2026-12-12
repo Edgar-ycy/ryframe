@@ -72,7 +72,7 @@ mod verification_attempt;
 #[path = "runtime/warm_effects.rs"]
 mod warm_effects;
 
-pub(in crate::recovery) use images::saved_object_captures;
+pub(in crate::recovery) use images::verify_saved_object_captures;
 pub(in crate::recovery) use images::{inspect_object, object_capture_result};
 pub(crate) use ready::policy::cache_transaction::cleanup as cleanup_source_cache;
 pub(crate) use running::history::cache_port::dispatch as cache_history;
@@ -222,7 +222,7 @@ fn dispatch(request: &Value) -> Result<Value> {
         Some("source-runtime-stopped") => stopped::request(args),
         Some("copy-schema-catalog") => schema_catalog(args),
         Some("copy-database-observation") => database_observation(args),
-        Some("copy-saved-object-captures") => saved_object_captures(args),
+        Some("copy-saved-object-captures") => images::saved_object_captures(args),
         Some("copy-source-generation") => {
             crate::recovery::clone::native::export::proof::copy::request(args)
         }

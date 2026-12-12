@@ -111,6 +111,14 @@ impl SavedCapture {
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn object_only_export_fixture() -> (impl Sized, PathBuf, Value) {
+    let fixture = SavedCapture::new();
+    let backend = fixture.fixture.backend.clone();
+    let descriptor = binding(&fixture.root.join("export.json"));
+    (fixture, backend, descriptor)
+}
+
 fn relative_binding(root: &Path, relative: &str) -> Value {
     let mut result = binding(&root.join(relative));
     result.as_object_mut().unwrap().remove("path");

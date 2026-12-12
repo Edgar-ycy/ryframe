@@ -3,8 +3,12 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::{
-    Result, cli::RecoveryInputsCommand,
-    recovery::fixture_control::source_pair::execution::HeldTargetSource,
+    Result,
+    cli::RecoveryInputsCommand,
+    recovery::{
+        clone::native::export::frozen::HeldPayloads,
+        fixture_control::source_pair::execution::HeldTargetSource,
+    },
 };
 
 mod arm;
@@ -34,6 +38,7 @@ pub(crate) mod target_plan;
 pub(in crate::recovery) struct RestoreChecks<'a> {
     pub(in crate::recovery) backup: Option<&'a inventory::HeldArtifacts>,
     pub(in crate::recovery) source: Option<&'a HeldTargetSource>,
+    pub(in crate::recovery) export: Option<&'a HeldPayloads>,
 }
 
 #[cfg(test)]
