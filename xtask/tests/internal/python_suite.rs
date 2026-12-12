@@ -6,6 +6,36 @@ use tempfile::TempDir;
 use super::check::{PYTHON_TEST_ARGS, consumer_context::python, python_suite};
 
 #[test]
+fn suite_isolates_incomplete_git_pairs_and_uses_the_ci_branch() {
+    let keys = [
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+        "Git_Config_Key_5",
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "PATH",
+        "GITHUB_ACTIONS",
+    ];
+    let removed = python_suite::git_overrides(keys.into_iter());
+    assert_eq!(removed, keys[..6]);
+    let mut command = Command::new("git");
+    for key in keys.iter().take(6) {
+        command.env(key, "invalid");
+    }
+    for key in removed {
+        command.env_remove(key);
+    }
+    let output = command
+        .args(["config", "--get", "init.defaultBranch"])
+        .envs(python_suite::GIT_DEFAULTS.iter().copied())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "main");
+}
+
+#[test]
 fn suite_keeps_each_binding_argument_and_every_unittest_selection() {
     let binding = r#"{"path":"D:/中文 工具/xtask.exe","sha256":"fixed"}"#;
     let arguments = python_suite::arguments(Some(binding), false);

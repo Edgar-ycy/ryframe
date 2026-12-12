@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::{Result, process::run as run_process};
+use crate::{Result, process::run_with_env_removed};
 
 use super::{PYTHON_TEST_ARGS, consumer_context::python};
 
@@ -12,7 +12,23 @@ pub(super) fn run(root: &Path, report_test_names: bool) -> Result<()> {
     let binding = crate::rate_limit::tool_binding(&executable)?;
     let arguments = arguments(binding.as_deref(), report_test_names);
     let arguments = arguments.iter().map(String::as_str).collect::<Vec<_>>();
-    run_process(root, program, &arguments)
+    // Windows 测试切换环境时会丢失空值，不能让宿主 Git 配置变成残缺的键值对。
+    let inherited: Vec<_> = std::env::vars_os()
+        .filter_map(|(key, _)| key.into_string().ok())
+        .collect();
+    let removed = git_overrides(inherited.iter().map(String::as_str));
+    run_with_env_removed(root, program, &arguments, GIT_DEFAULTS, &removed)
+}
+
+pub(crate) const GIT_DEFAULTS: &[(&str, &str)] = &[
+    ("GIT_CONFIG_COUNT", "1"),
+    ("GIT_CONFIG_KEY_0", "init.defaultBranch"),
+    ("GIT_CONFIG_VALUE_0", "main"),
+];
+
+pub(crate) fn git_overrides<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    keys.filter(|key| key.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("GIT_")))
+        .collect()
 }
 
 /// 工具描述使用单独参数传递，不进入应用配置或子进程环境。
