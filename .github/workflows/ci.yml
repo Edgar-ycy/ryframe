@@ -64,7 +64,7 @@ jobs:
           --base-sha "${{ github.event.pull_request.base.sha || (github.ref_type == 'branch' && github.event.before) || '' }}"
 
       - name: 检查后端 Rust 字节比例下限
-        run: cargo xtask check language --min-rust-percent 80
+        run: ./target/xtask-run/debug/xtask check language --min-rust-percent 80
 
       - name: 选择快速预检匹配的前端提交
         if: ${{ steps.plan.outputs.preflight == 'true' }}
@@ -74,7 +74,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: >-
-          cargo xtask check ci frontend-source
+          ./target/xtask-run/debug/xtask check ci frontend-source
           --event-name "$EVENT_NAME"
           --event "$GITHUB_EVENT_PATH"
           --base-sha "$BASE_SHA"
@@ -105,7 +105,7 @@ jobs:
       - name: 执行仓库快速预检
         if: ${{ steps.plan.outputs.preflight == 'true' }}
         run: >-
-          cargo xtask check ci preflight --part checks --frontend-dir ../frontend
+          ./target/xtask-run/debug/xtask check ci preflight --part checks --frontend-dir ../frontend
           --base-sha "${{ github.event.pull_request.base.sha || (github.ref_type == 'branch' && github.event.before) || '' }}"
 
   preflight-python:
