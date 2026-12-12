@@ -11,7 +11,8 @@ use super::{
     reference::{self, IndependentWork},
 };
 use crate::{
-    Result, cli::RestoreInputSide,
+    Result,
+    cli::{RestoreInputSide, RestoreSources},
     recovery::fixture_control::successor::arm_input::IndependentB1Receipt,
 };
 
@@ -22,8 +23,7 @@ pub(in crate::recovery) struct Verified<'a> {
     pub(super) reference: Value,
     pub(in crate::recovery) backup: Backup,
     pub(super) backup_document: Document,
-    pub(in crate::recovery) comparison_document: Document,
-    pub(super) comparison: Value,
+    pub(super) sources: RestoreSources<Document>,
     pub(in crate::recovery) arm: IndependentB1Receipt<'a>,
     pub(super) fresh: Fresh,
     initialized: Document,
@@ -33,7 +33,8 @@ impl<'a> Verified<'a> {
     pub(in crate::recovery) fn load(
         backend: &'a Path,
         reference_file: &'a Document,
-        inputs: [&Path; 4],
+        inputs: [&Path; 3],
+        sources: RestoreSources<&Path>,
         side: RestoreInputSide,
         output: Option<&Path>,
     ) -> Result<Self> {
@@ -41,6 +42,7 @@ impl<'a> Verified<'a> {
             backend,
             reference_file,
             inputs,
+            sources,
             side,
             output,
             IndependentWork::Absent,
@@ -50,7 +52,8 @@ impl<'a> Verified<'a> {
     pub(super) fn load_with_work(
         backend: &'a Path,
         reference_file: &'a Document,
-        [backup, comparison, arm, fresh]: [&Path; 4],
+        [backup, arm, fresh]: [&Path; 3],
+        sources: RestoreSources<&Path>,
         side: RestoreInputSide,
         output: Option<&Path>,
         work: IndependentWork<'a>,
@@ -75,9 +78,7 @@ impl<'a> Verified<'a> {
         let backup_document = document::read(backup, backend, "备份收据")?;
         let backup = backup::validate(backend, &reference, &backup_document, None)?;
         require_same_export(arm.source_export(), &backup.result["source_export"])?;
-        let comparison_document = document::read(comparison, backend, "双版本来源清单")?;
-        let comparison = comparison::validate(backend, &comparison_document)?;
-        require_same_export(arm.source_export(), &comparison["source_export"])?;
+        let sources = load_sources(backend, sources, arm.source_export())?;
         let (initialized_binding, initialized) = arm.initialized()?;
         let fresh = fresh::validate(
             backend,
@@ -93,16 +94,31 @@ impl<'a> Verified<'a> {
             reference,
             backup,
             backup_document,
-            comparison_document,
-            comparison,
+            sources,
             arm,
             fresh,
             initialized,
         })
     }
 
-    pub(super) fn product_arm(&self) -> Result<&Value> {
-        comparison::arm(&self.comparison, "candidate")
+    pub(in crate::recovery) fn product_arm(&self) -> Result<&Value> {
+        match &self.sources {
+            RestoreSources::Comparison(document) => comparison::arm(&document.value, "candidate"),
+            RestoreSources::Candidate(document) => comparison::candidate::arm(&document.value),
+        }
+    }
+
+    pub(super) fn verify_sources(&self) -> Result<()> {
+        use crate::recovery::source::evidence::comparison as live;
+        match &self.sources {
+            RestoreSources::Comparison(document) => {
+                live::verify(self.backend, &document.value, true)?;
+            }
+            RestoreSources::Candidate(document) => {
+                live::verify_candidate(self.backend, &document.value)?;
+            }
+        }
+        self.sources.as_ref().value().assert_unchanged()
     }
 
     pub(in crate::recovery) fn reference_plan(&self) -> &Value {
@@ -120,8 +136,22 @@ impl<'a> Verified<'a> {
         self.arm.check()?;
         self.envelope.assert_unchanged()?;
         self.backup_document.assert_unchanged()?;
-        self.comparison_document.assert_unchanged()
+        self.sources.as_ref().value().assert_unchanged()
     }
+}
+
+fn load_sources(
+    backend: &Path,
+    sources: RestoreSources<&Path>,
+    expected_export: &Value,
+) -> Result<RestoreSources<Document>> {
+    let document = document::read(sources.value(), backend, "恢复产品来源清单")?;
+    let validated = match sources {
+        RestoreSources::Comparison(_) => comparison::validate(backend, &document)?,
+        RestoreSources::Candidate(_) => comparison::candidate::validate(backend, &document)?,
+    };
+    require_same_export(expected_export, &validated["source_export"])?;
+    Ok(sources.map(|_| document))
 }
 
 fn reference_location(reference: &Value) -> Result<(&str, &Path)> {

@@ -42,7 +42,7 @@ pub(super) fn validate(value: &Value) -> Result<()> {
     Ok(())
 }
 
-fn export(value: &Value) -> Result<()> {
+pub(super) fn export(value: &Value) -> Result<()> {
     document::exact(
         value,
         &[
@@ -94,7 +94,7 @@ fn export(value: &Value) -> Result<()> {
     Ok(())
 }
 
-fn arm(name: &str, value: &Value, export: &Value) -> Result<()> {
+pub(super) fn arm(name: &str, value: &Value, export: &Value) -> Result<()> {
     document::exact(
         value,
         &[

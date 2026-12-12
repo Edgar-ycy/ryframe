@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::{inputs, path, text};
 use crate::{
     Result,
+    cli::RestoreSources,
     local_test_path::{LocalTestPathKind, validate_local_test_path},
     recovery::{
         fixture_control::successor::arm_target,
@@ -18,7 +19,7 @@ use crate::{
             reference,
             target_plan::{
                 self,
-                evidence::{Frame, NAMES, directory_identity},
+                evidence::{Frame, directory_identity},
                 independent,
             },
         },
@@ -142,11 +143,26 @@ fn read_frame<'a>(backend: &Path, request: &Value, reference: &'a Document) -> R
         let target = document::read(path(target)?, backend, "原正式目标计划")?;
         return Frame::published(backend, reference, target);
     }
-    let [backup, comparison, arm, fresh, product] = NAMES.map(|field| path(&request[field]));
+    let [backup, arm, fresh, product] = [
+        "backup_receipt",
+        "arm_input",
+        "fresh_target_verify",
+        "product_plan",
+    ]
+    .map(|field| path(&request[field]));
+    let sources = match (
+        request.get("comparison_sources"),
+        request.get("candidate_sources"),
+    ) {
+        (Some(value), None) => RestoreSources::Comparison(path(value)?),
+        (None, Some(value)) => RestoreSources::Candidate(path(value)?),
+        _ => return Err("目标计划必须选择恰好一种产品来源".into()),
+    };
     Frame::explicit(
         backend,
         reference,
-        [backup?, comparison?, arm?, fresh?, product?],
+        [backup?, arm?, fresh?, product?],
+        sources,
     )
 }
 
@@ -365,6 +381,8 @@ mod tests {
             "product_plan":product.path,
         });
         let value = json!({
+            "format_version":1,
+            "kind":"restore-reference-target-plan",
             "target_side":"base",
             "comparison_arm":"b0",
             "backup_receipt":document::binding(&receipt),

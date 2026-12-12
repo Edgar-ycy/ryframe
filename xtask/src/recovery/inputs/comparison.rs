@@ -10,6 +10,8 @@ use crate::Result;
 
 use crate::recovery::b0;
 
+pub(in crate::recovery) mod candidate;
+
 const MANIFEST_FIELDS: [&str; 4] = ["format_version", "kind", "source_export", "arms"];
 const ARM_FIELDS: [&str; 8] = [
     "roots",

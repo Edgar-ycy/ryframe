@@ -1,4 +1,4 @@
-//! strict v1 比较来源的唯一实现；正式命令与只读适配器共用此入口。
+//! 双版本比较与独立候选复用源码、构建和共享导出的核验。
 use crate::{
     Result,
     recovery::clone::native::{digest, json as document, resources::common, source},
@@ -12,9 +12,20 @@ use std::{
 mod adapter;
 pub(in crate::recovery) mod arm;
 mod arms;
+mod candidate;
 mod generation;
 pub(in crate::recovery) mod published;
 mod shape;
+
+pub(in crate::recovery) use candidate::{publish_candidate, verify_candidate};
+
+pub(in crate::recovery) struct CandidateArmPaths<'a> {
+    pub(in crate::recovery) backend: &'a Path,
+    pub(in crate::recovery) frontend: &'a Path,
+    pub(in crate::recovery) backend_build: &'a Path,
+    pub(in crate::recovery) backend_environment: &'a Path,
+    pub(in crate::recovery) frontend_build: &'a Path,
+}
 
 /// 同一 seed 账本的发布来源；完整证据与实际目标侧存储各自复核。
 pub(crate) fn shared_export_source(backend: &Path, run: &Path, state: &Value) -> Result<Value> {

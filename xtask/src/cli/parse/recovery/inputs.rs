@@ -4,6 +4,7 @@ use crate::{
     cli::{
         BindingsInputOptions, CliError, ProductInputOptions, RecoveryInputsCommand,
         ReferenceInputMode, ReferenceInputOptions, RestoreInputPublication, RestoreInputSide,
+        RestoreSources,
     },
     local_test_path::{LocalTestPathKind, validate_local_test_path},
     utc_timestamp::rfc3339_order_key,
@@ -20,6 +21,7 @@ struct Options {
     reference_plan: Option<PathBuf>,
     backup_receipt: Option<PathBuf>,
     comparison_sources: Option<PathBuf>,
+    candidate_sources: Option<PathBuf>,
     fault_at: Option<String>,
     target_plan: Option<PathBuf>,
     record: Option<PathBuf>,
@@ -86,6 +88,7 @@ fn set_value(options: &mut Options, name: &str, value: &str) -> Result<(), CliEr
         "--reference-plan" => set_path(&mut options.reference_plan, name, value),
         "--backup-receipt" => set_path(&mut options.backup_receipt, name, value),
         "--comparison-sources" => set_path(&mut options.comparison_sources, name, value),
+        "--candidate-sources" => set_path(&mut options.candidate_sources, name, value),
         "--fault-at" => set_string(&mut options.fault_at, name, value),
         "--target-plan" => set_path(&mut options.target_plan, name, value),
         "--record" => set_path(&mut options.record, name, value),
@@ -130,10 +133,30 @@ fn build_reference(mut options: Options) -> Result<RecoveryInputsCommand, CliErr
 fn build_product(mut options: Options) -> Result<RecoveryInputsCommand, CliError> {
     let reference_plan = input(&mut options.reference_plan, "--reference-plan")?;
     let backup_receipt = input(&mut options.backup_receipt, "--backup-receipt")?;
-    let comparison_sources = input(&mut options.comparison_sources, "--comparison-sources")?;
+    let sources = match (
+        options.comparison_sources.is_some(),
+        options.candidate_sources.is_some(),
+    ) {
+        (true, true) => {
+            return Err(CliError::new(
+                "--candidate-sources 和 --comparison-sources 不能同时指定",
+            ));
+        }
+        (false, true) => RestoreSources::Candidate(input(
+            &mut options.candidate_sources,
+            "--candidate-sources",
+        )?),
+        _ => RestoreSources::Comparison(input(
+            &mut options.comparison_sources,
+            "--comparison-sources",
+        )?),
+    };
     let arm_input = input(&mut options.arm_input, "--arm-input")?;
     let fresh_target_verify = input(&mut options.fresh_target_verify, "--fresh-target-verify")?;
     let side = required(&mut options.side, "--side")?;
+    if matches!(sources, RestoreSources::Candidate(_)) && side != RestoreInputSide::Candidate {
+        return Err(CliError::new("--candidate-sources 只允许 --side candidate"));
+    }
     let id = identifier(&mut options.id, "--id")?;
     let fault_at = required(&mut options.fault_at, "--fault-at")?;
     validate_fault_at(&fault_at)?;
@@ -142,7 +165,7 @@ fn build_product(mut options: Options) -> Result<RecoveryInputsCommand, CliError
     Ok(RecoveryInputsCommand::Product(ProductInputOptions {
         reference_plan,
         backup_receipt,
-        comparison_sources,
+        sources,
         arm_input,
         fresh_target_verify,
         side,
@@ -196,6 +219,7 @@ fn ensure_empty(options: &Options, operation: &str) -> Result<(), CliError> {
         ("--reference-plan", options.reference_plan.is_some()),
         ("--backup-receipt", options.backup_receipt.is_some()),
         ("--comparison-sources", options.comparison_sources.is_some()),
+        ("--candidate-sources", options.candidate_sources.is_some()),
         ("--fault-at", options.fault_at.is_some()),
         ("--target-plan", options.target_plan.is_some()),
         ("--record", options.record.is_some()),

@@ -21,12 +21,12 @@ use super::{
 };
 use crate::{
     Result,
-    cli::{RuntimeSources, RuntimeVerifyOptions},
+    cli::{RestoreSources, RuntimeSources, RuntimeVerifyOptions},
     recovery::{
         clone::native::{json as strict, source},
         fixture_control::services::lifecycle::readonly::process,
         frontend_build::{self, files::StableFile},
-        inputs::{comparison, document, domain},
+        inputs::{comparison, document, domain, target_plan},
     },
 };
 
@@ -157,14 +157,12 @@ fn registered_build_environment(
     backend: &document::Document,
 ) -> Result<Value> {
     let target = inputs.bound(&request["registration"]["target_plan"])?;
-    let comparison = inputs.bound(&target.value["comparison_sources"])?;
+    let binding = target_plan::source_binding(&target.value)?;
+    let source = inputs.bound(binding.value())?;
     let side = strict::text(&target.value["target_side"], "恢复目标侧")?;
-    let arm = comparison::arm(&comparison.value, side)?;
+    let arm = registered_arm(&target.value, &source.value, binding, side)?;
     check(
-        comparison.value["format_version"] == 2
-            && comparison.value["kind"] == "restore-comparison-sources"
-            && target.value["comparison_arm_sha256"] == document::hash(arm)?
-            && arm["roots"]["execution_backend"] == request["roots"]["backend_execution"]
+        arm["roots"]["execution_backend"] == request["roots"]["backend_execution"]
             && arm["execution_sources"]["backend"]["source"]["snapshot"]["head"]
                 == request["authority"]["backend_execution_sha"]
             && arm["builds"]["backend"] == document::binding(backend),
@@ -174,6 +172,30 @@ fn registered_build_environment(
     let binding = document::binding_shape(environment, "已登记后端构建环境")?;
     inputs.protect(&binding.path)?;
     Ok(environment.clone())
+}
+
+fn registered_arm<'a>(
+    target: &Value,
+    source: &'a Value,
+    binding: RestoreSources<&Value>,
+    side: &str,
+) -> Result<&'a Value> {
+    let label = "恢复运行与已登记的单侧后端构建环境不同";
+    let (arm, field) = match binding {
+        RestoreSources::Comparison(_) => {
+            check(
+                source["format_version"] == 2 && source["kind"] == "restore-comparison-sources",
+                label,
+            )?;
+            (comparison::arm(source, side)?, "comparison_arm_sha256")
+        }
+        RestoreSources::Candidate(_) => {
+            check(side == "candidate", label)?;
+            (comparison::candidate::arm(source)?, "candidate_arm_sha256")
+        }
+    };
+    check(target[field] == document::hash(arm)?, label)?;
+    Ok(arm)
 }
 
 fn verify_paths(runtime: &Value, sources: &RuntimeSources, bindings: &Path) -> Result<()> {

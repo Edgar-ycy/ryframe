@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     Result,
-    cli::ProductInputOptions,
+    cli::{ProductInputOptions, RestoreSources},
     recovery::runtime::dataset_authority::reads::Window,
     utc_timestamp::{UtcOrderKey, now_order_key},
 };
@@ -30,11 +30,14 @@ pub(crate) fn build(backend: &Path, options: &ProductInputOptions) -> Result<Val
             .and_then(|()| build_independent_b1(backend, options, &reference, fault));
         return window.finish(result);
     }
+    let RestoreSources::Comparison(comparison) = &options.sources else {
+        return Err("独立候选来源必须使用独立参考计划".into());
+    };
     let chain = chain::load_with_reference(
         backend,
         reference,
         &options.backup_receipt,
-        &options.comparison_sources,
+        comparison,
         &options.arm_input,
         &options.fresh_target_verify,
         options.side.as_str(),
@@ -62,10 +65,10 @@ fn build_independent_b1(
         reference_file,
         [
             &options.backup_receipt,
-            &options.comparison_sources,
             &options.arm_input,
             &options.fresh_target_verify,
         ],
+        options.sources.as_ref().map(|path| path.as_path()),
         options.side,
         options
             .publication

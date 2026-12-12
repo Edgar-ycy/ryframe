@@ -10,7 +10,7 @@ use crate::{
     local_test_path::{LocalTestPathKind, validate_local_test_path},
 };
 
-pub(crate) const USAGE: &str = "cargo xtask check recovery plan --plan <.local-tests 内参考计划> [--target-plan <现有目标计划> | --backup-receipt <文件> --comparison-sources <文件> --arm-input <文件> --fresh-target-verify <文件> --product-plan <文件> [--output <新文件> --write]]\n  cargo xtask check recovery check-dataset --plan <参考计划>\n  cargo xtask check recovery check-existing --plan <参考计划> [--side source|target]\n  cargo xtask check recovery dataset --plan <参考计划> --write\n  cargo xtask check recovery backup --plan <参考计划> --inventory <文件> --source-generation <文件> --source-export-result <文件> --write\n  cargo xtask check recovery restore --plan <参考计划> --backup-root <目录> --record <文件> --target-plan <文件> --runtime-registration <文件> --write\n  cargo xtask check recovery copy --plan <参考计划> --backup-root <目录> --copy-id <ID> --write\n  cargo xtask check recovery damage --plan <参考计划> --backup-root <目录> --artifact <相对路径> [--missing] --write";
+pub(crate) const USAGE: &str = "cargo xtask check recovery plan --plan <.local-tests 内参考计划> [--target-plan <现有目标计划> | --backup-receipt <文件> (--comparison-sources <文件> | --candidate-sources <文件>) --arm-input <文件> --fresh-target-verify <文件> --product-plan <文件> [--output <新文件> --write]]\n  cargo xtask check recovery check-dataset --plan <参考计划>\n  cargo xtask check recovery check-existing --plan <参考计划> [--side source|target]\n  cargo xtask check recovery dataset --plan <参考计划> --write\n  cargo xtask check recovery backup --plan <参考计划> --inventory <文件> --source-generation <文件> --source-export-result <文件> --write\n  cargo xtask check recovery restore --plan <参考计划> --backup-root <目录> --record <文件> --target-plan <文件> --runtime-registration <文件> --write\n  cargo xtask check recovery copy --plan <参考计划> --backup-root <目录> --copy-id <ID> --write\n  cargo xtask check recovery damage --plan <参考计划> --backup-root <目录> --artifact <相对路径> [--missing] --write";
 
 pub(super) fn run(command: &RecoveryReferenceCommand, root: &Path) -> Result<()> {
     if matches!(command, RecoveryReferenceCommand::Help) {
@@ -143,7 +143,11 @@ fn add_target_inputs(
     root: &Path,
 ) -> Result<()> {
     request["backup_receipt"] = json!(input(&inputs.backup_receipt, root, "备份收据")?);
-    request["comparison_sources"] = json!(input(&inputs.comparison_sources, root, "比较来源")?);
+    request[inputs.sources.field()] = json!(input(
+        inputs.sources.as_ref().value(),
+        root,
+        "恢复产品来源"
+    )?);
     request["arm_input"] = json!(input(&inputs.arm_input, root, "arm 输入")?);
     request["fresh_target_verify"] = json!(input(
         &inputs.fresh_target_verify,

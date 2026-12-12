@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Formal restore inputs can bind one candidate build and the unique source export. The historical comparison entry point still validates both versions.
+
 - Add a release candidate check for both commits, versions, formal contracts, and bilingual release entries.
 
 - Pin the Distroless Debian 13 runtime image with the fix for CVE-2026-136270. The deployment gate checks the new digest.

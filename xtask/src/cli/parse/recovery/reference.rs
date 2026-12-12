@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crate::{
     cli::{
         CliError, ExistingReferenceSide, RecoveryReferenceCommand, ReferencePlanAction,
-        ReferencePlanOptions, ReferenceTargetInputs,
+        ReferencePlanOptions, ReferenceTargetInputs, RestoreSources,
     },
     local_test_path::{LocalTestPathKind, validate_local_test_path},
     workspace::root_dir,
@@ -23,6 +23,7 @@ struct Options {
     side: Option<ExistingReferenceSide>,
     backup_receipt: Option<PathBuf>,
     comparison_sources: Option<PathBuf>,
+    candidate_sources: Option<PathBuf>,
     arm_input: Option<PathBuf>,
     fresh_target_verify: Option<PathBuf>,
     product_plan: Option<PathBuf>,
@@ -109,6 +110,7 @@ fn set_value(options: &mut Options, name: &str, value: &str) -> Result<(), CliEr
         "--side" => set_side(&mut options.side, name, value),
         "--backup-receipt" => set_path(&mut options.backup_receipt, name, value),
         "--comparison-sources" => set_path(&mut options.comparison_sources, name, value),
+        "--candidate-sources" => set_path(&mut options.candidate_sources, name, value),
         "--arm-input" => set_path(&mut options.arm_input, name, value),
         "--fresh-target-verify" => set_path(&mut options.fresh_target_verify, name, value),
         "--product-plan" => set_path(&mut options.product_plan, name, value),
@@ -142,9 +144,14 @@ fn build_plan(plan: PathBuf, mut options: Options) -> Result<RecoveryReferenceCo
     if options.missing {
         return Err(CliError::new("--missing 只用于 damage"));
     }
+    if options.comparison_sources.is_some() && options.candidate_sources.is_some() {
+        return Err(CliError::new(
+            "--candidate-sources 和 --comparison-sources 不能同时指定",
+        ));
+    }
     let input_count = [
         options.backup_receipt.is_some(),
-        options.comparison_sources.is_some(),
+        options.comparison_sources.is_some() || options.candidate_sources.is_some(),
         options.arm_input.is_some(),
         options.fresh_target_verify.is_some(),
         options.product_plan.is_some(),
@@ -201,11 +208,19 @@ fn take_target_inputs(options: &mut Options) -> Result<ReferenceTargetInputs, Cl
             "--backup-receipt",
             LocalTestPathKind::ExistingFile,
         )?,
-        comparison_sources: required_path(
-            &mut options.comparison_sources,
-            "--comparison-sources",
-            LocalTestPathKind::ExistingFile,
-        )?,
+        sources: if options.candidate_sources.is_some() {
+            RestoreSources::Candidate(required_path(
+                &mut options.candidate_sources,
+                "--candidate-sources",
+                LocalTestPathKind::ExistingFile,
+            )?)
+        } else {
+            RestoreSources::Comparison(required_path(
+                &mut options.comparison_sources,
+                "--comparison-sources",
+                LocalTestPathKind::ExistingFile,
+            )?)
+        },
         arm_input: required_path(
             &mut options.arm_input,
             "--arm-input",
@@ -396,6 +411,7 @@ fn ensure_empty(options: &Options, operation: &str) -> Result<(), CliError> {
         ("--side", options.side.is_some()),
         ("--backup-receipt", options.backup_receipt.is_some()),
         ("--comparison-sources", options.comparison_sources.is_some()),
+        ("--candidate-sources", options.candidate_sources.is_some()),
         ("--arm-input", options.arm_input.is_some()),
         (
             "--fresh-target-verify",

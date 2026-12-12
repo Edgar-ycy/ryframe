@@ -138,6 +138,8 @@ cargo xtask check recovery clone seed-runtime --operation source-register --run-
 
 用 `cargo xtask check recovery fixture successor arm-input --request <independent-b1-request.json> --run-dir <new-independent-run-directory> --write` 消费已发布的独立请求。登记目录必须位于当前协调工作树的 `.local-tests` 下，父目录已存在，登记目录与复制路径分离。等原共享导出账本中的进行中阶段收尾后再登记。工具持本地登记锁及原独立目标存储锁，核对同一共享导出、原目标初始化和当前存储代次，发布 `manifest.json`、原账本字节快照 `source-state.json`、`intent.json` 和 `result.json`，并保留未确认状态的失败证据。登记目录已存在时保留原件并拒绝重跑。 登记成功后可[预览并发布独立 B1 参考计划](architecture.md#独立-b1-参考计划)。
 
+交付候选可单独登记产品来源。先用 `cargo xtask check recovery source candidate-capture --help` 核对候选前后端工作树、构建收据、后端构建环境及同一共享导出所需的参数，再以 `--output <新来源清单> --write` 发布 `restore-candidate-sources`。在独立参考计划的 `inputs product` 和目标 `plan` 中使用 `--candidate-sources <候选来源清单>`，两处均只使用此来源参数。登记和复核继续消费原 ARM、初始化前像与正式备份。历史双版本演练继续使用 `--comparison-sources`。
+
 | 阶段 | 操作与输出 |
 | --- | --- |
 | `dataset` | Rust 先核对源库归属、已登记 API 和普通租户为空，再通过受管原生子进程按计划时限建立套餐、十个租户、业务记录和关联对象。保存逐条创建证据与 `dataset/result.json`，阶段失败收据保留在 `dataset.json`。已有阶段证据时拒绝重放。 |

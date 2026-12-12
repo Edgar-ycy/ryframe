@@ -1,6 +1,41 @@
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RestoreSources<T = PathBuf> {
+    Comparison(T),
+    Candidate(T),
+}
+
+impl<T> RestoreSources<T> {
+    pub(crate) fn as_ref(&self) -> RestoreSources<&T> {
+        match self {
+            Self::Comparison(value) => RestoreSources::Comparison(value),
+            Self::Candidate(value) => RestoreSources::Candidate(value),
+        }
+    }
+
+    pub(crate) fn map<U>(self, map: impl FnOnce(T) -> U) -> RestoreSources<U> {
+        match self {
+            Self::Comparison(value) => RestoreSources::Comparison(map(value)),
+            Self::Candidate(value) => RestoreSources::Candidate(map(value)),
+        }
+    }
+
+    pub(crate) fn value(self) -> T {
+        match self {
+            Self::Comparison(value) | Self::Candidate(value) => value,
+        }
+    }
+
+    pub(crate) fn field(&self) -> &'static str {
+        match self {
+            Self::Comparison(_) => "comparison_sources",
+            Self::Candidate(_) => "candidate_sources",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RestoreInputSide {
     Base,
     Candidate,
@@ -40,7 +75,7 @@ pub(crate) struct ReferenceInputOptions {
 pub(crate) struct ProductInputOptions {
     pub(crate) reference_plan: PathBuf,
     pub(crate) backup_receipt: PathBuf,
-    pub(crate) comparison_sources: PathBuf,
+    pub(crate) sources: RestoreSources,
     pub(crate) arm_input: PathBuf,
     pub(crate) fresh_target_verify: PathBuf,
     pub(crate) side: RestoreInputSide,
