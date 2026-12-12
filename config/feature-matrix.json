@@ -36,7 +36,8 @@
         "otel",
         "redis-api",
         "redis-client",
-        "spreadsheet"
+        "spreadsheet",
+        "tenant-config-archive"
       ],
       "test_targets": []
     },
