@@ -112,7 +112,7 @@ pub(in crate::recovery) fn read_sealed(
         configuration: &configuration,
         pending: false,
     };
-    let [before, after] = evidence.verify_sealed(&intent, &authority)?;
+    let [_, after] = evidence.verify_sealed(&intent, &authority)?;
     verify_seal(backend, directory, &receipt, &intent["controller"])?;
     common::bound_file(backend, descriptor, "已封口候选正式运行收据")?;
     Ok(VerifiedCandidateRuntime {

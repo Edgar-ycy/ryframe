@@ -35,7 +35,7 @@ impl Metadata {
     }
 }
 
-pub(in crate::recovery) struct HeldPayloads {
+pub(crate) struct HeldPayloads {
     #[cfg(windows)]
     backend: PathBuf,
     #[cfg(windows)]
@@ -58,7 +58,7 @@ pub(in crate::recovery) struct HeldPayloads {
 
 impl HeldPayloads {
     #[cfg(windows)]
-    pub(in crate::recovery) fn open(backend: &Path, descriptor: &Value) -> Result<Self> {
+    pub(crate) fn open(backend: &Path, descriptor: &Value) -> Result<Self> {
         let inputs = SavedObjectInputs::load(backend, descriptor)?;
         let payloads = declared_payloads(&inputs.root, &inputs.export)?;
         let export = inputs.root.join("export.json");
@@ -229,27 +229,29 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::export_native_tests::object_only_export_fixture;
 
     #[test]
-    fn windows_held_export_requires_frozen_authority_and_the_exact_payload_closure() {
-        let (_fixture, backend, descriptor) = object_only_export_fixture();
-        let inputs = SavedObjectInputs::load(&backend, &descriptor).unwrap();
-        let object = &inputs.export["objects"][4]["entries"][0]["artifact"];
-        let body = inputs.root.join(object["file"].as_str().unwrap());
-        let dump = inputs.root.join("db.sql");
+    fn windows_held_export_requires_the_exact_payload_closure() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let body = root.join("object.bin");
+        fs::write(&body, b"data").unwrap();
+        let digest = digest::file(&body).unwrap();
+        let object = json!({"file":"object.bin","bytes":digest.bytes,"sha256":digest.sha256});
+        let mut export = json!({"objects":[{"entries":[{"artifact":object}]}]});
+        let dump = root.join("db.sql");
         fs::write(&dump, b"SELECT 1;\n").unwrap();
         let actual = digest::file(&dump).unwrap();
-        let mut export = inputs.export.clone();
+
         export["databases"] = json!([{"artifact":{
             "file":"db.sql","bytes":actual.bytes,"sha256":actual.sha256,
         }}]);
-        let payloads = declared_payloads(&inputs.root, &export).unwrap();
+        let payloads = declared_payloads(&root, &export).unwrap();
         assert_eq!(payloads.len(), 2);
         let mut duplicate = export.clone();
-        duplicate["databases"][0]["artifact"] = object.clone();
-        assert!(declared_payloads(&inputs.root, &duplicate).is_err());
-        let tree = HeldSourceTree::open(&inputs.root, payloads.keys().cloned(), &[]).unwrap();
+        duplicate["databases"][0]["artifact"] = object;
+        assert!(declared_payloads(&root, &duplicate).is_err());
+        let tree = HeldSourceTree::open(&root, payloads.keys().cloned(), &[]).unwrap();
         assert!(fs::write(&dump, b"SELECT 2;\n").is_err());
         assert!(fs::write(&body, b"same").is_err());
         let unexpected = body.with_extension("new");
@@ -259,9 +261,8 @@ mod tests {
         tree.checkpoint().unwrap();
         drop(tree);
         fs::remove_file(dump).unwrap();
-        assert!(declared_payloads(&inputs.root, &export).is_err());
-        let error = HeldPayloads::open(&backend, &descriptor).err().unwrap();
-        assert!(error.to_string().contains("原始导出证据"), "{error}");
+        assert!(declared_payloads(&root, &export).is_err());
+
         fs::write(body, b"later").unwrap();
     }
 }

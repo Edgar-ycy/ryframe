@@ -34,8 +34,6 @@ mod inventory_tests;
 mod recovery_tests;
 #[path = "export_native/saved_captures.rs"]
 mod saved_captures;
-#[cfg(windows)]
-pub(crate) use saved_captures::object_only_export_fixture;
 #[path = "export_native/schedule_order.rs"]
 mod schedule_order;
 #[path = "export_native/schema.rs"]

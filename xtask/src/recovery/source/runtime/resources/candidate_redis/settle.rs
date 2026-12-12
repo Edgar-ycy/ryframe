@@ -100,10 +100,10 @@ fn read_temporary(
         } else {
             None
         };
-        if let Some((kind, ttl)) = kind {
-            if let Some(bound) = temporary(client, key, now, kind, ttl)? {
-                current.insert((*key).to_owned(), bound);
-            }
+        if let Some((kind, ttl)) = kind
+            && let Some(bound) = temporary(client, key, now, kind, ttl)?
+        {
+            current.insert((*key).to_owned(), bound);
         }
     }
     let mut fingerprints = BTreeSet::new();

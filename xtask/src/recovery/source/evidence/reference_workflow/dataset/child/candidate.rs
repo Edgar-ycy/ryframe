@@ -130,7 +130,7 @@ fn execute<L>(
                 return Err("候选数据生产者没有可信的正常退出".into());
             }
             reason = "候选数据生产者的原句柄或 Job 终态未获确认";
-            let terminal = identity.terminal(&group)?;
+            let terminal = identity.terminal(&group).await?;
             if Instant::now() >= deadline {
                 reason = "候选数据生产者达到阶段时限";
                 return Err("候选数据生产者达到阶段时限".into());
@@ -187,8 +187,9 @@ impl DirectChild {
                 .as_str()
                 .ok_or("候选数据生产者映像未确认")?,
         );
+        let expected_start = created.to_string();
         if created == 0
-            || snapshot["started"] != created.to_string()
+            || snapshot["started"].as_str() != Some(expected_start.as_str())
             || !same_file::is_same_file(executable, image)?
         {
             return Err("候选数据生产者不属于原可执行文件及创建代次".into());
@@ -215,19 +216,29 @@ impl DirectChild {
         Ok(())
     }
 
-    fn terminal(&self, group: &ProcessGroup) -> Result<Value> {
+    async fn terminal(self, group: &ProcessGroup) -> Result<Value> {
         if self.handle.WaitForSingleObject(Some(0))? != co::WAIT::OBJECT_0
             || self.handle.GetExitCodeProcess()? != 0
         {
             return Err("候选数据生产者原句柄未确认零码退出".into());
         }
         let (created, exited) = identity::windows_lifetime(&self.handle, self.pid)?;
-        if created != self.created
-            || exited < created
-            || group.stats()?.active_process_count != 0
-            || !group.members()?.is_empty()
-        {
-            return Err("候选数据生产者原创建代次、退出时间或整树终态不同".into());
+        if created != self.created || exited < created {
+            return Err("候选数据生产者原创建代次或退出时间不同".into());
+        }
+        // 原句柄已确认同代零码退出，Job 的活动计数和成员列表可能稍后才清空。
+        drop(self);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            let active = group.stats()?.active_process_count;
+            let members = group.members()?;
+            if active == 0 && members.is_empty() {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err("候选数据生产者整树终态未清空".into());
+            }
+            time::sleep(Duration::from_millis(10)).await;
         }
         Ok(json!({"code":0, "exited_filetime":exited.to_string(), "job_active_process_count":0}))
     }

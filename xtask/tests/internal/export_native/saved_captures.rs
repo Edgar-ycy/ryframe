@@ -112,11 +112,22 @@ impl SavedCapture {
 }
 
 #[cfg(windows)]
-pub(crate) fn object_only_export_fixture() -> (impl Sized, PathBuf, Value) {
+#[test]
+fn windows_held_export_requires_frozen_authority() {
     let fixture = SavedCapture::new();
-    let backend = fixture.fixture.backend.clone();
     let descriptor = binding(&fixture.root.join("export.json"));
-    (fixture, backend, descriptor)
+    let error = native::export::frozen::HeldPayloads::open(&fixture.fixture.backend, &descriptor)
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("原始导出证据"), "{error}");
+    let object = only_object(&fixture.export);
+    fs::write(
+        fixture
+            .root
+            .join(object["artifact"]["file"].as_str().unwrap()),
+        b"later",
+    )
+    .unwrap();
 }
 
 fn relative_binding(root: &Path, relative: &str) -> Value {

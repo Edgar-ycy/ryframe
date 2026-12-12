@@ -295,7 +295,9 @@ fn candidate_capture_only_accepts_native_candidate_arguments() {
     let fixture = Fixture::new();
     let comparison = comparison_arguments(&fixture);
     let mut arguments = strings(&["check", "recovery", "source", "candidate-capture"]);
-    for pair in comparison[4..comparison.len() - 1].chunks_exact(2) {
+    let (pairs, remainder) = comparison[4..comparison.len() - 1].as_chunks::<2>();
+    assert!(remainder.is_empty());
+    for pair in pairs {
         if let Some(role) = pair[0].strip_prefix("--b1-") {
             arguments.extend([format!("--candidate-{role}"), pair[1].clone()]);
         } else if matches!(pair[0].as_str(), "--source-export-result" | "--output") {

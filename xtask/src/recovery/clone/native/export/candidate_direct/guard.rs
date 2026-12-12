@@ -69,16 +69,21 @@ impl<'a, T: Transport> ReadOnly<'a, T> {
         } else if args.first().is_some_and(|arg| arg == "--config-dir")
             && args.get(1) == Some(&self.config)
         {
-            match (
-                spec.program == self.migrate,
-                spec.program == self.tenant_data,
-                args.get(2).map(String::as_str),
-                args.get(3).map(String::as_str),
-            ) {
-                (true, false, Some("control" | "tenant-data"), Some("verify")) => true,
-                (false, true, Some("backup-inventory" | "target-inventory"), _) => true,
-                _ => false,
-            }
+            matches!(
+                (
+                    spec.program == self.migrate,
+                    spec.program == self.tenant_data,
+                    args.get(2).map(String::as_str),
+                    args.get(3).map(String::as_str),
+                ),
+                (true, false, Some("control" | "tenant-data"), Some("verify"))
+                    | (
+                        false,
+                        true,
+                        Some("backup-inventory" | "target-inventory"),
+                        _
+                    )
+            )
         } else {
             false
         };

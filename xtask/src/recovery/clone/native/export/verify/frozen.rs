@@ -20,7 +20,7 @@ mod facts;
 mod held;
 mod objects;
 
-pub(in crate::recovery) use held::HeldPayloads;
+pub(crate) use held::HeldPayloads;
 
 pub(crate) struct FrozenExport {
     pub(crate) request: Value,
