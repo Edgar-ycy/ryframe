@@ -103,30 +103,24 @@ async fn check_counter(redis: &RedisClient, key: &str, limit: u32, subject: &str
     )))
 }
 
-fn increment(
-    redis: RedisClient,
-    key: String,
-    ttl_seconds: u64,
-) -> impl Future<Output = AppResult<()>> + Send + 'static {
-    async move {
-        let key = redis.scoped_key(&key);
-        let watched = [key.clone()];
-        redis
-            .transaction(&watched, async move |mut connection, mut transaction| {
-                let key = key.clone();
-                let current: Option<String> = connection.get(&key).await?;
-                let next = next_count(current.as_deref())?;
-                // 一次 Redis 写入同时更新计数和过期时间。失联时由事务连接报告错误。
-                if ttl_seconds == 0 {
-                    transaction.del(&key).ignore();
-                } else {
-                    transaction.set_ex(&key, next, ttl_seconds).ignore();
-                }
-                transaction.query_async(&mut connection).await
-            })
-            .await
-            .map_err(redis_unavailable)
-    }
+async fn increment(redis: RedisClient, key: String, ttl_seconds: u64) -> AppResult<()> {
+    let key = redis.scoped_key(&key);
+    let watched = [key.clone()];
+    redis
+        .transaction(&watched, async move |mut connection, mut transaction| {
+            let key = key.clone();
+            let current: Option<String> = connection.get(&key).await?;
+            let next = next_count(current.as_deref())?;
+            // 一次 Redis 写入同时更新计数和过期时间。失联时由事务连接报告错误。
+            if ttl_seconds == 0 {
+                transaction.del(&key).ignore();
+            } else {
+                transaction.set_ex(&key, next, ttl_seconds).ignore();
+            }
+            transaction.query_async(&mut connection).await
+        })
+        .await
+        .map_err(redis_unavailable)
 }
 
 fn next_count(current: Option<&str>) -> redis::RedisResult<i64> {
