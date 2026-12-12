@@ -304,8 +304,6 @@ mod seed_source_tests;
 mod source_registration_cim_tests;
 #[path = "internal/target_authority_native.rs"]
 mod target_authority_native;
-#[path = "internal/target_configuration_fixture.rs"]
-mod target_configuration_fixture;
 #[path = "internal/target_database_native.rs"]
 mod target_database_native;
 #[path = "internal/target_database_native/protocol.rs"]

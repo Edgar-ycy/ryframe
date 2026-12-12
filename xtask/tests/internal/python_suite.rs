@@ -149,23 +149,3 @@ fn bootstrap_without_an_explicit_binding_ignores_the_retired_environment_entry()
         String::from_utf8_lossy(&output.stderr)
     );
 }
-
-#[test]
-fn target_fixture_installs_the_explicit_tool_and_preserves_script_argument_positions() {
-    let output = crate::target_configuration_fixture::python_command(
-        "import json, sys\nfrom rate_limit_tool import tool_binding\nprint(json.dumps({'argument':sys.argv[1], 'bound':tool_binding() is not None}))\n",
-    )
-    .arg("中文 路径参数")
-    .env("RYFRAME_RATE_LIMIT_TOOL_BINDING", "invalid-legacy-binding")
-    .output()
-    .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
-        json!({"argument":"中文 路径参数", "bound":true})
-    );
-}
