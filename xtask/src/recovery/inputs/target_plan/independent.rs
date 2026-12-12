@@ -13,8 +13,9 @@ use crate::{
         inputs::{
             backup,
             document::{self, Document},
-            independent_b1::Verified,
-            reference::{self, CheckWorkOwner, IndependentWork},
+            independent_b1::{Verification, Verified},
+            inventory::HeldArtifacts,
+            reference::{self, CheckWorkOwner},
         },
     },
 };
@@ -29,7 +30,7 @@ pub(in crate::recovery) fn verify<'a>(
     frame: &Frame<'a>,
     output: Option<&Path>,
 ) -> Result<(Verified<'a>, Value)> {
-    verify_with_work(backend, frame, output, IndependentWork::Absent)
+    verify_with(backend, frame, Verification::Unowned(output))
 }
 
 /// 开始登记控制器只重读已发布目标，回调借用本次占有的目录。
@@ -37,18 +38,25 @@ pub(in crate::recovery) fn verify_owned<'a>(
     backend: &'a Path,
     frame: &Frame<'a>,
     check_owner: &'a CheckWorkOwner<'a>,
+    held_backup: Option<&HeldArtifacts>,
 ) -> Result<(Verified<'a>, Value)> {
     if frame.target.is_none() {
         return Err("独立 B1 已占有工作目录只允许重验原正式目标计划".into());
     }
-    verify_with_work(backend, frame, None, IndependentWork::Owned(check_owner))
+    verify_with(
+        backend,
+        frame,
+        Verification::Owned {
+            owner: check_owner,
+            backup: held_backup,
+        },
+    )
 }
 
-fn verify_with_work<'a>(
+fn verify_with<'a>(
     backend: &'a Path,
     frame: &Frame<'a>,
-    output: Option<&Path>,
-    work: IndependentWork<'a>,
+    verification: Verification<'a, '_>,
 ) -> Result<(Verified<'a>, Value)> {
     frame.check()?;
     let [backup_file, sources, arm, fresh, product] = frame.evidence.as_slice() else {
@@ -60,8 +68,7 @@ fn verify_with_work<'a>(
         [&backup_file.path, &arm.path, &fresh.path],
         frame.sources.map(|()| sources.path.as_path()),
         RestoreInputSide::Candidate,
-        output,
-        work,
+        verification,
     )?;
     let value = capture_independent_b1(backend, &evidence, product)?;
     require_readback(frame.target.as_ref(), &value)?;

@@ -14,6 +14,7 @@ use crate::{
     recovery::inputs::{
         RestoreChecks,
         document::{self, Document},
+        inventory::HeldArtifacts,
         reference::CheckWorkOwner,
     },
 };
@@ -38,23 +39,25 @@ pub(in crate::recovery) fn registered_stopped_runtime<T>(
     )
 }
 
-/// 独立 B1 开始登记在同一次本地目录归属和原运行控制锁内核验停机状态。
+/// 独立 B1 在同一目录归属及运行控制锁内核验停机，写入检查点可复用已持有的备份。
 pub(in crate::recovery) fn registered_stopped_independent_runtime<T>(
     backend: &Path,
     registration_path: &Path,
     target_binding: &Value,
     check_work_owner: &CheckWorkOwner<'_>,
-    body: impl FnOnce(&dyn Fn() -> Result<Value>) -> Result<T>,
+    body: impl FnOnce(&dyn Fn(Option<&HeldArtifacts>) -> Result<Value>) -> Result<T>,
 ) -> Result<T> {
     let backend = registration::backend_root(backend)?;
     let mut inputs = Inputs::new(&backend);
     let bound = Bound::read(&backend, registration_path, target_binding, &mut inputs)?;
-    bound.check_independent(&backend, &inputs, None, check_work_owner)?;
+    bound.check_independent(&backend, &inputs, None, check_work_owner, None)?;
     let control = control_root(&backend)?;
     with_independent_owner(
         &control,
         &bound.binding,
-        |owner| bound.check_independent(&backend, &inputs, Some(owner), check_work_owner),
+        |owner, backup| {
+            bound.check_independent(&backend, &inputs, Some(owner), check_work_owner, backup)
+        },
         body,
     )
 }
@@ -121,6 +124,7 @@ impl Bound {
         inputs: &Inputs,
         owner: Option<&Owner>,
         check_work_owner: &CheckWorkOwner<'_>,
+        held_backup: Option<&HeldArtifacts>,
     ) -> Result<()> {
         self.check_with(inputs, owner, || {
             registration::verify_independent_not_started(
@@ -129,6 +133,7 @@ impl Bound {
                 &self.target,
                 &self.registration,
                 check_work_owner,
+                held_backup,
             )
         })
     }
@@ -187,14 +192,21 @@ fn with_checked_owner<T>(
 fn with_independent_owner<T>(
     control: &Path,
     binding: &Value,
-    verify: impl Fn(&Owner) -> Result<()>,
-    body: impl FnOnce(&dyn Fn() -> Result<Value>) -> Result<T>,
+    verify: impl Fn(&Owner, Option<&HeldArtifacts>) -> Result<()>,
+    body: impl FnOnce(&dyn Fn(Option<&HeldArtifacts>) -> Result<Value>) -> Result<T>,
 ) -> Result<T> {
     with_checked_owner(
         control,
         binding,
-        |owner, _| verify(owner),
-        |checkpoint| body(&|| checkpoint(RestoreChecks::default())),
+        |owner, checks| verify(owner, checks.backup),
+        |checkpoint| {
+            body(&|backup| {
+                checkpoint(RestoreChecks {
+                    backup,
+                    source: None,
+                })
+            })
+        },
     )
 }
 
@@ -208,11 +220,11 @@ pub(crate) fn with_fixture_owner<T>(
     with_independent_owner(
         control,
         binding,
-        |owner| {
+        |owner, _| {
             owner.check()?;
             verify()
         },
-        body,
+        |checkpoint| body(&|| checkpoint(None)),
     )
 }
 
