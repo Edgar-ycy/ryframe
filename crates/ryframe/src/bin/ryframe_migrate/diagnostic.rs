@@ -79,6 +79,9 @@ impl Context<'_> {
     }
 
     fn field(&self) -> String {
+        let Some(config) = self.config else {
+            return "配置尚未加载完成，请根据原因链定位错误".into();
+        };
         if self.command == "control export-sql" {
             return "bootstrap.admin_password / --output".into();
         }
@@ -89,14 +92,13 @@ impl Context<'_> {
                 "database.primary".into()
             };
         };
-        if let Some((index, value)) = self.config.and_then(|config| {
-            config
-                .tenant_data
-                .targets
-                .iter()
-                .enumerate()
-                .find(|(_, item)| item.key == target)
-        }) {
+        if let Some((index, value)) = config
+            .tenant_data
+            .targets
+            .iter()
+            .enumerate()
+            .find(|(_, item)| item.key == target)
+        {
             return if value.kind == TenantDatabaseTargetKind::Control {
                 format!("tenant_data.targets[{index}] / database.primary")
             } else {

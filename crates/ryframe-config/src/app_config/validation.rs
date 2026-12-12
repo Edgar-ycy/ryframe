@@ -33,7 +33,7 @@ impl AppConfig {
             .map_err(AppError::Config)?;
         if ryframe_kernel::SnowflakeWorkerId::new(self.snowflake_worker_id).is_none() {
             return Err(AppError::Config(format!(
-                "Snowflake worker ID 必须在 0~{} 之间，当前值: {}",
+                "snowflake_worker_id：Snowflake worker ID 必须在 0~{} 之间，当前值: {}",
                 ryframe_kernel::MAX_SNOWFLAKE_WORKER_ID,
                 self.snowflake_worker_id
             )));

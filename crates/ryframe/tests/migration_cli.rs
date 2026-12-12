@@ -536,6 +536,36 @@ fn invalid_configured_password_never_appears_in_export_diagnostics_or_output() {
 }
 
 #[test]
+fn invalid_worker_id_reports_the_configuration_cause_before_selecting_database_fields() {
+    let root = directory();
+    let config = root.path().join("config");
+    configuration_fixture::write_configuration(&config, 8080, 9091, None);
+    fs::write(
+        config.join("app.test.toml"),
+        "snowflake_worker_id = 20000\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ryframe-migrate"))
+        .args(["control", "verify", "--config-dir"])
+        .arg(&config)
+        .env("APP_ENV", "test")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(!error.contains("fixture-database-password"));
+    assert!(!error.contains("isolated-file-configuration-fixture-secret"));
+    assert!(error.contains("阶段=配置加载"), "{error}");
+    assert!(error.contains("请根据原因链定位错误"), "{error}");
+    assert!(!error.contains("database.primary"), "{error}");
+    let (_, cause) = error.split_once("原因链=").unwrap();
+    assert!(cause.contains("snowflake_worker_id"), "{error}");
+    assert!(cause.contains("必须在 0~1023 之间"), "{error}");
+    assert!(error.contains("配置加载完成前不连接数据库"), "{error}");
+}
+
+#[test]
 fn ordinary_migration_modes_use_the_explicit_directory_before_any_connection() {
     let directory = directory();
     let missing = directory.path().join("selected-but-absent");

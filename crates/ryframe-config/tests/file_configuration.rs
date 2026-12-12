@@ -165,11 +165,10 @@ fn worker_id_is_a_required_toml_integer_in_the_existing_range() {
             Environment::Dev,
             &format!("snowflake_worker_id = {worker_id}"),
         );
-        assert!(
-            fixture
-                .error(Environment::Dev)
-                .contains("Snowflake worker ID")
-        );
+        let error = fixture.error(Environment::Dev);
+        assert!(error.contains("snowflake_worker_id"), "{error}");
+        assert!(error.contains("Snowflake worker ID"), "{error}");
+        assert!(error.contains("必须在 0~1023 之间"), "{error}");
     }
     let base = fixture.directory.join("app.toml");
     let source = std::fs::read_to_string(&base).unwrap();
