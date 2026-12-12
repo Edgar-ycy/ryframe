@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ryframe_adapters::storage::{ObjectStorage, StorageError};
+use super::{ObjectStorage, StorageError};
 use ryframe_application::ports::files::{
     ArtifactStore, ArtifactStoreError, ArtifactStoreErrorKind,
 };
@@ -71,11 +71,12 @@ impl ArtifactStore for ObjectStorageBridge {
     }
 }
 
-pub fn application_store(storage: Arc<dyn ObjectStorage>) -> Arc<dyn ArtifactStore> {
+/// 将对象存储实现接入应用制品存储端口。
+pub fn artifact_store(storage: Arc<dyn ObjectStorage>) -> Arc<dyn ArtifactStore> {
     Arc::new(ObjectStorageBridge { storage })
 }
 
-pub fn map_storage_error(error: StorageError) -> ArtifactStoreError {
+fn map_storage_error(error: StorageError) -> ArtifactStoreError {
     let kind = match &error {
         StorageError::InvalidLocation(_) => ArtifactStoreErrorKind::InvalidLocation,
         StorageError::Configuration(_)
@@ -95,4 +96,28 @@ pub fn map_storage_error(error: StorageError) -> ArtifactStoreError {
         | StorageError::InvalidResponse(_) => ArtifactStoreErrorKind::Unavailable,
     };
     ArtifactStoreError::new(kind, error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_errors_are_mapped_to_stable_application_kinds() {
+        let not_found = map_storage_error(StorageError::Service {
+            operation: "GET",
+            status: 404,
+            message: "missing".into(),
+        });
+        let unavailable = map_storage_error(StorageError::Service {
+            operation: "PUT",
+            status: 503,
+            message: "busy".into(),
+        });
+        let misconfigured = map_storage_error(StorageError::Unsupported("operation".into()));
+
+        assert_eq!(not_found.kind(), ArtifactStoreErrorKind::NotFound);
+        assert_eq!(unavailable.kind(), ArtifactStoreErrorKind::Unavailable);
+        assert_eq!(misconfigured.kind(), ArtifactStoreErrorKind::Misconfigured);
+    }
 }

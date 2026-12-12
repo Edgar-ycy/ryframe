@@ -36,7 +36,6 @@ serde = { workspace = true, optional = true, features = ["derive"] }
 serde_json = { workspace = true, optional = true }
 time = { workspace = true, optional = true, features = ["formatting", "macros", "parsing"] }
 async-trait = { workspace = true, optional = true }
-zip = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -86,7 +85,7 @@ runtime-services = [
     "dep:serde_json",
     "dep:time",
     "dep:async-trait",
-    "dep:zip",
+    "ryframe-adapters/tenant-config-archive",
     "tokio/net",
     "tokio/signal",
     "tokio/sync",

@@ -185,7 +185,7 @@ async fn imports(
         state.services.operations.job_queue.clone(),
         Arc::new(users),
         state.services.content.file.clone(),
-        ryframe::boot::spreadsheet::document_processor(),
+        ryframe_adapters::excel::spreadsheet_document_processor(),
         ryframe_db::application_ports::users::import(
             ryframe_db::ControlDatabaseCluster::single(database.clone()),
             cache.clone(),

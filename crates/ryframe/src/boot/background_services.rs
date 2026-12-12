@@ -1,6 +1,11 @@
 use std::sync::Arc;
 
-use ryframe_adapters::{RedisClient, redis_authorization_cache};
+use ryframe_adapters::{
+    RedisClient,
+    excel::{spreadsheet_document_processor, spreadsheet_writer_factory},
+    file_upload::file_content_processor,
+    redis_authorization_cache, tenant_config_archive,
+};
 use ryframe_application::{
     AuthorizationCache, JobQueue, JobScheduleService,
     ports::{auth::IdentityAuthorizationReadPort, files::ArtifactStore},
@@ -208,7 +213,7 @@ fn build_content_services(
         ryframe_db::application_ports::files::download(database.clone()),
         ryframe_db::application_ports::files::upload(database.clone()),
         object_storage.clone(),
-        super::file_content::processor(),
+        file_content_processor(),
     ));
     if starts_background_tasks {
         file.spawn_upload_janitor();
@@ -263,7 +268,7 @@ fn build_extended_services(
         job_queue.clone(),
         user.clone(),
         file.clone(),
-        super::spreadsheet::document_processor(),
+        spreadsheet_document_processor(),
         ryframe_db::application_ports::users::import(database.clone(), authorization_cache.clone()),
         authorization_cache.clone(),
         policies.user_import,
@@ -276,7 +281,7 @@ fn build_extended_services(
             file: file.clone(),
             product: product.clone(),
             authorization_cache: authorization_cache.clone(),
-            archive: super::tenant_config_archive::codec(),
+            archive: tenant_config_archive(),
         },
         ryframe_application::system::platform::TenantConfigTransferSettings {
             target_catalog: super::access_catalog::tenant_config_target_catalog()?,
@@ -339,7 +344,7 @@ fn build_export_service(
             persistence,
             resources,
             object_storage,
-            super::spreadsheet::writer_factory(),
+            spreadsheet_writer_factory(),
             policies.export,
         )
         .with_job_queue(content.job_queue.clone()),
@@ -365,4 +370,43 @@ fn build_schedules(
         )
         .with_metrics_observer(super::jobs::build_schedule_metrics_observer()),
     )))
+}
+
+#[cfg(all(test, feature = "bin-worker", not(feature = "bin-api")))]
+mod worker_file_content_tests {
+    use ryframe_adapters::file_upload::file_content_processor;
+    use ryframe_kernel::AppError;
+
+    #[tokio::test]
+    async fn worker_preserves_spreadsheet_content_without_compression() {
+        let data = vec![0x50, 0x4B, 0x03, 0x04];
+        let processed = file_content_processor()
+            .process("report.xlsx".into(), data.clone(), false)
+            .await
+            .expect("工作进程应允许未压缩的表格内容");
+
+        assert_eq!(processed.file_name, "report.xlsx");
+        assert_eq!(processed.data, data);
+        assert_eq!(
+            processed.content_type,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        );
+    }
+
+    #[tokio::test]
+    async fn worker_rejects_image_compression_when_capability_is_absent() {
+        let png_signature = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        let error = match file_content_processor()
+            .process("avatar.png".into(), png_signature, true)
+            .await
+        {
+            Err(error) => error,
+            Ok(_) => panic!("工作进程不得静默忽略压缩请求"),
+        };
+
+        assert!(matches!(
+            error,
+            AppError::CapabilityUnavailable(message) if message.contains("未启用图片压缩能力")
+        ));
+    }
 }

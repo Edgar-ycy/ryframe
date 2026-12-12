@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-#[cfg(feature = "bin-api")]
-use ryframe_adapters::file_upload::compress_image;
-use ryframe_adapters::file_upload::{get_content_type, validate_file_signature};
+#[cfg(feature = "image-processing")]
+use super::compress_image;
+use super::{get_content_type, validate_file_signature};
 use ryframe_application::ports::files::{FileContentProcessor, ProcessedFileContent};
 
 struct FileContentBridge;
@@ -23,7 +23,8 @@ impl FileContentProcessor for FileContentBridge {
     }
 }
 
-pub fn processor() -> Arc<dyn FileContentProcessor> {
+/// 构造应用上传内容检查与压缩端口。
+pub fn file_content_processor() -> Arc<dyn FileContentProcessor> {
     Arc::new(FileContentBridge)
 }
 
@@ -48,7 +49,7 @@ fn process_blocking(
     })
 }
 
-#[cfg(feature = "bin-api")]
+#[cfg(feature = "image-processing")]
 fn compress_content(
     data: Vec<u8>,
     original_name: &str,
@@ -74,7 +75,7 @@ fn compress_content(
     }
 }
 
-#[cfg(not(feature = "bin-api"))]
+#[cfg(not(feature = "image-processing"))]
 fn compress_content(
     _data: Vec<u8>,
     _original_name: &str,
@@ -85,36 +86,30 @@ fn compress_content(
     ))
 }
 
-#[cfg(all(test, feature = "bin-worker", not(feature = "bin-api")))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use ryframe_kernel::AppError;
 
-    #[test]
-    fn worker_preserves_spreadsheet_content_without_compression() {
-        let data = vec![0x50, 0x4B, 0x03, 0x04];
-        let processed = process_blocking("report.xlsx".into(), data.clone(), false)
-            .expect("工作进程应允许未压缩的表格内容");
+    #[tokio::test]
+    async fn preserves_valid_text_without_compression() {
+        let processed = file_content_processor()
+            .process("note.txt".into(), b"hello".to_vec(), false)
+            .await
+            .expect("合法文本应完成处理");
 
-        assert_eq!(processed.file_name, "report.xlsx");
-        assert_eq!(processed.data, data);
-        assert_eq!(
-            processed.content_type,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        );
+        assert_eq!(processed.original_name, "note.txt");
+        assert_eq!(processed.file_name, "note.txt");
+        assert_eq!(processed.data, b"hello");
+        assert_eq!(processed.content_type, "text/plain");
     }
 
-    #[test]
-    fn worker_rejects_image_compression_when_capability_is_absent() {
-        let png_signature = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-        let error = match process_blocking("avatar.png".into(), png_signature, true) {
-            Err(error) => error,
-            Ok(_) => panic!("工作进程不得静默忽略压缩请求"),
-        };
+    #[tokio::test]
+    async fn rejects_content_that_does_not_match_extension() {
+        let result = file_content_processor()
+            .process("image.png".into(), b"not-a-png".to_vec(), false)
+            .await;
 
-        assert!(matches!(
-            error,
-            AppError::CapabilityUnavailable(message) if message.contains("未启用图片压缩能力")
-        ));
+        assert!(matches!(result, Err(AppError::Validation(_))));
     }
 }

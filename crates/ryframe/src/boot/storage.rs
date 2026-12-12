@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use ryframe_adapters::storage::{
     LocalObjectStorage, ObjectStorage, S3Config, S3ObjectStorage, ScopedObjectStorage,
+    artifact_store,
 };
 use ryframe_application::ports::files::ArtifactStore;
 use ryframe_application::system::{
@@ -65,5 +66,5 @@ pub async fn init(
         "对象存储连接与业务桶检查通过"
     );
 
-    Ok(super::artifact_store::application_store(storage))
+    Ok(artifact_store(storage))
 }

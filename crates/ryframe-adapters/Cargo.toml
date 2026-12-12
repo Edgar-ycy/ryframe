@@ -23,6 +23,7 @@ otel = [
 redis-client = ["dep:redis", "monitoring"]
 redis-api = ["redis-client", "dep:dashmap"]
 spreadsheet = ["dep:calamine", "dep:rust_xlsxwriter"]
+tenant-config-archive = ["dep:zip"]
 
 [dependencies]
 ryframe-application = { path = "../ryframe-application", default-features = false }
@@ -59,6 +60,7 @@ opentelemetry-semantic-conventions = { workspace = true, optional = true }
 tracing-opentelemetry = { workspace = true, optional = true }
 rust_xlsxwriter = { workspace = true, optional = true, features = ["constant_memory"] }
 tempfile = { workspace = true }
+zip = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }

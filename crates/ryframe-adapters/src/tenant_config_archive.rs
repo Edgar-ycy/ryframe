@@ -11,7 +11,8 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 struct ZipTenantConfigArchive;
 
-pub fn codec() -> Arc<dyn TenantConfigArchivePort> {
+/// 构造受控的租户配置 ZIP 归档端口。
+pub fn tenant_config_archive() -> Arc<dyn TenantConfigArchivePort> {
     Arc::new(ZipTenantConfigArchive)
 }
 
@@ -173,4 +174,62 @@ fn internal_zip_error(error: zip::result::ZipError) -> AppError {
 
 fn internal_io_error(error: std::io::Error) -> AppError {
     AppError::Internal(format!("配置包写入失败: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn controlled_archive_round_trip() {
+        let codec = tenant_config_archive();
+        let data = codec
+            .build(
+                "manifest.json",
+                br#"{"schema":"v1"}"#,
+                "resources.json",
+                br#"{"items":[]}"#,
+                4096,
+            )
+            .expect("受控归档应可生成");
+
+        let contents = codec
+            .parse(&data, "manifest.json", "resources.json", 4096, 100)
+            .expect("受控归档应可解析");
+
+        assert_eq!(contents.manifest, br#"{"schema":"v1"}"#);
+        assert_eq!(contents.resources, br#"{"items":[]}"#);
+    }
+
+    #[test]
+    fn archive_with_unexpected_entry_is_rejected() {
+        for (entries, expected_reason) in [
+            (
+                &["manifest.json", "resources.json", "unexpected.json"][..],
+                "配置包只能包含 manifest.json 和 resources.json",
+            ),
+            (
+                &["manifest.json", "unexpected.json"][..],
+                "配置包包含未允许的文件或非法文件名",
+            ),
+        ] {
+            let cursor = Cursor::new(Vec::new());
+            let mut archive = ZipWriter::new(cursor);
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            for entry in entries {
+                archive.start_file(*entry, options).unwrap();
+                archive.write_all(b"{}").unwrap();
+            }
+            let data = archive.finish().unwrap().into_inner();
+
+            let error = tenant_config_archive()
+                .parse(&data, "manifest.json", "resources.json", 4096, 100)
+                .expect_err("额外文件必须被拒绝");
+            match error {
+                AppError::Validation(reason) => assert_eq!(reason, expected_reason),
+                other => panic!("归档约束必须返回校验错误：{other}"),
+            }
+        }
+    }
 }

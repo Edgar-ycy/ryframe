@@ -9,8 +9,10 @@ use serde::de::DeserializeOwned;
 
 use ryframe_kernel::{AppError, AppResult};
 
+mod application_port;
 mod export;
 
+pub use application_port::{spreadsheet_document_processor, spreadsheet_writer_factory};
 pub use export::{
     ExcelArtifact, ExcelBatchProgress, ExcelExporter, IncrementalExcelWriter, XLSX_MAX_DATA_ROWS,
 };

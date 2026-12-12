@@ -2899,7 +2899,6 @@ dependencies = [
  "tracing-appender",
  "tracing-opentelemetry",
  "tracing-subscriber",
- "zip",
 ]
 
 [[package]]
@@ -2940,6 +2939,7 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "zip",
 ]
 
 [[package]]

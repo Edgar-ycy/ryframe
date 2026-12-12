@@ -13,7 +13,7 @@ use axum::{
     routing::get,
 };
 use ryframe::boot::{
-    application_policy as process_application_policy, artifact_store as process_artifact_store,
+    application_policy as process_application_policy,
     background_services::{BackgroundServiceInfrastructure, build as build_background_services},
     backup as process_backup,
     control_plane::{self, ControlPlaneStartup},
@@ -23,6 +23,7 @@ use ryframe::boot::{
 use ryframe_adapters::RedisClient;
 use ryframe_adapters::storage::{
     LocalObjectStorage, ObjectStorage, S3Config, S3ObjectStorage, ScopedObjectStorage,
+    artifact_store,
 };
 use ryframe_application::{
     AuthorizationCache, CallbackJobMetricsObserver, JobQueue, JobScheduleService, JobWorker,

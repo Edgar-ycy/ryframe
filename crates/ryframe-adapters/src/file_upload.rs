@@ -1,5 +1,9 @@
 use ryframe_kernel::{AppError, AppResult};
 
+mod application_port;
+
+pub use application_port::file_content_processor;
+
 pub fn validate_file_signature(filename: &str, data: &[u8]) -> AppResult<()> {
     let ext = filename.rsplit('.').next().unwrap_or("").to_lowercase();
     let valid = match ext.as_str() {

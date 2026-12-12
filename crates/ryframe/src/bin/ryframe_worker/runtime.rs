@@ -35,7 +35,7 @@ pub(super) async fn connect_storage_for_worker(
         .await
         .map_err(|error| AppError::ServiceUnavailable(format!("Worker 对象存储不可用: {error}")))?;
     }
-    Ok(process_artifact_store::application_store(storage))
+    Ok(artifact_store(storage))
 }
 
 pub(super) async fn connect_redis_for_worker(

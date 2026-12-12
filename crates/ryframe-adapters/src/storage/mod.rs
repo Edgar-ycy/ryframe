@@ -1,10 +1,12 @@
 //! 对象存储端口与非 SQL 出站实现。
 
+mod application_port;
 mod digest;
 mod local;
 mod s3;
 mod scoped;
 mod signing;
+pub use application_port::artifact_store;
 pub(crate) use digest::file_digest;
 
 use std::{future::Future, path::Path, time::Duration};

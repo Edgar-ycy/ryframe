@@ -31,6 +31,8 @@ pub mod resilience;
 pub mod storage;
 #[cfg(feature = "otel")]
 pub mod telemetry;
+#[cfg(feature = "tenant-config-archive")]
+mod tenant_config_archive;
 #[cfg(feature = "redis-api")]
 pub mod token_blacklist;
 
@@ -40,6 +42,8 @@ pub use authorization_cache::redis_authorization_cache;
 pub use login_protection::redis_login_protection;
 #[cfg(feature = "redis-api")]
 pub use online_sessions::online_session_metadata_store;
+#[cfg(feature = "tenant-config-archive")]
+pub use tenant_config_archive::tenant_config_archive;
 
 #[cfg(feature = "redis-api")]
 pub use cache::{

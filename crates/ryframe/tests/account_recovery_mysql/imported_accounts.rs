@@ -131,7 +131,7 @@ pub(super) async fn workbook(database: &DatabaseConnection) -> Result<Vec<u8>, S
             })
         })
         .collect();
-    ryframe::boot::spreadsheet::document_processor()
+    ryframe_adapters::excel::spreadsheet_document_processor()
         .export_rows(rows, "用户数据", UserImportData::excel_headers())
         .await
         .map_err(message)

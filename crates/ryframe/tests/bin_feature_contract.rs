@@ -156,6 +156,7 @@ fn expensive_leaf_capabilities_are_opt_in() {
         "redis-client",
         "redis-api",
         "spreadsheet",
+        "tenant-config-archive",
     ] {
         assert!(
             ADAPTERS_MANIFEST.contains(&format!("{feature} =")),
@@ -177,6 +178,10 @@ fn expensive_leaf_capabilities_are_opt_in() {
     assert!(shared.contains("ryframe-adapters/redis-client"));
     assert!(!shared.contains("ryframe-adapters/redis-api"));
     assert!(!shared.contains("ryframe-adapters/spreadsheet"));
+    assert!(shared.contains("ryframe-adapters/tenant-config-archive"));
+    assert!(!shared.contains("dep:zip"));
+    let archive = manifest_feature_members(ADAPTERS_MANIFEST, "tenant-config-archive");
+    assert_eq!(archive.trim(), r#""dep:zip""#);
     assert!(api.contains("ryframe-adapters/image-processing"));
     assert!(api.contains("ryframe-adapters/redis-api"));
     assert!(api.contains("ryframe-adapters/spreadsheet"));

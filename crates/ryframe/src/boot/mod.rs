@@ -13,13 +13,11 @@ pub mod access_catalog;
 #[cfg(feature = "bin-api")]
 pub mod app_state;
 pub mod application_policy;
-pub mod artifact_store;
 pub mod background_services;
 #[cfg(any(feature = "bin-api", feature = "bin-worker"))]
 pub mod backup;
 pub mod control_plane;
 pub mod datasource;
-pub mod file_content;
 #[cfg(feature = "bin-api")]
 pub mod idempotency;
 pub mod jobs;
@@ -35,10 +33,8 @@ pub mod redis;
 pub mod services;
 #[cfg(feature = "bin-api")]
 pub mod session_security;
-pub mod spreadsheet;
 #[doc(hidden)]
 pub mod startup;
 #[cfg(feature = "bin-api")]
 pub mod storage;
-pub mod tenant_config_archive;
 pub mod tenant_data;
