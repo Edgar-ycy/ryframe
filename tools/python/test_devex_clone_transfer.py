@@ -13,6 +13,8 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_devex_clone as fixtures
+from artifact_digests import protect_binaries
+from rate_limit_tool import tool_binding
 from devex_clone import verify_plan, write_plan
 from devex_clone_capture import capture_object
 from devex_clone_ledger import CloneLedger, LedgerError
@@ -21,6 +23,7 @@ from restore_build import file_digest
 from restore_reference_io import ExternalTools, ObjectCreateError
 from restore_reference_plan import _native, plan_hash, configuration_binding
 from native_s3_client import configuration as object_configuration
+from source_inventory import canonical_digest
 
 GENERATION = "e" * 64
 
@@ -42,9 +45,9 @@ class OfflineGuard:
     def database(self, side, item, phase):
         config = self.case.fixture.value[side]
         declared = next(db for db in config["databases"] if db["key"] == item["key"])
-        tables = {name: {"rows": count if phase == "source" else 0, "sha256": plan_hash({"phase": phase, "table": name})}
+        tables = {name: {"rows": count if phase == "source" else 0, "sha256": canonical_digest({"phase": phase, "table": name})}
                   for name, count in item["tables"].items()}
-        preserved = {"ryframe_resource_ownership": {"rows": len(declared["ownership"]), "sha256": plan_hash(declared["ownership"])}}
+        preserved = {"ryframe_resource_ownership": {"rows": len(declared["ownership"]), "sha256": canonical_digest(declared["ownership"])}}
         resource = {"kind": "database", "scope_id": config["scope_id"], "server_uuid": declared["server_uuid"], "database": declared["database"]}
         return DatabaseObservation(resource, declared["schema_sha256"], tables, preserved, tuple(tables) + tuple(preserved), tuple(declared["ownership"]))
 
@@ -169,6 +172,9 @@ class OfflineTools:
 
 class TransferTests(unittest.TestCase):
     def setUp(self):
+        # 仅在单个离线用例内持有协调器原件，业务文件和账本仍逐次核验。
+        if binding := tool_binding():
+            self.enterContext(protect_binaries([{key: binding[key] for key in ("path", "sha256")}]))
         self.fixture = fixtures.CloneTests()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)

@@ -13,8 +13,8 @@ from devex_clone_transfer import TransferSteps
 class PlanReuseTests(unittest.TestCase):
     def setUp(self):
         self.case = fixtures.TransferTests()
+        self.addCleanup(lambda: self.assertTrue(self.case.doCleanups(), "离线夹具清理失败"))
         self.case.setUp()
-        self.addCleanup(self.case.doCleanups)
         self.backend, self.path = self.case.backend, self.case.plan_file
 
     def issue(self):

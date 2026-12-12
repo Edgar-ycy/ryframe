@@ -6,6 +6,8 @@ import unittest
 from unittest.mock import patch
 
 import devex_clone_export_verify as verify
+from artifact_digests import protect_binaries
+from rate_limit_tool import tool_binding
 from devex_clone_source import export_source
 from devex_clone_source_fixture import SourceFixture
 from restore_build import file_digest
@@ -14,6 +16,8 @@ from restore_reference_io import ExternalTools
 
 class ProofDependencyTests(unittest.TestCase):
     def setUp(self):
+        if binding := tool_binding():
+            self.enterContext(protect_binaries([{key: binding[key] for key in ("path", "sha256")}]))
         self.f = SourceFixture(self)
         original = self.f.inventory
 

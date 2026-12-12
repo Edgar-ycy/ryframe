@@ -18,15 +18,15 @@ from devex_clone_run_state import initialize_state
 from devex_clone_capture import capture_object
 from devex_clone_transfer import ObjectObservation
 from restore_build import file_digest
-from restore_reference_plan import plan_hash
+from source_inventory import canonical_digest
 from native_s3_client import configuration as object_configuration
 
 
 class FactoryTests(unittest.TestCase):
     def setUp(self):
         self.case = fixtures.TransferTests()
+        self.addCleanup(lambda: self.assertTrue(self.case.doCleanups(), "离线夹具清理失败"))
         self.case.setUp()
-        self.addCleanup(self.case.doCleanups)
         defaults = Path(self.case.tools.plan["source"]["databases"][0]["defaults_file"])
         defaults.write_text("[client]\nhost=127.0.0.1\nport=3306\nuser=fixture\npassword=file-only-auth\nssl-mode=DISABLED\n", encoding="utf-8")
         for side in ("source", "target"):
@@ -43,8 +43,9 @@ class FactoryTests(unittest.TestCase):
         self.schema = {"control_schema_fingerprint": "c" * 16, "tenant_schema_fingerprint": "d" * 64}
         for key, basis in list(self.case.guard.basis.items()):
             schema = {**self.schema, **({"control_schema_fingerprint": None} if key != "shared-control" else {})}
-            source = replace(basis.source, schema_sha256=plan_hash(schema))
-            initial = replace(basis.initialized, schema_sha256=plan_hash(schema))
+            digest = canonical_digest(schema)
+            source = replace(basis.source, schema_sha256=digest)
+            initial = replace(basis.initialized, schema_sha256=digest)
             self.case.guard.basis[key] = replace(basis, source=source, initialized=initial)
             self.case.guard.current[key] = initial
         value = self.case.fixture.value

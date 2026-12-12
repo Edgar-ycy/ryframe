@@ -14,8 +14,8 @@ import test_devex_clone_factory as fixtures
 class StageOwnersTests(unittest.TestCase):
     def setUp(self):
         self.case = fixtures.FactoryTests()
+        self.addCleanup(lambda: self.assertTrue(self.case.doCleanups(), "离线夹具清理失败"))
         self.case.setUp()
-        self.addCleanup(self.case.doCleanups)
         self.backend, self.output = self.case.backend, self.case.output
 
     def execute(self, runner=None):

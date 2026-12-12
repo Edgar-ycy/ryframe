@@ -18,8 +18,8 @@ import test_devex_clone_factory as fixtures
 class ResumeTests(unittest.TestCase):
     def setUp(self):
         self.case = fixtures.FactoryTests()
+        self.addCleanup(lambda: self.assertTrue(self.case.doCleanups(), "离线夹具清理失败"))
         self.case.setUp()
-        self.addCleanup(self.case.doCleanups)
         self.output, self.backend = self.case.output, self.case.backend
 
     def continue_copy(self, mode, **environments):
