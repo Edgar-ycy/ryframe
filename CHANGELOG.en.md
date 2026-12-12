@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Tool configuration errors identify the files actually read. Developers can adjust build parallelism in the checked-in tool configuration.
+
 - Moved file storage, file content processing, Excel, and tenant configuration ZIP ports into the adapters crate. The Worker retains its separate image-processing feature boundary.
 
 - Moved Redis login protection, refresh sessions, online sessions, and authorization caching into the adapters crate. Each login failure updates the counter and sliding expiration in one Redis write.
