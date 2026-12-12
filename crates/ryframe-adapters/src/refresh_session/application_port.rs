@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ryframe_adapters::{
+use super::{
     RefreshFamily, RefreshRotation, RefreshSessionIdentity as AdapterIdentity,
     RefreshSessionRevocation as AdapterRevocation, RefreshSessionStore,
 };
@@ -111,7 +111,8 @@ impl RefreshSessionPort for RefreshSessionBridge {
     }
 }
 
-pub fn store(redis: Option<ryframe_adapters::RedisClient>) -> Arc<dyn RefreshSessionPort> {
+/// 构造刷新会话端口，未配置 Redis 时使用进程内状态。
+pub fn refresh_session_store(redis: Option<crate::RedisClient>) -> Arc<dyn RefreshSessionPort> {
     let store = RefreshSessionStore::new(redis);
     Arc::new(RefreshSessionBridge { store })
 }
@@ -132,7 +133,7 @@ fn map_revocation(revocation: AdapterRevocation) -> RefreshSessionRevocation {
     }
 }
 
-pub fn map_rotation(rotation: RefreshRotation) -> RefreshSessionRotation {
+fn map_rotation(rotation: RefreshRotation) -> RefreshSessionRotation {
     match rotation {
         RefreshRotation::Rotated {
             current_jti,
@@ -151,5 +152,70 @@ pub fn map_rotation(rotation: RefreshRotation) -> RefreshSessionRotation {
         RefreshRotation::Concurrent => RefreshSessionRotation::Concurrent,
         RefreshRotation::Replayed => RefreshSessionRotation::Replayed,
         RefreshRotation::MissingOrRevoked => RefreshSessionRotation::MissingOrRevoked,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_all_refresh_rotation_outcomes() {
+        assert_eq!(
+            map_rotation(RefreshRotation::Concurrent),
+            RefreshSessionRotation::Concurrent
+        );
+        assert_eq!(
+            map_rotation(RefreshRotation::Replayed),
+            RefreshSessionRotation::Replayed
+        );
+        assert_eq!(
+            map_rotation(RefreshRotation::MissingOrRevoked),
+            RefreshSessionRotation::MissingOrRevoked
+        );
+    }
+
+    #[tokio::test]
+    async fn memory_store_preserves_refresh_family_semantics() {
+        let sessions = refresh_session_store(None);
+        let sid = "s-843a6209-12c6-4aa0-b616-1590380c12bb".to_owned();
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        sessions
+            .register(RefreshSessionFamily {
+                sid: sid.clone(),
+                tenant_id: "tenant-a".into(),
+                user_id: 42,
+                current_jti: "jti-1".into(),
+                previous_jti: None,
+                last_attempt_id: None,
+                rotated_at: now,
+                absolute_exp: now + 60,
+                revoked: false,
+            })
+            .await
+            .expect("应登记刷新会话族");
+
+        let identity = sessions
+            .identity(&sid)
+            .await
+            .expect("应读取刷新会话")
+            .expect("刷新会话应存在");
+        assert_eq!(identity.tenant_id, "tenant-a");
+        assert_eq!(identity.user_id, 42);
+        assert!(matches!(
+            sessions
+                .rotate(&sid, "jti-1", "jti-2", now + 1, "attempt-1")
+                .await
+                .expect("应轮换刷新令牌"),
+            RefreshSessionRotation::Rotated { .. }
+        ));
+        assert!(sessions.revoke(&sid).await.expect("应撤销刷新会话"));
+        assert!(
+            sessions
+                .identity(&sid)
+                .await
+                .expect("应读取撤销状态")
+                .is_none()
+        );
     }
 }

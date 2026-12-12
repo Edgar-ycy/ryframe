@@ -1,17 +1,10 @@
 use std::io::{Cursor, Write};
 
-use ryframe_adapters::{RefreshRotation, storage::StorageError};
+use ryframe_adapters::storage::StorageError;
 use ryframe_api::session_security::SessionRevocation;
-use ryframe_application::{
-    CacheAvailabilityPolicy,
-    ports::{
-        auth::{
-            RefreshSessionFamily, RefreshSessionRevocation as ApplicationSessionRevocation,
-            RefreshSessionRotation,
-        },
-        files::ArtifactStoreErrorKind,
-        spreadsheet::SpreadsheetRow,
-    },
+use ryframe_application::ports::{
+    auth::RefreshSessionRevocation as ApplicationSessionRevocation, files::ArtifactStoreErrorKind,
+    spreadsheet::SpreadsheetRow,
 };
 use ryframe_kernel::AppError;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
@@ -26,84 +19,6 @@ mod healthcheck_contract;
 mod logging_file_contract;
 #[path = "boot_contract/probe_startup_contract.rs"]
 mod probe_startup_contract;
-
-mod authorization_cache {
-    use super::*;
-    use ryframe::boot::authorization_cache::*;
-
-    #[test]
-    fn validates_cache_versions_without_lexical_ordering() {
-        assert_eq!(version_is_newer(Some("10"), "9"), Ok(true));
-        assert_eq!(version_is_newer(Some("9"), "10"), Ok(false));
-        assert!(validate_canonical_decimal("0").is_ok());
-        assert!(validate_canonical_decimal("01").is_err());
-        assert!(validate_canonical_decimal("-1").is_err());
-    }
-
-    #[tokio::test]
-    async fn disabled_cache_respects_availability_policy() {
-        let optional = cache(None, CacheAvailabilityPolicy::Optional);
-        assert!(!optional.is_enabled());
-        assert!(
-            optional
-                .lookup_snapshot("tenant-a", 1)
-                .await
-                .expect("可选缓存应回退")
-                .snapshot
-                .is_none()
-        );
-
-        let required = cache(None, CacheAvailabilityPolicy::Required);
-        assert!(required.lookup_snapshot("tenant-a", 1).await.is_err());
-    }
-}
-
-mod authorization_cache_keyspace {
-    use ryframe::boot::authorization_cache_keyspace::*;
-
-    #[test]
-    fn tenant_keys_share_one_cluster_hash_tag() {
-        let epoch = tenant_epoch_key("tenant-a");
-        let user = user_version_key("tenant-a", 42);
-        let snapshot = snapshot_hash_key("tenant-a", 42);
-
-        assert!(epoch.contains("{tenant-a}"));
-        assert!(user.contains("{tenant-a}"));
-        assert!(snapshot.contains("{tenant-a}"));
-        assert!(snapshot.ends_with(":snapshots:v4"));
-        assert_ne!(epoch, tenant_epoch_key("tenant-b"));
-    }
-}
-
-mod login_protection {
-    use ryframe::boot::login_protection::*;
-
-    #[test]
-    fn keys_normalize_principal_and_hide_raw_values() {
-        assert_eq!(
-            principal_key("tenant-a", " Alice "),
-            principal_key("tenant-a", "alice")
-        );
-        assert!(!ip_key("tenant-a", "192.0.2.1").contains("192.0.2.1"));
-    }
-
-    #[tokio::test]
-    async fn missing_redis_disables_login_protection_without_error() {
-        let store = store(None);
-        store
-            .ensure_allowed("tenant-a", "alice", "192.0.2.1", 5)
-            .await
-            .expect("未配置 Redis 时不应阻止登录");
-        store
-            .record_failure("tenant-a", "alice", "192.0.2.1", 60)
-            .await
-            .expect("未配置 Redis 时记录失败应为空操作");
-        store
-            .clear("tenant-a", "alice", "192.0.2.1")
-            .await
-            .expect("未配置 Redis 时清理应为空操作");
-    }
-}
 
 mod file_content {
     use ryframe::boot::file_content::*;
@@ -176,87 +91,6 @@ mod message_listener {
         assert_eq!(
             classify_channel("ryframe:other", authorization, message),
             None
-        );
-    }
-}
-
-mod online_sessions {
-    use ryframe::boot::online_sessions::*;
-
-    #[test]
-    fn session_and_indexes_have_distinct_keyspaces() {
-        let session = session_key("tenant-a", "sid-a");
-        let tenant = tenant_index_key("tenant-a");
-        let user = tenant_user_index_key("tenant-a", 42);
-
-        assert_ne!(session, tenant);
-        assert_ne!(session, user);
-        assert_ne!(tenant, user);
-        assert!(session.ends_with("tenant-a:sid-a"));
-    }
-}
-
-mod refresh_sessions {
-    use super::*;
-    use ryframe::boot::refresh_sessions::*;
-
-    #[test]
-    fn maps_all_refresh_rotation_outcomes() {
-        assert_eq!(
-            map_rotation(RefreshRotation::Concurrent),
-            RefreshSessionRotation::Concurrent
-        );
-        assert_eq!(
-            map_rotation(RefreshRotation::Replayed),
-            RefreshSessionRotation::Replayed
-        );
-        assert_eq!(
-            map_rotation(RefreshRotation::MissingOrRevoked),
-            RefreshSessionRotation::MissingOrRevoked
-        );
-    }
-
-    #[tokio::test]
-    async fn memory_store_preserves_refresh_family_semantics() {
-        let sessions = store(None);
-        let sid = ryframe_auth::jwt::new_sid();
-        let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        sessions
-            .register(RefreshSessionFamily {
-                sid: sid.clone(),
-                tenant_id: "tenant-a".into(),
-                user_id: 42,
-                current_jti: "jti-1".into(),
-                previous_jti: None,
-                last_attempt_id: None,
-                rotated_at: now,
-                absolute_exp: now + 60,
-                revoked: false,
-            })
-            .await
-            .expect("应登记刷新会话族");
-
-        let identity = sessions
-            .identity(&sid)
-            .await
-            .expect("应读取刷新会话")
-            .expect("刷新会话应存在");
-        assert_eq!(identity.tenant_id, "tenant-a");
-        assert_eq!(identity.user_id, 42);
-        assert!(matches!(
-            sessions
-                .rotate(&sid, "jti-1", "jti-2", now + 1, "attempt-1")
-                .await
-                .expect("应轮换刷新令牌"),
-            RefreshSessionRotation::Rotated { .. }
-        ));
-        assert!(sessions.revoke(&sid).await.expect("应撤销刷新会话"));
-        assert!(
-            sessions
-                .identity(&sid)
-                .await
-                .expect("应读取撤销状态")
-                .is_none()
         );
     }
 }

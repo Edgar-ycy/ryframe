@@ -2,14 +2,17 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use redis::AsyncCommands;
-use ryframe_adapters::RedisClient;
 use ryframe_application::{
     AUTHORIZATION_SNAPSHOT_TTL_SECS, AuthorizationCache, AuthorizationCacheBackend,
     AuthorizationCacheLookup, AuthorizationChangePublisher, AuthorizationSnapshot,
     CacheAvailabilityPolicy, NamespaceCacheLookup, TenantCacheLookup,
 };
 
-use super::authorization_cache_keyspace::{
+use crate::RedisClient;
+
+mod keyspace;
+
+use keyspace::{
     namespace_values_hash_key, namespace_version_key, snapshot_hash_key, tenant_epoch_key,
     tenant_value_hash_key, user_version_key,
 };
@@ -29,7 +32,11 @@ impl AuthorizationChangePublisher for RedisAuthorizationCacheBackend {
     }
 }
 
-pub fn cache(redis: Option<RedisClient>, policy: CacheAvailabilityPolicy) -> AuthorizationCache {
+/// 构造 API 与 Worker 共用的授权缓存。
+pub fn redis_authorization_cache(
+    redis: Option<RedisClient>,
+    policy: CacheAvailabilityPolicy,
+) -> AuthorizationCache {
     let Some(redis) = redis else {
         return AuthorizationCache::new(None, None, policy);
     };
@@ -418,7 +425,7 @@ async fn update_mirror(redis: &RedisClient, key: String, version: i64) -> Result
         .map_err(|error| error.to_string())
 }
 
-pub fn version_is_newer(current: Option<&str>, incoming: &str) -> Result<bool, String> {
+fn version_is_newer(current: Option<&str>, incoming: &str) -> Result<bool, String> {
     current
         .map(|current| {
             let current = current
@@ -433,7 +440,7 @@ pub fn version_is_newer(current: Option<&str>, incoming: &str) -> Result<bool, S
         .map(|value| value.unwrap_or(false))
 }
 
-pub fn validate_canonical_decimal(value: &str) -> Result<(), String> {
+fn validate_canonical_decimal(value: &str) -> Result<(), String> {
     let canonical = value == "0"
         || (!value.is_empty()
             && !value.starts_with('0')
@@ -472,4 +479,48 @@ fn redis_cache_value_error(message: String) -> redis::RedisError {
         message,
     )
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_cache_versions_without_lexical_ordering() {
+        assert_eq!(version_is_newer(Some("10"), "9"), Ok(true));
+        assert_eq!(version_is_newer(Some("9"), "10"), Ok(false));
+        assert!(validate_canonical_decimal("0").is_ok());
+        assert!(validate_canonical_decimal("01").is_err());
+        assert!(validate_canonical_decimal("-1").is_err());
+    }
+
+    #[tokio::test]
+    async fn disabled_cache_respects_availability_policy() {
+        let optional = redis_authorization_cache(None, CacheAvailabilityPolicy::Optional);
+        assert!(!optional.is_enabled());
+        assert!(
+            optional
+                .lookup_snapshot("tenant-a", 1)
+                .await
+                .expect("可选缓存应回退")
+                .snapshot
+                .is_none()
+        );
+
+        let required = redis_authorization_cache(None, CacheAvailabilityPolicy::Required);
+        assert!(required.lookup_snapshot("tenant-a", 1).await.is_err());
+    }
+
+    #[test]
+    fn tenant_keys_share_one_cluster_hash_tag() {
+        let epoch = tenant_epoch_key("tenant-a");
+        let user = user_version_key("tenant-a", 42);
+        let snapshot = snapshot_hash_key("tenant-a", 42);
+
+        assert!(epoch.contains("{tenant-a}"));
+        assert!(user.contains("{tenant-a}"));
+        assert!(snapshot.contains("{tenant-a}"));
+        assert!(snapshot.ends_with(":snapshots:v4"));
+        assert_ne!(epoch, tenant_epoch_key("tenant-b"));
+    }
 }

@@ -1,5 +1,5 @@
+use crate::RedisClient;
 use redis::{AsyncCommands, aio::ConnectionLike};
-use ryframe_adapters::RedisClient;
 use ryframe_application::system::operations::{OnlineSessionMetadataStore, UserSession};
 use ryframe_kernel::{AppError, AppResult};
 

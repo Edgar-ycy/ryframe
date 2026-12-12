@@ -14,8 +14,6 @@ pub mod access_catalog;
 pub mod app_state;
 pub mod application_policy;
 pub mod artifact_store;
-pub mod authorization_cache;
-pub mod authorization_cache_keyspace;
 pub mod background_services;
 #[cfg(any(feature = "bin-api", feature = "bin-worker"))]
 pub mod backup;
@@ -29,16 +27,10 @@ pub mod jobs;
 pub mod limiter;
 pub mod logging;
 #[cfg(feature = "bin-api")]
-pub mod login_protection;
-#[cfg(feature = "bin-api")]
 pub mod message_listener;
-#[cfg(feature = "bin-api")]
-pub mod online_sessions;
 pub mod readiness;
 #[cfg(feature = "bin-api")]
 pub mod redis;
-#[cfg(feature = "bin-api")]
-pub mod refresh_sessions;
 #[cfg(feature = "bin-api")]
 pub mod services;
 #[cfg(feature = "bin-api")]

@@ -3,6 +3,7 @@
 //! 一个令牌族由稳定会话标识（`sid`）定位。Redis 模式使用乐观事务进行原子比较与交换，
 //! 进程内模式使用所有 Store 实例共享的状态和变更锁保持同等语义。
 
+mod application_port;
 mod codec;
 mod keyspace;
 mod memory;
@@ -17,6 +18,7 @@ use crate::RedisClient;
 use memory::MemoryRefreshSessionStore;
 use redis_store::RedisRefreshSessionStore;
 
+pub use application_port::refresh_session_store;
 pub use model::{RefreshFamily, RefreshRotation, RefreshSessionIdentity, RefreshSessionRevocation};
 
 const CONCURRENT_GRACE_SECONDS: i64 = 5;

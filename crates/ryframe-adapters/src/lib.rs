@@ -1,5 +1,7 @@
 #[cfg(feature = "redis-api")]
 pub mod application_ports;
+#[cfg(feature = "redis-client")]
+mod authorization_cache;
 pub mod backup;
 #[cfg(feature = "redis-api")]
 pub mod cache;
@@ -11,10 +13,14 @@ pub mod file_upload;
 pub mod i18n;
 #[cfg(feature = "redis-api")]
 pub mod idempotency;
+#[cfg(feature = "redis-api")]
+mod login_protection;
 #[cfg(feature = "monitoring")]
 pub mod metrics;
 #[cfg(feature = "monitoring")]
 pub mod monitor;
+#[cfg(feature = "redis-api")]
+mod online_sessions;
 #[cfg(feature = "redis-api")]
 pub mod rate_limit;
 #[cfg(feature = "redis-client")]
@@ -27,6 +33,13 @@ pub mod storage;
 pub mod telemetry;
 #[cfg(feature = "redis-api")]
 pub mod token_blacklist;
+
+#[cfg(feature = "redis-client")]
+pub use authorization_cache::redis_authorization_cache;
+#[cfg(feature = "redis-api")]
+pub use login_protection::redis_login_protection;
+#[cfg(feature = "redis-api")]
+pub use online_sessions::online_session_metadata_store;
 
 #[cfg(feature = "redis-api")]
 pub use cache::{
@@ -42,7 +55,7 @@ pub use redis_client::{RedisClient, RedisNamespace, RedisTransactionConnection};
 #[cfg(feature = "redis-api")]
 pub use refresh_session::{
     RefreshFamily, RefreshRotation, RefreshSessionIdentity, RefreshSessionRevocation,
-    RefreshSessionStore,
+    RefreshSessionStore, refresh_session_store,
 };
 #[cfg(feature = "redis-api")]
 pub use token_blacklist::TokenBlacklist;

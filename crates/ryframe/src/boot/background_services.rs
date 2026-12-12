@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ryframe_adapters::RedisClient;
+use ryframe_adapters::{RedisClient, redis_authorization_cache};
 use ryframe_application::{
     AuthorizationCache, JobQueue, JobScheduleService,
     ports::{auth::IdentityAuthorizationReadPort, files::ArtifactStore},
@@ -136,8 +136,7 @@ fn build_identity_services(
     policies: &ApplicationPolicies,
     redis_client: Option<&RedisClient>,
 ) -> IdentityServices {
-    let authorization_cache =
-        super::authorization_cache::cache(redis_client.cloned(), policies.cache);
+    let authorization_cache = redis_authorization_cache(redis_client.cloned(), policies.cache);
     let identity_read = ryframe_db::application_ports::auth::identity(database.clone());
     let user = Arc::new(UserService::new(
         authorization_cache.clone(),

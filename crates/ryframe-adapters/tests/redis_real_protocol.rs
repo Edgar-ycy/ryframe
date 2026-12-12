@@ -13,6 +13,8 @@ use ryframe_config::{RedisConfig, RedisMode};
 mod configuration;
 use configuration::{Configuration, ScopedClient};
 
+#[path = "redis_real_protocol/login_protection.rs"]
+mod login_protection;
 #[path = "redis_real_protocol/transactions.rs"]
 mod transactions;
 

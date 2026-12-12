@@ -6,7 +6,9 @@ use ryframe_adapters::{
         redis_captcha_store, redis_dict_cache_store, redis_websocket_ticket_store,
         tenant_rate_limit_reader,
     },
+    online_session_metadata_store,
     rate_limit::RateLimiter,
+    redis_login_protection, refresh_session_store,
 };
 use ryframe_api::{
     AppServices, ContentServices, IdentityServices, OperationsServices, PlatformServices,
@@ -77,7 +79,7 @@ pub async fn build_all(
             starts_background_tasks,
         },
     )?;
-    let refresh_sessions = super::refresh_sessions::store(redis_client.clone());
+    let refresh_sessions = refresh_session_store(redis_client.clone());
     let platform = build_platform_services(
         database,
         Arc::clone(&tenant_data),
@@ -179,7 +181,7 @@ fn build_identity_services(
         Arc::clone(&background.identity_read),
         policies.auth,
         token_settings,
-        super::login_protection::store(redis_client.clone()),
+        redis_login_protection(redis_client.clone(), ryframe_auth::stable_scope_digest),
         refresh_sessions,
         background.authorization_cache.clone(),
     ));
@@ -275,7 +277,7 @@ fn build_operations_services(
     );
     let online_user: Arc<OnlineUserService> = if let Some(redis) = redis_client {
         Arc::new(OnlineUserService::new(
-            super::online_sessions::redis_store(redis.clone()),
+            online_session_metadata_store(redis.clone()),
             refresh_sessions,
         ))
     } else {

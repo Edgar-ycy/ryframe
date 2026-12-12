@@ -275,7 +275,7 @@ fn reboot_observation_protocol_rejects_write_authorization_and_caller_supplied_f
     dead_code,
     reason = "消费者契约须导入完整产品键工厂；其中三个租户 namespace 函数不属于本授权缓存契约"
 )]
-#[path = "../../../../../../crates/ryframe/src/boot/authorization_cache_keyspace.rs"]
+#[path = "../../../../../../crates/ryframe-adapters/src/authorization_cache/keyspace.rs"]
 mod product_authorization_keyspace;
 
 #[path = "business_catalog.rs"]

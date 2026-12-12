@@ -5,7 +5,9 @@ use std::sync::{
 
 use futures_util::FutureExt;
 use redis::AsyncCommands;
-use ryframe_adapters::RedisClient;
+use ryframe_adapters::{
+    RedisClient, redis_authorization_cache, redis_login_protection, refresh_session_store,
+};
 use ryframe_application::{
     AuthPolicy, AuthService, AuthorizationCache, CacheAvailabilityPolicy, PrincipalResolver,
     system::identity::{
@@ -17,6 +19,13 @@ use ryframe_auth::{jwt::TokenSettings, password};
 use ryframe_db::{ControlDatabaseCluster, application_ports, migration};
 use ryframe_kernel::{ActorContext, DataScope};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+
+#[expect(
+    dead_code,
+    reason = "真实账户验证复用产品键定义，租户缓存命名空间由其他验收覆盖"
+)]
+#[path = "../../ryframe-adapters/src/authorization_cache/keyspace.rs"]
+mod authorization_keyspace;
 
 #[path = "account_recovery_mysql/imported_accounts/http.rs"]
 mod account_http;
@@ -114,7 +123,7 @@ async fn real_redis_password_change(
     migration::up(&database, Some(&hashes))
         .await
         .map_err(message)?;
-    let cache = ryframe::boot::authorization_cache::cache(
+    let cache = redis_authorization_cache(
         Some(redis.client.clone()),
         CacheAvailabilityPolicy::Required,
     );
@@ -180,8 +189,7 @@ async fn assert_lagging_cache_repaired(
             .is_some()
     );
     let mut connection = redis.conn().clone();
-    let key = redis
-        .scoped_key(&ryframe::boot::authorization_cache_keyspace::user_version_key("system", 2));
+    let key = redis.scoped_key(&authorization_keyspace::user_version_key("system", 2));
     let lagging = claims.user_authorization_version - 1;
     let _: () = connection
         .set(&key, lagging)
@@ -224,9 +232,7 @@ async fn assert_lagging_cache_repaired(
 }
 
 async fn cleanup_authorization_keys(redis: &RedisClient, subjects: &[i64]) -> Result<(), String> {
-    use ryframe::boot::authorization_cache_keyspace::{
-        snapshot_hash_key, tenant_epoch_key, user_version_key,
-    };
+    use authorization_keyspace::{snapshot_hash_key, tenant_epoch_key, user_version_key};
     let mut keys = vec![redis.scoped_key(&tenant_epoch_key("system"))];
     for &subject in subjects {
         keys.extend(
@@ -821,8 +827,8 @@ fn services_with_cache(
             )
             .map_err(message)?,
         ),
-        ryframe::boot::login_protection::store(None),
-        ryframe::boot::refresh_sessions::store(None),
+        redis_login_protection(None, ryframe_auth::stable_scope_digest),
+        refresh_session_store(None),
         cache,
     );
     Ok((users, auth))

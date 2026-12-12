@@ -1,4 +1,4 @@
-use ryframe_adapters::RedisNamespace;
+use crate::RedisNamespace;
 use ryframe_application::system::operations::UserSession;
 use ryframe_kernel::{AppError, AppResult};
 

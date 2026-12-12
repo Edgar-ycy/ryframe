@@ -1,7 +1,7 @@
 use std::{future::IntoFuture, net::SocketAddr, sync::Arc, time::Duration};
 
 use ryframe::{app, boot};
-use ryframe_adapters::i18n::LocalizerLoader;
+use ryframe_adapters::{i18n::LocalizerLoader, redis_authorization_cache};
 use ryframe_application::{CallbackJobMetricsObserver, JobQueue, OutboxWorker};
 use ryframe_config::{AppConfig, ConfigurationArgs, Environment, JobWorkerMode};
 use ryframe_kernel::AppError;
@@ -384,7 +384,7 @@ fn start_embedded_workers(
                 tracing::info!("Cron 调度已关闭，内置 Worker 仅消费普通后台任务");
             }
             let authorization_cache =
-                boot::authorization_cache::cache(redis_client, startup.policies.cache);
+                redis_authorization_cache(redis_client, startup.policies.cache);
             tasks.extend(
                 OutboxWorker::new(
                     services.operations.job_queue.clone(),

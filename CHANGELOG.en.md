@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Moved Redis login protection, refresh sessions, online sessions, and authorization caching into the adapters crate. Each login failure updates the counter and sliding expiration in one Redis write.
+
 - Upgraded the Excel reader dependency `calamine` to fix RUSTSEC-2026-0628. Updated the lockfile to replace the yanked `pin-project-lite` version.
 
 - Linux managed-process cleanup verifies exit against the original process handle when the executable image disappears from `/proc` before the process is reaped.

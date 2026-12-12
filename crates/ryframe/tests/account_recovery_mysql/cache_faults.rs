@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use futures_util::FutureExt;
 use redis::AsyncCommands;
-use ryframe_adapters::RedisClient;
+use ryframe_adapters::{RedisClient, redis_authorization_cache};
 use ryframe_api::AppState;
 use ryframe_application::{
     AuthService, AuthorizationCache, CacheAvailabilityPolicy, LoginResult, PrincipalResolver,
@@ -102,8 +102,9 @@ async fn missing_and_ahead(
     )?;
     require_authoritative_cache(cache, expected).await?;
 
-    let key = redis
-        .scoped_key(&ryframe::boot::authorization_cache_keyspace::user_version_key("system", 2));
+    let key = redis.scoped_key(&super::authorization_keyspace::user_version_key(
+        "system", 2,
+    ));
     let ahead = claims
         .user_authorization_version
         .checked_add(1)
@@ -198,7 +199,7 @@ impl Session {
         policy: CacheAvailabilityPolicy,
         expected: &RequestPrincipal,
     ) -> Result<Self, String> {
-        let cache = ryframe::boot::authorization_cache::cache(Some(client.clone()), policy);
+        let cache = redis_authorization_cache(Some(client.clone()), policy);
         let (_, auth) = services_with_cache(database.clone(), cache.clone())?;
         let auth = Arc::new(auth);
         // 只登录已完成改密的同一用户，不重做首次改密或密码重置。
