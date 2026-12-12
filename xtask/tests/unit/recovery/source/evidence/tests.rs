@@ -536,6 +536,27 @@ fn login_audit_preserves_old_bytes_and_binds_each_new_row_identity_time_and_orde
 }
 
 #[test]
+fn login_audit_binds_the_exact_network_and_actor_to_each_lineage() {
+    let mut args = login_request();
+    args["lineage"]["kind"] = json!("restore-candidate-direct-dataset-lineage");
+    assert!(model::login_audit(&args).is_err());
+    for (index, row) in args["new_rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        row["ipaddr"] = json!(format!("198.19.20.{}", index + 1));
+    }
+    model::login_audit(&args).unwrap();
+    args["lineage"]["kind"] = json!("restore-source-derived-dataset-lineage");
+    assert!(model::login_audit(&args).is_err());
+    args["lineage"]["kind"] = json!("restore-candidate-direct-dataset-lineage");
+    args["new_rows"][0]["ipaddr"] = json!("198.19.20.2");
+    assert!(model::login_audit(&args).is_err());
+}
+
+#[test]
 fn login_audit_preserves_legacy_timestamp_grammar_and_window_boundaries() {
     let verify = |args: &Value| {
         execute(&serde_json::to_vec(&json!({

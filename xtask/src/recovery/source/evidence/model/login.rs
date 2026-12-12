@@ -110,6 +110,11 @@ pub(in crate::recovery::source::evidence) fn login_audit(args: &Value) -> Result
     if tenants.len() != 11 || subjects.len() != 11 {
         return Err("来源验收登录日志缺少十一租户身份".into());
     }
+    let network = if args["lineage"]["kind"] == "restore-candidate-direct-dataset-lineage" {
+        19
+    } else {
+        18
+    };
     let mut expected = BTreeMap::new();
     for (index, (tenant, subject)) in tenants.iter().zip(subjects).enumerate() {
         let (id, _) = subject_identity(subject)?;
@@ -117,7 +122,10 @@ pub(in crate::recovery::source::evidence) fn login_audit(args: &Value) -> Result
             || expected
                 .insert(
                     id,
-                    (&tenant["username"], format!("198.18.20.{}", index + 1)),
+                    (
+                        &tenant["username"],
+                        format!("198.{network}.20.{}", index + 1),
+                    ),
                 )
                 .is_some()
         {
