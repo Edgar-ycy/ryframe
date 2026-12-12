@@ -91,9 +91,13 @@ fn independent_stopped_runtime_refuses_an_ordinary_registered_reference() -> Res
         &fixture.binding["target_plan"],
         &mut inputs,
     )?;
-    let error = bound.check_independent(&fixture.backend, &inputs, None, &|_, _| {
-        panic!("普通登记不能调用独立工作目录归属回调")
-    });
+    let error = bound.check_independent(
+        &fixture.backend,
+        &inputs,
+        None,
+        &|_, _| panic!("普通登记不能调用独立工作目录归属回调"),
+        None,
+    );
     assert_eq!(
         error.unwrap_err().to_string(),
         "独立 B1 开始登记必须使用原独立参考计划"
@@ -149,7 +153,8 @@ fn independent_stopped_runtime_rechecks_the_same_owner_before_during_and_after()
     let result = with_independent_owner(
         &fixture.control,
         &fixture.binding,
-        |owner| {
+        |owner, backup| {
+            assert!(backup.is_none());
             owner.check()?;
             let bytes = fs::read(&owner_path)?;
             let mut previous = owner_bytes.borrow_mut();
@@ -170,7 +175,7 @@ fn independent_stopped_runtime_rechecks_the_same_owner_before_during_and_after()
         },
         |checkpoint| {
             assert_eq!(checks.get(), 1);
-            assert_eq!(checkpoint()?, fixture.binding);
+            assert_eq!(checkpoint(None)?, fixture.binding);
             assert_eq!(checks.get(), 2);
             Ok("完成")
         },
@@ -178,6 +183,51 @@ fn independent_stopped_runtime_rechecks_the_same_owner_before_during_and_after()
     assert_eq!(result, "完成");
     assert_eq!(checks.get(), 3);
     assert!(!owner_path.exists());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn independent_restore_uses_held_backup_only_inside_owner_even_on_failure() -> Result<()> {
+    use crate::recovery::inputs::domain::{BUCKETS, file_sha256};
+
+    let fixture = Fixture::new();
+    let root = fixture.control.join("evidence/backup");
+    let mut artifacts = Vec::new();
+    for bucket in BUCKETS {
+        let relative = format!("objects/{bucket}/index.json");
+        let path = root.join(&relative);
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(&path, b"data")?;
+        artifacts.push(json!({
+            "relative_path":relative,"resource":format!("objects:{bucket}"),
+            "bytes":4,"sha256":file_sha256(&path)?,
+        }));
+    }
+    let manifest = json!({"databases":[],"artifacts":artifacts});
+    let calls = Cell::new(0);
+    let error = with_independent_owner(
+        &fixture.control,
+        &fixture.binding,
+        |owner, backup| {
+            owner.check()?;
+            let call = calls.replace(calls.get() + 1);
+            assert_eq!(backup.is_some(), call == 1);
+            if let Some(backup) = backup {
+                backup.verify(&root, &manifest)?;
+            }
+            Ok(())
+        },
+        |checkpoint| -> Result<()> {
+            let backup = HeldArtifacts::open(&root, &manifest)?;
+            assert_eq!(checkpoint(Some(&backup))?, fixture.binding);
+            Err("模拟恢复写入失败".into())
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), "模拟恢复写入失败");
+    assert_eq!(calls.get(), 3);
+    assert!(!fixture.control.join(REGISTRATION_LOCK).exists());
     Ok(())
 }
 

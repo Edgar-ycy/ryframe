@@ -8,7 +8,8 @@ use super::{
     comparison,
     document::{self, Document, exact, object, text},
     fresh::{self, Fresh},
-    reference::{self, IndependentWork},
+    inventory::HeldArtifacts,
+    reference::{self, CheckWorkOwner, IndependentWork},
 };
 use crate::{
     Result,
@@ -29,6 +30,14 @@ pub(in crate::recovery) struct Verified<'a> {
     initialized: Document,
 }
 
+pub(super) enum Verification<'a, 'check> {
+    Unowned(Option<&'check Path>),
+    Owned {
+        owner: &'a CheckWorkOwner<'a>,
+        backup: Option<&'check HeldArtifacts>,
+    },
+}
+
 impl<'a> Verified<'a> {
     pub(in crate::recovery) fn load(
         backend: &'a Path,
@@ -44,8 +53,7 @@ impl<'a> Verified<'a> {
             inputs,
             sources,
             side,
-            output,
-            IndependentWork::Absent,
+            Verification::Unowned(output),
         )
     }
 
@@ -55,9 +63,12 @@ impl<'a> Verified<'a> {
         [backup, arm, fresh]: [&Path; 3],
         sources: RestoreSources<&Path>,
         side: RestoreInputSide,
-        output: Option<&Path>,
-        work: IndependentWork<'a>,
+        verification: Verification<'a, '_>,
     ) -> Result<Self> {
+        let (output, work, held_backup) = match verification {
+            Verification::Unowned(output) => (output, IndependentWork::Absent, None),
+            Verification::Owned { owner, backup } => (None, IndependentWork::Owned(owner), backup),
+        };
         let envelope = independent_reference(&reference_file.value, side)?;
         let (id, work_dir) = reference_location(&envelope["reference_plan"])?;
         if let Some(output) = output {
@@ -76,7 +87,7 @@ impl<'a> Verified<'a> {
             return Err("独立 B1 参考计划与原 ARM 重新投影不同".into());
         }
         let backup_document = document::read(backup, backend, "备份收据")?;
-        let backup = backup::validate(backend, &reference, &backup_document, None)?;
+        let backup = backup::validate(backend, &reference, &backup_document, held_backup)?;
         require_same_export(arm.source_export(), &backup.result["source_export"])?;
         let sources = load_sources(backend, sources, arm.source_export())?;
         let (initialized_binding, initialized) = arm.initialized()?;

@@ -12,7 +12,8 @@ use super::{
     model, path, receipts,
 };
 use crate::recovery::{
-    inputs::RestoreChecks, runtime::restore_guard::registered_stopped_independent_runtime,
+    inputs::{RestoreChecks, inventory::HeldArtifacts},
+    runtime::restore_guard::registered_stopped_independent_runtime,
 };
 
 pub(super) fn run(backend: &Path, request: &Value) -> Result<Value> {
@@ -63,10 +64,10 @@ fn execute(
     request: &Value,
     snapshot: &ApplySnapshot,
     claim: &OwnedWork,
-    checkpoint: &dyn Fn() -> Result<Value>,
+    checkpoint: &dyn Fn(Option<&HeldArtifacts>) -> Result<Value>,
     evidence: &mut Map<String, Value>,
 ) -> Result<Value> {
-    let runtime = checkpoint()?;
+    let runtime = checkpoint(None)?;
     snapshot.check_runtime(&runtime)?;
     stage.check()?;
     let plan = snapshot.plan();
@@ -102,12 +103,24 @@ fn execute(
             target: &target,
             scope: &scope,
         };
-        window.run(
+        #[cfg(windows)]
+        let backup = Some(HeldArtifacts::open(snapshot.root(), &manifest.value)?);
+        #[cfg(not(windows))]
+        let backup: Option<HeldArtifacts> = None;
+        let checks = RestoreChecks {
+            backup: backup.as_ref(),
+            source: None,
+        };
+        let result = window.run(
             &tasks,
-            &|_| snapshot.check_runtime(&checkpoint()?),
-            RestoreChecks::default(),
+            &|checks| snapshot.check_runtime(&checkpoint(checks.backup)?),
+            checks,
             evidence,
             || snapshot.check_final(stage.backend, request, claim),
+        );
+        combine(
+            result,
+            backup.as_ref().map_or(Ok(()), HeldArtifacts::check_end),
         )?;
         model::restore_result(&json!({
             "record":snapshot.record().value,"bindings":snapshot.bindings(),
