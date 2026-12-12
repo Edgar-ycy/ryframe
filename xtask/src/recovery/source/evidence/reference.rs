@@ -22,8 +22,7 @@ pub(super) fn request(operation: &str, args: &Value) -> Result<Value> {
             Ok(Value::String(native::digest::plan_hash(&args["value"])?))
         }
         "reference-copy-step-ids" => copy_step_ids(args),
-        "reference-identifier" => identifier(args, false),
-        "reference-scope-identifier" => identifier(args, true),
+        "reference-identifier" => identifier(args),
         "reference-safe-file" => safe_file_request(args),
         "reference-configuration-binding" => configuration_binding(args),
         "source-reference-projection" => {
@@ -33,16 +32,12 @@ pub(super) fn request(operation: &str, args: &Value) -> Result<Value> {
                 &args["request"],
             )
         }
-        "reference-plan-validate" => validate_plan(args),
-        "reference-inventory-validate" => validate_inventory(args),
-        "reference-artifacts-verify" => verify_artifacts(args),
         "reference-copy-metadata" => copy_metadata(args),
         operation @ ("reference-sql-stream-create"
         | "reference-sql-stream-read"
         | "reference-sql-stream-close") => native::sql_stream::request(operation, args),
         "reference-sql-normalize" => normalize_dump(args),
         "reference-sql-dump" => validate_dump(args),
-        "reference-object-index" => object_index(args),
         _ => Err("参考证据操作无效".into()),
     }
 }
@@ -89,14 +84,10 @@ fn copy_step_id(prefix: &str, value: &Value, seen: &mut BTreeSet<String>) -> Res
     Ok(step)
 }
 
-fn identifier(args: &Value, scope: bool) -> Result<Value> {
+fn identifier(args: &Value) -> Result<Value> {
     exact(args, &["value"])?;
     let value = text(&args["value"], "资源名称")?;
-    if scope {
-        inputs::domain::scope_identifier(value)?;
-    } else {
-        inputs::domain::identifier(value)?;
-    }
+    inputs::domain::identifier(value)?;
     Ok(Value::String(value.to_owned()))
 }
 
@@ -176,30 +167,6 @@ fn configuration_binding(args: &Value) -> Result<Value> {
         expected
     };
     Ok(value)
-}
-
-fn validate_plan(args: &Value) -> Result<Value> {
-    exact(args, &["plan", "backend"])?;
-    inputs::domain::validate_plan(
-        &args["plan"],
-        Path::new(text(&args["backend"], "后端目录")?),
-    )?;
-    Ok(Value::Bool(true))
-}
-
-fn validate_inventory(args: &Value) -> Result<Value> {
-    exact(args, &["plan", "inventory"])?;
-    inputs::inventory::validate(&args["plan"], &args["inventory"])?;
-    Ok(Value::Bool(true))
-}
-
-fn verify_artifacts(args: &Value) -> Result<Value> {
-    exact(args, &["root", "manifest"])?;
-    inputs::inventory::verify_artifacts(
-        Path::new(text(&args["root"], "备份根目录")?),
-        &args["manifest"],
-    )?;
-    Ok(Value::Bool(true))
 }
 
 fn copy_metadata(args: &Value) -> Result<Value> {
@@ -389,13 +356,39 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn reference_safe_file_rejects_escape_missing_absolute_and_link() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let file = root.join("good");
+        fs::write(&file, b"data")?;
+        assert_eq!(safe_file(root, "good", true)?, file);
+        for name in [
+            "../escape",
+            "a/../../escape",
+            "D:/escape",
+            "/escape",
+            "a\\b",
+            "a//b",
+            "missing",
+        ] {
+            assert!(safe_file(root, name, true).is_err(), "{name}");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&file, root.join("linked"))?;
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(&file, root.join("linked"))?;
+        #[cfg(any(unix, windows))]
+        assert!(safe_file(root, "linked", true).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn identifiers_and_hash_are_strict() {
         assert_eq!(
             request("reference-identifier", &json!({"value":"table_1"})).unwrap(),
             "table_1"
         );
         assert!(request("reference-identifier", &json!({"value":"Table"})).is_err());
-        assert!(request("reference-scope-identifier", &json!({"value":"scope-a"})).is_ok());
         assert_eq!(
             request("reference-plan-hash", &json!({"value":{"中":"文","a":1}})).unwrap(),
             native::digest::plan_hash(&json!({"中":"文","a":1})).unwrap()

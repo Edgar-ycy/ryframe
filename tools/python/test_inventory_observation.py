@@ -65,13 +65,6 @@ class InventoryObservationTests(unittest.TestCase):
         self.assertNotIn("--quiesced-at", command)
         self.assertEqual(execute.call_args_list[1].args[2][1:4], ["target-inventory", "--target", "shared"])
 
-    def test_formal_backup_rejects_observed_before_inspecting_any_resources(self):
-        from restore_reference_plan import validate_inventory as formal_inventory
-
-        for value in (self.value, {**self.value, "quiesced_at": self.instant}):
-            with self.assertRaisesRegex(ValueError, "停机库存"):
-                formal_inventory({}, value)
-
 
 if __name__ == "__main__":
     unittest.main()

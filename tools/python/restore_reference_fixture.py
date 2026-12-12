@@ -3,9 +3,7 @@ from pathlib import Path
 from workspace_directory import WorkspaceDirectory
 
 from restore_build import file_digest
-from restore_reference import artifact, now, write_json
-from restore_reference_io import DATA_HEADER
-from restore_reference_plan import BUCKETS, configuration_binding
+from restore_reference_plan import configuration_binding
 
 
 def environment(test):
@@ -40,45 +38,3 @@ def environment(test):
     plan["target"].update(worker_ready_url="http://127.0.0.1:3001/readyz",
                           frontend_url="http://127.0.0.1:4174")
     return backend, plan
-
-
-def inventory(plan):
-    observed = now()
-    return {"id": plan["id"], "scope_id": "source", "source_sha": "a" * 40,
-            "captured_at": observed, "quiesced_at": observed,
-            "control_schema_fingerprint": "a" * 16, "tenant_schema_fingerprint": "b" * 64,
-            "databases": [{**{key: db[key] for key in ("key", "kind", "database", "server_uuid")},
-                           "shared": db["mode"] == "shared",
-                           "placements": [],
-                           "tables": [{"table": "sys_post", "rows": 1, "sha256": "b" * 64}]}
-                          for db in plan["source"]["databases"]],
-            "objects": [{"bucket": bucket, "prefix": "source/", "entries": []} for bucket in sorted(BUCKETS)]}
-
-
-def stored_backup(plan, work):
-    manifest = inventory(plan)
-    root = work / "backup"
-    root.mkdir()
-    artifacts = []
-    for db in manifest["databases"]:
-        path = root / "databases" / f"{db['key']}.sql"
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(DATA_HEADER + "INSERT INTO `sys_post` (`id`, `name`) VALUES (1,'旧数据');\n", encoding="utf-8")
-        artifacts.append(artifact(root, path, f"db:{db['key']}"))
-    for objects in manifest["objects"]:
-        directory = root / "objects" / objects["bucket"]
-        directory.mkdir(parents=True)
-        entries = []
-        if objects["bucket"] == "uploads":
-            path = directory / "one.bin"
-            path.write_bytes(b"restored-file")
-            entry = {"key": "source/tenant/file.txt", **file_digest(path)}
-            objects["entries"].append(entry)
-            entries.append({**entry, "file": path.relative_to(root).as_posix(), "content_type": "text/plain"})
-            artifacts.append(artifact(root, path, "objects:uploads"))
-        index = directory / "index.json"
-        write_json(index, {"entries": entries})
-        artifacts.append(artifact(root, index, f"objects:{objects['bucket']}"))
-    manifest["artifacts"] = artifacts
-    write_json(root / "manifest.json", manifest)
-    return root, manifest

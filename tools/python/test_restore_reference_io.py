@@ -9,8 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mysql_verification_fixture import mysql_output
 from restore_build import file_digest
 from restore_reference import work_directory
-from restore_reference_io import DATA_HEADER, ExternalTools, normalize_dump, object_index, validate_dump
-from restore_reference_fixture import environment, stored_backup
+from restore_reference_io import DATA_HEADER, ExternalTools, normalize_dump, validate_dump
+from restore_reference_fixture import environment
 
 
 class ReferenceIoTests(unittest.TestCase):
@@ -159,18 +159,6 @@ class ReferenceIoTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "不能覆盖"):
                 tools.read_object("source", "uploads", "source/file", existing, max_bytes=4)
             self.assertEqual(existing.read_bytes(), b"keep")
-
-    def test_object_index_rejects_renamed_keys_cross_resource_files_and_tampering(self):
-        root, manifest = stored_backup(self.plan, self.work)
-        objects = next(item for item in manifest["objects"] if item["bucket"] == "uploads")
-        index_path = root / "objects/uploads/index.json"
-        index = object_index(root, objects, manifest["artifacts"])
-        for field, value in (("key", "source/other.txt"), ("file", "databases/control.sql"), ("sha256", "f" * 64)):
-            original = json.loads(json.dumps(index))
-            original["entries"][0][field] = value
-            index_path.write_text(json.dumps(original))
-            with self.assertRaises(ValueError):
-                object_index(root, objects, manifest["artifacts"])
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ from restore_build import file_digest
 from native_s3_client import (configuration as object_configuration, _invoke as native_invoke, _read_response as native_response,
                               NativeS3InvocationError, put_if_absent as native_put_if_absent,
                               read as native_s3_read)
-from restore_reference_plan import BUCKETS, identifier, safe_file
+from restore_reference_plan import BUCKETS, identifier
 
 DATA_HEADER = "-- ryframe-reference-data-v1\n"
 COPY_METADATA_FIELDS = {"ContentType", "CacheControl", "ContentDisposition", "ContentEncoding",
@@ -495,13 +495,5 @@ def validate_dump(path: Path, tables: set[str]) -> dict:
     return native_response(*native_invoke(
         "__source-evidence", {"operation": "reference-sql-dump", "write": False,
             "arguments": {"path": str(path), "tables": sorted(tables)}},
-        subprocess.run, may_write=False,
-    ))[0]["value"]
-
-
-def object_index(root: Path, objects: dict, artifacts: list[dict]) -> dict:
-    return native_response(*native_invoke(
-        "__source-evidence", {"operation": "reference-object-index", "write": False,
-            "arguments": {"root": str(root), "objects": objects, "artifacts": artifacts}},
         subprocess.run, may_write=False,
     ))[0]["value"]

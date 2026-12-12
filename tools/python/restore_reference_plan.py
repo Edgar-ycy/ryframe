@@ -25,10 +25,6 @@ def identifier(value: str) -> str:
     return _native("reference-identifier", {"value": value})
 
 
-def scope_identifier(value: str) -> str:
-    return _native("reference-scope-identifier", {"value": value})
-
-
 def safe_file(root: Path, relative: str, *, exists: bool = True) -> Path:
     return Path(_native("reference-safe-file", {
         "root": str(root), "relative": relative, "exists": exists,
@@ -55,15 +51,3 @@ def configuration_binding(backend: Path, directory: Path, app_env: str = "test")
 def source_reference_projection(backend: Path, request: dict) -> dict:
     """从原始私有请求绑定取得对象端口的公开来源与工具投影。"""
     return _native("source-reference-projection", {"backend": str(backend), "request": request})
-
-
-def validate_plan(plan: dict, backend: Path) -> None:
-    _native("reference-plan-validate", {"plan": plan, "backend": str(backend)})
-
-
-def validate_inventory(plan: dict, inventory: dict) -> None:
-    _native("reference-inventory-validate", {"plan": plan, "inventory": inventory})
-
-
-def verify_artifacts(root: Path, manifest: dict) -> None:
-    _native("reference-artifacts-verify", {"root": str(root), "manifest": manifest})

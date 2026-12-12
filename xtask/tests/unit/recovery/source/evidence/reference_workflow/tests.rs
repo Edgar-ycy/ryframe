@@ -7,6 +7,9 @@ use time::{Duration, OffsetDateTime, UtcOffset, format_description::well_known::
 use super::*;
 use crate::utc_timestamp::{now_rfc3339, rfc3339};
 
+#[path = "boundaries.rs"]
+mod boundaries;
+
 fn fixture_micros(value: OffsetDateTime) -> OffsetDateTime {
     value
         .replace_nanosecond(value.nanosecond() / 1_000 * 1_000)
