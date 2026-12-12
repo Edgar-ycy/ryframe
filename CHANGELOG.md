@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- 固定已修复 CVE-2026-136270 的 Distroless Debian 13 运行镜像，部署门禁同步核对新摘要。
+
 - 升级 Excel 读取依赖 `calamine`，修复 RUSTSEC-2026-0628。更新锁文件中已撤回的 `pin-project-lite` 版本。
 
 - Linux 受管进程回收使用原进程句柄确认退出，处理 `/proc` 中的可执行映像在回收前消失的情况。

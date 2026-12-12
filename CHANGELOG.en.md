@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Pin the Distroless Debian 13 runtime image with the fix for CVE-2026-136270. The deployment gate checks the new digest.
+
 - Upgraded the Excel reader dependency `calamine` to fix RUSTSEC-2026-0628. Updated the lockfile to replace the yanked `pin-project-lite` version.
 
 - Linux managed-process cleanup verifies exit against the original process handle when the executable image disappears from `/proc` before the process is reaped.
