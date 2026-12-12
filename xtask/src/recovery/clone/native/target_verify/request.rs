@@ -82,6 +82,9 @@ pub(crate) fn fields(value: &Value) -> Vec<&'static str> {
     if value.get("execution_backend").is_some() {
         fields.push("execution_backend");
     }
+    if value.get("candidate_relationship").is_some() {
+        fields.push("candidate_relationship");
+    }
     fields
 }
 

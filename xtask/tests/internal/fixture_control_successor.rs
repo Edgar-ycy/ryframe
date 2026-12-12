@@ -41,6 +41,37 @@ fn parses_successor_relationship() {
 }
 
 #[test]
+fn candidate_relationship_uses_the_bound_environment_and_rejects_historical_sides() {
+    let fixture = Fixture::new();
+    let mut args = words(&["--candidate-recovery", "--write", "--id", "candidate-v1"]);
+    for flag in [
+        "--source-result",
+        "--predecessor-review",
+        "--predecessor-request",
+        "--successor-review",
+        "--candidate-environment",
+    ] {
+        args.extend([flag.into(), text(&fixture.input)]);
+    }
+    args.extend([
+        "--output".into(),
+        text(&fixture.path("candidate-relationship.json")),
+    ]);
+    let parse = |args| parse_control(command("successor", Some("relationship"), args));
+    assert!(matches!(parse(args.clone()).unwrap(),
+        FixtureControlCommand::Successor(FixtureSuccessorCommand::Relationship(options))
+            if matches!(&options.mode, crate::cli::FixtureRelationshipMode::CandidateRecovery {environment}
+                if environment == &fixture.input)));
+    for flag in ["--seed-request", "--base-request", "--candidate-request"] {
+        let mut mixed = args.clone();
+        mixed.extend([flag.into(), text(&fixture.input)]);
+        assert!(parse(mixed).is_err());
+    }
+    args.remove(0);
+    assert!(parse(args).is_err());
+}
+
+#[test]
 fn parses_successor_generation_preview_and_write_pairs() {
     let fixture = Fixture::new();
     let generation = fixture.generation_options();
@@ -221,9 +252,20 @@ fn parses_successor_arm_request() {
     assert!(matches!(
         preview,
         FixtureControlCommand::Successor(FixtureSuccessorCommand::ArmRequest(ref options))
-            if options.output.is_none() && !options.independent_b1
+            if options.output.is_none() && options.mode == crate::cli::FixtureArmMode::Historical
     ));
     let independent = parse_independent_b1_arm_request(&arm);
+    let mut candidate = arm.clone();
+    candidate.push("--candidate-recovery".into());
+    assert!(parse_control(command("successor", Some("arm-request"), candidate.clone())).is_err());
+    candidate[9] = "candidate".into();
+    assert!(
+        matches!(parse_control(command("successor", Some("arm-request"), candidate.clone())).unwrap(),
+        FixtureControlCommand::Successor(FixtureSuccessorCommand::ArmRequest(options))
+            if options.mode == crate::cli::FixtureArmMode::CandidateRecovery)
+    );
+    candidate.push("--independent-b1".into());
+    assert!(parse_control(command("successor", Some("arm-request"), candidate)).is_err());
     let output = fixture.path("native-arm-request.json");
     let mut write = arm.clone();
     write.push("--write".to_owned());
@@ -261,7 +303,7 @@ fn parse_independent_b1_arm_request(arm: &[String]) -> FixtureControlCommand {
     assert!(matches!(
         preview,
         FixtureControlCommand::Successor(FixtureSuccessorCommand::ArmRequest(ref options))
-            if options.output.is_none() && options.independent_b1
+            if options.output.is_none() && options.mode == crate::cli::FixtureArmMode::B1Measurement
     ));
     let mut duplicate = args.clone();
     duplicate.push(flag.into());

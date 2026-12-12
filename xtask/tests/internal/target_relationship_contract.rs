@@ -129,9 +129,11 @@ fn successor_relationship_publishes_once_and_revalidates_all_three_sides() {
         predecessor_review: path("historical-review.json"),
         predecessor_request: path("historical-seed.json"),
         successor_review: path("next-review.json"),
-        seed_request: path("next-seed.json"),
-        base_request: path("next-base.json"),
-        candidate_request: path("next-candidate.json"),
+        mode: crate::cli::FixtureRelationshipMode::Historical {
+            seed: path("next-seed.json"),
+            base: path("next-base.json"),
+            candidate: path("next-candidate.json"),
+        },
         id: "seed-successor".into(),
         output: path("relationship.json"),
     };
@@ -162,11 +164,15 @@ fn successor_relationship_publishes_once_and_revalidates_all_three_sides() {
         review(&fixture, "next", 22000),
         &options.successor_review,
     );
-    let requests = [
-        &options.seed_request,
-        &options.base_request,
-        &options.candidate_request,
-    ];
+    let crate::cli::FixtureRelationshipMode::Historical {
+        seed,
+        base,
+        candidate,
+    } = &options.mode
+    else {
+        unreachable!()
+    };
+    let requests = [seed, base, candidate];
     for (side, request_path) in SIDES.into_iter().zip(requests) {
         write_request(
             &fixture,
@@ -287,9 +293,12 @@ fn reject_modified_candidate_request(
     descriptor: &Value,
     next: &Value,
 ) {
-    let mut changed = document::read(&options.candidate_request).unwrap();
+    let crate::cli::FixtureRelationshipMode::Historical { candidate, .. } = &options.mode else {
+        unreachable!()
+    };
+    let mut changed = document::read(candidate).unwrap();
     changed["storage"]["redis"]["port"] = json!(26380);
-    write(&options.candidate_request, &changed);
+    write(candidate, &changed);
     assert!(read(fixture, descriptor).is_err());
     let mismatched = "successor 三侧请求必须共享服务代次且使用不同 ID";
     assert_eq!(
@@ -298,7 +307,7 @@ fn reject_modified_candidate_request(
     );
     changed["storage"]["redis"]["port"] = json!(26379);
     changed["id"] = json!("next-base");
-    write(&options.candidate_request, &changed);
+    write(candidate, &changed);
     assert_eq!(
         publish(fixture, options).unwrap_err().to_string(),
         mismatched
@@ -309,7 +318,7 @@ fn reject_modified_candidate_request(
         next,
         &options.successor_review,
         "candidate",
-        &options.candidate_request,
+        candidate,
     );
 }
 

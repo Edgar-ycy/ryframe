@@ -15,6 +15,7 @@ pub(in crate::recovery) fn backup_source(args: &Value) -> Result<Value> {
             "inventory",
             "identity",
             "source",
+            "reference_source",
             "exported",
             "build",
             "descriptor",
@@ -29,6 +30,11 @@ pub(in crate::recovery) fn backup_source(args: &Value) -> Result<Value> {
     let request = &exported["request"];
     let build_snapshot = &args["build"]["sources"]["full"]["source"]["snapshot"];
     let inventory = &args["inventory"];
+    let reference = native::json::exact(
+        &args["reference_source"],
+        &["source", "tools"],
+        "正式备份来源投影",
+    )?;
     let mut expected = native::json::object(&exported["inventory"], "导出库存")?.clone();
     // 原始库存不得覆盖正式计划ID。
     if expected.contains_key("id") {
@@ -38,8 +44,8 @@ pub(in crate::recovery) fn backup_source(args: &Value) -> Result<Value> {
     if identity["source_generation"] != args["descriptor"]
         || source["source_generation"] != args["descriptor"]
         || *inventory != Value::Object(expected)
-        || request["source"] != args["plan"]["source"]
-        || request["tools"] != args["plan"]["tools"]
+        || reference.get("source") != args["plan"].get("source")
+        || reference.get("tools") != args["plan"].get("tools")
         || *request != source["request"]
         || *generation != source["generation"]
         || generation["source"] != *build_snapshot

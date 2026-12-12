@@ -195,16 +195,26 @@ fn project(
         );
     }
     target.insert("s3".into(), configuration.target["s3"].clone());
-    let plan = json!({
-        "format_version":1, "id":id, "target_side":side.as_str(),
-        "work_dir":directory.to_string_lossy(), "tools":source.tools, "source":source.source, "target":target,
-    });
+    let plan = reference_value(id, side, directory, source, Value::Object(target));
     if declared.get("scope_id") != plan["target"].get("scope_id")
         || declared.get("databases") != plan["target"].get("databases")
     {
         return Err("参考计划没有绑定当前 source-generation 或 fresh 物理目标".into());
     }
     Ok(plan)
+}
+
+pub(super) fn reference_value(
+    id: &str,
+    side: RestoreInputSide,
+    directory: &Path,
+    source: &SourceProjection,
+    target: Value,
+) -> Value {
+    json!({
+        "format_version":1, "id":id, "target_side":side.as_str(),
+        "work_dir":directory.to_string_lossy(), "tools":source.tools, "source":source.source, "target":target,
+    })
 }
 
 pub(super) fn validate_publication_path(work_dir: &Path, output: &Path) -> Result<()> {
@@ -226,7 +236,7 @@ pub(super) fn validate_publication_path(work_dir: &Path, output: &Path) -> Resul
     Ok(())
 }
 
-fn canonical_path_from_parent(value: &Path, label: &str) -> Result<PathBuf> {
+pub(super) fn canonical_path_from_parent(value: &Path, label: &str) -> Result<PathBuf> {
     let parent = value.parent().ok_or_else(|| format!("{label}缺少父目录"))?;
     if !parent.is_dir() {
         return Err(format!("{label}的父目录必须已经存在").into());

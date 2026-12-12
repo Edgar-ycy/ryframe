@@ -84,7 +84,7 @@ pub(super) fn reset_password(value: &Value) -> Result<()> {
 pub(super) fn preflight_binding(review: &Value) -> Result<Value> {
     let message = "夹具审阅计划缺少当前工具预检收据";
     let kind = Kind::read(review)?;
-    if kind == Kind::B1RuntimeMeasurement {
+    if kind != Kind::Comparison {
         super::super::review::validate_review(review)?;
     }
     let tools = &review["tools"];

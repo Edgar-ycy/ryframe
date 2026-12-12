@@ -1,7 +1,8 @@
 use crate::{
     cli::{
-        CliError, FixtureSuccessorArm, FixtureSuccessorArmInput, FixtureSuccessorCommand,
-        FixtureSuccessorGeneration, FixtureSuccessorRelationship,
+        CliError, FixtureArmMode, FixtureRelationshipMode, FixtureSuccessorArm,
+        FixtureSuccessorArmInput, FixtureSuccessorCommand, FixtureSuccessorGeneration,
+        FixtureSuccessorRelationship,
     },
     local_test_path::LocalTestPathKind,
 };
@@ -34,7 +35,7 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureSuccessorCommand, CliError
 }
 
 fn relationship(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
-    let options = ParsedOptions::parse(
+    let (options, candidate) = ParsedOptions::parse_with_switch(
         args,
         &[
             "--source-result",
@@ -44,20 +45,42 @@ fn relationship(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
             "--seed-request",
             "--base-request",
             "--candidate-request",
+            "--candidate-environment",
             "--id",
             "--output",
         ],
+        Some("--candidate-recovery"),
     )?;
     require_write(&options, "successor relationship")?;
+    let mode = if candidate {
+        if ["--seed-request", "--base-request", "--candidate-request"]
+            .iter()
+            .any(|flag| options.optional(flag).is_some())
+        {
+            return Err(CliError::new("正式候选关系只接受 --candidate-environment"));
+        }
+        FixtureRelationshipMode::CandidateRecovery {
+            environment: input(&options, "--candidate-environment")?,
+        }
+    } else {
+        if options.optional("--candidate-environment").is_some() {
+            return Err(CliError::new(
+                "--candidate-environment 需要 --candidate-recovery",
+            ));
+        }
+        FixtureRelationshipMode::Historical {
+            seed: input(&options, "--seed-request")?,
+            base: input(&options, "--base-request")?,
+            candidate: input(&options, "--candidate-request")?,
+        }
+    };
     Ok(FixtureSuccessorCommand::Relationship(
         FixtureSuccessorRelationship {
             source_result: input(&options, "--source-result")?,
             predecessor_review: input(&options, "--predecessor-review")?,
             predecessor_request: input(&options, "--predecessor-request")?,
             successor_review: input(&options, "--successor-review")?,
-            seed_request: input(&options, "--seed-request")?,
-            base_request: input(&options, "--base-request")?,
-            candidate_request: input(&options, "--candidate-request")?,
+            mode,
             id: valid_copy_name(options.require("--id")?, "--id")?,
             output: output_file(options.require("--output")?, "--output")?,
         },
@@ -126,7 +149,13 @@ fn generation(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
 }
 
 fn arm(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
-    let (options, independent_b1) = ParsedOptions::parse_with_switch(
+    let candidate = args.iter().any(|value| value == "--candidate-recovery");
+    let flag = if candidate {
+        "--candidate-recovery"
+    } else {
+        "--independent-b1"
+    };
+    let (options, selected) = ParsedOptions::parse_with_switch(
         args,
         &[
             "--successor",
@@ -137,13 +166,18 @@ fn arm(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
             "--copy-directory",
             "--output",
         ],
-        Some("--independent-b1"),
+        Some(flag),
     )?;
-    if independent_b1 && options.require("--side")? != "candidate" {
-        return Err(CliError::new(
-            "--independent-b1 必须与 --side candidate 一起使用",
-        ));
+    if selected && options.require("--side")? != "candidate" {
+        return Err(CliError::new(format!(
+            "{flag} 必须与 --side candidate 一起使用"
+        )));
     }
+    let mode = match (candidate, selected) {
+        (true, _) => FixtureArmMode::CandidateRecovery,
+        (false, true) => FixtureArmMode::B1Measurement,
+        (false, false) => FixtureArmMode::Historical,
+    };
     let output = paired_output(&options, "successor arm-request")?;
     Ok(FixtureSuccessorCommand::ArmRequest(FixtureSuccessorArm {
         successor: input(&options, "--successor")?,
@@ -151,7 +185,7 @@ fn arm(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
         workspace: options.path("--workspace", LocalTestPathKind::ExistingDirectory)?,
         id: valid_copy_name(options.require("--id")?, "--id")?,
         side: parse_side(options.require("--side")?, false)?,
-        independent_b1,
+        mode,
         copy_directory: new_directory(options.require("--copy-directory")?, "--copy-directory")?,
         output,
     }))

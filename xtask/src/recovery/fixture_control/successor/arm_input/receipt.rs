@@ -10,7 +10,7 @@ use crate::{
     local_test_path::{LocalTestPathKind, validate_local_test_path},
     recovery::{
         clone::native::{lifecycle::identity, target_verify::guard::Inputs},
-        inputs::target::{TargetRequest, validate_b1_measurement},
+        inputs::target::{TargetRequest, validate_b1_measurement, validate_candidate_recovery},
         runtime::dataset_authority::reads,
     },
 };
@@ -61,7 +61,11 @@ impl<'a> IndependentB1Receipt<'a> {
             common::read_bound(backend, &observed.target.registration, "独立 B1 目标登记")?;
         let (_, target_request) =
             document::bound_file(backend, &registration["request"], "独立 B1 目标请求")?;
-        let target_request = validate_b1_measurement(backend, target_request, None)?;
+        let target_request = if bound.is_candidate() {
+            validate_candidate_recovery(backend, target_request, None)?
+        } else {
+            validate_b1_measurement(backend, target_request, None)?
+        };
         let (_, source_request) = document::bound_file(
             backend,
             &bound.source.source["source_request"],

@@ -2,10 +2,13 @@
 use super::{arm_target, output_value};
 use crate::{
     Result,
-    cli::FixtureSuccessorArm,
+    cli::{FixtureArmMode, FixtureSuccessorArm},
     local_test_path::LocalTestPathKind,
     recovery::{
-        clone::native::{digest, input, json as document, lifecycle::manifest, resources::common},
+        clone::native::{
+            cache::binding::source::relationship, digest, input, json as document,
+            lifecycle::manifest, resources::common,
+        },
         inputs::publish,
         runtime::dataset_authority::reads::Window,
         source::evidence::comparison::published,
@@ -16,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 const SUCCESSOR_KIND: &str = "devex-clone-seed-successor-arm-input";
 pub(super) const INDEPENDENT_B1_KIND: &str = "devex-clone-seed-independent-b1-arm-input";
+pub(super) const CANDIDATE_KIND: &str = "ryframe-candidate-recovery-arm-input";
 
 #[derive(PartialEq)]
 struct Observation {
@@ -44,11 +48,13 @@ pub(in crate::recovery::fixture_control) fn run(
 }
 
 fn summary(request: &Value, side: &str, written: bool) -> Result<Value> {
-    let status = match (request["kind"] == INDEPENDENT_B1_KIND, written) {
-        (true, true) => "independent_b1_arm_request_published",
-        (true, false) => "independent_b1_arm_request_planned",
-        (false, true) => "successor_arm_request_published",
-        (false, false) => "successor_arm_request_planned",
+    let status = match (request["kind"].as_str(), written) {
+        (Some(INDEPENDENT_B1_KIND), true) => "independent_b1_arm_request_published",
+        (Some(INDEPENDENT_B1_KIND), false) => "independent_b1_arm_request_planned",
+        (Some(CANDIDATE_KIND), true) => "candidate_recovery_arm_request_published",
+        (Some(CANDIDATE_KIND), false) => "candidate_recovery_arm_request_planned",
+        (_, true) => "successor_arm_request_published",
+        (_, false) => "successor_arm_request_planned",
     };
     Ok(json!({
         "status":status,
@@ -67,13 +73,16 @@ fn build(backend: &Path, options: &FixtureSuccessorArm) -> Result<Observation> {
     if !matches!(side, "base" | "candidate") {
         return Err("successor arm 只能选择 base 或 candidate".into());
     }
-    if options.independent_b1 && side != "candidate" {
-        return Err("独立 B1 ARM 只能选择 candidate".into());
+    if options.mode != FixtureArmMode::Historical && side != "candidate" {
+        return Err("独立 ARM 只能选择 candidate".into());
     }
     let successor = file_binding(backend, &options.successor, "arm 审阅关系")?;
     let export = file_binding(backend, &options.source_export_result, "arm 共享导出结果")?;
     let source = published::verified(backend, &export, Some(&successor))?;
     let relation = &source.source["review_successor"];
+    if relationship::is_candidate(relation) != (options.mode == FixtureArmMode::CandidateRecovery) {
+        return Err("ARM 模式与已发布来源的审阅关系不符".into());
+    }
     if source.source["seed_target"]["side"] != "seed"
         || relation["source_result"] != source.identity["source_registration"]
         || source.identity["source_rebind"].is_null()
@@ -83,27 +92,14 @@ fn build(backend: &Path, options: &FixtureSuccessorArm) -> Result<Observation> {
     }
     let bridges = document::array(&source.source["manifest"]["build_bridges"], "arm 构建桥接")?;
     let source_scope = &source.source["request"]["source"];
-    let (target, review) = if options.independent_b1 {
-        let (target, review) = arm_target::observe_independent_b1(
-            backend,
-            &options.workspace,
-            &successor,
-            source_scope,
-            bridges,
-            false,
-        )?;
-        (target, Some(review))
-    } else {
-        let target = arm_target::observe(
-            backend,
-            &options.workspace,
-            side,
-            relation,
-            source_scope,
-            bridges,
-        )?;
-        (target, None)
-    };
+    let (target, review) = observe_for_mode(
+        backend,
+        options,
+        &successor,
+        relation,
+        source_scope,
+        bridges,
+    )?;
     let copy = crate::local_test_path::validate_local_test_path(
         &options.copy_directory,
         backend,
@@ -121,7 +117,7 @@ fn build(backend: &Path, options: &FixtureSuccessorArm) -> Result<Observation> {
         "build_bridges":bridges,
     });
     Ok(Observation {
-        request: request_with_mode(request, review),
+        request: request_with_mode(request, review, options.mode),
         export_identity: source.identity,
         source_state: source.state,
         target_generation: target.generation,
@@ -129,12 +125,66 @@ fn build(backend: &Path, options: &FixtureSuccessorArm) -> Result<Observation> {
     })
 }
 
-fn request_with_mode(mut request: Value, review: Option<arm_target::IndependentB1Review>) -> Value {
+fn observe_for_mode(
+    backend: &Path,
+    options: &FixtureSuccessorArm,
+    successor: &Value,
+    relation: &Value,
+    source_scope: &Value,
+    bridges: &[Value],
+) -> Result<(arm_target::Target, Option<arm_target::IndependentB1Review>)> {
+    Ok(match options.mode {
+        FixtureArmMode::B1Measurement => {
+            let (target, review) = arm_target::observe_independent_b1(
+                backend,
+                &options.workspace,
+                successor,
+                source_scope,
+                bridges,
+                false,
+            )?;
+            (target, Some(review))
+        }
+        FixtureArmMode::CandidateRecovery => {
+            let (target, review) = arm_target::observe_candidate(
+                backend,
+                &options.workspace,
+                successor,
+                relation,
+                source_scope,
+                bridges,
+                false,
+            )?;
+            (target, Some(review))
+        }
+        FixtureArmMode::Historical => {
+            let target = arm_target::observe(
+                backend,
+                &options.workspace,
+                options.side.as_str(),
+                relation,
+                source_scope,
+                bridges,
+            )?;
+            (target, None)
+        }
+    })
+}
+
+fn request_with_mode(
+    mut request: Value,
+    review: Option<arm_target::IndependentB1Review>,
+    mode: FixtureArmMode,
+) -> Value {
     let kind = match review {
         Some(review) => {
             request["independent_b1_review"] = review.binding;
             request["independent_b1_collision_projection"] = review.collision_projection;
-            INDEPENDENT_B1_KIND
+            if mode == FixtureArmMode::CandidateRecovery {
+                CANDIDATE_KIND
+            } else {
+                INDEPENDENT_B1_KIND
+            }
         }
         None => SUCCESSOR_KIND,
     };
@@ -174,7 +224,12 @@ fn independent_b1_request_binds_review_and_original_evidence() {
     let mut expected = common.clone();
     expected["kind"] = json!(SUCCESSOR_KIND);
     assert_eq!(
-        serde_json::to_vec(&request_with_mode(common.clone(), None)).unwrap(),
+        serde_json::to_vec(&request_with_mode(
+            common.clone(),
+            None,
+            FixtureArmMode::Historical
+        ))
+        .unwrap(),
         serde_json::to_vec(&expected).unwrap()
     );
 
@@ -191,6 +246,7 @@ fn independent_b1_request_binds_review_and_original_evidence() {
             binding,
             collision_projection: projection,
         }),
+        FixtureArmMode::B1Measurement,
     );
     assert_eq!(request, expected);
     for (written, status) in [

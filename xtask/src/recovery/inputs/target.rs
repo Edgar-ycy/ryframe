@@ -62,6 +62,14 @@ pub(in crate::recovery) fn validate_b1_measurement(
     )
 }
 
+pub(in crate::recovery) fn validate_candidate_recovery(
+    backend: &Path,
+    request: Document,
+    held: Option<&HeldTargetSource>,
+) -> Result<TargetRequest> {
+    validate_for(backend, request, "candidate", held, Kind::CandidateRecovery)
+}
+
 fn validate_for(
     backend: &Path,
     request: Document,
@@ -71,6 +79,9 @@ fn validate_for(
 ) -> Result<TargetRequest> {
     let fields = fresh_request::fields(&request.value);
     let object = exact(&request.value, &fields, "新目标请求")?;
+    if (kind == Kind::CandidateRecovery) != object.contains_key("candidate_relationship") {
+        return Err("目标请求与正式候选关系模式不符".into());
+    }
     fresh_request::config_directory(backend, &request.value)?;
     if object.get("format_version") != Some(&Value::from(1))
         || object.get("kind").and_then(Value::as_str) != Some("devex-clone-fresh-target")
@@ -100,7 +111,7 @@ fn validate_for(
             validate_target(backend, object.get("target").unwrap(), &selected)?;
             validate_tools(object.get("tools").unwrap(), &review.value)?;
         }
-        Kind::B1RuntimeMeasurement => {
+        Kind::B1RuntimeMeasurement | Kind::CandidateRecovery => {
             fresh_request::target(backend, object.get("target").unwrap(), &selected)?;
             fresh_request::tools(object.get("tools").unwrap(), &review.value)?;
             fresh_request::reset(&request.value, &selected)?;
@@ -119,9 +130,13 @@ fn validate_for(
     )?;
     let (execution, execution_binding) =
         execution_backend(backend, object.get("execution_backend"), held)?;
-    if kind == Kind::B1RuntimeMeasurement && planned_backend != execution.to_string_lossy().as_ref()
-    {
-        return Err("B1 测量目标执行后端与审阅 candidate 不符".into());
+    if kind != Kind::Comparison && planned_backend != execution.to_string_lossy().as_ref() {
+        return Err(match kind {
+            Kind::B1RuntimeMeasurement => "B1 测量目标执行后端与审阅 candidate 不符",
+            Kind::CandidateRecovery => "正式候选目标执行后端与审阅 candidate 不符",
+            Kind::Comparison => unreachable!("前置条件已排除三侧比较"),
+        }
+        .into());
     }
     request.assert_unchanged()?;
     review.assert_unchanged()?;
@@ -152,9 +167,14 @@ fn read_review(backend: &Path, value: &Value, kind: Kind) -> Result<Document> {
     }
     match kind {
         Kind::Comparison => validate_review(&document.value)?,
-        Kind::B1RuntimeMeasurement => {
+        Kind::B1RuntimeMeasurement | Kind::CandidateRecovery => {
             if Kind::read(&document.value)? != kind {
-                return Err("独立 B1 测量必须绑定已就绪的 B1 测量审阅".into());
+                return Err(if kind == Kind::B1RuntimeMeasurement {
+                    "独立 B1 测量必须绑定已就绪的 B1 测量审阅"
+                } else {
+                    "正式候选目标必须绑定已就绪的正式候选审阅"
+                }
+                .into());
             }
             request_review::validate(&document.value)?;
         }

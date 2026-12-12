@@ -7,7 +7,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::{
-    arm::INDEPENDENT_B1_KIND,
+    arm::{CANDIDATE_KIND, INDEPENDENT_B1_KIND},
     arm_target::{self, IndependentB1Review, Target},
 };
 use crate::{
@@ -159,18 +159,35 @@ impl<'a> Bound<'a> {
         Ok(())
     }
 
+    fn is_candidate(&self) -> bool {
+        self.request.value["kind"] == CANDIDATE_KIND
+    }
+
     fn observe(&self, live: bool) -> Result<Observation> {
         self.check()?;
         let request = &self.request.value;
         let bridges = native::array(&request["build_bridges"], "独立 B1 ARM 构建桥接")?;
-        let (target, review) = arm_target::observe_independent_b1(
-            self.backend,
-            &self.work,
-            &request["review_successor"],
-            &self.source.source["request"]["source"],
-            bridges,
-            live,
-        )?;
+        let source = &self.source.source["request"]["source"];
+        let (target, review) = if self.is_candidate() {
+            arm_target::observe_candidate(
+                self.backend,
+                &self.work,
+                &request["review_successor"],
+                &self.source.source["review_successor"],
+                source,
+                bridges,
+                live,
+            )?
+        } else {
+            arm_target::observe_independent_b1(
+                self.backend,
+                &self.work,
+                &request["review_successor"],
+                source,
+                bridges,
+                live,
+            )?
+        };
         if target.side != "candidate"
             || target.registration != request["target_registration"]
             || target.initialized != request["initialized"]
@@ -200,13 +217,21 @@ impl<'a> Bound<'a> {
             }
             for role in ["predecessor", "successor"] {
                 for item in native::array(&collision[role]["paths"], "原关系受保护路径")? {
-                    require_disjoint_paths(output, value_path(&item["identity"])?)?;
+                    if !self.is_candidate()
+                        || role != "successor"
+                        || item["owner"] != "successor.future"
+                    {
+                        require_disjoint_paths(output, value_path(&item["identity"])?)?;
+                    }
                 }
             }
-            for item in native::array(&review.collision_projection["paths"], "B1 目标受保护路径")?
-            {
-                if item["owner"] != "measurement.future" {
-                    require_disjoint_paths(output, value_path(&item["identity"])?)?;
+            if !self.is_candidate() {
+                for item in
+                    native::array(&review.collision_projection["paths"], "B1 目标受保护路径")?
+                {
+                    if item["owner"] != "measurement.future" {
+                        require_disjoint_paths(output, value_path(&item["identity"])?)?;
+                    }
                 }
             }
         }
@@ -365,7 +390,11 @@ impl Registration {
 }
 
 fn validate_request(value: &Value) -> Result<()> {
-    if value["kind"] != INDEPENDENT_B1_KIND || value["format_version"] != 1 {
+    if !matches!(
+        value["kind"].as_str(),
+        Some(INDEPENDENT_B1_KIND | CANDIDATE_KIND)
+    ) || value["format_version"] != 1
+    {
         return Err("独立 B1 ARM 消费只接受该用途的版本 1 请求".into());
     }
     native::exact(value, REQUEST_FIELDS, "独立 B1 ARM 请求")?;
@@ -375,6 +404,11 @@ fn validate_request(value: &Value) -> Result<()> {
 
 fn verify_source(request: &Value, source: &Verified) -> Result<()> {
     let expected = &source.identity;
+    if (request["kind"] == CANDIDATE_KIND)
+        != relationship::is_candidate(&source.source["review_successor"])
+    {
+        return Err("独立 ARM 请求与已发布来源的审阅关系模式不同".into());
+    }
     for (requested, verified) in [
         ("source_registration", "source_registration"),
         ("source_rebind", "source_rebind"),
@@ -502,6 +536,18 @@ mod tests {
         }
         value["build_bridges"] = json!([]);
         assert!(verify_source(&value, &source).is_ok());
+        let mut candidate = value.clone();
+        candidate["kind"] = json!(CANDIDATE_KIND);
+        assert!(validate_request(&candidate).is_ok());
+        assert!(verify_source(&candidate, &source).is_err());
+        source.source["review_successor"]["kind"] =
+            json!("ryframe-candidate-recovery-review-successor");
+        assert!(verify_source(&candidate, &source).is_ok());
+        assert!(verify_source(&value, &source).is_err());
+        source.source["review_successor"]
+            .as_object_mut()
+            .unwrap()
+            .remove("kind");
         for field in fields
             .map(|(field, _)| field)
             .into_iter()

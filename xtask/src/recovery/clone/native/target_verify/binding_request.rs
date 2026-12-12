@@ -48,11 +48,29 @@ pub(crate) fn validate(backend: &Path, value: &Value, predecessor: &Value) -> Re
     let selected = review["scopes"]
         .get(json_io::text(&value["side"], "目标单侧")?)
         .ok_or("必须选择已就绪审阅计划的明确单侧")?;
+    let candidate = request_review::Kind::read(&review)? == request_review::Kind::CandidateRecovery
+        && value["side"] == "candidate";
+    if candidate != value.get("candidate_relationship").is_some() {
+        return Err("只有正式候选侧 fresh 请求必须绑定原候选关系".into());
+    }
+    if candidate {
+        common_candidate_binding(backend, &value["candidate_relationship"])?;
+    }
     request::target(backend, &value["target"], selected)?;
     request::tools(&value["tools"], &review)?;
     json_io::exact(&value["storage"], &["rustfs", "redis"], "目标存储")?;
     bound(backend, &file)?;
     Ok(json!({"review":review,"selected":selected}))
+}
+
+fn common_candidate_binding(backend: &Path, descriptor: &Value) -> Result<()> {
+    json_io::exact(descriptor, &["path", "bytes", "sha256"], "正式候选关系绑定")?;
+    let path = bound(backend, descriptor)?;
+    let value = read(backend, &path)?;
+    if !super::super::cache::binding::source::relationship::is_candidate(&value) {
+        return Err("fresh 正式候选请求须绑定正式候选关系".into());
+    }
+    Ok(())
 }
 
 pub(super) fn binaries(backend: &Path, value: &Value) -> Result<Value> {

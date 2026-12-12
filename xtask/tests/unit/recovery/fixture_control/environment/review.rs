@@ -98,6 +98,121 @@ fn measurement_review(review: &Value, tools: &Value) -> Value {
     review
 }
 
+fn candidate_review(review: &Value, tools: &Value) -> Value {
+    let mut candidate = measurement_review(review, tools);
+    let future = Path::new(review["future_root"].as_str().unwrap());
+    let mut seed = review["scopes"]["seed"].clone();
+    seed["runtime_dir"] = json!(future.join("runtime-seed"));
+    seed["identity_ledger"] = json!(future.join("identities-seed"));
+    seed["objects"]["endpoint"] = review["services"]["rustfs"]["api"].clone();
+    candidate["scopes"]["seed"] = seed;
+    candidate["format_version"] = json!(1);
+    candidate["kind"] = json!(Kind::CANDIDATE);
+    let defaults = future.join("client.cnf");
+    for (side, offset) in [("seed", 0), ("candidate", 1)] {
+        let selected = &mut candidate["scopes"][side];
+        let scope = format!("fixture-{side}");
+        selected["scope_id"] = json!(scope);
+        selected["redis"]["namespace"] = json!(format!("ryframe:{{{scope}}}:"));
+        selected["redis"]["ownership_key"] = json!(format!("ryframe:{{{scope}}}:.ryframe-owner"));
+        selected["redis"]["ownership_value"] = json!(format!("ryframe-owner:v1:{scope}:redis"));
+        selected["api_url"] = json!(format!("http://127.0.0.1:{}", 18210 + offset));
+        selected["worker_ready_url"] = json!(format!("http://127.0.0.1:{}/readyz", 19210 + offset));
+        selected["frontend_url"] = json!(format!("http://127.0.0.1:{}", 4190 + offset));
+        for database in selected["databases"].as_array_mut().unwrap() {
+            database["expected_server_uuid"] = json!("a17865e0-d5bb-4fdb-9242-b84585e72871");
+            database["connection_file"] = json!(defaults);
+        }
+    }
+    candidate
+}
+
+#[test]
+fn candidate_preflight_keeps_a_real_seed_and_candidate_without_starting_services() {
+    use crate::recovery::fixture_control::{services::lifecycle::query, source_pair::execution};
+    let sources = execution::tests::Fixture::new();
+    let (directory, legacy) = fixtures::published_plan(&sources);
+    let backend = Path::new(legacy["execution_backend"].as_str().unwrap());
+    fs::create_dir_all(backend.join(".local-tests/reference-fixture")).unwrap();
+    let original = fixtures::ready(
+        crate::recovery::clone::native::json::read(&directory.join("review.json")).unwrap(),
+    );
+    let pending = candidate_review(&original, &Fixture::new().windows_tools());
+    let review_input = directory.join("candidate-pending.json");
+    let review_ready = directory.join("candidate-ready.json");
+    write_new(&review_input, &pending).unwrap();
+    let ready = renew_with_observer(&sources.backend, &review_input, &review_ready, |_, _| {
+        Ok(pending["tools"].clone())
+    })
+    .unwrap();
+    let future = Path::new(ready["future_root"].as_str().unwrap());
+    assert_eq!(
+        ready["services"]["rustfs"]["scope_id"],
+        "services-fixture-seed"
+    );
+    assert_eq!(
+        query::dispatch(&sources.backend, "service-run", &json!({"review":ready})).unwrap(),
+        json!(future.join("service-run"))
+    );
+    assert!(!future.exists());
+    let mut args = json!({"backend":sources.backend,"review":review_ready,
+        "execution_source":sources.output.join("execution-source.json"),
+        "maintenance_build":directory.join("maintenance_build.json"),"side":"candidate"});
+    let plan = super::super::plan::create(&args).unwrap();
+    assert_eq!(plan["scope_id"], "fixture-candidate");
+    assert_eq!(plan["databases"].as_array().unwrap().len(), 4);
+    args["side"] = json!("seed");
+    assert!(super::super::plan::create(&args).is_ok());
+    args["side"] = json!("base");
+    assert!(super::super::plan::create(&args).is_err());
+}
+
+#[test]
+fn candidate_review_rejects_base_resources_overlap_and_mismatched_ownership() {
+    let fixture = Fixture::new();
+    let mut ready = candidate_review(&fixture.review, &fixture.windows_tools());
+    ready["ready_for_execution"] = json!(true);
+    super::super::super::review::validate_review(&ready).unwrap();
+    for (pointer, changed) in [
+        ("/format_version", json!(2)),
+        (
+            "/scopes/candidate/databases/0/database",
+            ready["scopes"]["seed"]["databases"][0]["database"].clone(),
+        ),
+        (
+            "/scopes/candidate/api_url",
+            ready["scopes"]["seed"]["api_url"].clone(),
+        ),
+        (
+            "/scopes/candidate/runtime_dir",
+            ready["scopes"]["seed"]["runtime_dir"].clone(),
+        ),
+        (
+            "/scopes/candidate/objects/endpoint",
+            json!("http://127.0.0.1:20000"),
+        ),
+        (
+            "/scopes/candidate/redis/ownership_key",
+            ready["scopes"]["seed"]["redis"]["ownership_key"].clone(),
+        ),
+    ] {
+        let mut changed_review = ready.clone();
+        *changed_review.pointer_mut(pointer).unwrap() = changed;
+        assert!(
+            super::super::super::review::validate_review(&changed_review).is_err(),
+            "{pointer}"
+        );
+    }
+    let mut extra = ready.clone();
+    extra["scopes"]["base"] = fixture.review["scopes"]["base"].clone();
+    assert!(super::super::super::review::validate_review(&extra).is_err());
+    ready["reference"]["protected_target"]["databases"] = json!([{
+        "server_uuid":"A17865E0-D5BB-4FDB-9242-B84585E72871",
+        "database":ready["scopes"]["candidate"]["databases"][0]["database"],
+    }]);
+    assert!(super::super::super::review::validate_review(&ready).is_err());
+}
+
 #[test]
 fn measurement_preflight_and_environment_plan_use_only_candidate() {
     use crate::{

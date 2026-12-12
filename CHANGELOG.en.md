@@ -8,6 +8,8 @@
 
 - Moved Redis login protection, refresh sessions, online sessions, and authorization caching into the adapters crate. Each login failure updates the counter and sliding expiration in one Redis write.
 
+- Formal recovery candidates can register their own source and target relationship. The backup reference plan uses the published export and same-generation stop proof before target initialization.
+
 - Formal restore inputs can bind one candidate build and the unique source export. The historical comparison entry point still validates both versions.
 
 - Add a release candidate check for both commits, versions, formal contracts, and bilingual release entries.

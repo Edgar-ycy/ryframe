@@ -17,11 +17,21 @@ pub(crate) struct FixtureSuccessorRelationship {
     pub(crate) predecessor_review: PathBuf,
     pub(crate) predecessor_request: PathBuf,
     pub(crate) successor_review: PathBuf,
-    pub(crate) seed_request: PathBuf,
-    pub(crate) base_request: PathBuf,
-    pub(crate) candidate_request: PathBuf,
+    pub(crate) mode: FixtureRelationshipMode,
     pub(crate) id: String,
     pub(crate) output: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FixtureRelationshipMode {
+    Historical {
+        seed: PathBuf,
+        base: PathBuf,
+        candidate: PathBuf,
+    },
+    CandidateRecovery {
+        environment: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,9 +57,16 @@ pub(crate) struct FixtureSuccessorArm {
     pub(crate) workspace: PathBuf,
     pub(crate) id: String,
     pub(crate) side: FixtureSide,
-    pub(crate) independent_b1: bool,
+    pub(crate) mode: FixtureArmMode,
     pub(crate) copy_directory: PathBuf,
     pub(crate) output: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FixtureArmMode {
+    Historical,
+    B1Measurement,
+    CandidateRecovery,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

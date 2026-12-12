@@ -304,6 +304,66 @@ fn independent_b1_reference_input_requires_candidate_and_excludes_ordinary_fresh
 }
 
 #[test]
+fn candidate_backup_reference_uses_only_published_source_and_catalog_inputs() {
+    let fixture = RecoveryArgumentFixture::new("candidate-backup-reference");
+    let export = fixture.file("export.json");
+    let stop = fixture.file("stop.json");
+    let inventory = fixture.file("inventory.json");
+    let arm = fixture.file("arm.json");
+    let work = fixture.new_path("work");
+    let output = fixture.new_path("backup-reference.json");
+    let input = strings(&[
+        "inputs",
+        "reference",
+        "--candidate-backup",
+        "--source-export-result",
+        &export,
+        "--source-generation",
+        &stop,
+        "--inventory",
+        &inventory,
+        "--id",
+        "formal-candidate",
+        "--work-dir",
+        &work,
+    ]);
+    let parse = |extra: &[&str]| parse_recovery_owned([input.clone(), strings(extra)].concat());
+    assert!(matches!(parse(&[]), Ok(RecoveryCommand::Inputs(
+        RecoveryInputsCommand::CandidateBackupReference(options)
+    )) if options.publication.is_none()));
+    assert!(
+        matches!(parse(&["--output", &output, "--write"]), Ok(RecoveryCommand::Inputs(
+        RecoveryInputsCommand::CandidateBackupReference(options)
+    )) if options.publication.is_some())
+    );
+    for extra in [
+        strings(&["--arm-input", &arm]),
+        strings(&["--fresh-target-verify", &arm]),
+        strings(&["--side", "candidate"]),
+        strings(&["--side", "base"]),
+        strings(&["--independent-b1"]),
+        strings(&["--output", &output]),
+        strings(&["--source-generation", &stop]),
+        strings(&["--candidate-backup"]),
+    ] {
+        assert!(parse_recovery_owned([input.clone(), extra].concat()).is_err());
+    }
+    for flag in [
+        "--source-export-result",
+        "--source-generation",
+        "--inventory",
+    ] {
+        let mut missing = input.clone();
+        let index = missing
+            .iter()
+            .position(|argument| argument == flag)
+            .unwrap();
+        missing.drain(index..index + 2);
+        assert!(parse_recovery_owned(missing).is_err());
+    }
+}
+
+#[test]
 fn restore_inputs_commands_are_typed_and_require_explicit_publication() {
     let fixture = RecoveryArgumentFixture::new("inputs");
     let arm = fixture.file("arm.json");

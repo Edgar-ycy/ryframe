@@ -46,8 +46,17 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureReviewCommand, CliError> {
             },
         ));
     }
+    let candidate = args.first().is_some_and(|value| value == "candidate");
+    let (args, operation) = if candidate {
+        (&args[1..], "review candidate")
+    } else {
+        (args, "review renew")
+    };
+    if candidate && matches!(args, [help] if matches!(help.as_str(), "--help" | "-h")) {
+        return Ok(FixtureReviewCommand::Help);
+    }
     let options = ParsedOptions::parse(args, OPTIONS)?;
-    require_write(&options, "review renew")?;
+    require_write(&options, operation)?;
     let ports = [
         port(&options, "--api-port")?,
         port(&options, "--worker-port")?,
@@ -56,8 +65,8 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureReviewCommand, CliError> {
         port(&options, "--rustfs-console-port")?,
         port(&options, "--redis-port")?,
     ];
-    validate_ports(&ports)?;
-    Ok(FixtureReviewCommand::Renew(FixtureReviewOptions {
+    validate_ports(&ports, candidate)?;
+    let output = FixtureReviewOptions {
         template: options.path("--template", LocalTestPathKind::ExistingFile)?,
         execution_source: options.path("--execution-source", LocalTestPathKind::ExistingFile)?,
         future_root: new_directory(options.require("--future-root")?, "--future-root")?,
@@ -69,7 +78,12 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureReviewCommand, CliError> {
         rustfs_console_port: ports[4],
         redis_port: ports[5],
         output: output_file(options.require("--output")?, "--output")?,
-    }))
+    };
+    Ok(if candidate {
+        FixtureReviewCommand::Candidate(output)
+    } else {
+        FixtureReviewCommand::Renew(output)
+    })
 }
 
 fn port(options: &ParsedOptions, name: &str) -> Result<u16, CliError> {
@@ -86,17 +100,22 @@ fn port(options: &ParsedOptions, name: &str) -> Result<u16, CliError> {
     }
 }
 
-fn validate_ports(values: &[u16; 6]) -> Result<(), CliError> {
+fn validate_ports(values: &[u16; 6], candidate: bool) -> Result<(), CliError> {
     let mut expanded = Vec::with_capacity(12);
     for value in &values[..3] {
-        expanded.extend([*value, *value + 1, *value + 2]);
+        expanded.extend([*value, *value + 1]);
+        if !candidate {
+            expanded.push(*value + 2);
+        }
     }
     expanded.extend_from_slice(&values[3..]);
     expanded.sort_unstable();
     if expanded.windows(2).any(|pair| pair[0] == pair[1]) {
-        Err(CliError::new(
-            "三侧 API、Worker、前端以及 RustFS、Redis 端口不能重叠",
-        ))
+        Err(CliError::new(if candidate {
+            "正式候选 API、Worker、前端以及 RustFS、Redis 端口不能重叠"
+        } else {
+            "三侧 API、Worker、前端以及 RustFS、Redis 端口不能重叠"
+        }))
     } else {
         Ok(())
     }

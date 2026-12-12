@@ -174,6 +174,15 @@ fn prepare(
             "B1 MySQL 客户端必须连接审阅登记的独立实例",
         )?;
     }
+    if kind == Kind::CandidateRecovery {
+        let databases = document::array(&selected["databases"], "正式候选四库")?;
+        check(
+            databases.iter().all(|database| {
+                client["host"] == database["host"] && client["port"] == database["port"]
+            }),
+            "正式候选同侧四库须由绑定的 MySQL 客户端连接到审阅登记的路由",
+        )?;
+    }
     let settings = configuration::settings(&json!({"selected":selected,"client":client,
         "values":secrets.values()?,"side":side}))?;
     render::configuration(execution, output, &settings, &credentials)?;
@@ -207,7 +216,7 @@ fn open_secrets(
     selected: Option<&Path>,
 ) -> Result<(Option<files::Secrets>, files::Secrets)> {
     match kind {
-        Kind::Comparison => Ok((
+        Kind::Comparison | Kind::CandidateRecovery => Ok((
             Some(files::Secrets::open(root, original, None)?),
             files::Secrets::open(root, original, selected)?,
         )),

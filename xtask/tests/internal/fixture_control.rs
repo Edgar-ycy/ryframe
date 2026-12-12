@@ -473,9 +473,24 @@ fn parses_review_and_fixture_request_operations() {
         "--write".to_owned(),
     ];
     assert!(matches!(
-        parse_control(command("review", None, review)).unwrap(),
+        parse_control(command("review", None, review.clone())).unwrap(),
         FixtureControlCommand::Review(FixtureReviewCommand::Renew(_))
     ));
+    assert!(matches!(
+        parse_control(command("review", Some("candidate"), review.clone())).unwrap(),
+        FixtureControlCommand::Review(FixtureReviewCommand::Candidate(_))
+    ));
+    let mut contiguous = review;
+    let worker_port = contiguous
+        .iter()
+        .position(|arg| arg == "--worker-port")
+        .unwrap()
+        + 1;
+    contiguous[worker_port] = "18232".into();
+    assert!(parse_control(command("review", None, contiguous.clone())).is_err());
+    assert!(parse_control(command("review", Some("candidate"), contiguous.clone())).is_ok());
+    contiguous[worker_port] = "18231".into();
+    assert!(parse_control(command("review", Some("candidate"), contiguous)).is_err());
 
     let reconciled = vec![
         "--workspace".to_owned(),

@@ -60,7 +60,7 @@ fn prepare(context: &mut Context<'_>, p: &Value) -> Result<Value> {
     };
     let successor = if let Some(file) = &filename {
         common::common_file(context.backend, file, "缓存阶段输入")?;
-        if doc::read(file)?["kind"] == "devex-clone-seed-review-successor" {
+        if super::super::binding::source::relationship::recognizes(&doc::read(file)?) {
             common::binding(file)?
         } else {
             Value::Null

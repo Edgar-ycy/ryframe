@@ -43,10 +43,10 @@ fn renew_with_observer(
         }
         structural.insert("ready_for_execution".to_owned(), json!(true));
         super::super::review::validate_review(&Value::Object(structural))?;
-        let new_measurement =
-            Kind::is_measurement(&original) && original["ready_for_execution"] == false;
-        if new_measurement {
-            super::super::review::validate_measurement_root(root, &original)?;
+        let kind = Kind::read(&original)?;
+        let new_isolated = kind != Kind::Comparison && original["ready_for_execution"] == false;
+        if new_isolated {
+            super::super::review::validate_isolated_root(root, &original, kind)?;
         }
         if original["ready_for_execution"] == true {
             super::guards::preflight_binding(&original)?;
@@ -67,8 +67,8 @@ fn renew_with_observer(
         }
         unchanged(review, &original, &predecessor)?;
         stage = "本地收据发布";
-        if new_measurement {
-            super::super::review::validate_measurement_root(root, &original)?;
+        if new_isolated {
+            super::super::review::validate_isolated_root(root, &original, kind)?;
         }
         write_new(output, &revised)?;
         Ok(revised)
