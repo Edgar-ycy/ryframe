@@ -62,13 +62,24 @@ impl Inputs {
     }
 
     pub(in crate::recovery::runtime) fn bound(&mut self, descriptor: &Value) -> Result<Document> {
+        self.bound_in(&self.backend.clone(), descriptor)
+    }
+
+    pub(super) fn bound_in(&mut self, backend: &Path, descriptor: &Value) -> Result<Document> {
         let binding = document::binding_shape(descriptor, "恢复静态权威绑定")?;
         crate::local_test_path::validate_local_test_path(
             &binding.path,
-            &self.backend,
+            backend,
             crate::local_test_path::LocalTestPathKind::ExistingFile,
         )?;
-        let document = self.read(&binding.path)?;
+        let document = if backend == self.backend || self.documents.contains_key(&binding.path) {
+            self.read(&binding.path)?
+        } else {
+            self.protect(&binding.path)?;
+            let document = document::read(&binding.path, backend, "恢复静态权威输入")?;
+            self.documents.insert(binding.path, document.clone());
+            document
+        };
         if document::binding(&document) != *descriptor {
             return Err("恢复静态权威输入与登记描述不一致".into());
         }

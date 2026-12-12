@@ -87,10 +87,11 @@ fn execute(input: Value) -> Result<Value> {
     let result = authorized(&arguments, |backend, inputs, verified| {
         require_authority(expected.clone(), &verified.authority)?;
         let lineage = inputs.bound(&verified.authority["dataset_lineage"])?;
-        let reference = inputs.bound(&lineage.value["reference_plan"])?;
+        let (source_backend, reference) =
+            super::lineage::reference(backend, inputs, &lineage.value)?;
         checkpoint()?;
         live::verify(
-            backend,
+            &source_backend,
             inputs,
             &verified.authority,
             &verified.runtime,

@@ -101,7 +101,7 @@ pub(super) fn candidate_scale(
     )
 }
 
-pub(super) fn candidate_tenants(
+pub(in crate::recovery) fn candidate_tenants(
     plan: &Value,
     dataset: &Value,
     image: &Value,

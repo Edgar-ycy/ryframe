@@ -8,6 +8,8 @@
 
 ## [v1.0.0]
 
+- Direct recovery verifies tenants and live business samples against the same source generation bound to the backup.
+
 - Freeze the workspace version and OpenAPI for the first stable version and activate stable migration protection.
 
 - Direct release candidates support sealed source verification, managed stop, one export, and backup registration, with separately isolated functional and measurement targets.

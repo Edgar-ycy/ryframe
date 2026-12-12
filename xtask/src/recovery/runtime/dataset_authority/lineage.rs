@@ -12,8 +12,14 @@ use crate::{
 };
 use serde_json::{Value, json};
 
+#[path = "lineage/direct.rs"]
+mod direct;
+
 pub(super) fn extract(inputs: &mut Inputs, backup: &Value) -> Result<Value> {
     let stop = inputs.bound(&backup["source_generation"])?;
+    if crate::recovery::inputs::backup::direct::is_direct(&backup["source_export"]) {
+        return direct::extract(inputs, backup, &stop);
+    }
     let value = &stop.value;
     strict::exact(value, RESULT_FIELDS, "备份停止代次")?;
     let start = inputs.bound(&value["start"])?;
@@ -43,6 +49,27 @@ pub(super) fn extract(inputs: &mut Inputs, backup: &Value) -> Result<Value> {
     Ok(
         json!({"source_generation":document::binding(&stop), "dataset_lineage":document::binding(&lineage)}),
     )
+}
+
+pub(super) fn validate_for_live(lineage: &Value) -> Result<()> {
+    if lineage["kind"] == direct::KIND {
+        return direct::validate_live(lineage);
+    }
+    crate::recovery::dataset_prepare::existing_native::source::validate_lineage(lineage)
+}
+
+pub(super) fn reference(
+    backend: &std::path::Path,
+    inputs: &mut Inputs,
+    lineage: &Value,
+) -> Result<(std::path::PathBuf, document::Document)> {
+    if lineage["kind"] == direct::KIND {
+        return direct::reference(inputs, lineage);
+    }
+    Ok((
+        backend.to_owned(),
+        inputs.bound(&lineage["reference_plan"])?,
+    ))
 }
 
 fn verify_retry(

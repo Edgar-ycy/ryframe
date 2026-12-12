@@ -9,14 +9,14 @@ use crate::{
     local_test_path::{LocalTestPathKind, validate_local_test_path},
     recovery::{
         clone::native::{json as strict, s3::app_configuration},
-        dataset_prepare::{configuration, existing, existing_native::source::validate_lineage},
+        dataset_prepare::{configuration, existing},
         fixture_control::services::lifecycle::readonly::process,
         inputs::domain,
     },
 };
 
 pub(super) fn verify(
-    backend: &Path,
+    source_backend: &Path,
     inputs: &mut Inputs,
     authority: &Value,
     runtime: &Value,
@@ -24,7 +24,7 @@ pub(super) fn verify(
     lineage: &Value,
     mut checkpoint: impl FnMut() -> Result<()>,
 ) -> Result<Value> {
-    validate_lineage(lineage)?;
+    super::lineage::validate_for_live(lineage)?;
     let target = &authority["target"];
     let api = registered_api(target, runtime)?;
     let identity = &runtime["processes"]["api"]["identity"];
@@ -33,10 +33,10 @@ pub(super) fn verify(
     let catalog = crate::devex::runtime_configuration::operation_catalog(&contract.value)?;
     let dataset = &reference["dataset"];
     let credential = path(&dataset["administrator_credentials"]["path"])?;
-    validate_local_test_path(&credential, backend, LocalTestPathKind::ExistingFile)?;
+    validate_local_test_path(&credential, source_backend, LocalTestPathKind::ExistingFile)?;
     inputs.protect(&credential)?;
     let mut snapshots = Vec::new();
-    let password = configuration::current(backend, dataset, &mut snapshots)?;
+    let password = configuration::current(source_backend, dataset, &mut snapshots)?;
     let tenants = strict::array(&lineage["tenants"], "派生数据租户")?;
     let request_interval_ms = lineage["verification"]["request_interval_ms"]
         .as_u64()
