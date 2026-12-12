@@ -41,7 +41,7 @@ pub(crate) mod dataset;
 #[path = "fixture_control/environment.rs"]
 pub(crate) mod environment;
 #[path = "fixture_control/request.rs"]
-mod request;
+pub(in crate::recovery) mod request;
 #[path = "fixture_control/retention.rs"]
 mod retention;
 #[path = "fixture_control/review.rs"]

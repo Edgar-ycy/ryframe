@@ -11,6 +11,7 @@ pub(crate) enum FixtureRequestCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FixtureRequestOptions {
     pub(crate) environment: PathBuf,
+    pub(crate) candidate_relationship: Option<PathBuf>,
     pub(crate) service_run: PathBuf,
     pub(crate) id: String,
     pub(crate) side: FixtureSide,

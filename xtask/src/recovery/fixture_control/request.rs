@@ -22,6 +22,10 @@ use super::{
     review::reconciled, services::lifecycle::query,
 };
 
+#[path = "request_candidate.rs"]
+mod candidate;
+pub(in crate::recovery) use candidate::{CandidateConfiguration, candidate_configuration};
+
 pub(super) fn run(backend: &Path, command: &FixtureRequestCommand) -> Result<Value> {
     let FixtureRequestCommand::Publish(options) = command else {
         return Err("request 帮助不能签发请求".into());
@@ -52,7 +56,11 @@ fn build(backend: &Path, options: &FixtureRequestOptions) -> Result<Value> {
     let product = Product::load(backend, &options.environment, side)?;
     let run = common::local_directory(backend, &options.service_run, "fresh 服务账本")?;
     let service = load_service(backend, &run, &product.prepared, side)?;
-    let value = product.request(&options.id, side, &service.storage)?;
+    let mut value = product.request(&options.id, side, &service.storage)?;
+    if let Some(relationship) = &options.candidate_relationship {
+        value["candidate_relationship"] = file_binding(relationship, "候选关系")?;
+    }
+    admit_candidate_target(backend, &value, &product.environment_binding)?;
     binding_request::validate(backend, &value, &Value::Null)?;
     let execution = request::execution_backend(
         backend,
@@ -72,6 +80,30 @@ fn build(backend: &Path, options: &FixtureRequestOptions) -> Result<Value> {
     product.check()?;
     reconciled::validate_request(backend, &value, &run)?;
     Ok(value)
+}
+
+pub(in crate::recovery) fn admit_candidate_target(
+    backend: &Path,
+    request: &Value,
+    environment: &Value,
+) -> Result<()> {
+    if request["side"] != "candidate" && request.get("candidate_relationship").is_none() {
+        return Ok(());
+    }
+    let review = request_review::read(backend, &request["review"])?;
+    let candidate = request_review::Kind::read(&review)? == request_review::Kind::CandidateRecovery
+        && request["side"] == "candidate";
+    if candidate != request.get("candidate_relationship").is_some() {
+        return Err("只有正式候选侧 fresh 请求必须绑定原候选关系".into());
+    }
+    if candidate {
+        crate::recovery::clone::native::cache::binding::source::relationship::admit_target(
+            backend,
+            request,
+            environment,
+        )?;
+    }
+    Ok(())
 }
 
 fn load_service(backend: &Path, run: &Path, prepared: &Prepared, side: &str) -> Result<Service> {
@@ -231,6 +263,11 @@ impl Product {
             settings,
         };
         product.check()?;
+        if request_review::Kind::read(&product.prepared.review)?
+            == request_review::Kind::CandidateRecovery
+        {
+            candidate::verify_routes(backend, &product, side)?;
+        }
         Ok(product)
     }
 

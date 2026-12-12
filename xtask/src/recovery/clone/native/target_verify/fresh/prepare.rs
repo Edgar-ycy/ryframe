@@ -51,6 +51,11 @@ pub(crate) fn prepare(
             &storage,
         )?;
         let environment = common::binding(&environment)?;
+        crate::recovery::fixture_control::request::admit_candidate_target(
+            backend,
+            &request_value,
+            &environment,
+        )?;
         let private = super::super::binding::private_environment(backend, &environment)?;
         let storage = json!({"path":storage,"manifest":common::binding(&storage.join("manifest.json"))?,"state":common::binding(&storage.join("state.json"))?});
         super::storage::load(backend, &storage)?;

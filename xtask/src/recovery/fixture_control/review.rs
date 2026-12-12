@@ -10,7 +10,7 @@ use crate::{
     Result,
     cli::{FixtureReviewCommand, FixtureReviewOptions},
     local_test_path::{LocalTestPathKind, validate_local_test_path},
-    recovery::clone::native::target_verify::input::request_review,
+    recovery::clone::native::target_verify::input::request_review::{self, Kind},
 };
 
 use super::{
@@ -35,12 +35,21 @@ pub(super) fn run(command: &FixtureReviewCommand, backend: &Path) -> Result<()> 
     if let FixtureReviewCommand::AfterReconcile(options) = command {
         return print_json(&reconciled::publish(backend, options)?);
     }
+    if let FixtureReviewCommand::Candidate(options) = command {
+        return print_json(&publish_review(
+            backend,
+            options,
+            Kind::CandidateRecovery,
+            || {},
+        )?);
+    }
     let FixtureReviewCommand::Renew(options) = command else {
         println!(
             "cargo xtask check recovery fixture review --template <文件> --execution-source <文件> \
              --future-root <新目录> --id <ID> --api-port <端口> --worker-port <端口> \
              --frontend-port <端口> --rustfs-api-port <端口> \
              --rustfs-console-port <端口> --redis-port <端口> --output <新文件> --write\n\
+             cargo xtask check recovery fixture review candidate <与 review 相同的选项>\n\
              cargo xtask check recovery fixture review after-reconcile --workspace <原已收尾目录> \
              --execution-source <新发布收据> --future-root <新目录> --output <新文件> --write"
         );
@@ -59,11 +68,20 @@ pub(crate) fn renew_observed(
     options: &FixtureReviewOptions,
     observe: impl FnOnce(),
 ) -> Result<Value> {
+    publish_review(backend, options, Kind::Comparison, observe)
+}
+
+fn publish_review(
+    backend: &Path,
+    options: &FixtureReviewOptions,
+    kind: Kind,
+    observe: impl FnOnce(),
+) -> Result<Value> {
     let backend = portable_path(
         &fs::canonicalize(backend)
             .map_err(|error| format!("无法解析当前后端 {}：{error}", backend.display()))?,
     );
-    validate_inputs(options, &backend)?;
+    validate_inputs(options, &backend, kind)?;
     let template_file = portable_path(&options.template)
         .components()
         .collect::<PathBuf>();
@@ -72,7 +90,11 @@ pub(crate) fn renew_observed(
         .collect::<PathBuf>();
     let template = read_controlled_json(&template_file, "审阅模板")?;
     let template_binding = file_binding(&template_file, "审阅模板")?;
-    require_comparison(&template)?;
+    if kind == Kind::Comparison {
+        require_comparison(&template)?;
+    } else if Kind::read(&template)? == Kind::B1RuntimeMeasurement {
+        return Err("正式候选审阅需要登记 seed 和 candidate 的模板".into());
+    }
     validate_review(&template)?;
     reject_historical_databases(&template)?;
     let publication_binding = file_binding(&publication_file, "执行源码发布收据")?;
@@ -88,9 +110,9 @@ pub(crate) fn renew_observed(
         &template,
         &publication,
         &execution,
-        &template_binding,
-        &publication_binding,
+        (&template_binding, &publication_binding),
         options,
+        kind,
     )?;
     validate_review(&ready_structural(&revised)?)?;
     observe();
@@ -114,7 +136,7 @@ pub(crate) fn renew_observed(
     }))
 }
 
-fn validate_inputs(options: &FixtureReviewOptions, backend: &Path) -> Result<()> {
+fn validate_inputs(options: &FixtureReviewOptions, backend: &Path, kind: Kind) -> Result<()> {
     if !regex::Regex::new(r"^[a-z0-9][a-z0-9-]{2,31}$")?.is_match(&options.id) {
         return Err("新审阅计划 ID 只能使用小写字母、数字和连字符".into());
     }
@@ -133,10 +155,10 @@ fn validate_inputs(options: &FixtureReviewOptions, backend: &Path) -> Result<()>
     .map_err(|error| format!("--future-root 无效：{error}"))?;
     validate_local_test_path(&options.output, backend, LocalTestPathKind::OutputFile)
         .map_err(|error| format!("--output 无效：{error}"))?;
-    validate_ports(options)
+    validate_ports(options, kind)
 }
 
-fn validate_ports(options: &FixtureReviewOptions) -> Result<()> {
+fn validate_ports(options: &FixtureReviewOptions, kind: Kind) -> Result<()> {
     let values = [
         options.api_port,
         options.worker_port,
@@ -150,19 +172,24 @@ fn validate_ports(options: &FixtureReviewOptions) -> Result<()> {
     }
     let mut expanded = Vec::with_capacity(12);
     for base in &values[..3] {
-        expanded.extend([*base, *base + 1, *base + 2]);
+        expanded.extend((0..u16::try_from(kind.sides().len())?).map(|offset| base + offset));
     }
     expanded.extend_from_slice(&values[3..]);
     expanded.sort_unstable();
     if expanded.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err("三侧 API、Worker、前端以及 RustFS、Redis 端口不能重叠".into());
+        return Err(if kind == Kind::Comparison {
+            "三侧 API、Worker、前端以及 RustFS、Redis 端口不能重叠"
+        } else {
+            "正式候选 API、Worker、前端以及 RustFS、Redis 端口不能重叠"
+        }
+        .into());
     }
     Ok(())
 }
 
 pub(super) fn validate_review(review: &Value) -> Result<()> {
     let root = review.as_object().ok_or("审阅计划结构无效")?;
-    if request_review::Kind::read(review)? == request_review::Kind::B1RuntimeMeasurement {
+    if Kind::read(review)? != Kind::Comparison {
         return request_review::validate(review);
     }
     if !root.get("reference").is_some_and(Value::is_object) {
@@ -214,16 +241,16 @@ fn require_comparison(review: &Value) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn validate_measurement_root(backend: &Path, review: &Value) -> Result<()> {
+pub(super) fn validate_isolated_root(backend: &Path, review: &Value, kind: Kind) -> Result<()> {
     let root = Path::new(
         review["future_root"]
             .as_str()
-            .ok_or("B1 测量缺少新运行根")?,
+            .ok_or("独立审阅缺少新运行根")?,
     );
     let execution = Path::new(
-        review["scopes"]["candidate"]["backend_dir"]
+        review["scopes"][kind.service_side()]["backend_dir"]
             .as_str()
-            .ok_or("B1 测量缺少执行根")?,
+            .ok_or("独立审阅缺少执行根")?,
     );
     validate_local_test_path(root, backend, LocalTestPathKind::NewDirectory)?;
     validate_future_root(root, execution)
@@ -378,14 +405,19 @@ fn derive(
     template: &Value,
     publication: &Value,
     execution: &Path,
-    template_binding: &Value,
-    execution_binding: &Value,
+    bindings: (&Value, &Value),
     options: &FixtureReviewOptions,
+    kind: Kind,
 ) -> Result<Value> {
+    let (template_binding, execution_binding) = bindings;
     let future_root = &options.future_root;
     let plan_id = &options.id;
     let mut revised = template.clone();
     let root = revised.as_object_mut().ok_or("审阅计划结构无效")?;
+    if kind == Kind::CandidateRecovery {
+        root.insert("format_version".into(), json!(1));
+        root.insert("kind".into(), json!(Kind::CANDIDATE));
+    }
     root.insert("id".into(), Value::String(format!("fixture-{plan_id}")));
     root.insert(
         "created_at".into(),
@@ -412,7 +444,7 @@ fn derive(
     root.insert("execution_source".into(), execution_binding.clone());
     root.insert("ready_for_execution".into(), Value::Bool(false));
     let mut scopes = Map::new();
-    for (index, side) in SIDES.iter().enumerate() {
+    for (index, side) in kind.sides().iter().enumerate() {
         scopes.insert(
             (*side).into(),
             scope(template, side, execution, options, u16::try_from(index)?)?,

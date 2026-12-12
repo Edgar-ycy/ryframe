@@ -309,7 +309,7 @@ fn selected(context: &Context<'_>, request: &Value, p: &Value) -> Result<Option<
             }
             return Ok(None);
         }
-        if supplied["kind"] != "devex-clone-seed-review-successor" {
+        if !super::super::binding::source::relationship::recognizes(&supplied) {
             return Err(rejected("缓存请求只接受原登记或正式 seed successor"));
         }
         common::binding(&file)?

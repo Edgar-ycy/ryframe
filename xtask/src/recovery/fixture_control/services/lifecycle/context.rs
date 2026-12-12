@@ -76,11 +76,17 @@ pub(super) fn environment(
             && bootstrap["remote_writes"] == 0,
         "夹具环境尚未准备完成或已经发生服务副作用",
     )?;
-    if Kind::is_measurement(review) {
+    if Kind::is_measurement(review) || review["kind"] == Kind::CANDIDATE {
+        let kind = Kind::read(review)?;
+        let side = kind.service_side();
         check(
-            bootstrap["plan"]["side"] == "candidate"
-                && bootstrap["plan"]["scope_id"] == review["scopes"]["candidate"]["scope_id"],
-            "B1 测量服务必须使用同一 candidate 私有环境",
+            bootstrap["plan"]["side"] == side
+                && bootstrap["plan"]["scope_id"] == review["scopes"][side]["scope_id"],
+            if kind == Kind::B1RuntimeMeasurement {
+                "B1 测量服务必须使用同一 candidate 私有环境"
+            } else {
+                "正式候选服务必须使用同一 seed 私有环境"
+            },
         )?;
     }
     let original = &bootstrap["plan"]["review"];

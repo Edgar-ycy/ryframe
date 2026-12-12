@@ -12,18 +12,26 @@ use super::super::super::{
 use super::request::KEYS;
 use crate::{Result, recovery::clone::native::cache::windows_tool};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[path = "candidate_review.rs"]
+mod candidate;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Comparison,
+    CandidateRecovery,
     B1RuntimeMeasurement,
 }
 
 impl Kind {
+    pub(crate) const CANDIDATE: &str = "review-only-candidate-recovery-with-readonly-preflight";
     const MEASUREMENT: &str = "review-only-b1-runtime-measurement-with-readonly-preflight";
 
     pub(crate) fn read(review: &Value) -> Result<Self> {
         match review["kind"].as_str() {
             Some("review-only-perf-resource-plan-with-readonly-preflight") => Ok(Self::Comparison),
+            Some(Self::CANDIDATE) if review["format_version"].as_u64() == Some(1) => {
+                Ok(Self::CandidateRecovery)
+            }
             Some(Self::MEASUREMENT) => Ok(Self::B1RuntimeMeasurement),
             _ => Err("审阅计划类型无效".into()),
         }
@@ -33,16 +41,17 @@ impl Kind {
         review["kind"] == Self::MEASUREMENT
     }
 
-    fn sides(self) -> &'static [&'static str] {
+    pub(crate) fn sides(self) -> &'static [&'static str] {
         match self {
             Self::Comparison => &["seed", "base", "candidate"],
+            Self::CandidateRecovery => &["seed", "candidate"],
             Self::B1RuntimeMeasurement => &["candidate"],
         }
     }
 
     pub(crate) fn service_side(self) -> &'static str {
         match self {
-            Self::Comparison => "seed",
+            Self::Comparison | Self::CandidateRecovery => "seed",
             Self::B1RuntimeMeasurement => "candidate",
         }
     }
@@ -81,6 +90,7 @@ pub(crate) fn validate(review: &Value) -> Result<()> {
         kind.sides(),
         match kind {
             Kind::Comparison => "审阅三侧资源",
+            Kind::CandidateRecovery => "正式候选审阅 seed 和 candidate 资源",
             Kind::B1RuntimeMeasurement => "B1 测量审阅 candidate 资源",
         },
     )?;
@@ -103,6 +113,9 @@ pub(crate) fn validate(review: &Value) -> Result<()> {
         }
         windows_tool::validate(redis)?;
     } else {
+        if kind == Kind::CandidateRecovery {
+            return Err("正式候选审阅必须绑定 Windows Redis".into());
+        }
         for key in ["distribution", "resolved_path", "sha256"] {
             text(&redis[key], "审阅 Redis 工具")?;
         }
@@ -130,8 +143,10 @@ pub(crate) fn validate(review: &Value) -> Result<()> {
     for side in scopes.values() {
         validate_side(side)?;
     }
-    if kind == Kind::B1RuntimeMeasurement {
-        validate_measurement_resources(review)?;
+    match kind {
+        Kind::Comparison => {}
+        Kind::CandidateRecovery => candidate::validate(review)?,
+        Kind::B1RuntimeMeasurement => validate_measurement_resources(review)?,
     }
     isolation(review, kind)
 }
@@ -238,13 +253,20 @@ fn validate_side(side: &Value) -> Result<()> {
 }
 
 fn isolation(review: &Value, kind: Kind) -> Result<()> {
+    let server = |value: &Value, label| -> Result<String> {
+        let identity = text(value, label)?;
+        if kind == Kind::CandidateRecovery {
+            return Ok(uuid::Uuid::parse_str(identity)?.to_string());
+        }
+        Ok(identity.to_owned())
+    };
     let mut names = BTreeSet::new();
     let mut count = 0;
     for side in json_io::object(&review["scopes"], "审阅资源")?.values() {
         for database in json_io::array(&side["databases"], "审阅数据库")? {
             count += 1;
             names.insert((
-                text(&database["expected_server_uuid"], "数据库 UUID")?,
+                server(&database["expected_server_uuid"], "数据库 UUID")?,
                 text(&database["database"], "数据库名称")?.to_ascii_lowercase(),
             ));
         }
@@ -252,6 +274,7 @@ fn isolation(review: &Value, kind: Kind) -> Result<()> {
     let expected = kind.sides().len() * KEYS.len();
     let message = match kind {
         Kind::Comparison => "三侧数据库相互重叠或碰到参考资源",
+        Kind::CandidateRecovery => "正式候选数据库相互重叠或碰到参考资源",
         Kind::B1RuntimeMeasurement => "B1 测量数据库相互重叠或碰到参考资源",
     };
     if count != expected || names.len() != expected {
@@ -261,7 +284,7 @@ fn isolation(review: &Value, kind: Kind) -> Result<()> {
         for database in json_io::array(&review["reference"][role]["databases"], "保护数据库")?
         {
             let identity = (
-                text(&database["server_uuid"], "保护数据库 UUID")?,
+                server(&database["server_uuid"], "保护数据库 UUID")?,
                 text(&database["database"], "保护数据库名称")?.to_ascii_lowercase(),
             );
             if names.contains(&identity) {

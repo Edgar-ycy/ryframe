@@ -4,9 +4,25 @@ use crate::recovery::clone::native::{lifecycle::manifest, target_verify::input::
 use std::{collections::BTreeSet, path::PathBuf};
 
 const SIDES: [&str; 3] = ["seed", "base", "candidate"];
+const HISTORICAL_KIND: &str = "devex-clone-seed-review-successor";
+
+#[path = "relationship_candidate.rs"]
+mod candidate;
+pub(in crate::recovery) use candidate::{
+    admit_target, build_candidate, candidate_environment, is_candidate,
+};
+
+pub(in crate::recovery) fn recognizes(value: &Value) -> bool {
+    value["kind"] == HISTORICAL_KIND || is_candidate(value)
+}
 
 pub(in crate::recovery) fn load(backend: &Path, descriptor: &Value) -> Result<Value> {
     let value = document::read(&bound(backend, descriptor, "seed review successor")?)?;
+    if is_candidate(&value) {
+        let rebuilt = candidate::load(backend, &value)?;
+        bound(backend, descriptor, "正式候选审阅关系")?;
+        return Ok(rebuilt);
+    }
     document::exact(
         &value,
         &[
@@ -27,7 +43,7 @@ pub(in crate::recovery) fn load(backend: &Path, descriptor: &Value) -> Result<Va
         "seed review successor",
     )?;
     if value["format_version"].as_u64() != Some(1)
-        || value["kind"] != "devex-clone-seed-review-successor"
+        || value["kind"] != HISTORICAL_KIND
         || value["remote_writes"].as_u64() != Some(0)
         || value["restore_qualified"] != false
     {
@@ -61,23 +77,7 @@ pub(in crate::recovery) fn canonical_binding(backend: &Path, path: &Path) -> Res
 
 pub(in crate::recovery) fn build(backend: &Path, inputs: &Value) -> Result<Value> {
     input::name(document::text(&inputs["id"], "successor ID")?)?;
-    let source = document::read(&bound(
-        backend,
-        &inputs["source_result"],
-        "successor 来源结果",
-    )?)?;
-    qualified(&source)?;
-    if source["status"] != "seed_source_registered" {
-        return Err("successor 来源结果尚未登记".into());
-    }
-    let registration = document::read(&bound(
-        backend,
-        &source["registration"],
-        "successor 来源登记",
-    )?)?;
-    if registration["kind"] != "devex-clone-seed-source-registration" {
-        return Err("successor 来源登记类型无效".into());
-    }
+    let source = registered_source(backend, &inputs["source_result"])?;
     let previous = read_canonical(backend, &inputs["predecessor_review"])?;
     predecessor(backend, &previous)?;
     let target = read_canonical(backend, &inputs["predecessor_request"])?;
@@ -103,7 +103,7 @@ pub(in crate::recovery) fn build(backend: &Path, inputs: &Value) -> Result<Value
     common::bound_file(backend, &inputs["source_result"], "successor 来源结果")?;
     common::bound_file(backend, &source["registration"], "successor 来源登记")?;
     let mut value = json!({
-        "format_version":1, "kind":"devex-clone-seed-review-successor",
+        "format_version":1, "kind":HISTORICAL_KIND,
         "id":inputs["id"], "source_result":inputs["source_result"],
         "source_registration":source["registration"], "predecessor_review":inputs["predecessor_review"],
         "predecessor_request":inputs["predecessor_request"], "successor_review":inputs["successor_review"],
@@ -112,6 +112,23 @@ pub(in crate::recovery) fn build(backend: &Path, inputs: &Value) -> Result<Value
     });
     value["relationship_sha256"] = json!(digest::plan_hash(&value)?);
     Ok(value)
+}
+
+fn registered_source(backend: &Path, descriptor: &Value) -> Result<Value> {
+    let source = document::read(&bound(backend, descriptor, "successor 来源结果")?)?;
+    qualified(&source)?;
+    if source["status"] != "seed_source_registered" {
+        return Err("successor 来源结果尚未登记".into());
+    }
+    let registration = document::read(&bound(
+        backend,
+        &source["registration"],
+        "successor 来源登记",
+    )?)?;
+    if registration["kind"] != "devex-clone-seed-source-registration" {
+        return Err("successor 来源登记类型无效".into());
+    }
+    Ok(source)
 }
 
 fn read_canonical(backend: &Path, descriptor: &Value) -> Result<Value> {
@@ -238,6 +255,9 @@ pub(in crate::recovery) fn require_independent_b1_disjoint(
     }
     request_review::validate(review)?;
     let original = load(backend, descriptor)?;
+    if is_candidate(&original) {
+        return Err("独立 B1 测量 ARM 不能消费正式候选关系".into());
+    }
     let candidate = side_projection(review, "measurement", &["candidate"])?;
     for role in ["predecessor", "successor"] {
         require_disjoint(&original["collision_projection"][role], &candidate)?;

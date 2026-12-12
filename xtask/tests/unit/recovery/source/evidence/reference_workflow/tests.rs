@@ -841,14 +841,18 @@ fn backup_source_requires_same_inventory_build_configuration_generation_and_orde
     let descriptor =
         json!({"path":fixture.root.join("generation.json"),"bytes":1,"sha256":"a".repeat(64)});
     let source = json!({"head":"a".repeat(40),"clean":true});
-    let request = json!({"source":fixture.plan["source"],"tools":{"mysqldump":{"sha256":"b".repeat(64)}},
+    let mut private_source = fixture.plan["source"].clone();
+    private_source["s3"] = json!({"configuration":fixture.plan["source"]["s3"]["configuration"]});
+    let mut private_tools = fixture.plan["tools"].clone();
+    private_tools["node"] = json!({"path":fixture.root.join("node.exe"),"sha256":"b".repeat(64)});
+    let request = json!({"source":private_source,"tools":private_tools,
         "backend_build":{"path":fixture.root.join("build.json"),"bytes":1,"sha256":"c".repeat(64)}});
     let generation = json!({"source":source,"processes":{"api":{"pid":20}},"runtime":{"scope_id":"source"},"physical_binding":{"scope_id":"source"}});
     let mut inventory = fixture.manifest.clone();
     inventory.as_object_mut().unwrap().remove("id");
-    let mut plan = fixture.plan.clone();
-    plan["tools"] = request["tools"].clone();
+    let plan = &fixture.plan;
     let args = json!({"plan":plan,"inventory":fixture.manifest,
+        "reference_source":{"source":plan["source"],"tools":plan["tools"]},
         "identity":{"source_generation":descriptor},"source":{"source_generation":descriptor,"request":request,"generation":generation},
         "exported":{"inventory":inventory,"request":request,"generation":generation},
         "build":{"sources":{"full":{"source":{"snapshot":source}}}},"descriptor":descriptor,
@@ -865,6 +869,10 @@ fn backup_source_requires_same_inventory_build_configuration_generation_and_orde
         "/exported/inventory/databases/0/tables/0/rows",
         "/exported/request/source/scope_id",
         "/exported/request/tools/mysqldump/sha256",
+        "/exported/request/tools/node/sha256",
+        "/plan/source/s3/endpoint",
+        "/reference_source/source/s3/configuration/sha256",
+        "/reference_source/tools/mysql/sha256",
         "/exported/request/backend_build/sha256",
         "/exported/generation/source/head",
         "/exported/generation/processes/api/pid",

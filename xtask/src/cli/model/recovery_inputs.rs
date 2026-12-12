@@ -72,6 +72,16 @@ pub(crate) struct ReferenceInputOptions {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CandidateBackupReferenceOptions {
+    pub(crate) source_export_result: PathBuf,
+    pub(crate) source_generation: PathBuf,
+    pub(crate) inventory: PathBuf,
+    pub(crate) id: String,
+    pub(crate) work_dir: PathBuf,
+    pub(crate) publication: Option<RestoreInputPublication>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ProductInputOptions {
     pub(crate) reference_plan: PathBuf,
     pub(crate) backup_receipt: PathBuf,
@@ -97,6 +107,7 @@ pub(crate) struct BindingsInputOptions {
 pub(crate) enum RecoveryInputsCommand {
     Help,
     Reference(ReferenceInputOptions),
+    CandidateBackupReference(CandidateBackupReferenceOptions),
     Product(ProductInputOptions),
     Bindings(BindingsInputOptions),
 }

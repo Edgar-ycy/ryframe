@@ -6,7 +6,9 @@ use super::{
 use crate::{
     Result,
     local_test_path::{LocalTestPathKind, validate_local_test_path},
-    recovery::clone::native::{digest, json as native_json},
+    recovery::clone::native::{
+        digest, json as native_json, target_verify::input::request_review::Kind,
+    },
 };
 use serde_json::{Value, json};
 use std::{
@@ -151,10 +153,10 @@ fn selected(review: &Value, side: &str) -> Result<Value> {
     check(
         names.len() == scopes.len() * KEYS.len()
             && names.iter().collect::<BTreeSet<_>>().len() == names.len(),
-        if scopes.len() == 3 {
-            "三侧夹具数据库名称不得重叠"
-        } else {
-            "B1 测量夹具数据库名称不得重叠"
+        match Kind::read(review)? {
+            Kind::Comparison => "三侧夹具数据库名称不得重叠",
+            Kind::CandidateRecovery => "正式候选夹具数据库名称不得重叠",
+            Kind::B1RuntimeMeasurement => "B1 测量夹具数据库名称不得重叠",
         },
     )?;
     Ok(selected.clone())

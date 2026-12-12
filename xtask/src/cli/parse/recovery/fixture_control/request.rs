@@ -13,6 +13,7 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureRequestCommand, CliError> 
         args,
         &[
             "--environment",
+            "--candidate-relationship",
             "--service-run",
             "--id",
             "--side",
@@ -20,11 +21,21 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureRequestCommand, CliError> 
         ],
     )?;
     require_write(&options, "request publish")?;
+    let side = parse_side(options.require("--side")?, true)?;
+    if options.optional("--candidate-relationship").is_some()
+        && side != crate::cli::FixtureSide::Candidate
+    {
+        return Err(CliError::new(
+            "--candidate-relationship 只能用于 --side candidate",
+        ));
+    }
     Ok(FixtureRequestCommand::Publish(FixtureRequestOptions {
         environment: options.path("--environment", LocalTestPathKind::ExistingFile)?,
+        candidate_relationship: options
+            .optional_path("--candidate-relationship", LocalTestPathKind::ExistingFile)?,
         service_run: options.path("--service-run", LocalTestPathKind::ExistingDirectory)?,
         id: valid_identifier(options.require("--id")?, "--id")?,
-        side: parse_side(options.require("--side")?, true)?,
+        side,
         output: FixtureFileOutput {
             output: output_file(options.require("--output")?, "--output")?,
         },

@@ -13,7 +13,10 @@ use crate::{
         target_verify::{self, fresh, guard::Inputs, input::request},
     },
     recovery::fixture_control::services::lifecycle::query,
-    recovery::inputs::{document::bound_file as bound_document, target::validate_b1_measurement},
+    recovery::inputs::{
+        document::bound_file as bound_document,
+        target::{validate_b1_measurement, validate_candidate_recovery},
+    },
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
@@ -76,6 +79,26 @@ pub(in crate::recovery) fn observe_independent_b1(
     Ok((target, review.ok_or("独立 B1 ARM 未取得目标审阅绑定")?))
 }
 
+pub(in crate::recovery) fn observe_candidate(
+    backend: &Path,
+    workspace: &Path,
+    binding: &Value,
+    relation: &Value,
+    source: &Value,
+    bridges: &[Value],
+    live: bool,
+) -> Result<(Target, IndependentB1Review)> {
+    let (target, review) = observe_target(
+        backend,
+        workspace,
+        Selection::Candidate { binding, relation },
+        source,
+        bridges,
+        live,
+    )?;
+    Ok((target, review.ok_or("正式候选 ARM 未取得原审阅绑定")?))
+}
+
 enum Selection<'a> {
     Successor {
         relation: &'a Value,
@@ -86,6 +109,10 @@ enum Selection<'a> {
     },
     IndependentB1 {
         relationship: &'a Value,
+    },
+    Candidate {
+        binding: &'a Value,
+        relation: &'a Value,
     },
 }
 
@@ -164,8 +191,13 @@ fn observe_target(
             if prepared["request"] != registered["request"] {
                 return Err("arm 初始化请求不属于原目标登记".into());
             }
-            let (side, review) =
-                verify_selection(backend, &target, &registered["request"], selection)?;
+            let (side, review) = verify_selection(
+                backend,
+                &target,
+                &registered["request"],
+                &environment,
+                selection,
+            )?;
             disjoint(source, &target["target"])?;
             let (generation, state) = storage(
                 backend,
@@ -235,6 +267,7 @@ fn verify_selection(
     backend: &Path,
     target: &Value,
     registration: &Value,
+    environment: &Value,
     selection: Selection<'_>,
 ) -> Result<(String, Option<IndependentB1Review>)> {
     let side = document::text(&target["side"], "arm 目标侧")?;
@@ -254,6 +287,9 @@ fn verify_selection(
             None
         }
         Selection::Ordinary { seed } => {
+            if target.get("candidate_relationship").is_some() {
+                return Err("历史 ARM 不接受正式候选 fresh 请求".into());
+            }
             let seed_review = target_verify::published::request_binding(backend, seed)?;
             let target_review = target_verify::published::request_binding(backend, target)?;
             if seed_review["review"] != target_review["review"] {
@@ -277,6 +313,25 @@ fn verify_selection(
             Some(IndependentB1Review {
                 binding: binding.clone(),
                 collision_projection,
+            })
+        }
+        Selection::Candidate { binding, relation } => {
+            if side != "candidate"
+                || !relationship::is_candidate(relation)
+                || target["candidate_relationship"] != *binding
+            {
+                return Err("正式候选 ARM 必须使用同一已登记关系与 candidate 目标".into());
+            }
+            let (_, request) = bound_document(backend, registration, "正式候选 ARM 原目标请求")?;
+            if request.value != *target {
+                return Err("正式候选 ARM 观察与原登记目标请求不同".into());
+            }
+            let request = validate_candidate_recovery(backend, request, None)?;
+            let configured = relationship::candidate_environment(backend, relation)?;
+            configured.check_request(&request.document.value, environment)?;
+            Some(IndependentB1Review {
+                binding: relation["successor_review"].clone(),
+                collision_projection: relation["collision_projection"]["successor"].clone(),
             })
         }
     };
@@ -310,6 +365,9 @@ fn verify_selected(
     relation: &Value,
     side: &str,
 ) -> Result<()> {
+    if relationship::is_candidate(relation) || target.get("candidate_relationship").is_some() {
+        return Err("历史 ARM 不接受正式候选关系或请求".into());
+    }
     let expected = &relation["requests"][side];
     document::exact(
         expected,
@@ -423,6 +481,7 @@ mod tests {
             Path::new("."),
             &target,
             &raw,
+            &Value::Null,
             Selection::Successor {
                 relation: &relation,
                 side: Some("candidate"),
@@ -441,6 +500,7 @@ mod tests {
             Path::new("."),
             &wrong,
             &raw,
+            &Value::Null,
             Selection::IndependentB1 {
                 relationship: &relation,
             },
@@ -477,6 +537,7 @@ mod tests {
             &backend,
             &observed,
             &registered,
+            &Value::Null,
             Selection::IndependentB1 {
                 relationship: &Value::Null,
             },

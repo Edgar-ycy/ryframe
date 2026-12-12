@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use crate::{
     cli::{
-        BindingsInputOptions, CliError, ProductInputOptions, RecoveryInputsCommand,
-        ReferenceInputMode, ReferenceInputOptions, RestoreInputPublication, RestoreInputSide,
-        RestoreSources,
+        BindingsInputOptions, CandidateBackupReferenceOptions, CliError, ProductInputOptions,
+        RecoveryInputsCommand, ReferenceInputMode, ReferenceInputOptions, RestoreInputPublication,
+        RestoreInputSide, RestoreSources,
     },
     local_test_path::{LocalTestPathKind, validate_local_test_path},
     utc_timestamp::rfc3339_order_key,
@@ -28,6 +28,10 @@ struct Options {
     output: Option<PathBuf>,
     write: bool,
     independent_b1: bool,
+    candidate_backup: bool,
+    source_export_result: Option<PathBuf>,
+    source_generation: Option<PathBuf>,
+    inventory: Option<PathBuf>,
 }
 
 pub(super) fn parse(args: &[String]) -> Result<RecoveryInputsCommand, CliError> {
@@ -47,6 +51,7 @@ pub(super) fn parse(args: &[String]) -> Result<RecoveryInputsCommand, CliError> 
     }
     let options = parse_options(values)?;
     match operation.as_str() {
+        "reference" if options.candidate_backup => build_candidate_backup(options),
         "reference" => build_reference(options),
         "product" => build_product(options),
         "bindings" => build_bindings(options),
@@ -62,6 +67,7 @@ fn parse_options(args: &[String]) -> Result<Options, CliError> {
         if let Some(flag) = match name {
             "--write" => Some(&mut options.write),
             "--independent-b1" => Some(&mut options.independent_b1),
+            "--candidate-backup" => Some(&mut options.candidate_backup),
             _ => None,
         } {
             super::super::set_once(flag, name)?;
@@ -86,6 +92,9 @@ fn set_value(options: &mut Options, name: &str, value: &str) -> Result<(), CliEr
         "--id" => set_string(&mut options.id, name, value),
         "--work-dir" => set_path(&mut options.work_dir, name, value),
         "--reference-plan" => set_path(&mut options.reference_plan, name, value),
+        "--source-export-result" => set_path(&mut options.source_export_result, name, value),
+        "--source-generation" => set_path(&mut options.source_generation, name, value),
+        "--inventory" => set_path(&mut options.inventory, name, value),
         "--backup-receipt" => set_path(&mut options.backup_receipt, name, value),
         "--comparison-sources" => set_path(&mut options.comparison_sources, name, value),
         "--candidate-sources" => set_path(&mut options.candidate_sources, name, value),
@@ -128,6 +137,31 @@ fn build_reference(mut options: Options) -> Result<RecoveryInputsCommand, CliErr
         work_dir,
         publication,
     }))
+}
+
+fn build_candidate_backup(mut options: Options) -> Result<RecoveryInputsCommand, CliError> {
+    options.candidate_backup = false;
+    let source_export_result = input(&mut options.source_export_result, "--source-export-result")?;
+    let source_generation = input(&mut options.source_generation, "--source-generation")?;
+    let inventory = input(&mut options.inventory, "--inventory")?;
+    let id = identifier(&mut options.id, "--id")?;
+    let work_dir = path(
+        required(&mut options.work_dir, "--work-dir")?,
+        LocalTestPathKind::NewDirectory,
+        "--work-dir",
+    )?;
+    let publication = publication(&mut options)?;
+    ensure_empty(&options, "reference --candidate-backup")?;
+    Ok(RecoveryInputsCommand::CandidateBackupReference(
+        CandidateBackupReferenceOptions {
+            source_export_result,
+            source_generation,
+            inventory,
+            id,
+            work_dir,
+            publication,
+        },
+    ))
 }
 
 fn build_product(mut options: Options) -> Result<RecoveryInputsCommand, CliError> {
@@ -226,6 +260,13 @@ fn ensure_empty(options: &Options, operation: &str) -> Result<(), CliError> {
         ("--output", options.output.is_some()),
         ("--write", options.write),
         ("--independent-b1", options.independent_b1),
+        ("--candidate-backup", options.candidate_backup),
+        (
+            "--source-export-result",
+            options.source_export_result.is_some(),
+        ),
+        ("--source-generation", options.source_generation.is_some()),
+        ("--inventory", options.inventory.is_some()),
     ];
     if let Some((name, _)) = present.into_iter().find(|(_, value)| *value) {
         Err(CliError::new(format!(

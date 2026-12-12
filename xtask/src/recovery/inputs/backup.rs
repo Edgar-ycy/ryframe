@@ -41,17 +41,33 @@ pub(crate) fn verify_source(
     publication: &Value,
     live: bool,
 ) -> Result<Value> {
-    use crate::recovery::{
-        clone::native::export,
-        source::evidence::{comparison::published, reference_workflow::proof::backup_source},
-    };
+    use crate::recovery::source::evidence::comparison::published;
 
     let published = published::verified(backend, publication, None)?;
+    verify_published_source(backend, plan, inventory, generation, &published, live)
+}
+
+pub(super) fn verify_published_source(
+    backend: &Path,
+    plan: &Value,
+    inventory: &Value,
+    generation: &Value,
+    published: &crate::recovery::source::evidence::comparison::published::Verified,
+    live: bool,
+) -> Result<Value> {
+    use crate::recovery::{
+        clone::native::export, source::evidence::reference_workflow::proof::backup_source,
+    };
     if live {
         published.check_live(backend)?;
     }
     let exported = export::frozen::verify(backend, &published.identity["export"])?;
     let read = |descriptor, label| super::document::bound_file(backend, descriptor, label);
+    let (_, request) = read(&published.identity["source_request"], "正式备份原来源请求")?;
+    if request.value != exported.request {
+        return Err("正式备份的原来源请求与冻结导出不同".into());
+    }
+    let projection = super::reference_configuration::SourceProjection::load(backend, &request)?;
     let (_, build) = read(&exported.request["backend_build"], "原源构建")?;
     let (_, stopped) = read(generation, "备份来源停止代次")?;
     let (_, runtime) = read(&stopped.value["source_runtime"], "原来源运行验收")?;
@@ -59,6 +75,7 @@ pub(crate) fn verify_source(
     let verified = backup_source(&json!({
         "plan":plan, "inventory":inventory, "identity":published.identity,
         "source":published.source,
+        "reference_source":{"source":projection.source,"tools":projection.tools},
         "exported":{"request":exported.request,"generation":exported.generation,"inventory":exported.inventory},
         "build":build.value, "descriptor":generation, "runtime":runtime.value, "quiescence":quiescence.value,
     }))?;
@@ -67,7 +84,8 @@ pub(crate) fn verify_source(
     {
         return Err("正式备份来源证明或共享导出摘要已变化".into());
     }
-    for document in [build, stopped, runtime, quiescence] {
+    projection.assert_unchanged(backend, &request)?;
+    for document in [request, build, stopped, runtime, quiescence] {
         document.assert_unchanged()?;
     }
     exported.check_proofs(backend, &published.identity["export"])?;

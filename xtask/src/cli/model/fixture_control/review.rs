@@ -4,6 +4,7 @@ use std::path::PathBuf;
 pub(crate) enum FixtureReviewCommand {
     Help,
     Renew(FixtureReviewOptions),
+    Candidate(FixtureReviewOptions),
     AfterReconcile(FixtureReconciledReview),
 }
 
@@ -35,11 +36,15 @@ impl FixtureReviewCommand {
         match self {
             Self::Help => "help",
             Self::Renew(_) => "renew",
+            Self::Candidate(_) => "candidate",
             Self::AfterReconcile(_) => "after-reconcile",
         }
     }
 
     pub(crate) const fn writes(&self) -> bool {
-        matches!(self, Self::Renew(_) | Self::AfterReconcile(_))
+        matches!(
+            self,
+            Self::Renew(_) | Self::Candidate(_) | Self::AfterReconcile(_)
+        )
     }
 }

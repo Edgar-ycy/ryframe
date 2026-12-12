@@ -92,6 +92,7 @@ impl RequestFixture {
     fn options(&self, side: FixtureSide) -> FixtureRequestOptions {
         let name = side.as_str();
         FixtureRequestOptions {
+            candidate_relationship: None,
             environment: self
                 .execution
                 .join(format!(".local-tests/request-{name}/bootstrap.json")),
