@@ -976,7 +976,7 @@ pub(crate) fn product_options(
     ProductInputOptions {
         reference_plan: reference_plan.to_path_buf(),
         backup_receipt: backup_receipt.to_path_buf(),
-        comparison_sources: comparison_sources.to_path_buf(),
+        sources: crate::cli::RestoreSources::Comparison(comparison_sources.to_path_buf()),
         arm_input: arm_input.to_path_buf(),
         fresh_target_verify: fresh_verify.to_path_buf(),
         side,

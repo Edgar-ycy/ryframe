@@ -9,7 +9,6 @@ use crate::{
     recovery::inputs::{
         backup::Backup,
         bindings::{verify_advance, with_completed_target},
-        comparison,
         document::{self, Document},
         target::TargetRequest,
     },
@@ -50,7 +49,7 @@ pub(in crate::recovery::runtime) fn read(
                 completed.registration(),
                 &evidence.arm.target_request,
             )?;
-            let arm = comparison::arm(&evidence.comparison_document.value, "candidate")?;
+            let arm = evidence.product_arm()?;
             Ok(TargetProjection {
                 reference: evidence.reference_plan().clone(),
                 target: target.value.clone(),

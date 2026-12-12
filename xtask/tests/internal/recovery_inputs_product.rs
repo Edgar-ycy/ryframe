@@ -3,7 +3,7 @@ use std::{fs, path::PathBuf};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
-use super::cli::RestoreInputSide;
+use super::cli::{RestoreInputSide, RestoreSources};
 use super::recovery_inputs_fixture::Fixture;
 use super::recovery_inputs_support::{binding, capture_target_plan, read_value, utc_z};
 use crate::{recovery::inputs::product, utc_timestamp::rfc3339};
@@ -67,6 +67,63 @@ fn independent_b1_product_rejects_wrong_side_or_envelope_before_reading_arm() {
             .to_string();
         assert!(error.contains(diagnostic), "{error}");
     }
+}
+
+#[test]
+fn candidate_sources_require_independent_reference_and_exclusive_cli_selection() {
+    let fixture = Fixture::new();
+    let mut options = fixture.product_options(None);
+    options.sources = RestoreSources::Candidate(fixture.comparison_sources.clone());
+    assert!(
+        product::build(&fixture.backend, &options)
+            .unwrap_err()
+            .to_string()
+            .contains("必须使用独立参考计划")
+    );
+
+    let strings = |values: &[&str]| values.iter().map(|value| (*value).to_owned()).collect();
+    let plan = fixture.reference_plan.to_str().unwrap();
+    let source = fixture.comparison_sources.to_str().unwrap();
+    let backup = fixture.backup_receipt.to_str().unwrap();
+    let fresh = fixture.fresh_verify.to_str().unwrap();
+    let arm = fixture.arm_input.to_str().unwrap();
+    let inputs = [
+        "check",
+        "recovery",
+        "inputs",
+        "product",
+        "--reference-plan",
+        plan,
+        "--backup-receipt",
+        backup,
+        "--arm-input",
+        arm,
+        "--fresh-target-verify",
+        fresh,
+        "--side",
+        "candidate",
+        "--id",
+        &options.id,
+        "--fault-at",
+        &options.fault_at,
+    ];
+    assert!(crate::cli::parse(strings(&inputs)).is_err());
+    let candidate = [inputs.as_slice(), &["--candidate-sources", source]].concat();
+    let parsed = crate::cli::parse(strings(&candidate)).unwrap();
+    let crate::cli::Command::Check(crate::cli::CheckCommand::Recovery(
+        crate::cli::RecoveryCommand::Inputs(crate::cli::RecoveryInputsCommand::Product(parsed)),
+    )) = parsed.command
+    else {
+        panic!("独立候选没有解析为产品计划");
+    };
+    assert_eq!(parsed.sources, options.sources);
+    let mixed = [candidate.as_slice(), &["--comparison-sources", source]].concat();
+    assert!(
+        crate::cli::parse(strings(&mixed))
+            .unwrap_err()
+            .to_string()
+            .contains("不能同时指定")
+    );
 }
 
 #[test]

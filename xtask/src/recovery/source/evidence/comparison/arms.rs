@@ -1,5 +1,5 @@
 //! 双端真实构建与完整源码三域核验；不构建、不接受模拟产物。
-use super::{adapter, common, document, path, repository, source};
+use super::{CandidateArmPaths, adapter, common, document, path, repository, source};
 use crate::{Result, recovery::clone::native::bridge};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -120,4 +120,32 @@ pub(super) fn capture(
         "source_export_result_sha256":export["result"]["sha256"],
         "source_export_identity_sha256":export["identity_sha256"]}),
     )
+}
+
+pub(super) fn capture_candidate(paths: &CandidateArmPaths<'_>, export: &Value) -> Result<Value> {
+    use crate::recovery::clone::native::cache::binding::source::relationship::paths_overlap;
+
+    let product = repository(paths.backend)?;
+    let front = repository(paths.frontend)?;
+    if paths_overlap(&product.to_string_lossy(), &front.to_string_lossy()) {
+        return Err("候选后端和前端工作树不得重叠".into());
+    }
+    let product_inventory = inventory(&product, None)?;
+    let frontend_inventory = inventory(&front, None)?;
+    let (_, backend_binding, environment_binding) = backend(
+        &product,
+        paths.backend_build,
+        paths.backend_environment,
+        &product_inventory,
+    )?;
+    let frontend_binding = frontend(&front, paths.frontend_build, &frontend_inventory, false)?;
+    let sources = json!({"backend":product_inventory,"frontend":frontend_inventory});
+    Ok(json!({
+        "roots":{"source_backend":product,"execution_backend":product,"frontend":front},
+        "sources":sources,"execution_sources":sources,
+        "builds":{"backend":backend_binding,"frontend":frontend_binding},
+        "backend_environment":environment_binding,"adapter":null,
+        "source_export_result_sha256":export["result"]["sha256"],
+        "source_export_identity_sha256":export["identity_sha256"]
+    }))
 }

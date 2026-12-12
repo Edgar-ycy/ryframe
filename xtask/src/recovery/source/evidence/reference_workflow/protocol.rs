@@ -19,6 +19,13 @@ const TARGET: &[&str] = &[
     "fresh_target_verify",
     "product_plan",
 ];
+const CANDIDATE_TARGET: &[&str] = &[
+    "backup_receipt",
+    "candidate_sources",
+    "arm_input",
+    "fresh_target_verify",
+    "product_plan",
+];
 
 pub(super) fn request(args: &Value) -> Result<Value> {
     exact(args, &["raw"])?;
@@ -71,6 +78,7 @@ pub(super) fn request(args: &Value) -> Result<Value> {
         "runtime_registration",
         "backup_receipt",
         "comparison_sources",
+        "candidate_sources",
         "arm_input",
         "fresh_target_verify",
         "product_plan",
@@ -119,6 +127,19 @@ fn plan_fields(value: &Value) -> Result<&'static [&'static str]> {
         return Ok(&[
             "backup_receipt",
             "comparison_sources",
+            "arm_input",
+            "fresh_target_verify",
+            "product_plan",
+            "output",
+        ]);
+    }
+    if extras == CANDIDATE_TARGET.iter().copied().collect() {
+        return Ok(CANDIDATE_TARGET);
+    }
+    if extras == CANDIDATE_TARGET.iter().copied().chain(["output"]).collect() {
+        return Ok(&[
+            "backup_receipt",
+            "candidate_sources",
             "arm_input",
             "fresh_target_verify",
             "product_plan",

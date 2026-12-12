@@ -6,6 +6,12 @@
 
 - Moved Redis login protection, refresh sessions, online sessions, and authorization caching into the adapters crate. Each login failure updates the counter and sliding expiration in one Redis write.
 
+- Formal restore inputs can bind one candidate build and the unique source export. The historical comparison entry point still validates both versions.
+
+- Add a release candidate check for both commits, versions, formal contracts, and bilingual release entries.
+
+- Pin the Distroless Debian 13 runtime image with the fix for CVE-2026-136270. The deployment gate checks the new digest.
+
 - Upgraded the Excel reader dependency `calamine` to fix RUSTSEC-2026-0628. Updated the lockfile to replace the yanked `pin-project-lite` version.
 
 - Linux managed-process cleanup verifies exit against the original process handle when the executable image disappears from `/proc` before the process is reaped.

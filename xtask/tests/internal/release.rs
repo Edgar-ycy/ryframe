@@ -101,6 +101,28 @@ fn source_and_ci_have_one_rust_release_task() {
 }
 
 #[test]
+fn release_candidate_plans_read_only_and_rejects_manifest_output() {
+    let frontend = workspace_path("frontend");
+    let output = workspace_path("evidence/source.json");
+    let mut args = source_cli(output.to_str().unwrap(), frontend.to_str().unwrap());
+    args[2] = "candidate".into();
+    assert!(parse(args.clone()).is_err());
+    let manifest_flag = args
+        .iter()
+        .position(|arg| arg == "--manifest-path")
+        .unwrap();
+    args.drain(manifest_flag..=manifest_flag + 1);
+    args.push("--plan".into());
+    let (command, selected) = release_command(args);
+    assert_eq!(selected, frontend);
+    assert!(command.plan());
+    let plan = plan(&command).unwrap();
+    assert!(matches!(command, ReleaseCommand::Candidate(_)));
+    assert_eq!(plan.tasks.len(), 1);
+    assert_eq!(plan.tasks[0].executor, TaskExecutor::ReleaseCandidate);
+}
+
+#[test]
 fn pair_modes_are_typed_and_never_launch_python() {
     let frontend = workspace_path("frontend pair");
     fs::create_dir_all(&frontend).unwrap();

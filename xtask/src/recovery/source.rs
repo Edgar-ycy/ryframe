@@ -3,8 +3,8 @@ use std::path::Path;
 use crate::{
     Result,
     cli::{
-        SOURCE_USAGE, SourceCommand, SourceComparisonCaptureOptions, is_source_runtime_output,
-        is_source_runtime_resume_output, is_source_runtime_retry_output,
+        SOURCE_USAGE, SourceCandidateCaptureOptions, SourceCommand, SourceComparisonCaptureOptions,
+        is_source_runtime_output, is_source_runtime_resume_output, is_source_runtime_retry_output,
     },
     local_test_path::{LocalTestPathKind, validate_absolute_path, validate_local_test_path},
 };
@@ -47,6 +47,18 @@ pub(super) fn run(command: &SourceCommand, root: &Path) -> Result<()> {
         SourceCommand::ComparisonVerify { receipt } => {
             evidence::comparison::run_verify(root, receipt)?
         }
+        SourceCommand::CandidateCapture(options) => evidence::comparison::publish_candidate(
+            root,
+            &options.source_export_result,
+            &evidence::comparison::CandidateArmPaths {
+                backend: &options.backend,
+                frontend: &options.frontend,
+                backend_build: &options.backend_build,
+                backend_environment: &options.backend_environment,
+                frontend_build: &options.frontend_build,
+            },
+            &options.output,
+        )?,
         SourceCommand::Help(_) => unreachable!("帮助已处理"),
     };
     println!("{}", serde_json::to_string(&value)?);
@@ -125,8 +137,31 @@ pub(crate) fn validate_command(command: &SourceCommand, root: &Path) -> Result<(
         SourceCommand::ComparisonVerify { receipt } => {
             local(receipt, root, LocalTestPathKind::ExistingFile)
         }
+        SourceCommand::CandidateCapture(options) => validate_candidate_capture(options, root),
         SourceCommand::Help(_) => Err("source 帮助没有可执行请求".into()),
     }
+}
+
+fn validate_candidate_capture(options: &SourceCandidateCaptureOptions, root: &Path) -> Result<()> {
+    external(&options.backend, LocalTestPathKind::ExistingDirectory)?;
+    external(&options.frontend, LocalTestPathKind::ExistingDirectory)?;
+    local(
+        &options.backend_build,
+        &options.backend,
+        LocalTestPathKind::ExistingFile,
+    )?;
+    local(
+        &options.backend_environment,
+        &options.backend,
+        LocalTestPathKind::ExistingFile,
+    )?;
+    frontend_receipt(&options.frontend_build, &options.frontend)?;
+    local(
+        &options.source_export_result,
+        root,
+        LocalTestPathKind::ExistingFile,
+    )?;
+    local(&options.output, root, LocalTestPathKind::OutputFile)
 }
 
 fn validate_capture(options: &SourceComparisonCaptureOptions, root: &Path) -> Result<()> {

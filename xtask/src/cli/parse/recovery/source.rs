@@ -9,12 +9,12 @@ use crate::{
 };
 
 use super::super::super::model::{
-    CliError, SOURCE_USAGE, SourceCommand, SourceComparisonCaptureOptions, SourceOperation,
-    SourceVerifyOptions, SourceVerifyRetryOptions, is_source_runtime_output,
-    is_source_runtime_resume_output, is_source_runtime_retry_output,
+    CliError, SOURCE_USAGE, SourceCandidateCaptureOptions, SourceCommand,
+    SourceComparisonCaptureOptions, SourceOperation, SourceVerifyOptions, SourceVerifyRetryOptions,
+    is_source_runtime_output, is_source_runtime_resume_output, is_source_runtime_retry_output,
 };
 
-const NAMED: [&str; 15] = [
+const NAMED: [&str; 20] = [
     "--source-generation",
     "--output",
     "--b0-backend",
@@ -28,6 +28,11 @@ const NAMED: [&str; 15] = [
     "--b1-backend-build",
     "--b1-backend-environment",
     "--b1-frontend-build",
+    "--candidate-backend",
+    "--candidate-frontend",
+    "--candidate-backend-build",
+    "--candidate-backend-environment",
+    "--candidate-frontend-build",
     "--source-export-result",
     "--receipt",
 ];
@@ -147,6 +152,7 @@ fn parse_operation(value: &str) -> Result<SourceOperation, CliError> {
         "verify-before-resume" => Ok(SourceOperation::VerifyBeforeResume),
         "comparison-capture" => Ok(SourceOperation::ComparisonCapture),
         "comparison-verify" => Ok(SourceOperation::ComparisonVerify),
+        "candidate-capture" => Ok(SourceOperation::CandidateCapture),
         _ => Err(CliError::new(format!(
             "未知 recovery source 子操作：{value}"
         ))),
@@ -180,6 +186,7 @@ fn build_command(
         SourceOperation::VerifyBeforeResume => verify_before_resume(values),
         SourceOperation::ComparisonCapture => comparison_capture(values),
         SourceOperation::ComparisonVerify => comparison_verify(values),
+        SourceOperation::CandidateCapture => candidate_capture(values),
     }
 }
 
@@ -381,6 +388,61 @@ fn comparison_verify(values: &BTreeMap<&str, &str>) -> Result<SourceCommand, Cli
             "来源比较清单",
         )?,
     })
+}
+
+fn candidate_capture(values: &BTreeMap<&str, &str>) -> Result<SourceCommand, CliError> {
+    ensure_only(
+        values,
+        &[
+            "--candidate-backend",
+            "--candidate-frontend",
+            "--candidate-backend-build",
+            "--candidate-backend-environment",
+            "--candidate-frontend-build",
+            "--source-export-result",
+            "--output",
+        ],
+        "candidate-capture",
+    )?;
+    let root = root_dir();
+    let backend = external_directory(required(values, "--candidate-backend")?, "候选后端")?;
+    let frontend = external_directory(required(values, "--candidate-frontend")?, "候选前端")?;
+    Ok(SourceCommand::CandidateCapture(Box::new(
+        SourceCandidateCaptureOptions {
+            backend_build: repository_receipt(
+                required(values, "--candidate-backend-build")?,
+                &root,
+                &backend,
+                LocalTestPathKind::ExistingFile,
+                "候选后端构建收据",
+            )?,
+            backend_environment: local_path(
+                required(values, "--candidate-backend-environment")?,
+                &backend,
+                LocalTestPathKind::ExistingFile,
+                "候选后端构建环境",
+            )?,
+            frontend_build: frontend_receipt(
+                required(values, "--candidate-frontend-build")?,
+                &frontend,
+                "候选前端构建收据",
+            )?,
+            source_export_result: local_path(
+                required(values, "--source-export-result")?,
+                &root,
+                LocalTestPathKind::ExistingFile,
+                "来源导出结果",
+            )?,
+            output: local_path(
+                required(values, "--output")?,
+                &root,
+                LocalTestPathKind::OutputFile,
+                "候选来源清单",
+            )?,
+            backend,
+            frontend,
+        },
+    )))
 }
 
 fn ensure_only(

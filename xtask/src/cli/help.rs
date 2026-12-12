@@ -33,7 +33,7 @@ pub(crate) const CHECK_REPLAY_HELP: &str = "资源门禁回放入口由 Rust xta
 
 const SUPPLY_CHAIN_HELP: &str = "security source 的供应链策略、工作流固定引用、本地 patch 许可证和 Cargo feature 树由 Rust 只读校验，不启动 Python。";
 
-const RELEASE_HELP: &str = "发布核验直接由 Rust xtask 执行，不依赖 Python。";
+const RELEASE_HELP: &str = "发布核验直接由 Rust xtask 执行，不依赖 Python。\n  cargo xtask check release candidate --tag <目标版本> --backend-repository <owner/repo> --backend-commit <SHA> --frontend-repository <owner/repo> --frontend-commit <SHA> [--frontend-dir <绝对目录>] [--plan]\n候选命令检查干净的双端检出、正式 OpenAPI 和两个仓库的双语版本变更记录，只输出核验结果。";
 
 fn generate_help() -> &'static str {
     "cargo xtask generate resource <资源名> [--check|--write|--explain]\n  cargo xtask generate resource --all <--check|--write>\n  cargo xtask generate api [--write]\n  cargo xtask generate api --commit <SHA> --write\n\n未传 --write 时只预览或核验，不更新文件。--all --write 在一个事务中更新相互关联的资源资产。"

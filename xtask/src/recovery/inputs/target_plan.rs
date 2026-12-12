@@ -12,11 +12,12 @@ use super::{
     product,
     target::TargetRequest,
 };
-use crate::Result;
+use crate::{Result, cli::RestoreSources};
 
 pub(in crate::recovery) mod evidence;
 pub(in crate::recovery) mod independent;
 
+const KIND: &str = "restore-reference-target-plan";
 const FIELDS: [&str; 15] = [
     "format_version",
     "kind",
@@ -26,6 +27,22 @@ const FIELDS: [&str; 15] = [
     "comparison_sources",
     "comparison_arm",
     "comparison_arm_sha256",
+    "arm_input",
+    "fresh_target",
+    "maintenance_execution",
+    "product_execution",
+    "product_plan_file",
+    "product_plan",
+    "product_plan_sha256",
+];
+const CANDIDATE_FIELDS: [&str; 14] = [
+    "format_version",
+    "kind",
+    "target_side",
+    "reference_plan_sha256",
+    "backup_receipt",
+    "candidate_sources",
+    "candidate_arm_sha256",
     "arm_input",
     "fresh_target",
     "maintenance_execution",
@@ -61,7 +78,7 @@ pub(crate) fn capture(backend: &Path, chain: &Chain, product_document: &Document
             envelope: &chain.reference.value,
             reference: &chain.reference.value,
             backup: &chain.backup_document,
-            comparison: &chain.comparison_document,
+            sources: RestoreSources::Comparison(&chain.comparison_document),
             product_arm: chain::source_arm(chain)?,
             arm_input: super::document::binding(&chain.arm.result),
             fresh: fresh_bindings(
@@ -92,7 +109,7 @@ pub(in crate::recovery) fn capture_independent_b1(
             envelope: &evidence.envelope.value,
             reference: &evidence.reference,
             backup: &evidence.backup_document,
-            comparison: &evidence.comparison_document,
+            sources: evidence.sources.as_ref(),
             product_arm: evidence.product_arm()?,
             arm_input: evidence.arm.result_binding(),
             fresh: fresh_bindings(
@@ -130,7 +147,7 @@ struct PlanInputs<'a> {
     envelope: &'a Value,
     reference: &'a Value,
     backup: &'a Document,
-    comparison: &'a Document,
+    sources: RestoreSources<&'a Document>,
     product_arm: &'a Value,
     arm_input: Value,
     fresh: Value,
@@ -138,12 +155,7 @@ struct PlanInputs<'a> {
 }
 
 fn assemble(backend: &Path, inputs: &PlanInputs<'_>, product_document: &Document) -> Result<Value> {
-    let name = match inputs.reference["target_side"].as_str() {
-        Some("base") => "b0",
-        Some("candidate") => "b1",
-        _ => return Err("参考计划目标侧无效".into()),
-    };
-    let comparison_arm_sha256 = hash(inputs.product_arm)?;
+    let side = text(&inputs.reference["target_side"], "目标计划侧别")?;
     let maintenance_build = object(
         inputs
             .target
@@ -153,15 +165,11 @@ fn assemble(backend: &Path, inputs: &PlanInputs<'_>, product_document: &Document
             .ok_or("新目标请求缺少维护构建")?,
         "维护构建",
     )?;
-    let value = json!({
-        "format_version": 1,
-        "kind": "restore-reference-target-plan",
-        "target_side": inputs.reference["target_side"],
+    let mut value = json!({
+        "kind": KIND,
+        "target_side": side,
         "reference_plan_sha256": hash(inputs.envelope)?,
         "backup_receipt": super::document::binding(inputs.backup),
-        "comparison_sources": super::document::binding(inputs.comparison),
-        "comparison_arm": name,
-        "comparison_arm_sha256": comparison_arm_sha256,
         "arm_input": inputs.arm_input,
         "fresh_target": inputs.fresh,
         "maintenance_execution": {
@@ -174,6 +182,19 @@ fn assemble(backend: &Path, inputs: &PlanInputs<'_>, product_document: &Document
         "product_plan": product_document.value,
         "product_plan_sha256": hash(&product_document.value)?,
     });
+    value[inputs.sources.field()] = super::document::binding(inputs.sources.value());
+    let arm_hash = json!(hash(inputs.product_arm)?);
+    match inputs.sources {
+        RestoreSources::Comparison(_) => {
+            value["format_version"] = json!(1);
+            value["comparison_arm"] = json!(comparison_arm(side)?);
+            value["comparison_arm_sha256"] = arm_hash;
+        }
+        RestoreSources::Candidate(_) => {
+            value["format_version"] = json!(2);
+            value["candidate_arm_sha256"] = arm_hash;
+        }
+    }
     validate_shape(backend, &value, inputs.envelope, inputs.reference)?;
     Ok(value)
 }
@@ -193,6 +214,9 @@ pub(in crate::recovery) fn verify_with_checks(
     checks: RestoreChecks<'_>,
 ) -> Result<(Chain, Value, Document)> {
     let target = super::document::read(target_path, backend, "目标计划")?;
+    if matches!(source_binding(&target.value)?, RestoreSources::Candidate(_)) {
+        return Err("独立候选目标必须使用独立参考计划核验".into());
+    }
     validate_shape(backend, &target.value, &reference.value, &reference.value)?;
     validate_plan(&reference.value, backend)?;
     let paths = InputPaths::from(&target.value)?;
@@ -216,8 +240,37 @@ pub(in crate::recovery) fn verify_with_checks(
     Ok((chain, expected, product_document))
 }
 
+pub(in crate::recovery) fn source_binding(value: &Value) -> Result<RestoreSources<&Value>> {
+    if value["kind"] != KIND {
+        return Err("正式恢复目标计划类型无效".into());
+    }
+    match value["format_version"].as_u64() {
+        Some(1) if value.get("candidate_sources").is_none() => {
+            Ok(RestoreSources::Comparison(&value["comparison_sources"]))
+        }
+        Some(2) if value.get("comparison_sources").is_none() => {
+            Ok(RestoreSources::Candidate(&value["candidate_sources"]))
+        }
+        Some(1 | 2) => Err("正式恢复目标计划类型、侧别或摘要不同，版本与来源字段不匹配".into()),
+        _ => Err("正式恢复目标计划类型、侧别或摘要不同，版本必须为整数 1 或 2".into()),
+    }
+}
+
+fn comparison_arm(side: &str) -> Result<&'static str> {
+    match side {
+        "base" => Ok("b0"),
+        "candidate" => Ok("b1"),
+        _ => Err("参考计划目标侧无效".into()),
+    }
+}
+
 fn validate_shape(backend: &Path, value: &Value, envelope: &Value, plan: &Value) -> Result<()> {
-    let target = exact(value, &FIELDS, "目标计划")?;
+    let sources = source_binding(value)?;
+    let fields: &[&str] = match sources {
+        RestoreSources::Comparison(_) => &FIELDS,
+        RestoreSources::Candidate(_) => &CANDIDATE_FIELDS,
+    };
+    let target = exact(value, fields, "目标计划")?;
     let fresh = exact(
         target.get("fresh_target").unwrap(),
         &FRESH_FIELDS,
@@ -239,15 +292,22 @@ fn validate_shape(backend: &Path, value: &Value, envelope: &Value, plan: &Value)
         "产品执行 roots",
     )?;
     let side = text(target.get("target_side").unwrap(), "目标计划侧别")?;
-    let arm = match side {
-        "base" => "b0",
-        "candidate" => "b1",
-        _ => return Err("参考计划目标侧无效".into()),
+    let (arm_valid, hash_field, hash_label, sources_label) = match sources {
+        RestoreSources::Comparison(_) => (
+            target["comparison_arm"] == comparison_arm(side)?,
+            "comparison_arm_sha256",
+            "比较 arm 摘要",
+            "目标计划双版本来源",
+        ),
+        RestoreSources::Candidate(_) => (
+            side == "candidate" && super::reference::is_independent_b1(envelope),
+            "candidate_arm_sha256",
+            "候选 arm 摘要",
+            "目标计划独立候选来源",
+        ),
     };
-    if target.get("format_version") != Some(&Value::from(1))
-        || target.get("kind").and_then(Value::as_str) != Some("restore-reference-target-plan")
-        || plan.get("target_side").and_then(Value::as_str) != Some(side)
-        || target.get("comparison_arm").and_then(Value::as_str) != Some(arm)
+    if plan.get("target_side").and_then(Value::as_str) != Some(side)
+        || !arm_valid
         || target.get("reference_plan_sha256").and_then(Value::as_str)
             != Some(hash(envelope)?.as_str())
         || target.get("product_plan_sha256").and_then(Value::as_str)
@@ -255,17 +315,14 @@ fn validate_shape(backend: &Path, value: &Value, envelope: &Value, plan: &Value)
     {
         return Err("正式恢复目标计划类型、侧别或摘要不同".into());
     }
-    digest(
-        target.get("comparison_arm_sha256").unwrap(),
-        "比较 arm 摘要",
-    )?;
+    digest(&target[hash_field], hash_label)?;
     digest(
         fresh.get("ownership_sha256").unwrap(),
         "fresh ownership 摘要",
     )?;
     for (descriptor, label) in [
         (&target["backup_receipt"], "目标计划备份收据"),
-        (&target["comparison_sources"], "目标计划双版本来源"),
+        (sources.value(), sources_label),
         (&target["arm_input"], "目标计划 arm 输入"),
         (&target["product_plan_file"], "目标计划产品恢复文件"),
         (&fresh["verify"], "目标计划目标复核"),
@@ -334,7 +391,7 @@ mod tests {
                 envelope: &envelope,
                 reference: &chain.reference.value,
                 backup: &chain.backup_document,
-                comparison: &chain.comparison_document,
+                sources: RestoreSources::Comparison(&chain.comparison_document),
                 product_arm: chain::source_arm(&chain)?,
                 arm_input: original["arm_input"].clone(),
                 fresh: original["fresh_target"].clone(),
@@ -362,6 +419,73 @@ mod tests {
             );
         }
         assert!(!work.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn standalone_candidate_target_binds_its_own_provenance_and_is_not_a_comparison_plan()
+    -> Result<()> {
+        let fixture = crate::recovery_inputs_fixture::Fixture::new();
+        let (reference, target) = fixture.candidate_plans();
+        let reference = document::read(&reference, &fixture.backend, "参考计划")?;
+        let (chain, original, product) = verify(&fixture.backend, reference, &target)?;
+        let product_arm = chain::source_arm(&chain)?;
+        let envelope = json!({
+            "format_version":1, "kind":super::super::reference::INDEPENDENT_B1_KIND,
+            "reference_plan":chain.reference.value, "arm_input":original["arm_input"],
+            "source_export":chain.comparison["source_export"],
+        });
+        let manifest = json!({
+            "format_version":1, "kind":super::super::comparison::candidate::KIND,
+            "source_export":chain.comparison["source_export"], "candidate":product_arm,
+        });
+        let path = fixture.root.join("candidate-sources.json");
+        std::fs::write(&path, document::canonical_bytes(&manifest)?)?;
+        let sources = document::read(&path, &fixture.backend, "候选来源")?;
+        let value = assemble(
+            &fixture.backend,
+            &PlanInputs {
+                envelope: &envelope,
+                reference: &chain.reference.value,
+                backup: &chain.backup_document,
+                sources: RestoreSources::Candidate(&sources),
+                product_arm,
+                arm_input: original["arm_input"].clone(),
+                fresh: original["fresh_target"].clone(),
+                target: &chain.arm.target,
+            },
+            &product,
+        )?;
+        assert_eq!(value["format_version"], 2);
+        assert_eq!(value["candidate_sources"], document::binding(&sources));
+        assert_eq!(value["candidate_arm_sha256"], hash(product_arm)?);
+        assert_eq!(value["product_execution"], original["product_execution"]);
+        assert!(value.get("comparison_sources").is_none());
+        assert!(value.get("comparison_arm").is_none());
+        assert!(
+            validate_shape(
+                &fixture.backend,
+                &value,
+                &chain.reference.value,
+                &chain.reference.value,
+            )
+            .is_err()
+        );
+
+        let path = fixture.root.join("candidate-target-plan.json");
+        std::fs::write(&path, document::canonical_bytes(&value)?)?;
+        assert!(verify(&fixture.backend, chain.reference, &path).is_err());
+        let mut mixed = value;
+        mixed["comparison_sources"] = original["comparison_sources"].clone();
+        assert!(
+            validate_shape(
+                &fixture.backend,
+                &mixed,
+                &envelope,
+                &envelope["reference_plan"]
+            )
+            .is_err()
+        );
         Ok(())
     }
 

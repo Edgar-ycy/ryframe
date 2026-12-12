@@ -5,6 +5,7 @@ use super::CliError;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReleaseCommand {
     Source(ReleaseSourceOptions),
+    Candidate(ReleaseCandidateOptions),
     Ci(ReleaseCiOptions),
 }
 
@@ -12,6 +13,7 @@ impl ReleaseCommand {
     pub(crate) const fn plan(&self) -> bool {
         match self {
             Self::Source(options) => options.plan,
+            Self::Candidate(options) => options.plan,
             Self::Ci(options) => options.plan,
         }
     }
@@ -19,13 +21,24 @@ impl ReleaseCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReleaseSourceOptions {
+    pub(crate) pair: ReleaseSourcePair,
+    pub(crate) manifest_path: PathBuf,
+    pub(crate) plan: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReleaseCandidateOptions {
+    pub(crate) pair: ReleaseSourcePair,
+    pub(crate) plan: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReleaseSourcePair {
     pub(crate) tag: ReleaseTag,
     pub(crate) backend_repository: RepositorySlug,
     pub(crate) backend_commit: GitSha,
     pub(crate) frontend_repository: RepositorySlug,
     pub(crate) frontend_commit: GitSha,
-    pub(crate) manifest_path: PathBuf,
-    pub(crate) plan: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

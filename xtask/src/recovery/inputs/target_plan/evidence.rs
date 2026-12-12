@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Result,
+    cli::RestoreSources,
     local_test_path::{LocalTestPathKind, validate_absolute_path, validate_local_test_path},
     recovery::{
         clone::native::{
@@ -16,18 +17,23 @@ use crate::{
     },
 };
 
-pub(in crate::recovery) const NAMES: [&str; 5] = [
-    "backup_receipt",
-    "comparison_sources",
-    "arm_input",
-    "fresh_target_verify",
-    "product_plan",
-];
+use super::source_binding;
+
+fn names(sources: RestoreSources<()>) -> [&'static str; 5] {
+    [
+        "backup_receipt",
+        sources.field(),
+        "arm_input",
+        "fresh_target_verify",
+        "product_plan",
+    ]
+}
 
 pub(in crate::recovery) struct Frame<'a> {
     pub(in crate::recovery) reference: &'a Document,
     pub(in crate::recovery) target: Option<Document>,
     pub(in crate::recovery) evidence: Vec<Document>,
+    pub(super) sources: RestoreSources<()>,
     fresh_parent: (u64, u64),
     held: ProtectedInputs,
 }
@@ -38,27 +44,33 @@ impl<'a> Frame<'a> {
         reference: &'a Document,
         target: Document,
     ) -> Result<Self> {
-        let evidence = descriptors(&target.value)
+        let sources = source_binding(&target.value)?;
+        let mode = sources.map(|_| ());
+        require_compatible_sources(reference, mode)?;
+        let evidence = descriptors(&target.value, sources.value())
             .into_iter()
-            .zip(NAMES)
+            .zip(names(mode))
             .map(|(value, label)| {
                 document::bound_file(backend, value, label).map(|(_, document)| document)
             })
             .collect::<Result<Vec<_>>>()?;
-        Self::read(backend, reference, Some(target), evidence)
+        Self::read(backend, reference, Some(target), evidence, mode)
     }
 
     pub(in crate::recovery) fn explicit(
         backend: &Path,
         reference: &'a Document,
-        paths: [&Path; 5],
+        [backup, arm, fresh, product]: [&Path; 4],
+        sources: RestoreSources<&Path>,
     ) -> Result<Self> {
-        let evidence = paths
+        let mode = sources.map(|_| ());
+        require_compatible_sources(reference, mode)?;
+        let evidence = [backup, sources.value(), arm, fresh, product]
             .into_iter()
-            .zip(NAMES)
+            .zip(names(mode))
             .map(|(path, label)| document::read(path, backend, label))
             .collect::<Result<Vec<_>>>()?;
-        Self::read(backend, reference, None, evidence)
+        Self::read(backend, reference, None, evidence, mode)
     }
 
     fn read(
@@ -66,6 +78,7 @@ impl<'a> Frame<'a> {
         reference: &'a Document,
         target: Option<Document>,
         evidence: Vec<Document>,
+        sources: RestoreSources<()>,
     ) -> Result<Self> {
         validate_local_test_path(&reference.path, backend, LocalTestPathKind::ExistingFile)?;
         let held = ProtectedInputs::open(
@@ -79,6 +92,7 @@ impl<'a> Frame<'a> {
             reference,
             target,
             evidence,
+            sources,
             fresh_parent,
             held,
         })
@@ -99,8 +113,10 @@ impl<'a> Frame<'a> {
     }
 
     pub(in crate::recovery) fn check_bindings(&self, value: &Value) -> Result<()> {
-        if self.evidence.len() != NAMES.len()
-            || descriptors(value)
+        let sources = source_binding(value)?;
+        if self.evidence.len() != names(self.sources).len()
+            || sources.map(|_| ()) != self.sources
+            || descriptors(value, sources.value())
                 .into_iter()
                 .zip(&self.evidence)
                 .any(|(binding, document)| *binding != document::binding(document))
@@ -131,10 +147,19 @@ impl<'a> Frame<'a> {
     }
 }
 
-fn descriptors(value: &Value) -> [&Value; 5] {
+fn require_compatible_sources(reference: &Document, sources: RestoreSources<()>) -> Result<()> {
+    if matches!(sources, RestoreSources::Candidate(()))
+        && !super::super::reference::is_independent_b1(&reference.value)
+    {
+        return Err("独立候选来源必须使用独立参考计划".into());
+    }
+    Ok(())
+}
+
+fn descriptors<'a>(value: &'a Value, sources: &'a Value) -> [&'a Value; 5] {
     [
         &value["backup_receipt"],
-        &value["comparison_sources"],
+        sources,
         &value["arm_input"],
         &value["fresh_target"]["verify"],
         &value["product_plan_file"],

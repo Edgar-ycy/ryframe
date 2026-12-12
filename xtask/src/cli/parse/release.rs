@@ -1,8 +1,9 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use super::super::model::{
-    CliError, GitSha, ReleaseCiEvidenceOptions, ReleaseCiOperation, ReleaseCiOptions,
-    ReleaseCommand, ReleaseSourceOptions, ReleaseTag, ReleaseTagOids, RepositorySlug,
+    CliError, GitSha, ReleaseCandidateOptions, ReleaseCiEvidenceOptions, ReleaseCiOperation,
+    ReleaseCiOptions, ReleaseCommand, ReleaseSourceOptions, ReleaseSourcePair, ReleaseTag,
+    ReleaseTagOids, RepositorySlug,
 };
 
 const SOURCE_OPTIONS: &[&str] = &[
@@ -31,6 +32,7 @@ pub(super) fn parse_release(args: &[String]) -> Result<ReleaseCommand, CliError>
     };
     match mode.as_str() {
         "source" => parse_source(rest).map(ReleaseCommand::Source),
+        "candidate" => parse_candidate(rest).map(ReleaseCommand::Candidate),
         "ci" => parse_ci(rest).map(ReleaseCommand::Ci),
         _ => Err(CliError::new(release_usage())),
     }
@@ -38,24 +40,38 @@ pub(super) fn parse_release(args: &[String]) -> Result<ReleaseCommand, CliError>
 
 fn parse_source(args: &[String]) -> Result<ReleaseSourceOptions, CliError> {
     let (values, plan) = named_options_with_plan(args, SOURCE_OPTIONS)?;
-    let manifest_path = absolute_path(&values, "--manifest-path")?;
     Ok(ReleaseSourceOptions {
-        tag: ReleaseTag::parse(required(&values, "--tag")?)?,
+        pair: source_pair(&values)?,
+        manifest_path: absolute_path(&values, "--manifest-path")?,
+        plan,
+    })
+}
+
+fn parse_candidate(args: &[String]) -> Result<ReleaseCandidateOptions, CliError> {
+    let (values, plan) =
+        named_options_with_plan(args, &SOURCE_OPTIONS[..SOURCE_OPTIONS.len() - 1])?;
+    Ok(ReleaseCandidateOptions {
+        pair: source_pair(&values)?,
+        plan,
+    })
+}
+
+fn source_pair(values: &BTreeMap<String, String>) -> Result<ReleaseSourcePair, CliError> {
+    Ok(ReleaseSourcePair {
+        tag: ReleaseTag::parse(required(values, "--tag")?)?,
         backend_repository: RepositorySlug::parse(
-            required(&values, "--backend-repository")?,
+            required(values, "--backend-repository")?,
             "--backend-repository",
         )?,
-        backend_commit: GitSha::parse(required(&values, "--backend-commit")?, "--backend-commit")?,
+        backend_commit: GitSha::parse(required(values, "--backend-commit")?, "--backend-commit")?,
         frontend_repository: RepositorySlug::parse(
-            required(&values, "--frontend-repository")?,
+            required(values, "--frontend-repository")?,
             "--frontend-repository",
         )?,
         frontend_commit: GitSha::parse(
-            required(&values, "--frontend-commit")?,
+            required(values, "--frontend-commit")?,
             "--frontend-commit",
         )?,
-        manifest_path,
-        plan,
     })
 }
 
@@ -177,5 +193,5 @@ fn required<'a>(values: &'a BTreeMap<String, String>, option: &str) -> Result<&'
 }
 
 fn release_usage() -> &'static str {
-    "用法：cargo xtask check release source ... | cargo xtask check release ci ..."
+    "用法：cargo xtask check release <source|candidate|ci> ..."
 }

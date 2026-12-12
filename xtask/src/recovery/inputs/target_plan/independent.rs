@@ -16,7 +16,6 @@ use crate::{
             independent_b1::Verified,
             reference::{self, CheckWorkOwner, IndependentWork},
         },
-        source::evidence::comparison,
     },
 };
 
@@ -52,18 +51,14 @@ fn verify_with_work<'a>(
     work: IndependentWork<'a>,
 ) -> Result<(Verified<'a>, Value)> {
     frame.check()?;
-    let [backup_file, comparison_file, arm, fresh, product] = frame.evidence.as_slice() else {
+    let [backup_file, sources, arm, fresh, product] = frame.evidence.as_slice() else {
         return Err("参考目标计划必须绑定五项原证据".into());
     };
     let evidence = Verified::load_with_work(
         backend,
         frame.reference,
-        [
-            &backup_file.path,
-            &comparison_file.path,
-            &arm.path,
-            &fresh.path,
-        ],
+        [&backup_file.path, &arm.path, &fresh.path],
+        frame.sources.map(|()| sources.path.as_path()),
         RestoreInputSide::Candidate,
         output,
         work,
@@ -72,7 +67,7 @@ fn verify_with_work<'a>(
     require_readback(frame.target.as_ref(), &value)?;
     frame.check_bindings(&value)?;
     backup::verify_frozen_source(backend, &evidence.backup)?;
-    comparison::verify(backend, &evidence.comparison_document.value, true)?;
+    evidence.verify_sources()?;
     frame.verify_fresh_inventory(backend, &evidence.arm.target_request.document.value)?;
     evidence.check()?;
     frame.check()?;

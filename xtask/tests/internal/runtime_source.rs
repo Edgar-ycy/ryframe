@@ -291,6 +291,31 @@ fn parses_source_operations_and_validates_native_paths() {
 }
 
 #[test]
+fn candidate_capture_only_accepts_native_candidate_arguments() {
+    let fixture = Fixture::new();
+    let comparison = comparison_arguments(&fixture);
+    let mut arguments = strings(&["check", "recovery", "source", "candidate-capture"]);
+    for pair in comparison[4..comparison.len() - 1].chunks_exact(2) {
+        if let Some(role) = pair[0].strip_prefix("--b1-") {
+            arguments.extend([format!("--candidate-{role}"), pair[1].clone()]);
+        } else if matches!(pair[0].as_str(), "--source-export-result" | "--output") {
+            arguments.extend_from_slice(pair);
+        }
+    }
+    assert!(parse(arguments.clone()).is_err());
+    arguments.push("--write".into());
+    let RecoveryCommand::Source(command @ SourceCommand::CandidateCapture(_)) =
+        parsed_recovery(arguments.clone())
+    else {
+        panic!("候选来源采集没有解析为原生请求");
+    };
+    source::validate_command(&command, &root_dir()).unwrap();
+    arguments.extend_from_slice(&comparison[4..6]);
+    assert!(parse(arguments).is_err());
+    assert!(!fixture.directory.join("comparison.json").exists());
+}
+
+#[test]
 fn source_verify_before_retry_requires_explicit_write_and_absolute_bound_paths() {
     let fixture = Fixture::new();
     let predecessor = write(&fixture.directory, "predecessor.json");

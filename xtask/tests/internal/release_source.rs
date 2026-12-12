@@ -5,7 +5,8 @@ use serde_json::json;
 use super::release::{
     source::{
         RepositoryRef, annotated_tag_notes, normalize_markdown, release_identity, release_manifest,
-        validate_frontend_contract_source, validate_openapi, validate_repository_ref,
+        require_release_notes, validate_frontend_contract_source, validate_openapi,
+        validate_repository_ref, verify_candidate_worktree,
     },
     support::sha256,
 };
@@ -34,6 +35,47 @@ fn canonical_identity_and_markdown_follow_release_rules() {
         normalize_markdown("\r\nfirst  \r\n\r\nsecond\t\r\n\r\n"),
         "first\n\nsecond"
     );
+}
+
+#[test]
+fn candidate_requires_clean_exact_checkout_and_nonempty_release_notes() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    git(root, &["init", "--quiet"]);
+    let notes = "## [Unreleased]\n\n## [v1.0.0] - 2026-12-12\n\n- 首次正式发布。\n";
+    fs::write(root.join("CHANGELOG.md"), notes).unwrap();
+    git(root, &["add", "--", "CHANGELOG.md"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "candidate",
+        ],
+    );
+    let commit = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(commit.status.success());
+    let commit = str::from_utf8(&commit.stdout).unwrap().trim();
+    verify_candidate_worktree(root, commit, "后端").unwrap();
+    assert!(annotated_tag_notes(root, "v1.0.0", "backend").is_err());
+    assert!(verify_candidate_worktree(root, &"1".repeat(40), "后端").is_err());
+    fs::write(root.join("CHANGELOG.md"), "").unwrap();
+    assert!(verify_candidate_worktree(root, commit, "后端").is_err());
+    require_release_notes(notes, "v1.0.0", "中文").unwrap();
+    assert!(require_release_notes(notes, "v1.0.1", "中文").is_err());
+    assert!(
+        require_release_notes("## [v1.0.0]\n\n## [Unreleased]\n- entry", "v1.0.0", "英文").is_err()
+    );
+    assert!(require_release_notes(&notes.repeat(2), "v1.0.0", "英文").is_err());
 }
 
 #[test]

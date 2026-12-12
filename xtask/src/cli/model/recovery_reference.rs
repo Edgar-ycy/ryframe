@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use super::RestoreSources;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExistingReferenceSide {
     Source,
@@ -18,7 +20,7 @@ impl ExistingReferenceSide {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReferenceTargetInputs {
     pub(crate) backup_receipt: PathBuf,
-    pub(crate) comparison_sources: PathBuf,
+    pub(crate) sources: RestoreSources,
     pub(crate) arm_input: PathBuf,
     pub(crate) fresh_target_verify: PathBuf,
     pub(crate) product_plan: PathBuf,
