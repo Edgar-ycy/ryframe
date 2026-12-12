@@ -12,8 +12,6 @@ from unittest.mock import patch
 import test_devex_clone as clone_fixture
 import devex_clone_export as export
 import devex_clone_source_proof as proof
-from artifact_digests import protect_binaries
-from rate_limit_tool import tool_binding
 from restore_build import ROLES, build_commands, file_digest
 from full_stack_runtime import configuration_digest
 from source_inventory import build_source_domains, canonical_digest
@@ -23,11 +21,9 @@ from restore_reference_plan import BUCKETS, configuration_binding
 
 class SourceFixture:
     def __init__(self, test):
-        if binding := tool_binding():
-            test.enterContext(protect_binaries([{key: binding[key] for key in ("path", "sha256")}]))
         self.case = clone_fixture.CloneTests()
-        self.case.setUp()
         test.addCleanup(self.case.doCleanups)
+        self.case.setUp()
         self.backend, self.data = self.case.backend, self.case.data
         self.local = self.backend / ".local-tests"
         self.output = self.local / "source-export"

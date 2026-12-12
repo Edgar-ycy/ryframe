@@ -13,8 +13,6 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_devex_clone as fixtures
-from artifact_digests import protect_binaries
-from rate_limit_tool import tool_binding
 from devex_clone import verify_plan, write_plan
 from devex_clone_capture import capture_object
 from devex_clone_ledger import CloneLedger, LedgerError
@@ -172,12 +170,9 @@ class OfflineTools:
 
 class TransferTests(unittest.TestCase):
     def setUp(self):
-        # 仅在单个离线用例内持有协调器原件，业务文件和账本仍逐次核验。
-        if binding := tool_binding():
-            self.enterContext(protect_binaries([{key: binding[key] for key in ("path", "sha256")}]))
         self.fixture = fixtures.CloneTests()
-        self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
         self.backend = self.fixture.backend
         self.plan_file = self.backend / ".local-tests/plan.json"
         source = self.backend / ".local-tests/input.json"

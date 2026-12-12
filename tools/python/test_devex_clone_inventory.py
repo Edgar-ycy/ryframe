@@ -33,8 +33,8 @@ UUID = clone_fixture.UUID
 class InventoryFixture(unittest.TestCase):
     def setUp(self):
         fixture = clone_fixture.CloneTests()
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         self.backend, self.local = fixture.backend, fixture.backend / ".local-tests"
         self.scope = "inventory-test-source"
         self.client = self.local / "inventory-client.cnf"
