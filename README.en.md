@@ -8,7 +8,7 @@ RyFrame helps you build administration apps with Rust and Vue 3. For an order ma
 
 ## First run after downloading
 
-The `0.x` development series allows breaking changes to APIs, configuration and database schemas. Use matching frontend and backend contracts and a fresh isolated database. Keep your existing development database intact. Starting with the first stable release, `v1.0.0`, the project protects published contracts and data upgrade paths.
+The first stable version, `v1.0.0`, protects the published API contract and data upgrade paths. Use matching frontend and backend contracts. When moving from the `0.x` development series, initialize a fresh isolated database and preserve the development database.
 
 Backend and frontend are separate repositories. Run these Windows PowerShell examples from the backend root. First startup, integration, and optional development steps require no manual creation of Git-ignored directories. Tools create build and runtime directories as needed. MySQL, Redis and RustFS/MinIO/S3-compatible storage may run on any suitable platform or remote server. WSL is not required.
 
