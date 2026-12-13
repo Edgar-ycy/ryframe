@@ -4,8 +4,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use regex::Regex;
-
 use super::{business, digest};
 use crate::Result;
 
@@ -202,9 +200,10 @@ pub(crate) fn into_catalog(ordered: OrderedCatalog) -> Catalog {
 }
 
 fn parse_ordered_schema(content: &str) -> Result<OrderedCatalog> {
-    let table =
-        Regex::new(r"(?s)CREATE TABLE(?: IF NOT EXISTS)? `([a-z0-9_]+)` \((.*?)\n\s*\)\s*ENGINE=")?;
-    let column = Regex::new(r"(?m)^\s*`([a-z0-9_]+)`\s+([A-Za-z]+)")?;
+    let table = schema_pattern!(
+        r"(?s)CREATE TABLE(?: IF NOT EXISTS)? `([a-z0-9_]+)` \((.*?)\n\s*\)\s*ENGINE="
+    )?;
+    let column = schema_pattern!(r"(?m)^\s*`([a-z0-9_]+)`\s+([A-Za-z]+)")?;
     let mut result = OrderedCatalog::new();
     for part in table.captures_iter(content) {
         let name = &part[1];
@@ -221,7 +220,7 @@ fn parse_ordered_schema(content: &str) -> Result<OrderedCatalog> {
         }
     }
     // 控制库快照在建表之后追加已审查的迁移，旧快照仍按原列序读取。
-    for change in Regex::new(r"(?ims)^\s*(ALTER\s+TABLE\b[^;]*;)")?.captures_iter(content) {
+    for change in schema_pattern!(r"(?ims)^\s*(ALTER\s+TABLE\b[^;]*;)")?.captures_iter(content) {
         let statement = change[1].split_whitespace().collect::<Vec<_>>().join(" ");
         if statement
             == "ALTER TABLE `sys_user` ADD CONSTRAINT `fk_user_avatar_file` FOREIGN KEY (`avatar_file_id`) REFERENCES `sys_file` (`id`) ON UPDATE CASCADE ON DELETE RESTRICT;"
@@ -244,10 +243,10 @@ const NOTICE_REVISION: &str =
     "ALTER TABLE `sys_notice` ADD COLUMN `revision` BIGINT UNSIGNED NOT NULL DEFAULT 1;";
 
 fn parse_generated(root: &Path, content: &str) -> Result<(OrderedCatalog, Vec<PathBuf>)> {
-    let descriptor = Regex::new(
+    let descriptor = schema_pattern!(
         r#"(?s)TenantDataTableDescriptor \{\s*table: "([a-z0-9_]+)",.*?tenant_column: "([a-z0-9_]+)",.*?column_types: &\[(.*?)\],.*?has_generated_columns: (true|false),"#,
     )?;
-    let empty = Regex::new(
+    let empty = schema_pattern!(
         r#"(?s)GENERATED_TENANT_DATA_TABLES:\s*&\[[^\]]*TenantDataTableDescriptor\][^=]*=\s*&\[\s*\];"#,
     )?;
     let entries = descriptor.captures_iter(content).collect::<Vec<_>>();
@@ -260,8 +259,8 @@ fn parse_generated(root: &Path, content: &str) -> Result<(OrderedCatalog, Vec<Pa
     if entries.is_empty() {
         return Err("非空生成租户目录缺少可验证描述符".into());
     }
-    let ddl_pattern = Regex::new(r##"(?s)pub const CREATE_TABLE_DDL: &str = r#"(.*?)"#;"##)?;
-    let type_pattern = Regex::new(r#""([a-z]+)""#)?;
+    let ddl_pattern = schema_pattern!(r##"(?s)pub const CREATE_TABLE_DDL: &str = r#"(.*?)"#;"##)?;
+    let type_pattern = schema_pattern!(r#""([a-z]+)""#)?;
     let mut result = OrderedCatalog::new();
     let mut sources = Vec::new();
     for part in entries {

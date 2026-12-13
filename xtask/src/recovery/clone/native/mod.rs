@@ -8,6 +8,15 @@ use crate::{
     local_test_path::{LocalTestPathKind, validate_local_test_path},
 };
 
+// 仅复用固定语法的编译结果。每次检查仍从当前文件重新解析表、列和迁移。
+macro_rules! schema_pattern {
+    ($pattern:literal $(,)?) => {{
+        static COMPILED: std::sync::LazyLock<std::result::Result<regex::Regex, regex::Error>> =
+            std::sync::LazyLock::new(|| regex::Regex::new($pattern));
+        COMPILED.as_ref().map_err(Clone::clone)
+    }};
+}
+
 pub(crate) mod bridge;
 pub(crate) mod business;
 pub(crate) mod cache;

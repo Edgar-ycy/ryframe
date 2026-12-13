@@ -4,7 +4,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use regex::Regex;
 use serde_json::Value;
 use toml::Value as Toml;
 
@@ -202,7 +201,7 @@ fn validate_table(table: &Value) -> Result<(String, Columns)> {
         "业务表描述",
     )?;
     let name = text(table.get("table").ok_or("业务表缺少 table")?, "业务表名")?;
-    if !Regex::new(r"^biz_[a-z0-9_]+$")?.is_match(name)
+    if !schema_pattern!(r"^biz_[a-z0-9_]+$")?.is_match(name)
         || table.get("tenant_column").and_then(Value::as_str) != Some("tenant_id")
         || table.get("has_generated_columns").and_then(Value::as_bool) != Some(false)
         || table
@@ -229,8 +228,8 @@ fn validate_table(table: &Value) -> Result<(String, Columns)> {
     if columns.len() != types.len() || columns.is_empty() {
         return Err("业务表完整列、类型或复制 cursor 无效".into());
     }
-    let column_name = Regex::new(r"^[a-z0-9_]+$")?;
-    let column_kind = Regex::new(r"^[a-z]+$")?;
+    let column_name = schema_pattern!(r"^[a-z0-9_]+$")?;
+    let column_kind = schema_pattern!(r"^[a-z]+$")?;
     let mut result = Columns::new();
     for (column, kind) in columns.iter().zip(types) {
         let column = text(column, "业务表列名")?;
@@ -356,14 +355,14 @@ pub(crate) fn ledger_column_pairs(backend: &Path) -> Result<Vec<(String, String)
     let path = backend.join("crates/ryframe-sdk/src/migration/ledger.rs");
     digest::file(&path)?;
     let source = fs::read_to_string(path)?;
-    let pattern = regex::Regex::new(
+    let pattern = schema_pattern!(
         r#"const DDL: &str = "CREATE TABLE ryframe_business_migration \(([^"\n]+)\) ENGINE="#,
     )?;
     let matches = pattern.captures_iter(&source).collect::<Vec<_>>();
     if matches.len() != 1 {
         return Err("正式业务迁移账本 DDL 缺失或不唯一".into());
     }
-    let columns = regex::Regex::new(r"(?:^|, )([a-z_]+) (VARCHAR|CHAR|TIMESTAMP|JSON)\b")?;
+    let columns = schema_pattern!(r"(?:^|, )([a-z_]+) (VARCHAR|CHAR|TIMESTAMP|JSON)\b")?;
     let names = columns
         .captures_iter(&matches[0][1])
         .map(|capture| (capture[1].to_owned(), capture[2].to_owned()))
