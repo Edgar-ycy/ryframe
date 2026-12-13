@@ -5,12 +5,24 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub(super) fn load(role: Role, backend: &Path, directory: &Path) -> Result<Value> {
+    load_with(role, backend, directory, None)
+}
+
+pub(super) fn load_with(
+    role: Role,
+    backend: &Path,
+    directory: &Path,
+    held: Option<&crate::recovery::fixture_control::artifact::runtime::HeldRuntime>,
+) -> Result<Value> {
     if role == Role::Frontend {
         return crate::recovery::fixture_runtime::frontend_runtime_contract(backend, directory);
     }
     use crate::recovery::fixture_control::artifact::runtime;
 
-    let binding = runtime::verify(backend, directory)?;
+    let binding = match held {
+        Some(runtime) => runtime.load(backend, directory)?,
+        None => runtime::verify(backend, directory)?,
+    };
     let mut runtime = binding.receipt;
     if role == Role::Api {
         let app = binding

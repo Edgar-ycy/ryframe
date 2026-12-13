@@ -147,13 +147,19 @@ pub(crate) fn archived_stop_bound(
     archived_stop_checked(role, product, directory, environment, stop, None, publish)
 }
 
+pub(in crate::recovery) struct SealedStop<'a> {
+    pub(in crate::recovery) completion: &'a Value,
+    pub(in crate::recovery) runtime:
+        Option<&'a crate::recovery::fixture_control::artifact::runtime::HeldRuntime>,
+}
+
 pub(in crate::recovery) fn archived_stop_checked(
     role: Role,
     product: &Path,
     directory: &Path,
     environment: &Value,
     stop: &ArchivedStop<'_>,
-    sealed: Option<&Value>,
+    sealed: Option<SealedStop<'_>>,
     publish: impl FnOnce() -> Result<()>,
 ) -> Result<Option<Value>> {
     if !matches!(role, Role::Api | Role::Worker)
@@ -179,7 +185,15 @@ pub(in crate::recovery) fn archived_stop_checked(
         return Err("原停止归档包含其他收据或原执行者仍在运行".into());
     }
     let source = operation::source(directory)?;
-    let current = runtime::load(role, product, directory)?;
+    let load = || {
+        runtime::load_with(
+            role,
+            product,
+            directory,
+            sealed.as_ref().and_then(|original| original.runtime),
+        )
+    };
+    let current = load()?;
     let frame = archive.frame(directory, product, &source, &current)?;
     frame.require_stop(role, stop)?;
     let tree = tree::read(directory, &current, role, true)?.ok_or("归档停止缺少原角色树")?;
@@ -203,13 +217,16 @@ pub(in crate::recovery) fn archived_stop_checked(
         environment.check()?;
         archive.check()?;
         protected.check()?;
-        if runtime::load(role, product, directory)? != current
-            || operation::source(directory)? != source
-        {
+        if load()? != current || operation::source(directory)? != source {
             return Err("归档停止期间原角色闭口或冻结运行来源发生变化".into());
         }
-        stop.generation
-            .prove_closed(role, directory, &current, &tree, sealed)?;
+        stop.generation.prove_closed(
+            role,
+            directory,
+            &current,
+            &tree,
+            sealed.as_ref().map(|original| original.completion),
+        )?;
         protected.check()
     };
     check()?;

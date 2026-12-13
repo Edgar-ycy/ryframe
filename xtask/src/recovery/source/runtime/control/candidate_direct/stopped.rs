@@ -46,7 +46,11 @@ pub(in crate::recovery) fn with_stopped<T>(
 }
 
 /// 复核已发布 STOP 账本与两个原角色的终态，不要求原存储服务在线。
-pub(in crate::recovery) fn verify_frozen_stop(backend: &Path, descriptor: &Value) -> Result<Value> {
+pub(in crate::recovery) fn verify_frozen_stop(
+    backend: &Path,
+    descriptor: &Value,
+    held: Option<&crate::recovery::fixture_control::artifact::runtime::HeldRuntime>,
+) -> Result<Value> {
     let stop = common::read_bound(backend, descriptor, "候选冻结 STOP")?;
     let selection = Selection::read(backend, &stop["source_runtime"])?;
     let stage = ledger::read_passed(&selection, descriptor)?;
@@ -85,6 +89,7 @@ pub(in crate::recovery) fn verify_frozen_stop(backend: &Path, descriptor: &Value
         &guards,
         &checkpoint,
         Some(&stop["runtime_roles"]),
+        held,
     )? != stop["runtime_roles"]
     {
         return Err("候选冻结 STOP 与两角色完整退出归档不同".into());
@@ -234,6 +239,7 @@ impl<'a> StoppedCandidate<'a> {
                 &self.frame.locks.roles,
                 &|| self.checkpoint(),
                 Some(&self.stop["runtime_roles"]),
+                None,
             )? != self.stop["runtime_roles"]
         {
             return Err("原候选 STOP 账本或完整角色退出归档变化".into());

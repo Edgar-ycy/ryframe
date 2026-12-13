@@ -144,7 +144,14 @@ fn execute<T: Transport + Sync>(frame: &Frame<'_, T>, ledger: &ledger::Ledger) -
         frame.verified.admission.observe_role(role)?;
         archive::stop(selection, execution, role, guard, &checkpoint)?;
     }
-    let roles = archive::verify_pair(selection, execution, &frame.locks.roles, &checkpoint, None)?;
+    let roles = archive::verify_pair(
+        selection,
+        execution,
+        &frame.locks.roles,
+        &checkpoint,
+        None,
+        None,
+    )?;
     let check_stopped = || {
         checkpoint()?;
         archive::check_closed(
@@ -157,7 +164,15 @@ fn execute<T: Transport + Sync>(frame: &Frame<'_, T>, ledger: &ledger::Ledger) -
     };
     let (after, after_image) = frame.capture(&selection.closeout.join("after"), &check_stopped)?;
     require_same_image(&before_image, &after_image)?;
-    if archive::verify_pair(selection, execution, &frame.locks.roles, &checkpoint, None)? != roles {
+    if archive::verify_pair(
+        selection,
+        execution,
+        &frame.locks.roles,
+        &checkpoint,
+        None,
+        None,
+    )? != roles
+    {
         return Err("候选 STOP 的原角色退出证明在后像采集期间变化".into());
     }
     frame.verified.admission.observe_storage()?;

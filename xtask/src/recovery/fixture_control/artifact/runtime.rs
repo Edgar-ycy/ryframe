@@ -12,6 +12,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "runtime_held.rs"]
+mod held;
+pub(in crate::recovery) use held::HeldRuntime;
+
 pub(crate) struct Binding {
     pub receipt: Value,
     pub table: toml::Table,

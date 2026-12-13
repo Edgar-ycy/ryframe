@@ -281,7 +281,12 @@ fn read_published_from(
     let snapshot = &intent["snapshot"];
     match stopped {
         Some(active) => authority::check_stopped(backend, &paths, snapshot, active)?,
-        None => authority::check_frozen_stop(backend, &paths, snapshot)?,
+        None => authority::check_frozen_stop(
+            backend,
+            &paths,
+            snapshot,
+            held.and_then(HeldPayloads::runtime),
+        )?,
     }
     let captured =
         validated_capture_with_payloads(backend, &paths, Some(&stored["export"]), snapshot, held)?;
@@ -327,7 +332,7 @@ pub(in crate::recovery) fn inspect_complete(backend: &Path, root: &Path) -> Resu
             return Err("候选原导出仍持有活动或未知控制，无法只读采用".into());
         }
     }
-    authority::check_frozen_stop(backend, &paths, &intent["snapshot"])?;
+    authority::check_frozen_stop(backend, &paths, &intent["snapshot"], None)?;
     let captured = validated_capture(backend, &paths, None, &intent["snapshot"])?;
     if history(backend, &paths)? != (launch.clone(), intent.clone(), entry.clone()) {
         return Err("候选只读核验期间原导出账本变化".into());

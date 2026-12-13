@@ -385,10 +385,16 @@ fn admission_files(backend: &Path, record: &Value, intent: &Value) -> Result<Val
     }))
 }
 
-pub(super) fn check_frozen_stop(backend: &Path, paths: &Paths, snapshot: &Value) -> Result<()> {
+pub(super) fn check_frozen_stop(
+    backend: &Path,
+    paths: &Paths,
+    snapshot: &Value,
+    held: Option<&crate::recovery::fixture_control::artifact::runtime::HeldRuntime>,
+) -> Result<()> {
     let stop = crate::recovery::source::evidence::control::candidate_direct::verify_frozen_stop(
         backend,
         &snapshot["stop"],
+        held,
     )?;
     check_stop_record(backend, paths, snapshot, &stop)
 }

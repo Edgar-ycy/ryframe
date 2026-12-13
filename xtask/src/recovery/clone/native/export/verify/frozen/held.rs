@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::{SavedObjectInputs, digest};
-use crate::Result;
+use crate::{Result, recovery::fixture_control::artifact::runtime::HeldRuntime};
 
 #[cfg(windows)]
 use {
@@ -54,6 +54,7 @@ pub(crate) struct HeldPayloads {
     inventory: Value,
     #[cfg(windows)]
     frozen: Option<super::FrozenExport>,
+    runtime: Option<HeldRuntime>,
     #[cfg(not(windows))]
     impossible: std::convert::Infallible,
 }
@@ -65,8 +66,38 @@ impl HeldPayloads {
     }
 
     #[cfg(windows)]
-    pub(in crate::recovery) fn for_restore(backend: &Path, descriptor: &Value) -> Result<Self> {
-        Self::open_inner(backend, descriptor, true)
+    pub(in crate::recovery) fn for_restore(
+        backend: &Path,
+        descriptor: &Value,
+        direct: bool,
+    ) -> Result<Self> {
+        let mut held = Self::open_inner(backend, descriptor, true)?;
+        if direct && let Err(error) = held.bind_runtime(backend) {
+            return match held.check_end() {
+                Ok(()) => Err(error),
+                Err(_) => Err(format!("{error}；原导出保护后验也失败").into()),
+            };
+        }
+        Ok(held)
+    }
+
+    #[cfg(windows)]
+    fn bind_runtime(&mut self, backend: &Path) -> Result<()> {
+        let runtime = crate::recovery::clone::native::resources::common::bound_file(
+            backend,
+            &self.request["runtime"],
+            "原 STOP 运行登记",
+        )?;
+        let execution = super::input::execution_backend(backend, &self.request)?;
+        self.runtime = HeldRuntime::open(
+            &execution,
+            runtime.parent().ok_or("原 STOP 运行登记缺少父目录")?,
+        )?;
+        Ok(())
+    }
+
+    pub(in crate::recovery) fn runtime(&self) -> Option<&HeldRuntime> {
+        self.runtime.as_ref()
     }
 
     #[cfg(windows)]
@@ -119,6 +150,7 @@ impl HeldPayloads {
             request: full.request.clone(),
             inventory: full.inventory.clone(),
             frozen: hold_proofs.then_some(full),
+            runtime: None,
         };
         held.check_tree()?;
         Ok(held)
@@ -232,7 +264,8 @@ impl HeldPayloads {
                 Ok(())
             });
             let after = self.check_tree();
-            before.and(full).and(after)
+            let runtime = self.runtime.as_ref().map_or(Ok(()), HeldRuntime::check_end);
+            before.and(full).and(after).and(runtime)
         }
         #[cfg(not(windows))]
         match self.impossible {}

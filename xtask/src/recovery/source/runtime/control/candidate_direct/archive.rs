@@ -83,16 +83,24 @@ pub(super) fn verify_pair(
     guards: &[ProcessGuard; 2],
     checkpoint: &dyn Fn() -> Result<()>,
     sealed_roles: Option<&Value>,
+    held: Option<&crate::recovery::fixture_control::artifact::runtime::HeldRuntime>,
 ) -> Result<Value> {
     let mut proofs = Map::new();
+    if let Some(runtime) = held {
+        runtime.checkpoint()?;
+    }
     for (role, guard) in [Role::Api, Role::Worker].into_iter().zip(guards) {
-        let frame = RoleFrame::read(selection, execution, role)?;
+        let mut frame = RoleFrame::read(selection, execution, role)?;
+        frame.runtime = held;
         let proof = frame.verify_saved(
             guard,
             checkpoint,
             sealed_roles.map(|roles| &roles[role.name()]),
         )?;
         proofs.insert(role.name().to_owned(), proof);
+    }
+    if let Some(runtime) = held {
+        runtime.checkpoint()?;
     }
     Ok(Value::Object(proofs))
 }
@@ -136,6 +144,7 @@ struct RoleFrame<'a> {
     role: Role,
     original: &'a Value,
     tree: Value,
+    runtime: Option<&'a crate::recovery::fixture_control::artifact::runtime::HeldRuntime>,
 }
 
 impl<'a> RoleFrame<'a> {
@@ -156,6 +165,7 @@ impl<'a> RoleFrame<'a> {
             role,
             original,
             tree,
+            runtime: None,
         })
     }
 
@@ -260,7 +270,10 @@ impl<'a> RoleFrame<'a> {
                 generation: self.generation()?,
                 held_guard: Some(guard),
             },
-            sealed,
+            sealed.map(|completion| controller::SealedStop {
+                completion,
+                runtime: self.runtime,
+            }),
             checkpoint,
         )?
         .ok_or("候选 STOP 缺少该预留操作的原生归档")?;
