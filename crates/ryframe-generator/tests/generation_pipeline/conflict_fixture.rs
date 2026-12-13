@@ -3,18 +3,35 @@ use super::{
     snapshot,
 };
 use ryframe_generator::command::{GenerationBuilder, GenerationOperation};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+    time::Instant,
+};
 
 #[path = "conflicts.rs"]
 mod conflicts;
 
-pub(super) fn verify_conflicts(frontend_source: &Path, target_dir: &Path, cases: &[(&str, &str)]) {
+struct Baseline {
+    backend: snapshot::SourceSnapshot,
+    frontend: snapshot::SourceSnapshot,
+    generated: snapshot::SourceSnapshot,
+    target: PathBuf,
+}
+
+fn generate_baseline(frontend_source: &Path, target_dir: &Path) -> Baseline {
+    let started = Instant::now();
     let backend_before =
         snapshot::SourceSnapshot::capture(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
             .unwrap();
     let frontend_before = snapshot::SourceSnapshot::capture(frontend_source).unwrap();
-    let (_backend_scope, _frontend_scope, backend, frontend) =
-        prepare(&backend_before, &frontend_before, target_dir);
+    let (_backend_scope, _frontend_scope, backend, frontend) = prepare(
+        &backend_before.root,
+        &backend_before,
+        &frontend_before,
+        target_dir,
+    );
     GenerationBuilder::new(&backend)
         .operation(GenerationOperation::NewBusiness("pipeline-business".into()))
         .write(true)
@@ -35,6 +52,39 @@ pub(super) fn verify_conflicts(frontend_source: &Path, target_dir: &Path, cases:
     };
     // 仅构建一次有效后端 baseline；不执行原前端正链、重复生成或 TS 故障链。
     generate(false).unwrap();
+    let generated = snapshot::SourceSnapshot::capture(&backend).unwrap();
+    assert!(frontend_before.changes(&frontend).unwrap().is_empty());
+    eprintln!(
+        "跨模块冲突基线生成耗时 {} ms",
+        started.elapsed().as_millis()
+    );
+    Baseline {
+        backend: backend_before,
+        frontend: frontend_before,
+        generated,
+        target: target_dir.to_owned(),
+    }
+}
+
+pub(super) fn verify_conflicts(frontend_source: &Path, target_dir: &Path, cases: &[(&str, &str)]) {
+    // 仅共享本次测试进程中的源码字节，每组重新绑定自己的前端索引和工具配置。
+    static BASELINE: OnceLock<Baseline> = OnceLock::new();
+    let base = BASELINE.get_or_init(|| generate_baseline(frontend_source, target_dir));
+    assert_eq!(base.frontend.root, frontend_source.canonicalize().unwrap());
+    assert_eq!(base.target, target_dir);
+    let started = Instant::now();
+    let (_backend_scope, _frontend_scope, backend, frontend) = prepare(
+        &base.backend.root,
+        &base.generated,
+        &base.frontend,
+        target_dir,
+    );
+    assert!(base.generated.changes(&backend).unwrap().is_empty());
+    eprintln!(
+        "跨模块冲突独立副本耗时 {} ms",
+        started.elapsed().as_millis()
+    );
+    let model = backend.join("crates/pipeline-business/src/resources/mod.rs");
     fs::write(
         model,
         MODELS.replace(
@@ -75,6 +125,6 @@ pub(super) fn verify_conflicts(frontend_source: &Path, target_dir: &Path, cases:
             }
         },
     );
-    backend_before.verify().unwrap();
-    frontend_before.verify().unwrap();
+    base.backend.verify().unwrap();
+    base.frontend.verify().unwrap();
 }

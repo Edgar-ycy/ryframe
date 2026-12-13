@@ -18,8 +18,12 @@ pub(super) fn verify(frontend_source: &Path, target_dir: &Path) {
             .input_paths()
             .any(|path| path == Path::new("Cargo.toml"))
     );
-    let (_backend_scope, _frontend_scope, backend, frontend) =
-        prepare(&backend_before, &frontend_before, target_dir);
+    let (_backend_scope, _frontend_scope, backend, frontend) = prepare(
+        &backend_before.root,
+        &backend_before,
+        &frontend_before,
+        target_dir,
+    );
     bootstrap(&backend);
     let model = backend.join("crates/pipeline-business/src/resources/mod.rs");
     fs::write(&model, MODELS).unwrap();
@@ -67,11 +71,12 @@ pub(super) fn verify(frontend_source: &Path, target_dir: &Path) {
 }
 
 pub(super) fn prepare(
+    backend_root: &Path,
     backend_before: &snapshot::SourceSnapshot,
     frontend_before: &snapshot::SourceSnapshot,
     target_dir: &Path,
 ) -> (tempfile::TempDir, tempfile::TempDir, PathBuf, PathBuf) {
-    let backend_cache = backend_before.root.join(".local-tests/generation-pipeline");
+    let backend_cache = backend_root.join(".local-tests/generation-pipeline");
     let frontend_cache = frontend_before
         .root
         .join(".local-tests/generation-pipeline");
