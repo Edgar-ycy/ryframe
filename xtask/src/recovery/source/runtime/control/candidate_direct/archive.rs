@@ -85,24 +85,24 @@ pub(super) fn verify_pair(
     sealed_roles: Option<&Value>,
     held: Option<&crate::recovery::fixture_control::artifact::runtime::HeldRuntime>,
 ) -> Result<Value> {
-    let mut proofs = Map::new();
-    if let Some(runtime) = held {
-        runtime.checkpoint()?;
+    let verify = || {
+        let mut proofs = Map::new();
+        for (role, guard) in [Role::Api, Role::Worker].into_iter().zip(guards) {
+            let mut frame = RoleFrame::read(selection, execution, role)?;
+            frame.runtime = held;
+            let proof = frame.verify_saved(
+                guard,
+                checkpoint,
+                sealed_roles.map(|roles| &roles[role.name()]),
+            )?;
+            proofs.insert(role.name().to_owned(), proof);
+        }
+        Ok(Value::Object(proofs))
+    };
+    match held {
+        Some(runtime) => runtime.verify_archive(verify),
+        None => verify(),
     }
-    for (role, guard) in [Role::Api, Role::Worker].into_iter().zip(guards) {
-        let mut frame = RoleFrame::read(selection, execution, role)?;
-        frame.runtime = held;
-        let proof = frame.verify_saved(
-            guard,
-            checkpoint,
-            sealed_roles.map(|roles| &roles[role.name()]),
-        )?;
-        proofs.insert(role.name().to_owned(), proof);
-    }
-    if let Some(runtime) = held {
-        runtime.checkpoint()?;
-    }
-    Ok(Value::Object(proofs))
 }
 
 pub(super) fn check_closed(

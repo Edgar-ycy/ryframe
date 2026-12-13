@@ -89,14 +89,22 @@ impl HeldRuntime {
         Ok(())
     }
 
-    pub(in crate::recovery) fn checkpoint(&self) -> Result<()> {
+    /// 同一次 STOP 归档核对只借用一个四树观察窗口，失败也须检查原件。
+    pub(in crate::recovery) fn verify_archive<T>(
+        &self,
+        verify: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
         #[cfg(windows)]
         {
-            self.source
-                .with_pair(&self.root, &self.pair, |_| self.check_files())
+            self.source.with_pair(&self.root, &self.pair, |_| {
+                verify_between_checks(|| self.check_files(), verify)
+            })
         }
         #[cfg(not(windows))]
-        match *self {}
+        {
+            let _ = verify;
+            match *self {}
+        }
     }
 
     #[cfg(windows)]
@@ -106,6 +114,56 @@ impl HeldRuntime {
         let source = self.source.check_end();
         let after = self.check_files();
         before.and(full).and(source).and(after)
+    }
+}
+
+#[cfg(windows)]
+fn verify_between_checks<T>(
+    mut check: impl FnMut() -> Result<()>,
+    verify: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    check()?;
+    match (verify(), check()) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(after)) => {
+            Err(format!("{error}；STOP 归档核验后运行原件复核也失败：{after}").into())
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn held_stop_checks_files_even_when_roles_fail() {
+    let result = verify_between_checks(
+        || Err("运行原件已变化".into()),
+        || -> Result<()> { panic!("前置核验失败后不能观察角色") },
+    );
+    assert!(result.unwrap_err().to_string().contains("运行原件已变化"));
+
+    for roles_ok in [true, false] {
+        let mut checks = 0;
+        let result = verify_between_checks(
+            || {
+                checks += 1;
+                if checks == 1 {
+                    Ok(())
+                } else {
+                    Err("运行原件后验失败".into())
+                }
+            },
+            || {
+                if roles_ok {
+                    Ok(())
+                } else {
+                    Err("角色退出收据无效".into())
+                }
+            },
+        );
+        let error = result.unwrap_err().to_string();
+        assert_eq!(checks, 2);
+        assert!(error.contains("运行原件后验失败"));
+        assert_eq!(error.contains("角色退出收据无效"), !roles_ok);
     }
 }
 
