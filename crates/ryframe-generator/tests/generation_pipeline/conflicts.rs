@@ -20,7 +20,13 @@ pub(super) fn verify(
             if sync && frontend.is_none() {
                 continue;
             }
-            let error = execute(sync).expect_err("跨模块冲突必须在正式安装前拒绝");
+            let started = std::time::Instant::now();
+            let result = execute(sync);
+            eprintln!(
+                "跨模块冲突 {case} sync={sync} 耗时 {} ms",
+                started.elapsed().as_millis()
+            );
+            let error = result.expect_err("跨模块冲突必须在正式安装前拒绝");
             assert!(error.contains(expected), "{case}, sync={sync}: {error}");
             assert!(error.contains("本批未安装"), "{error}");
             before.verify().unwrap();
