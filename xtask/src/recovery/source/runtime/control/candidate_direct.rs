@@ -37,6 +37,8 @@ use crate::{
 
 #[path = "candidate_direct/archive.rs"]
 mod archive;
+#[path = "candidate_direct/continuation.rs"]
+mod continuation;
 #[path = "candidate_direct/ledger.rs"]
 mod ledger;
 #[path = "candidate_direct/stopped.rs"]
@@ -51,6 +53,16 @@ pub(in crate::recovery) fn run(backend: &Path, descriptor: &Value, write: bool) 
     if !write {
         return ledger::status(&selection);
     }
+    run_selected(selection)
+}
+
+pub(in crate::recovery) fn resume(backend: &Path, descriptor: &Value) -> Result<Value> {
+    let mut selection = Selection::read(backend, descriptor)?;
+    selection.select_continuation()?;
+    run_selected(selection)
+}
+
+fn run_selected(selection: Selection<'_>) -> Result<Value> {
     ledger::require_new(&selection.closeout)?;
     let locks = Locks::acquire(&selection)?;
     let mut ledger = None;
@@ -67,7 +79,7 @@ pub(in crate::recovery) fn run(backend: &Path, descriptor: &Value, write: bool) 
     let released = checked.and_then(|()| ledger.as_ref().map_or(Ok(()), ledger::Ledger::release));
     let result = finish(result, released)?;
     let binding = common::binding(&selection.closeout.join("results/0001.json"))?;
-    if common::read_bound(backend, &binding, "候选刚发布 STOP 结果")? != result {
+    if common::read_bound(selection.backend, &binding, "候选刚发布 STOP 结果")? != result {
         return Err("候选 STOP 结果在释放控制锁后变化".into());
     }
     ledger::read_passed(&selection, &binding)?;
@@ -82,8 +94,13 @@ fn stop<T: Transport + Sync>(
 ) -> Result<Value> {
     let frame = Frame::open(selection, locks, transport)?;
     frame.check()?;
-    frame.verified.admission.observe_role(Role::Worker)?;
+    if selection.previous.is_none() {
+        frame.verified.admission.observe_role(Role::Worker)?;
+    }
     frame.verified.admission.observe_role(Role::Api)?;
+    if selection.previous.is_some() {
+        continuation::preflight(&frame)?;
+    }
     *ledger = Some(ledger::Ledger::start(selection)?);
     let ledger = ledger.as_ref().ok_or("候选 STOP 缺少已创建账本")?;
     let result = execute(&frame, ledger);
@@ -104,7 +121,25 @@ fn execute<T: Transport + Sync>(frame: &Frame<'_, T>, ledger: &ledger::Ledger) -
         frame.capture(&selection.closeout.join("stop-before"), &checkpoint)?;
     require_same_image(&frame.verified.after, &before_image)?;
     frame.verified.admission.observe_role(Role::Api)?;
-    for role in [Role::Worker, Role::Api] {
+    if selection.previous.is_some() {
+        archive::adopt_worker(
+            selection,
+            execution,
+            frame.locks.role(Role::Worker)?,
+            &checkpoint,
+        )?;
+    } else {
+        frame.verified.admission.observe_role(Role::Worker)?;
+        archive::stop(
+            selection,
+            execution,
+            Role::Worker,
+            frame.locks.role(Role::Worker)?,
+            &checkpoint,
+        )?;
+    }
+    {
+        let role = Role::Api;
         let guard = frame.locks.role(role)?;
         frame.verified.admission.observe_role(role)?;
         archive::stop(selection, execution, role, guard, &checkpoint)?;
@@ -167,6 +202,7 @@ struct Selection<'a> {
     generation: PathBuf,
     generation_identity: (u64, u64),
     closeout: PathBuf,
+    previous: Option<Value>,
     authority: Value,
     intent: Value,
     fixture: PathBuf,
@@ -206,7 +242,7 @@ impl<'a> Selection<'a> {
             }
             Ok(parent.to_owned())
         };
-        Ok(Self {
+        let mut selection = Self {
             backend,
             descriptor,
             source,
@@ -214,13 +250,23 @@ impl<'a> Selection<'a> {
             fixture: fixed_parent("service_manifest", "manifest.json")?,
             runtime: fixed_parent("runtime", "runtime.json")?,
             closeout: generation.join("candidate-closeout"),
+            previous: None,
             generation,
             authority,
             intent,
-        })
+        };
+        if selection
+            .generation
+            .join(continuation::DIRECTORY)
+            .try_exists()?
+        {
+            selection.select_continuation()?;
+        }
+        Ok(selection)
     }
 
     fn check(&self) -> Result<()> {
+        continuation::unchanged(self)?;
         if directory_identity(self.backend, &self.generation)? != self.generation_identity
             || common::bound_file(self.backend, self.descriptor, "候选原 v4 封口")? != self.source
             || admission::read_intent(self.backend, &self.authority)? != self.intent

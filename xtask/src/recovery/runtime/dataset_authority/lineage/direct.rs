@@ -113,7 +113,8 @@ fn read_generation(inputs: &mut Inputs, backup: &Value, stop: &Document) -> Resu
             && saved["status"] == "candidate_direct_source_stopped"
             && saved["remote_writes"] == 0
             && saved["restore_qualified"] == false
-            && stop.path == generation.join("candidate-closeout/results/0001.json"),
+            && (stop.path == generation.join("candidate-closeout/results/0001.json")
+                || stop.path == generation.join("candidate-closeout-resume/results/0001.json")),
         "直建备份未绑定唯一正式候选来源停止结果",
     )?;
     let runtime = inputs.bound(&saved["source_runtime"])?;

@@ -55,6 +55,28 @@ pub(super) fn stop(
     Ok(())
 }
 
+pub(super) fn worker_proof(
+    selection: &Selection<'_>,
+    execution: &Path,
+    guard: &ProcessGuard,
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<Value> {
+    RoleFrame::read(selection, execution, Role::Worker)?.verify_native(guard, checkpoint)
+}
+
+pub(super) fn adopt_worker(
+    selection: &Selection<'_>,
+    execution: &Path,
+    guard: &ProcessGuard,
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<()> {
+    let frame = RoleFrame::read(selection, execution, Role::Worker)?;
+    let proof = frame.verify_native(guard, checkpoint)?;
+    document::write_new(&frame.receipt(), &proof)?;
+    frame.verify_saved(guard, checkpoint)?;
+    Ok(())
+}
+
 pub(super) fn verify_pair(
     selection: &Selection<'_>,
     execution: &Path,
@@ -136,6 +158,12 @@ impl<'a> RoleFrame<'a> {
     }
 
     fn intent_path(&self) -> PathBuf {
+        if self.role == Role::Worker && self.selection.previous.is_some() {
+            return self
+                .selection
+                .generation
+                .join("candidate-closeout/worker-stop-intent.json");
+        }
         self.selection
             .closeout
             .join(format!("{}-stop-intent.json", self.role.name()))
@@ -173,7 +201,15 @@ impl<'a> RoleFrame<'a> {
         let intent_binding = common::binding(&path)?;
         let intent = common::read_bound(selection.backend, &intent_binding, "候选原生 STOP 意图")?;
         let id = document::text(&intent["stop_operation"], "候选原生 STOP 操作")?;
-        if intent != self.intent(id, &ledger::recorded_controller(selection)?) {
+        let previous = selection
+            .previous
+            .as_ref()
+            .filter(|_| self.role == Role::Worker);
+        let controller = match previous {
+            Some(old) => old["controller"].clone(),
+            None => ledger::recorded_controller(selection)?,
+        };
+        if intent != self.intent(id, &controller) {
             return Err("候选原生 STOP 意图与固定角色绑定不同".into());
         }
         let archived = controller::archived_stop_bound(
@@ -199,13 +235,15 @@ impl<'a> RoleFrame<'a> {
         }
         let completion = NativeRuntime::new(self.execution).complete_registered_tree(&self.tree)?;
         checkpoint()?;
-        Ok(
-            json!({"format_version":1,"kind":"restore-candidate-direct-role-stopped",
+        let mut proof = json!({"format_version":1,"kind":"restore-candidate-direct-role-stopped",
             "role":self.role.name(),"intent":intent_binding,"start_tree":self.original["tree"],
             "native_owner":common::binding(&directory.join("owner.json"))?,
             "native_request":common::binding(&directory.join("request.json"))?,
-            "native_result":result,"completion":completion}),
-        )
+            "native_result":result,"completion":completion});
+        if let Some(old) = previous {
+            proof["failed_stop"] = old.clone();
+        }
+        Ok(proof)
     }
 
     fn verify_saved(

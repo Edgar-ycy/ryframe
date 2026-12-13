@@ -138,10 +138,10 @@ pub(super) fn closure(tree: &Value, timeout: Duration, external: bool) -> Result
         let monitor_alive = process::alive(&tree["monitor"])?;
         if proof.exists() {
             let value = operation::read(&proof)?;
-            validate_proof(tree, &value)?;
+            let members = validate_proof(tree, &value)?;
             if !monitor_alive {
                 for field in ["supervisor", "process"] {
-                    if proof_member_alive(tree, &tree[field])? {
+                    if proof_member_alive(tree, &tree[field], members.contains(&tree[field]))? {
                         return Err("完整成员关闭证明存在但登记进程仍存活".into());
                     }
                 }
@@ -175,7 +175,7 @@ fn linux_monitor(identity: &Value) -> Result<Option<Member>> {
     Ok(monitor)
 }
 
-fn validate_proof(tree: &Value, value: &Value) -> Result<()> {
+fn validate_proof<'a>(tree: &Value, value: &'a Value) -> Result<&'a [Value]> {
     json::exact(
         value,
         &[
@@ -208,14 +208,41 @@ fn validate_proof(tree: &Value, value: &Value) -> Result<()> {
     }
     for member in members {
         documents::identity(member)?;
-        if proof_member_alive(tree, member)? {
+    }
+    for member in members {
+        if proof_member_alive(tree, member, true)? {
             return Err("登记成员尚未退出".into());
         }
     }
-    Ok(())
+    Ok(members)
 }
 
-fn proof_member_alive(tree: &Value, member: &Value) -> Result<bool> {
+#[cfg(windows)]
+fn proof_member_alive(_tree: &Value, member: &Value, listed: bool) -> Result<bool> {
+    if !listed {
+        return process::alive(member);
+    }
+    // 只读复核完整 Job 退出清单。不得用 PID 复用推断未登记进程退出或操作新进程。
+    let pid = u32::try_from(member["pid"].as_u64().ok_or("成员 PID 无效")?)?;
+    let observed = crate::recovery::clone::native::lifecycle::identity::process(pid)?;
+    let started = |identity: &Value| {
+        identity["started"]
+            .as_str()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|value| *value > 0)
+            .ok_or("成员创建时间无效")
+    };
+    let previous = started(member)?;
+    match observed {
+        None => Ok(false),
+        Some(actual) if actual == *member => Ok(true),
+        Some(actual) if actual["pid"] == member["pid"] && started(&actual)? > previous => Ok(false),
+        Some(_) => Err("完整成员证明与当前进程创建身份不符，不能确认原成员退出".into()),
+    }
+}
+
+#[cfg(not(windows))]
+fn proof_member_alive(tree: &Value, member: &Value, _listed: bool) -> Result<bool> {
     #[cfg(target_os = "linux")]
     {
         let (Some(pid), Some(group)) = (member["pid"].as_u64(), tree["group_id"].as_u64()) else {
@@ -325,3 +352,7 @@ pub(super) fn startup_cleanup(op: &Operation, supervisor: &Value) -> Result<()> 
     let tree = tree_record(op, supervisor, &ready["monitor"], supervisor);
     closure(&tree, Duration::from_secs(10), false).map(|_| ())
 }
+
+#[cfg(all(test, windows))]
+#[path = "tree/windows.rs"]
+mod windows;

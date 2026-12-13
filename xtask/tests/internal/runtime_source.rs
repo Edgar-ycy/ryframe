@@ -291,6 +291,45 @@ fn parses_source_operations_and_validates_native_paths() {
 }
 
 #[test]
+fn candidate_stop_resume_requires_original_receipt_and_explicit_write() {
+    let fixture = Fixture::new();
+    let verification = fixture.directory.join("verification");
+    fs::create_dir(&verification).unwrap();
+    let receipt = write(&verification, "source-runtime.json");
+    let mut args = strings(&["check", "recovery", "source", "candidate-stop-resume"]);
+    args.extend(["--receipt".into(), text(&receipt)]);
+    assert!(
+        parse(args.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("--write")
+    );
+    args.push("--write".into());
+    let RecoveryCommand::Source(command @ SourceCommand::CandidateStopResume { .. }) =
+        parsed_recovery(args.clone())
+    else {
+        panic!("候选停止接续未解析为独立写入操作");
+    };
+    source::validate_command(&command, &root_dir()).unwrap();
+    assert!(
+        matches!(command, SourceCommand::CandidateStopResume {receipt: path} if path == receipt)
+    );
+    for extra in [
+        vec!["--write"],
+        vec!["--plan"],
+        vec!["--output", "new.json"],
+        vec!["--receipt", "other.json"],
+    ] {
+        let mut rejected = args.clone();
+        rejected.extend(strings(&extra));
+        assert!(parse(rejected).is_err());
+    }
+    args[5] = text(&fixture.files.receipt);
+    assert!(parse(args).is_err());
+    assert!(!fixture.directory.join("candidate-closeout").exists());
+}
+
+#[test]
 fn candidate_capture_only_accepts_native_candidate_arguments() {
     let fixture = Fixture::new();
     let comparison = comparison_arguments(&fixture);

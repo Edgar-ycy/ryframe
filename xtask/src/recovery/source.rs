@@ -53,6 +53,10 @@ pub(super) fn run(command: &SourceCommand, root: &Path) -> Result<()> {
             let binding = crate::recovery::clone::native::resources::common::binding(receipt)?;
             evidence::control::candidate_direct::run(root, &binding, *write)?
         }
+        SourceCommand::CandidateStopResume { receipt } => {
+            let binding = crate::recovery::clone::native::resources::common::binding(receipt)?;
+            evidence::control::candidate_direct::resume(root, &binding)?
+        }
         SourceCommand::CandidateExport { receipt } => {
             let binding = crate::recovery::clone::native::resources::common::binding(receipt)?;
             candidate_export::run(root, &binding)?
@@ -160,7 +164,8 @@ pub(crate) fn validate_command(command: &SourceCommand, root: &Path) -> Result<(
         SourceCommand::ComparisonVerify { receipt } => {
             local(receipt, root, LocalTestPathKind::ExistingFile)
         }
-        SourceCommand::CandidateStop { receipt, .. } => {
+        SourceCommand::CandidateStop { receipt, .. }
+        | SourceCommand::CandidateStopResume { receipt } => {
             local(receipt, root, LocalTestPathKind::ExistingFile)?;
             if is_source_runtime_output(receipt) {
                 Ok(())

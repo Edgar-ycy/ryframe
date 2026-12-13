@@ -160,6 +160,7 @@ fn parse_operation(value: &str) -> Result<SourceOperation, CliError> {
         "comparison-capture" => Ok(SourceOperation::ComparisonCapture),
         "comparison-verify" => Ok(SourceOperation::ComparisonVerify),
         "candidate-stop" => Ok(SourceOperation::CandidateStop),
+        "candidate-stop-resume" => Ok(SourceOperation::CandidateStopResume),
         "candidate-export" => Ok(SourceOperation::CandidateExport),
         "candidate-export-inspect" => Ok(SourceOperation::CandidateExportInspect),
         "candidate-relationship" => Ok(SourceOperation::CandidateRelationship),
@@ -205,7 +206,7 @@ fn build_command(
         SourceOperation::VerifyBeforeResume => verify_before_resume(values),
         SourceOperation::ComparisonCapture => comparison_capture(values),
         SourceOperation::ComparisonVerify => comparison_verify(values),
-        SourceOperation::CandidateStop => {
+        SourceOperation::CandidateStop | SourceOperation::CandidateStopResume => {
             ensure_only(values, &["--receipt"], operation.as_str())?;
             let receipt = local_path(
                 required(values, "--receipt")?,
@@ -213,7 +214,16 @@ fn build_command(
                 LocalTestPathKind::ExistingFile,
                 "正式候选来源验证收据",
             )?;
-            Ok(SourceCommand::CandidateStop { receipt, write })
+            if operation == SourceOperation::CandidateStopResume {
+                if !is_source_runtime_output(&receipt) {
+                    return Err(CliError::new(
+                        "候选停止接续只接受同代 verification/source-runtime.json",
+                    ));
+                }
+                Ok(SourceCommand::CandidateStopResume { receipt })
+            } else {
+                Ok(SourceCommand::CandidateStop { receipt, write })
+            }
         }
         SourceOperation::CandidateExport => {
             ensure_only(values, &["--receipt"], operation.as_str())?;

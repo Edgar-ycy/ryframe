@@ -22,7 +22,7 @@ use crate::{
 
 const STAGE: &str = "seed-runtime";
 pub(super) const MODE: &str = "candidate-direct-stop";
-const FAILURE: &str = "CandidateDirectStopFailure";
+pub(super) const FAILURE: &str = "CandidateDirectStopFailure";
 
 pub(super) fn require_new(path: &Path) -> Result<()> {
     if present(path)? {
@@ -31,7 +31,7 @@ pub(super) fn require_new(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn present(path: &Path) -> Result<bool> {
+pub(super) fn present(path: &Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
@@ -39,7 +39,7 @@ fn present(path: &Path) -> Result<bool> {
     }
 }
 
-fn manifest(selection: &Selection<'_>) -> Value {
+pub(super) fn manifest(selection: &Selection<'_>) -> Value {
     json!({"format_version":1,"kind":"restore-candidate-direct-closeout",
         "generation":selection.generation,"source_runtime":selection.descriptor,
         "candidate_admission":selection.authority,"service_state":selection.intent["admission"]["service_state"],
@@ -47,7 +47,12 @@ fn manifest(selection: &Selection<'_>) -> Value {
 }
 
 fn selection_binding(selection: &Selection<'_>) -> Value {
-    json!({"source_runtime":selection.descriptor,"candidate_admission":selection.authority})
+    let mut value =
+        json!({"source_runtime":selection.descriptor,"candidate_admission":selection.authority});
+    if let Some(previous) = &selection.previous {
+        value["failed_stop"] = previous.clone();
+    }
+    value
 }
 
 pub(super) struct Ledger {
