@@ -14,8 +14,10 @@ use crate::{
     cli::FixtureArmMode,
     recovery::{
         clone::native::{
-            cache::binding::source::relationship, export::candidate_direct,
-            lifecycle::lock::owner_observation, target_verify::guard::Inputs,
+            cache::binding::source::relationship,
+            export::{candidate_direct, frozen::HeldPayloads},
+            lifecycle::lock::owner_observation,
+            target_verify::guard::Inputs,
         },
         inputs::target::{validate_b1_measurement, validate_candidate_recovery},
     },
@@ -94,7 +96,12 @@ pub(in super::super) struct Source {
 }
 
 impl Source {
-    pub(in super::super) fn read(backend: &Path, binding: &Value, result: &Value) -> Result<Self> {
+    pub(in super::super) fn read(
+        backend: &Path,
+        binding: &Value,
+        result: &Value,
+        held: Option<&HeldPayloads>,
+    ) -> Result<Self> {
         let result_path = common::bound_file(backend, result, "直建 ARM 原导出发布")?;
         let run = result_path
             .parent()
@@ -104,7 +111,7 @@ impl Source {
         let (device, inode) = common::device_inode_for(&run, &fs::symlink_metadata(&run)?)?;
         let directory = json!({"path":run,"device":device,"inode":inode});
         let state = common::binding(&run.join("state.json"))?;
-        let published = candidate_direct::read_published(backend, result)?;
+        let published = candidate_direct::read_published_with_payloads(backend, result, held)?;
         let relation = relationship::direct_bound(backend, binding, &published)?;
         if relation["kind"] != RELATIONSHIP_KIND || relation["source_export"] != published.identity
         {

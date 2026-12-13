@@ -8,7 +8,10 @@ use super::{
 };
 use crate::{
     Result,
-    recovery::{inputs::comparison::candidate, runtime::dataset_authority::reads::Window},
+    recovery::{
+        clone::native::export::frozen::HeldPayloads, inputs::comparison::candidate,
+        runtime::dataset_authority::reads::Window,
+    },
 };
 
 fn capture_candidate(
@@ -17,7 +20,7 @@ fn capture_candidate(
     paths: &CandidateArmPaths<'_>,
 ) -> Result<Value> {
     let result = common::binding(source_export_result)?;
-    capture(backend, &result, paths)
+    capture(backend, &result, paths, None)
 }
 
 pub(in crate::recovery) fn publish_candidate(
@@ -34,7 +37,11 @@ pub(in crate::recovery) fn publish_candidate(
     Ok(json!({"output":output,"status":"candidate_sources_captured","restore_success":false}))
 }
 
-pub(in crate::recovery) fn verify_candidate(backend: &Path, value: &Value) -> Result<Value> {
+pub(in crate::recovery) fn verify_candidate(
+    backend: &Path,
+    value: &Value,
+    held: Option<&HeldPayloads>,
+) -> Result<Value> {
     let selected = candidate::arm(value)?;
     let export = &value["source_export"];
     shape::candidate_export(export)?;
@@ -46,18 +53,23 @@ pub(in crate::recovery) fn verify_candidate(backend: &Path, value: &Value) -> Re
         backend_environment: &path(&selected["backend_environment"]["path"])?,
         frontend_build: &path(&selected["builds"]["frontend"]["path"])?,
     };
-    let observed = capture(backend, &export["result"], &paths)?;
+    let observed = capture(backend, &export["result"], &paths, held)?;
     if observed != *value {
         return Err("独立候选的源码、构建或共享导出与已登记来源不同".into());
     }
     Ok(observed)
 }
 
-fn capture(backend: &Path, result: &Value, paths: &CandidateArmPaths<'_>) -> Result<Value> {
+fn capture(
+    backend: &Path,
+    result: &Value,
+    paths: &CandidateArmPaths<'_>,
+    held: Option<&HeldPayloads>,
+) -> Result<Value> {
     let backend = repository(backend)?;
-    let export = candidate_identity(&backend, result)?;
+    let export = candidate_identity(&backend, result, held)?;
     let selected = arms::capture_candidate(paths, &export)?;
-    if candidate_identity(&backend, result)? != export
+    if candidate_identity(&backend, result, held)? != export
         || arms::capture_candidate(paths, &export)? != selected
     {
         return Err("独立候选采集期间源码、构建或共享导出变化".into());
@@ -67,11 +79,17 @@ fn capture(backend: &Path, result: &Value, paths: &CandidateArmPaths<'_>) -> Res
     }))
 }
 
-fn candidate_identity(backend: &Path, descriptor: &Value) -> Result<Value> {
+fn candidate_identity(
+    backend: &Path,
+    descriptor: &Value,
+    held: Option<&HeldPayloads>,
+) -> Result<Value> {
     use crate::recovery::clone::native::export::candidate_direct;
     let selected = common::read_bound(backend, descriptor, "候选原正式导出")?;
     if selected["kind"] == candidate_direct::IDENTIFICATION {
-        return Ok(candidate_direct::read_published(backend, descriptor)?.identity);
+        return Ok(
+            candidate_direct::read_published_with_payloads(backend, descriptor, held)?.identity,
+        );
     }
     published::identity(backend, descriptor)
 }

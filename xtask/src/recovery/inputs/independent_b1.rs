@@ -4,17 +4,20 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use super::{
+    RestoreChecks,
     backup::{self, Backup},
     comparison,
     document::{self, Document, exact, object, text},
     fresh::{self, Fresh},
-    inventory::HeldArtifacts,
     reference::{self, CheckWorkOwner, IndependentWork},
 };
 use crate::{
     Result,
     cli::{RestoreInputSide, RestoreSources},
-    recovery::fixture_control::successor::arm_input::IndependentB1Receipt,
+    recovery::{
+        clone::native::export::frozen::HeldPayloads,
+        fixture_control::successor::arm_input::IndependentB1Receipt,
+    },
 };
 
 pub(in crate::recovery) struct Verified<'a> {
@@ -34,7 +37,7 @@ pub(super) enum Verification<'a, 'check> {
     Unowned(Option<&'check Path>),
     Owned {
         owner: &'a CheckWorkOwner<'a>,
-        backup: Option<&'check HeldArtifacts>,
+        checks: RestoreChecks<'check>,
     },
 }
 
@@ -65,16 +68,18 @@ impl<'a> Verified<'a> {
         side: RestoreInputSide,
         verification: Verification<'a, '_>,
     ) -> Result<Self> {
-        let (output, work, held_backup) = match verification {
-            Verification::Unowned(output) => (output, IndependentWork::Absent, None),
-            Verification::Owned { owner, backup } => (None, IndependentWork::Owned(owner), backup),
+        let (output, work, checks) = match verification {
+            Verification::Unowned(output) => {
+                (output, IndependentWork::Absent, RestoreChecks::default())
+            }
+            Verification::Owned { owner, checks } => (None, IndependentWork::Owned(owner), checks),
         };
         let envelope = independent_reference(&reference_file.value, side)?;
         let (id, work_dir) = reference_location(&envelope["reference_plan"])?;
         if let Some(output) = output {
             reference::validate_publication_path(work_dir, output)?;
         }
-        let arm = IndependentB1Receipt::read(backend, arm)?;
+        let arm = IndependentB1Receipt::read(backend, arm, checks.export)?;
         if envelope["arm_input"] != arm.result_binding() {
             return Err("独立 B1 产品计划未绑定原独立 ARM 结果".into());
         }
@@ -87,7 +92,7 @@ impl<'a> Verified<'a> {
             return Err("独立 B1 参考计划与原 ARM 重新投影不同".into());
         }
         let backup_document = document::read(backup, backend, "备份收据")?;
-        let backup = backup::validate(backend, &reference, &backup_document, held_backup)?;
+        let backup = backup::validate(backend, &reference, &backup_document, checks.backup)?;
         require_same_export(arm.source_export(), &backup.result["source_export"])?;
         let sources = load_sources(backend, sources, arm.source_export())?;
         let (initialized_binding, initialized) = arm.initialized()?;
@@ -119,14 +124,14 @@ impl<'a> Verified<'a> {
         }
     }
 
-    pub(super) fn verify_sources(&self) -> Result<()> {
+    pub(super) fn verify_sources(&self, held: Option<&HeldPayloads>) -> Result<()> {
         use crate::recovery::source::evidence::comparison as live;
         match &self.sources {
             RestoreSources::Comparison(document) => {
                 live::verify(self.backend, &document.value, true)?;
             }
             RestoreSources::Candidate(document) => {
-                live::verify_candidate(self.backend, &document.value)?;
+                live::verify_candidate(self.backend, &document.value, held)?;
             }
         }
         self.sources.as_ref().value().assert_unchanged()

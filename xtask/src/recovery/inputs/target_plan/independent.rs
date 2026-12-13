@@ -8,9 +8,7 @@ use crate::{
     cli::RestoreInputSide,
     local_test_path::{LocalTestPathKind, validate_absolute_path},
     recovery::{
-        clone::native::{
-            cache::binding::source::relationship::paths_overlap, export::frozen::HeldPayloads,
-        },
+        clone::native::cache::binding::source::relationship::paths_overlap,
         fixture_control::portable_path,
         inputs::{
             RestoreChecks, backup,
@@ -31,7 +29,7 @@ pub(in crate::recovery) fn verify<'a>(
     frame: &Frame<'a>,
     output: Option<&Path>,
 ) -> Result<(Verified<'a>, Value)> {
-    verify_with(backend, frame, Verification::Unowned(output), None)
+    verify_with(backend, frame, Verification::Unowned(output))
 }
 
 /// 开始登记控制器只重读已发布目标，回调借用本次占有的目录。
@@ -49,9 +47,8 @@ pub(in crate::recovery) fn verify_owned<'a>(
         frame,
         Verification::Owned {
             owner: check_owner,
-            backup: checks.backup,
+            checks,
         },
-        checks.export,
     )
 }
 
@@ -59,8 +56,12 @@ fn verify_with<'a>(
     backend: &'a Path,
     frame: &Frame<'a>,
     verification: Verification<'a, '_>,
-    held_export: Option<&HeldPayloads>,
 ) -> Result<(Verified<'a>, Value)> {
+    // 同一写入窗口中的 ARM、备份及候选来源始终共享同一组导出原件。
+    let held_export = match &verification {
+        Verification::Owned { checks, .. } => checks.export,
+        Verification::Unowned(_) => None,
+    };
     frame.check()?;
     let [backup_file, sources, arm, fresh, product] = frame.evidence.as_slice() else {
         return Err("参考目标计划必须绑定五项原证据".into());
@@ -77,7 +78,7 @@ fn verify_with<'a>(
     require_readback(frame.target.as_ref(), &value)?;
     frame.check_bindings(&value)?;
     backup::verify_frozen_source_with_payloads(backend, &evidence.backup, held_export)?;
-    evidence.verify_sources()?;
+    evidence.verify_sources(held_export)?;
     frame.verify_fresh_inventory(backend, &evidence.arm.target_request.document.value)?;
     evidence.check()?;
     frame.check()?;

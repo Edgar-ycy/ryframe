@@ -165,7 +165,7 @@ fn run_direct(
     validate_options(options)?;
     let mode = direct::Mode::from_options(options.mode)?;
     let export = file_binding(backend, &options.source_export_result, "arm 原候选导出结果")?;
-    let source = direct::Source::read(backend, relationship, &export)?;
+    let source = direct::Source::read(backend, relationship, &export, None)?;
     let first = build_direct(backend, options, relationship, &source, mode)?;
     if let Some(output) = options.output.as_deref() {
         publish::publish_verified(output, &first.request, || {

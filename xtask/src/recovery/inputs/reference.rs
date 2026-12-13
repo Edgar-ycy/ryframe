@@ -118,7 +118,7 @@ fn build_independent_b1(backend: &Path, options: &ReferenceInputOptions) -> Resu
     }
     let window = Window::direct()?;
     let result = (|| {
-        let arm = IndependentB1Receipt::read(backend, &options.arm_input)?;
+        let arm = IndependentB1Receipt::read(backend, &options.arm_input, None)?;
         if let Some(publication) = &options.publication {
             // 通用发布器会在写后重建计划，此时输出已存在。
             arm.require_disjoint(&publication.output)?;

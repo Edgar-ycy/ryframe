@@ -20,7 +20,9 @@ use crate::{
                 binding::source::relationship,
                 handoff::locks::{Storage, registered_target},
             },
-            digest, input, json as native,
+            digest,
+            export::frozen::HeldPayloads,
+            input, json as native,
             lifecycle::lock::{ProcessGuard, RunLock, owner_observation},
             resources::common,
             target_verify::guard::Inputs,
@@ -69,7 +71,7 @@ pub(in crate::recovery::fixture_control) fn run(
     options: &FixtureSuccessorArmInput,
 ) -> Result<Value> {
     let directory = new_directory(backend, &options.run_dir)?;
-    let bound = Bound::read(backend, &options.request)?;
+    let bound = Bound::read(backend, &options.request, None)?;
     source_history::require_ready(&bound)?;
     let initial = bound.observe(false)?;
     let storage = registered_target(
@@ -113,12 +115,13 @@ enum Source {
 }
 
 impl Source {
-    fn read(backend: &Path, request: &Value) -> Result<Self> {
+    fn read(backend: &Path, request: &Value, held: Option<&HeldPayloads>) -> Result<Self> {
         if direct::Mode::from_request(request).is_some() {
             let source = direct::Source::read(
                 backend,
                 &request["direct_relationship"],
                 &request["source_export"]["result"],
+                held,
             )?;
             source.verify_request(request)?;
             return Ok(Self::Direct(Box::new(source)));
@@ -176,11 +179,11 @@ impl Source {
 }
 
 impl<'a> Bound<'a> {
-    fn read(backend: &'a Path, path: &Path) -> Result<Self> {
+    fn read(backend: &'a Path, path: &Path, held: Option<&HeldPayloads>) -> Result<Self> {
         let request = document::read(path, backend, "独立 B1 ARM 私有请求")?;
         validate_request(&request.value)?;
         let value = &request.value;
-        let source = Source::read(backend, value)?;
+        let source = Source::read(backend, value, held)?;
         let target =
             common::bound_file(backend, &value["target_registration"], "独立 B1 目标登记")?;
         if target

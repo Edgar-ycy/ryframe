@@ -2,8 +2,8 @@
 use std::io::ErrorKind;
 
 use super::{
-    Bound, Observation, RESULT_KIND, RESULT_STATUS, RUN_KIND, arm_target::Target, common, document,
-    portable_path, registered_target, require_disjoint_paths, source_history,
+    Bound, HeldPayloads, Observation, RESULT_KIND, RESULT_STATUS, RUN_KIND, arm_target::Target,
+    common, document, portable_path, registered_target, require_disjoint_paths, source_history,
 };
 use crate::{
     Result,
@@ -31,11 +31,15 @@ pub(in crate::recovery) struct IndependentB1Receipt<'a> {
 }
 
 impl<'a> IndependentB1Receipt<'a> {
-    pub(in crate::recovery) fn read(backend: &'a Path, result: &Path) -> Result<Self> {
+    pub(in crate::recovery) fn read(
+        backend: &'a Path,
+        result: &Path,
+        held: Option<&HeldPayloads>,
+    ) -> Result<Self> {
         let recorded = Recorded::read(backend, result)?;
         let request =
             document::binding_shape(&recorded.result.value["request"], "原独立 ARM 请求")?;
-        let bound = Bound::read(backend, &request.path)?;
+        let bound = Bound::read(backend, &request.path, held)?;
         reads::optional(&bound.copy)?;
         validate_history(&recorded, &bound)?;
         let source_history = source_history::verify(&bound, &recorded.intent.value, &recorded.run)?;
