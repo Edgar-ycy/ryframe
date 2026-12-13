@@ -2,6 +2,22 @@ use super::super::observation::{identities, observe, receipt};
 use super::*;
 use std::{collections::VecDeque, net::TcpListener};
 
+fn reserve_observation_port() -> TcpListener {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // 避开 CI 上由 bind(0) 和出站连接共用的临时端口池。同一测试进程不重复分配。
+    static NEXT: AtomicUsize = AtomicUsize::new(20_000);
+    loop {
+        let port = NEXT.fetch_add(1, Ordering::Relaxed);
+        assert!(port < 30_000, "观察夹具端口已耗尽");
+        match TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, u16::try_from(port).unwrap())) {
+            Ok(listener) => return listener,
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(error) => panic!("无法预约观察夹具端口 {port}：{error}"),
+        }
+    }
+}
+
 struct Observer {
     fixture: Fixture,
     responses: VecDeque<&'static str>,
@@ -18,10 +34,7 @@ impl Observer {
         for role in ["supervisor", "monitor", "process"] {
             fixture.services["tree"][role]["executable"] = json!(std::env::current_exe().unwrap());
         }
-        let ports = [
-            TcpListener::bind("127.0.0.1:0").unwrap(),
-            TcpListener::bind("127.0.0.1:0").unwrap(),
-        ];
+        let ports = [reserve_observation_port(), reserve_observation_port()];
         for (key, port) in ["api_url", "console_url"].into_iter().zip(&ports) {
             fixture.services["requests"]["rustfs"][key] = json!(format!(
                 "http://127.0.0.1:{}",
@@ -258,12 +271,19 @@ fn stopped_receipt_requires_complete_members_and_closed_ports() {
     runtime.members_fail = true;
     assert!(runtime.observe().is_err());
     runtime.members_fail = false;
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    runtime.fixture.services["requests"]["rustfs"]["api_url"] = json!(format!(
-        "http://127.0.0.1:{}",
-        listener.local_addr().unwrap().port()
-    ));
-    assert!(runtime.observe().is_err());
+    for key in ["api_url", "console_url"] {
+        let listener = reserve_observation_port();
+        let port = listener.local_addr().unwrap().port();
+        runtime.fixture.services["requests"]["rustfs"][key] =
+            json!(format!("http://127.0.0.1:{port}"));
+        let error = runtime.observe().unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("资源端口 {port} 仍被占用")),
+            "{error}"
+        );
+        drop(listener);
+        assert_eq!(runtime.observe().unwrap()["rustfs"], "stopped");
+    }
 }
 
 #[test]
