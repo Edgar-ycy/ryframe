@@ -14,6 +14,10 @@ pub(in crate::recovery) mod arm;
 mod arms;
 mod candidate;
 mod generation;
+#[cfg(windows)]
+mod held;
+#[cfg(windows)]
+pub(in crate::recovery) use held::HeldCandidate;
 pub(in crate::recovery) mod published;
 mod shape;
 

@@ -192,6 +192,8 @@ pub(super) struct Snapshot {
     pub(super) target_request: crate::recovery::inputs::target::TargetRequest,
     pub(super) build_bridges: Vec<Value>,
     provenance: Inputs,
+    #[cfg(windows)]
+    pub(super) candidate: Option<Value>,
 }
 
 impl Snapshot {
@@ -245,6 +247,10 @@ impl Snapshot {
         let plan = evidence.reference_plan().clone();
         let build_bridges = evidence.arm.build_bridges()?.to_vec();
         let provenance = inputs::hold_provenance(comparison, product_plan)?;
+        #[cfg(windows)]
+        let candidate = (comparison.value["kind"]
+            == crate::recovery::inputs::comparison::candidate::KIND)
+            .then(|| comparison.value.clone());
         let backup_receipt = backup_receipt.clone();
         let product_plan = product_plan.clone();
         evidence.check()?;
@@ -261,6 +267,8 @@ impl Snapshot {
             target_request,
             build_bridges,
             provenance,
+            #[cfg(windows)]
+            candidate,
         };
         snapshot.check()?;
         Ok(snapshot)

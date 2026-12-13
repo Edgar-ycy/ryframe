@@ -185,6 +185,18 @@ impl HeldSourceRoot {
         )
     }
 
+    pub(in crate::recovery) fn open_frontend(
+        root: &Path,
+        inventory: &source::Inventory,
+    ) -> Result<Self> {
+        Self::open_tree(
+            root,
+            &inventory.source.snapshot.head,
+            &inventory.files,
+            "frontend",
+        )
+    }
+
     fn open_tree(
         root: &Path,
         head: &str,

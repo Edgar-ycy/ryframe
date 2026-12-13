@@ -40,12 +40,23 @@ pub(in crate::recovery) fn publish_candidate(
 pub(in crate::recovery) fn verify_candidate(
     backend: &Path,
     value: &Value,
-    held: Option<&HeldPayloads>,
+    checks: crate::recovery::inputs::RestoreChecks<'_>,
 ) -> Result<Value> {
     let selected = candidate::arm(value)?;
     let export = &value["source_export"];
     shape::candidate_export(export)?;
     shape::arm("b1", selected, export)?;
+    #[cfg(windows)]
+    if let Some(protected) = checks.candidate {
+        let backend = repository(backend)?;
+        for _ in 0..2 {
+            if candidate_identity(&backend, &export["result"], checks.export)? != *export {
+                return Err("保护期间独立候选的正式导出变化".into());
+            }
+            protected.checkpoint(value)?;
+        }
+        return Ok(value.clone());
+    }
     let paths = CandidateArmPaths {
         backend: &path(&selected["roots"]["source_backend"])?,
         frontend: &path(&selected["roots"]["frontend"])?,
@@ -53,7 +64,7 @@ pub(in crate::recovery) fn verify_candidate(
         backend_environment: &path(&selected["backend_environment"]["path"])?,
         frontend_build: &path(&selected["builds"]["frontend"]["path"])?,
     };
-    let observed = capture(backend, &export["result"], &paths, held)?;
+    let observed = capture(backend, &export["result"], &paths, checks.export)?;
     if observed != *value {
         return Err("独立候选的源码、构建或共享导出与已登记来源不同".into());
     }

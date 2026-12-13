@@ -39,6 +39,9 @@ pub(in crate::recovery) struct RestoreChecks<'a> {
     pub(in crate::recovery) backup: Option<&'a inventory::HeldArtifacts>,
     pub(in crate::recovery) source: Option<&'a HeldTargetSource>,
     pub(in crate::recovery) export: Option<&'a HeldPayloads>,
+    #[cfg(windows)]
+    pub(in crate::recovery) candidate:
+        Option<&'a crate::recovery::source::evidence::comparison::HeldCandidate>,
 }
 
 #[cfg(test)]

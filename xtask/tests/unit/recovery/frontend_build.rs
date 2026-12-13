@@ -157,6 +157,15 @@ fn readonly_frontend_proof_preserves_every_input_and_artifact() {
     proof.verify().unwrap();
     assert_eq!(fixture_contents(root), before);
     drop(proof);
+    #[cfg(windows)]
+    {
+        let held = super::HeldDistribution::open(root, &inventory).unwrap();
+        held.checkpoint().unwrap();
+        assert!(fs::write(root.join("dist/index.html"), "changed").is_err());
+        fs::write(root.join("dist/unregistered.txt"), "extra").unwrap();
+        assert!(held.checkpoint().is_err());
+        fs::remove_file(root.join("dist/unregistered.txt")).unwrap();
+    }
     fs::write(
         root.join("dist/build-identity.json"),
         serde_json::to_vec(&json!({"frontend_commit":"development"})).unwrap(),

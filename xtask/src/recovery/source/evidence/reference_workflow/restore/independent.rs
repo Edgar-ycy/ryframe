@@ -139,17 +139,30 @@ fn run_writes(
         // 来源打开失败也要对已持有的导出和备份执行完整后验。
         let result =
             super::with_source(window.stage.backend, snapshot.target_request(), |source| {
-                window.run(
+                #[cfg(windows)]
+                let candidate = snapshot
+                    .candidate()
+                    .map(crate::recovery::source::evidence::comparison::HeldCandidate::open)
+                    .transpose()?;
+                let result = window.run(
                     tasks,
                     &|checks| snapshot.check_runtime(&checkpoint(checks)?),
                     RestoreChecks {
                         backup: backup.as_ref(),
                         export: export.as_ref(),
+                        #[cfg(windows)]
+                        candidate: candidate.as_ref(),
                         source,
                     },
                     evidence,
                     verify_final,
-                )
+                );
+                #[cfg(windows)]
+                let result = combine(
+                    result,
+                    candidate.as_ref().map_or(Ok(()), |held| held.check_end()),
+                );
+                result
             });
         combine(
             result,

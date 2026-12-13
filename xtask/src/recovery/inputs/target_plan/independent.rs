@@ -58,9 +58,9 @@ fn verify_with<'a>(
     verification: Verification<'a, '_>,
 ) -> Result<(Verified<'a>, Value)> {
     // 同一写入窗口中的 ARM、备份及候选来源始终共享同一组导出原件。
-    let held_export = match &verification {
-        Verification::Owned { checks, .. } => checks.export,
-        Verification::Unowned(_) => None,
+    let checks = match &verification {
+        Verification::Owned { checks, .. } => *checks,
+        Verification::Unowned(_) => RestoreChecks::default(),
     };
     frame.check()?;
     let [backup_file, sources, arm, fresh, product] = frame.evidence.as_slice() else {
@@ -77,8 +77,8 @@ fn verify_with<'a>(
     let value = capture_independent_b1(backend, &evidence, product)?;
     require_readback(frame.target.as_ref(), &value)?;
     frame.check_bindings(&value)?;
-    backup::verify_frozen_source_with_payloads(backend, &evidence.backup, held_export)?;
-    evidence.verify_sources(held_export)?;
+    backup::verify_frozen_source_with_payloads(backend, &evidence.backup, checks.export)?;
+    evidence.verify_sources(checks)?;
     frame.verify_fresh_inventory(backend, &evidence.arm.target_request.document.value)?;
     evidence.check()?;
     frame.check()?;

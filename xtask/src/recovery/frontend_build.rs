@@ -37,6 +37,44 @@ fn reason(error: &(dyn std::error::Error + 'static)) -> &'static str {
         .map(|error| error.0)
         .unwrap_or("来源、文件身份或绑定复核失败")
 }
+/// 在独立恢复写入期间持有完整 dist，同时逐次核对可选配置和身份输入。
+#[cfg(windows)]
+pub(in crate::recovery) struct HeldDistribution {
+    proof: Proof,
+    tree: super::clone::native::target_verify::guard::HeldSourceTree,
+}
+
+#[cfg(windows)]
+impl HeldDistribution {
+    pub(in crate::recovery) fn open(root: &Path, inventory: &Value) -> Result<Self> {
+        let head = model::text(&inventory["source"]["snapshot"]["head"])?;
+        let proof = validate(root, Some(inventory), Some(head))?;
+        let dist = root.join("dist");
+        let mut paths = vec![dist.join(files::RECEIPT)];
+        for file in proof
+            .artifacts
+            .files
+            .as_array()
+            .ok_or_else(|| fail("产物必须为数组"))?
+        {
+            paths.push(dist.join(model::text(&file["path"])?));
+        }
+        let tree =
+            super::clone::native::target_verify::guard::HeldSourceTree::open(&dist, paths, &[])?;
+        proof.verify()?;
+        let held = Self { proof, tree };
+        held.checkpoint()?;
+        Ok(held)
+    }
+
+    pub(in crate::recovery) fn checkpoint(&self) -> Result<()> {
+        self.tree.checkpoint()?;
+        self.proof.inputs.verify()?;
+        configuration::verify(&self.proof.root, &self.proof.receipt["build"], None)?;
+        self.tree.checkpoint()
+    }
+}
+
 pub(crate) struct Proof {
     pub(crate) inventory: Value,
     pub(crate) receipt: Value,

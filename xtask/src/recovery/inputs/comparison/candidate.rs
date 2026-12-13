@@ -65,7 +65,9 @@ mod tests {
         assert!(super::super::validate(&fixture.backend, &receipt).is_err());
 
         // 合成收据只证明绑定形状，正式复核仍须找到原已发布导出与实际构建。
-        assert!(comparison::verify_candidate(&fixture.backend, &candidate, None).is_err());
+        assert!(
+            comparison::verify_candidate(&fixture.backend, &candidate, Default::default()).is_err()
+        );
         let binding = document::binding_shape(
             &candidate["candidate"]["builds"]["frontend"],
             "独立候选前端构建",

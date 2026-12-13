@@ -155,6 +155,11 @@ impl ApplySnapshot {
     }
 
     #[cfg(windows)]
+    pub(in super::super) fn candidate(&self) -> Option<&Value> {
+        self.snapshot.candidate.as_ref()
+    }
+
+    #[cfg(windows)]
     pub(in super::super) fn source_export(&self) -> &Value {
         &self.snapshot.inputs().backup_receipt.value["result"]["source_export"]["export"]
     }

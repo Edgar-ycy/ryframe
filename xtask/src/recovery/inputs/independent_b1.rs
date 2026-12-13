@@ -14,10 +14,7 @@ use super::{
 use crate::{
     Result,
     cli::{RestoreInputSide, RestoreSources},
-    recovery::{
-        clone::native::export::frozen::HeldPayloads,
-        fixture_control::successor::arm_input::IndependentB1Receipt,
-    },
+    recovery::fixture_control::successor::arm_input::IndependentB1Receipt,
 };
 
 pub(in crate::recovery) struct Verified<'a> {
@@ -124,14 +121,14 @@ impl<'a> Verified<'a> {
         }
     }
 
-    pub(super) fn verify_sources(&self, held: Option<&HeldPayloads>) -> Result<()> {
+    pub(super) fn verify_sources(&self, checks: RestoreChecks<'_>) -> Result<()> {
         use crate::recovery::source::evidence::comparison as live;
         match &self.sources {
             RestoreSources::Comparison(document) => {
                 live::verify(self.backend, &document.value, true)?;
             }
             RestoreSources::Candidate(document) => {
-                live::verify_candidate(self.backend, &document.value, held)?;
+                live::verify_candidate(self.backend, &document.value, checks)?;
             }
         }
         self.sources.as_ref().value().assert_unchanged()
