@@ -154,8 +154,9 @@ fn foreign_controller_owner_is_rejected_before_intent_or_process_launch() {
 fn actor_root_probe() {
     let root = crate::workspace::root_dir();
     assert!(root.join("Cargo.toml").is_file() && root.join("xtask").is_dir());
+    // 单线程 libtest 会先输出不换行的用例名，探针从新行开始以便精确匹配。
     println!(
-        "RYFRAME_ACTOR_WORKSPACE={}",
+        "\nRYFRAME_ACTOR_WORKSPACE={}",
         std::fs::canonicalize(root).unwrap().display()
     );
 }
