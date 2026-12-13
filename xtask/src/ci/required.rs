@@ -11,8 +11,11 @@ use crate::{
 use super::task_plan::{CiJob, ci_plan_for, plan_outputs, required_ci_jobs};
 
 const FIXED_REQUIRED_JOBS: &[&str] = &["plan", "windows-smoke", "security-audit"];
-const PREFLIGHT_SOURCE_OUTPUTS: [&str; 2] =
-    ["preflight_frontend_repository", "preflight_frontend_commit"];
+const PREFLIGHT_SOURCE_OUTPUTS: [&str; 3] = [
+    "backend_commit",
+    "preflight_frontend_repository",
+    "preflight_frontend_commit",
+];
 
 pub(super) fn run(options: &RequiredOptions) -> Result<()> {
     let errors = validate_required_jobs(options)?;
@@ -71,6 +74,26 @@ pub(crate) fn validate_required_jobs(options: &RequiredOptions) -> Result<Vec<St
     validate_plan_contract(options, &plan.outputs, &mut errors)?;
     validate_preflight_source(&plan.outputs, &mut errors);
     validate_results(options, &plan.outputs, &mut errors);
+    if !plan
+        .outputs
+        .get("backend_commit")
+        .is_some_and(|sha| super::valid_git_sha(sha))
+    {
+        errors.push("CI plan 缺少后端实际检出提交".into());
+    }
+    if options.event == RequiredEvent::Push && output_enabled(&plan.outputs, CiJob::Preflight) {
+        for job in ["rust-gate", "resource-gate", "integration"] {
+            let checked = &options.needs[job].outputs;
+            if checked.get("verified_backend") != plan.outputs.get("backend_commit") {
+                errors.push(format!("{job} 必需步骤未成功或后端实际检出不同源"));
+            }
+            if job != "integration"
+                && checked.get("frontend_commit") != plan.outputs.get("preflight_frontend_commit")
+            {
+                errors.push(format!("{job} 前端实际检出与预检提交不一致"));
+            }
+        }
+    }
     Ok(errors)
 }
 
@@ -106,7 +129,7 @@ fn plan_output_names() -> BTreeSet<&'static str> {
 }
 
 fn validate_preflight_source(outputs: &BTreeMap<String, String>, errors: &mut Vec<String>) {
-    let [repository, commit] = PREFLIGHT_SOURCE_OUTPUTS.map(|name| outputs.get(name));
+    let [_, repository, commit] = PREFLIGHT_SOURCE_OUTPUTS.map(|name| outputs.get(name));
     let enabled = output_enabled(outputs, CiJob::Preflight);
     let valid = match (enabled, repository, commit) {
         (true, Some(repository), Some(commit)) => {

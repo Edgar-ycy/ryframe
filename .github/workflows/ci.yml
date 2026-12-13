@@ -37,6 +37,7 @@ jobs:
       run:
         working-directory: backend
     outputs:
+      backend_commit: ${{ steps.backend-checkout.outputs.commit }}
       preflight: ${{ steps.plan.outputs.preflight }}
       rust_gate: ${{ steps.plan.outputs.rust_gate }}
       resource_gate: ${{ steps.plan.outputs.resource_gate }}
@@ -46,6 +47,7 @@ jobs:
       preflight_frontend_commit: ${{ steps.preflight-frontend-checkout.outputs.commit }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        id: backend-checkout
         with:
           fetch-depth: 0
           path: backend
@@ -158,6 +160,9 @@ jobs:
   rust-gate:
     name: Rust Gate
     needs: plan
+    outputs:
+      verified_backend: ${{ steps.gate.outcome == 'success' && steps.backend-checkout.outputs.commit || 'unverified' }}
+      frontend_commit: ${{ steps.frontend-checkout.outputs.commit || 'unverified' }}
     if: ${{ needs.plan.result == 'success' && needs.plan.outputs.rust_gate == 'true' }}
     runs-on: ubuntu-24.04
     env:
@@ -166,6 +171,7 @@ jobs:
       SCCACHE_CACHE_SIZE: 3G
     steps:
       - name: 检出后端源码
+        id: backend-checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
@@ -221,7 +227,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: ${{ steps.frontend-ref.outputs.repository }}
-          ref: ${{ steps.frontend-ref.outputs.ref }}
+          ref: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.preflight_frontend_commit || steps.frontend-ref.outputs.ref }}
           path: frontend
 
       - name: 安装 Node.js
@@ -240,6 +246,7 @@ jobs:
         run: corepack pnpm install --frozen-lockfile
 
       - name: 执行 Clippy、feature、Workspace 测试与快照门禁
+        id: gate
         working-directory: backend
         run: >-
           cargo xtask check ci rust-gate --frontend-dir ../frontend
@@ -270,6 +277,9 @@ jobs:
   resource-gate:
     name: Resource & Contract Gate
     needs: plan
+    outputs:
+      verified_backend: ${{ steps.gate.outcome == 'success' && steps.backend-checkout.outputs.commit || 'unverified' }}
+      frontend_commit: ${{ steps.frontend-checkout.outputs.commit || 'unverified' }}
     if: >-
       ${{ needs.plan.result == 'success' &&
           (needs.plan.outputs.resource_gate == 'true' ||
@@ -301,6 +311,7 @@ jobs:
           --health-retries=20
     steps:
       - name: 检出后端源码
+        id: backend-checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
@@ -365,7 +376,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: ${{ steps.contract-frontend-ref.outputs.repository || steps.resource-frontend-ref.outputs.repository }}
-          ref: ${{ steps.contract-frontend-ref.outputs.ref || steps.resource-frontend-ref.outputs.ref }}
+          ref: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.preflight_frontend_commit || steps.contract-frontend-ref.outputs.ref || steps.resource-frontend-ref.outputs.ref }}
           path: frontend
 
       - name: 安装 Node.js
@@ -414,6 +425,7 @@ jobs:
           TOML
 
       - name: 执行资源影响闭包与消费者门禁
+        id: gate
         if: ${{ needs.plan.outputs.resource_gate == 'true' }}
         working-directory: backend
         run: |
@@ -442,6 +454,8 @@ jobs:
   integration:
     name: MySQL 8.0.46, Redis 7.4.9 & AWS-LC TLS Integration
     needs: plan
+    outputs:
+      verified_backend: ${{ steps.gate.outcome == 'success' && steps.backend-checkout.outputs.commit || 'unverified' }}
     if: ${{ needs.plan.result == 'success' && needs.plan.outputs.integration == 'true' }}
     runs-on: ubuntu-24.04
     env:
@@ -470,6 +484,7 @@ jobs:
           --health-retries=20
     steps:
       - name: 检出后端源码
+        id: backend-checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
@@ -524,6 +539,7 @@ jobs:
           TOML
 
       - name: 验证 MySQL、Redis 与 AWS-LC TLS 真实出站协议
+        id: gate
         working-directory: backend
         run: cargo xtask check ci integration
 

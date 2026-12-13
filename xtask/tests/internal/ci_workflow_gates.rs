@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn push_proof_binds_checkout_outputs_to_the_actual_gate_step() {
+    let ci = workflow("ci.yml");
+    let plan = job(&ci, "plan");
+    assert_eq!(text(&steps(plan)[0], "id"), "backend-checkout");
+    assert_eq!(
+        text(plan.get("outputs").unwrap(), "backend_commit"),
+        "${{ steps.backend-checkout.outputs.commit }}"
+    );
+    for name in ["rust-gate", "resource-gate", "integration"] {
+        let gate = job(&ci, name);
+        let (i, step) = command(gate, &format!("cargo xtask check ci {name}"));
+        assert_eq!(text(step, "id"), "gate");
+        let backend = &steps(gate)[0];
+        assert!(i > 0 && uses(backend, "actions/checkout@"));
+        assert_eq!(text(backend, "id"), "backend-checkout");
+        assert_eq!(
+            text(backend.get("with").unwrap(), "ref"),
+            "${{ github.event.pull_request.head.sha || github.sha }}"
+        );
+        let outputs = gate.get("outputs").unwrap();
+        assert_eq!(
+            text(outputs, "verified_backend"),
+            "${{ steps.gate.outcome == 'success' && steps.backend-checkout.outputs.commit || 'unverified' }}"
+        );
+        if name != "integration" {
+            assert_eq!(
+                text(outputs, "frontend_commit"),
+                "${{ steps.frontend-checkout.outputs.commit || 'unverified' }}"
+            );
+            let checkout = steps(gate)[..i]
+                .iter()
+                .find(|s| s.get("id").and_then(YamlValue::as_str) == Some("frontend-checkout"))
+                .unwrap();
+            assert!(text(checkout.get("with").unwrap(), "ref").starts_with("${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.preflight_frontend_commit || "));
+        }
+    }
+}
+
+#[test]
 fn edited_pull_requests_keep_consumer_and_security_while_skipping_windows_replay() {
     let ci = workflow("ci.yml");
     assert!(

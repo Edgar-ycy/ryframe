@@ -156,7 +156,7 @@ fn documentation_plan_and_required_recheck_the_event_and_reject_missing_security
         };
         let plan = run(&["plan", "--base-sha", &base]);
         assert!(plan.status.success(), "{plan:?}");
-        let flags = fs::read_to_string(&outputs)
+        let mut flags = fs::read_to_string(&outputs)
             .unwrap()
             .lines()
             .map(|line| {
@@ -166,6 +166,7 @@ fn documentation_plan_and_required_recheck_the_event_and_reject_missing_security
             })
             .collect::<std::collections::BTreeMap<_, _>>();
         assert_eq!(flags.len(), 5);
+        flags.insert("backend_commit".into(), head.clone());
         let mut needs = json!({"plan":{"result":"success","outputs":flags},"security-audit":{"result":"success"}});
         for job in [
             "preflight-python",

@@ -15,6 +15,7 @@ fn options_for(
         .into_iter()
         .map(|(name, enabled)| (name.to_owned(), enabled.to_string()))
         .collect::<BTreeMap<_, _>>();
+    outputs.insert("backend_commit".into(), "a".repeat(40));
     let enabled = |job| plan.contains(&job);
     if enabled(CiJob::Preflight) {
         outputs.extend([
@@ -49,6 +50,15 @@ fn options_for(
     })
     .collect::<BTreeMap<_, _>>();
     needs.get_mut("plan").unwrap().outputs = outputs;
+    if event == RequiredEvent::Push && enabled(CiJob::Preflight) {
+        for name in ["rust-gate", "resource-gate", "integration"] {
+            let proof = &mut needs.get_mut(name).unwrap().outputs;
+            proof.insert("verified_backend".into(), "a".repeat(40));
+            if name != "integration" {
+                proof.insert("frontend_commit".into(), "1".repeat(40));
+            }
+        }
+    }
     if action == Some(RequiredAction::Edited) {
         needs.get_mut("windows-smoke").unwrap().result = RequiredJobResult::Skipped;
     }
@@ -191,6 +201,33 @@ fn required_rejects_failed_or_skipped_python_and_invalid_preflight_source() {
             outputs.remove(key);
         }
         assert!(contains_error(&invalid, "预检前端仓库与精确检出 SHA"));
+    }
+}
+
+#[test]
+fn required_rejects_missing_steps_and_crossed_push_checkouts_even_for_green_jobs() {
+    let plan = ci_plan_for("push", "", &Default::default(), false).unwrap();
+    let base = options_for(RequiredEvent::Push, None, &plan);
+    for (job, key) in [
+        ("plan", "backend_commit"),
+        ("rust-gate", "verified_backend"),
+        ("integration", "verified_backend"),
+        ("resource-gate", "verified_backend"),
+        ("rust-gate", "frontend_commit"),
+        ("resource-gate", "frontend_commit"),
+    ] {
+        for value in [None, Some("unverified".into()), Some("b".repeat(40))] {
+            let mut options = base.clone();
+            let outputs = &mut options.needs.get_mut(job).unwrap().outputs;
+            outputs.remove(key);
+            if let Some(value) = value {
+                outputs.insert(key.into(), value);
+            }
+            assert!(
+                !validate_required_jobs(&options).unwrap().is_empty(),
+                "{job} {key}"
+            );
+        }
     }
 }
 
