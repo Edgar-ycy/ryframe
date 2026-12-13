@@ -22,6 +22,8 @@ struct Fixture {
     server: String,
     frontend_url: String,
     frontend_reservation: Option<std::net::TcpListener>,
+    #[cfg(target_os = "linux")]
+    released_port: Option<u16>,
     process_state: Value,
     calls: Vec<String>,
     fail: Option<String>,
@@ -146,6 +148,8 @@ impl Fixture {
             server: server.into(),
             frontend_url,
             frontend_reservation: Some(listener),
+            #[cfg(target_os = "linux")]
+            released_port: None,
             process_state: json!({"api":"running","worker":"running"}),
             calls: vec![],
             fail: None,
@@ -237,7 +241,16 @@ impl Dependencies for Fixture {
             }
             "settings" => {
                 // 先完成来源、进程和审阅文件核对，交还配置时才释放预约，紧接着由正式入口试绑。
+                // 发布后会再次加载绑定。只等本夹具已交还的端口，故意占用的反例不等待。
+                #[cfg(target_os = "linux")]
+                if let Some(port) = self.released_port {
+                    crate::recovery_ports::wait_for_release(port);
+                }
                 if let Some(listener) = self.frontend_reservation.take() {
+                    #[cfg(target_os = "linux")]
+                    {
+                        self.released_port = Some(listener.local_addr()?.port());
+                    }
                     crate::recovery_ports::release(listener);
                 }
                 Ok(
