@@ -94,7 +94,12 @@ impl<'a, 'scope> Lease<'a, 'scope> {
         self.checkpoint()?;
         self.guards.check()?;
         self.held.boundary()?;
-        let historic = storage_history(self.backend, &self.seed, &self.snapshot["storage"])?;
+        let historic = storage_history(
+            self.backend,
+            &self.seed,
+            &self.snapshot["storage"],
+            &self.snapshot["admission"],
+        )?;
         if historic != self.snapshot["storage_history"] {
             return Err("首次来源导出的原服务登记证明变化".into());
         }
@@ -165,7 +170,7 @@ fn snapshot(
             "admission":record["candidate_admission"],"admission_files":files,"stop_before":record["stop_before"],
             "stop_after":record["after"],"quiescence":record["runtime_evidence"],"runtime_roles":record["runtime_roles"],
             "seed_manifest":admission["service_manifest"],"storage_state":admission["service_state"],"storage":storage,
-            "storage_history":storage_history(backend, seed, storage)?
+            "storage_history":storage_history(backend, seed, storage, &record["candidate_admission"])?
         }),
     )
 }
@@ -230,11 +235,40 @@ fn registry(backend: &Path, snapshot: &Value, data: &Value) -> Result<Value> {
 }
 
 /// 只解析实际历史，不查询当年 PID 活体。
-pub(super) fn storage_history(backend: &Path, seed: &Path, storage: &Value) -> Result<Value> {
-    let history = query::storage_history(backend, seed)?;
-    let selected = document::array(&history, "原 seed 完整历史")?
+fn storage_history(
+    backend: &Path,
+    seed: &Path,
+    storage: &Value,
+    admission: &Value,
+) -> Result<Value> {
+    let original = common::read_bound(backend, admission, "候选导出原准入")?;
+    let tree = &original["admission"]["storage_evidence"]["rustfs_tree"];
+    common::bound_file(backend, tree, "原候选 RustFS 进程树")?;
+    select_storage(&query::storage_history(backend, seed)?, storage, tree)
+}
+
+// 历史只投影四项物理身份；现场还必须单独绑定同代准入的原树收据。
+fn select_storage(history: &Value, storage: &Value, tree: &Value) -> Result<Value> {
+    document::exact(storage, &["rustfs", "redis"], "候选完整存储")?;
+    let mut rustfs = document::exact(
+        &storage["rustfs"],
+        &[
+            "identity",
+            "sha256",
+            "process_receipt",
+            "launch_receipt",
+            "tree",
+        ],
+        "候选 RustFS 身份",
+    )?
+    .clone();
+    if !tree.is_object() || rustfs.remove("tree").as_ref() != Some(tree) {
+        return Err("候选导出 RustFS 进程树与原准入不一致".into());
+    }
+    let physical = json!({"rustfs":rustfs,"redis":storage["redis"]});
+    let selected = document::array(history, "原 seed 完整历史")?
         .iter()
-        .filter(|entry| entry["value"] == *storage)
+        .filter(|entry| entry["value"] == physical)
         .collect::<Vec<_>>();
     let [record] = &selected[..] else {
         return Err("候选导出的物理存储身份未唯一出现在原 seed 代次历史中".into());
@@ -249,6 +283,11 @@ fn guarded_files(
     tools: &Value,
 ) -> Result<BTreeSet<PathBuf>> {
     let mut paths = BTreeSet::new();
+    paths.insert(common::bound_file(
+        backend,
+        &snapshot["storage"]["rustfs"]["tree"],
+        "候选 RustFS 树原件",
+    )?);
     for field in [
         "stop",
         "source_runtime",
@@ -358,8 +397,12 @@ fn check_stop_record(backend: &Path, paths: &Paths, snapshot: &Value, stop: &Val
             &input["service_state"]["path"],
             "候选历史原状态路径",
         )?) != paths.seed.join("state.json")
-        || storage_history(backend, &paths.seed, &snapshot["storage"])?
-            != snapshot["storage_history"]
+        || storage_history(
+            backend,
+            &paths.seed,
+            &snapshot["storage"],
+            &snapshot["admission"],
+        )? != snapshot["storage_history"]
     {
         return Err(" 候选冻结导出没有保留原 seed 的完整登记存储代次".into());
     }
@@ -435,4 +478,40 @@ fn request_databases(value: &Value) -> Result<BTreeMap<&str, &Value>> {
         return Err("候选正式备份只接受原四个分离的实际数据库".into());
     }
     Ok(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_export_matches_unique_physical_history_and_bound_tree() {
+        let tree = json!({"path":"rustfs-tree.json","bytes":7,"sha256":"a".repeat(64)});
+        let record = json!({"value":{"rustfs":{"identity":{"pid":42,"started":"100"},"sha256":"binary",
+            "process_receipt":{"sha256":"process"},"launch_receipt":{"sha256":"launch"}},
+            "redis":{"run_id":"run","port":1234}},"runtime":null});
+        let mut actual = record["value"].clone();
+        actual["rustfs"]["tree"] = tree.clone();
+        let original = actual.clone();
+        let history = json!([record]);
+        assert_eq!(select_storage(&history, &actual, &tree).unwrap(), record);
+        assert_eq!(actual, original);
+        assert!(select_storage(&json!([record, record]), &actual, &tree).is_err());
+        assert!(select_storage(&json!([]), &actual, &tree).is_err());
+        assert!(select_storage(&history, &record["value"], &tree).is_err());
+        for path in [
+            "/rustfs/identity/started",
+            "/rustfs/process_receipt/sha256",
+            "/rustfs/launch_receipt/sha256",
+            "/rustfs/sha256",
+            "/rustfs/tree/sha256",
+            "/redis/run_id",
+        ] {
+            let mut changed = actual.clone();
+            *changed.pointer_mut(path).unwrap() = json!("other");
+            assert!(select_storage(&history, &changed, &tree).is_err(), "{path}");
+        }
+        actual["rustfs"]["unknown"] = json!(true);
+        assert!(select_storage(&history, &actual, &tree).is_err());
+    }
 }
