@@ -215,8 +215,24 @@ fn command_with_stdout(test: &PrefixFixture) -> (PathBuf, Value) {
         .unwrap()
 }
 
+// 收据内含绝对路径。每例在相同路径创建新目录和新文件，只复用只读来源和原始字节。
+fn fresh_evidence(test: &PrefixFixture, pristine: &Files) {
+    let directory = &test.directory;
+    assert_eq!(directory, &test.fixture.local.join("source-prefix"));
+    let previous = tempfile::tempdir_in(&test.fixture.local).unwrap();
+    fs::rename(directory, previous.path().join("previous")).unwrap();
+    previous.close().unwrap();
+    fs::create_dir(directory).unwrap();
+    for (name, bytes) in pristine {
+        fs::write(directory.join(name), bytes).unwrap();
+    }
+    assert_eq!(&files(directory), pristine);
+}
+
 #[test]
 fn incomplete_holes_and_later_target_members_are_never_adopted() {
+    let test = targets_fixture(2);
+    let pristine = files(&test.directory);
     for variant in [
         "hole",
         "empty-tail",
@@ -224,7 +240,8 @@ fn incomplete_holes_and_later_target_members_are_never_adopted() {
         "unknown",
         "later-raw",
     ] {
-        let test = targets_fixture(2);
+        fresh_evidence(&test, &pristine);
+        inspect(&test).unwrap();
         match variant {
             "hole" => fs::rename(
                 test.directory.join("before-target-shared.json"),
@@ -333,8 +350,11 @@ fn target_prefix_rejects_owner_drift_even_with_fully_rebound_triad() {
 
 #[test]
 fn target_prefix_rejects_wrong_commands_duplicate_references_and_schema_drift() {
+    let test = targets_fixture(2);
+    let pristine = files(&test.directory);
     for variant in ["command", "duplicate", "schema"] {
-        let test = targets_fixture(2);
+        fresh_evidence(&test, &pristine);
+        inspect(&test).unwrap();
         let (name, mut command) = command_with_stdout(&test);
         if variant == "schema" {
             let path = test.directory.join("before-target-shared.json");
@@ -531,6 +551,8 @@ fn next_inventory_is_bound_without_promoting_the_unsealed_target_or_writing() {
 
 #[test]
 fn next_inventory_rejects_missing_wrong_or_ownership_tail_evidence_without_writes() {
+    let (test, command_name) = next_inventory_fixture();
+    let pristine = files(&test.directory);
     for variant in [
         "missing-raw",
         "missing-command",
@@ -544,9 +566,16 @@ fn next_inventory_rejects_missing_wrong_or_ownership_tail_evidence_without_write
         "owner-whole",
         "unknown",
     ] {
-        let (test, command_name) = next_inventory_fixture();
+        fresh_evidence(&test, &pristine);
+        database::inspect_failed_next_inventory(
+            &test.storage(),
+            &test.directory,
+            &test.source(),
+            &Verifier::new(&test, false),
+        )
+        .unwrap();
         let raw = test.directory.join("before-target-shared.json");
-        let command_path = test.directory.join(command_name);
+        let command_path = test.directory.join(&command_name);
         match variant {
             "missing-raw" => fs::remove_file(&raw).unwrap(),
             "missing-command" => fs::remove_file(&command_path).unwrap(),
