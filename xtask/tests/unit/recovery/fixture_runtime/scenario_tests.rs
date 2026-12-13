@@ -167,23 +167,29 @@ impl Fixture {
     }
     fn execute(&mut self, operation: &str) -> Result<Value> {
         let request = self.request(operation);
-        // 构造夹具期间持续持有端口，直到交给真实端口核验，避免提前释放后被其他临时监听器复用。
-        drop(self.frontend_reservation.take());
         execution::execute(self, &request)
     }
     fn bind_fresh(&mut self) -> Value {
         assert!(self.frontend_reservation.is_some());
         let result = self.execute("bind");
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         let result = {
             let mut result = result;
-            let occupied =
-                std::io::Error::from_raw_os_error(rustix::io::Errno::ADDRINUSE.raw_os_error());
+            #[cfg(target_os = "linux")]
+            let codes = [rustix::io::Errno::ADDRINUSE.raw_os_error()];
+            // Windows 独占绑定冲突可能返回 WSAEACCES 或 WSAEADDRINUSE。
+            #[cfg(windows)]
+            let codes = [10013, 10048];
             for _ in 0..2 {
                 let Err(error) = &result else { break };
                 let port = url::Url::parse(&self.frontend_url).unwrap().port().unwrap();
                 // 正式端口检查返回完整诊断，仅重选释放预约后被占用的这一端口。
-                if error.to_string() != format!("资源端口 {port} 仍被占用或无法核验：{occupied}")
+                let message = error.to_string();
+                if self.frontend_reservation.is_some()
+                    || !codes.iter().any(|&code| {
+                        let occupied = std::io::Error::from_raw_os_error(code);
+                        message == format!("资源端口 {port} 仍被占用或无法核验：{occupied}")
+                    })
                 {
                     break;
                 }
@@ -263,9 +269,13 @@ impl Dependencies for Fixture {
                 self.process_state["worker"] = json!("running");
                 Ok(json!("running"))
             }
-            "settings" => Ok(
-                json!({"app":{"host":"127.0.0.1","port":19001},"scope_id":"fixture-source","cors":{"allow_origins":[self.frontend_url]}}),
-            ),
+            "settings" => {
+                // 先完成来源、进程和审阅文件核对，交还配置时才释放预约，紧接着由正式入口试绑。
+                drop(self.frontend_reservation.take());
+                Ok(
+                    json!({"app":{"host":"127.0.0.1","port":19001},"scope_id":"fixture-source","cors":{"allow_origins":[self.frontend_url]}}),
+                )
+            }
             "limits" => Ok(
                 json!({"capacity":100,"window_secs":1,"api_limits":{"POST /api/v1/auth/login":7},"api_window_secs":30}),
             ),
