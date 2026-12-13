@@ -1,4 +1,6 @@
 //! API 交接中断后只读比对初始化像。绝不把发生过启动的现场登记为 fresh。
+#[path = "archive.rs"]
+mod archive;
 use super::{Registration, common, disjoint, document};
 use crate::{
     Result,
@@ -10,6 +12,7 @@ use crate::{
         full_stack::worker::{RoleGuard, controller, role::Role},
     },
 };
+pub(super) use archive::Closure;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,

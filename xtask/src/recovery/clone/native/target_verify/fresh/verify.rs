@@ -23,6 +23,7 @@ use std::{collections::BTreeMap, path::Path};
 
 pub(crate) fn execute(
     incident_request: Option<&Path>,
+    close: bool,
     backend: &Path,
     workspace: &Path,
     observation: &Path,
@@ -42,6 +43,18 @@ pub(crate) fn execute(
     disjoint(observation, workspace)?;
     disjoint(observation, &registration.storage)?;
     let descriptor = common::binding(&registration.target.join("initialized.json"))?;
+    let closure = if close {
+        Some(incident::Closure::load(
+            backend,
+            incident_request.ok_or("缺少原事故比对绑定")?,
+        )?)
+    } else {
+        None
+    };
+    let incident_request = closure
+        .as_ref()
+        .map(|c| c.request.as_path())
+        .or(incident_request);
     let incident = incident_request
         .map(|path| Incident::open(backend, path, &registration, &descriptor, observation))
         .transpose()?;
@@ -61,7 +74,7 @@ pub(crate) fn execute(
             incident.as_ref(),
         )
     });
-    let result = combine(control.finish(result), scope.assert_unchanged());
+    let result = combine(result, scope.assert_unchanged());
     let result = result.and_then(|(value, protected, temporary, parent_inputs)| {
         published_inputs.check()?;
         parent_inputs.check()?;
@@ -83,7 +96,14 @@ pub(crate) fn execute(
         }
         Ok(value)
     });
-    finish(observation, result).and_then(|value| Ok(json!({"status":value["status"],
+    if let Some(closure) = closure {
+        let verified = finish(observation, result)?;
+        control.check()?;
+        registration.check(true)?;
+        let incident = incident.ok_or("缺少受保护的事故原件")?;
+        return control.finish(closure.archive(backend, observation, incident, &verified));
+    }
+    finish(observation, control.finish(result)).and_then(|value| Ok(json!({"status":value["status"],
         "registration":registration.binding,"observation":common::binding(&observation.join("verify.json"))?,
         "restore_qualified":false})))
 }

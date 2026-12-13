@@ -84,6 +84,8 @@ fn interrupted_api_verification_requires_a_distinct_request_and_output() {
             })
         )))
     ));
+    args[6] = "close-incident";
+    assert!(parse_command(&args).is_ok());
     args[6] = "verify";
     assert!(parse_command(&args).is_err());
     args[6] = "verify-incident";
