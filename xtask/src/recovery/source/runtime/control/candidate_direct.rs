@@ -384,6 +384,11 @@ impl<'a, T: Transport + Sync> Frame<'a, T> {
         self.locks.check(selection)?;
         selection.check()?;
         self.protected.check()?;
+        self.check_live_inputs()
+    }
+
+    fn check_live_inputs(&self) -> Result<()> {
+        let selection = self.selection;
         self.verified.admission.check_current_inputs()?;
         for name in ["api_configuration", "worker_configuration"] {
             let expected = &selection.intent[name];

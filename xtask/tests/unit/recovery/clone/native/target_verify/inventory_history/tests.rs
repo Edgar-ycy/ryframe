@@ -303,6 +303,48 @@ fn held_inputs_block_windows_writes_or_detect_unix_content_drift() {
     }
 }
 
+#[cfg(all(windows, test))]
+#[test]
+fn held_digest_is_local_to_one_observation_and_rechecks_original_identity() -> Result<()> {
+    use crate::recovery::clone::native::{
+        digest::{self, held},
+        target_verify::guard::Inputs,
+    };
+    use std::sync::Arc;
+    let base = crate::workspace::root_dir().join(".local-tests");
+    fs::create_dir_all(&base)?;
+    let dir = tempfile::tempdir_in(base)?;
+    let file = dir.path().join("original.exe");
+    let other = dir.path().join("other.exe");
+    fs::write(&file, b"original")?;
+    fs::write(&other, b"first")?;
+    let original = digest::file(&file)?;
+    let inputs = Arc::new(Inputs::open([file.clone()])?);
+    let result = held::observe(inputs.clone(), || -> Result<()> {
+        assert_eq!(digest::file(&file)?, original);
+        assert!(fs::write(&file, b"replaced").is_err());
+        assert!(fs::remove_file(&file).is_err());
+        let previous = digest::file(&other)?;
+        fs::write(&other, b"second")?;
+        assert_ne!(digest::file(&other)?, previous);
+        assert!(held::observe(inputs.clone(), || Ok(())).is_err());
+        let parallel = inputs.clone();
+        assert!(
+            std::thread::spawn(move || held::observe(parallel, || Ok(())).is_ok())
+                .join()
+                .unwrap()
+        );
+        Err("模拟只读观察失败".into())
+    });
+    assert!(result.is_err());
+    held::observe(inputs.clone(), || inputs.check_identities())?;
+    inputs.check()?;
+    drop(inputs);
+    fs::write(&file, b"replaced")?;
+    assert_ne!(digest::file(&file)?, original);
+    Ok(())
+}
+
 #[test]
 fn operation_has_strict_fields_types_and_safe_diagnostics() {
     let fixture = Fixture::new();

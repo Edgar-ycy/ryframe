@@ -174,8 +174,25 @@ impl<'a> StoppedCandidate<'a> {
 
     pub(in crate::recovery) fn checkpoint(&self) -> Result<()> {
         let selection = self.frame.selection;
-        self.frame.check()?;
-        self.protected.check()?;
+        #[cfg(windows)]
+        {
+            // 原封口、准入及两组影像在首尾验证完整摘要，窗口内同时复核句柄和路径。
+            self.frame.locks.check(selection)?;
+            super::continuation::unchanged(selection)?;
+            if super::directory_identity(selection.backend, &selection.generation)?
+                != selection.generation_identity
+            {
+                return Err("候选 STOP 的原代次目录变化".into());
+            }
+            self.frame.protected.check_identities()?;
+            self.protected.check_identities()?;
+            self.frame.check_live_inputs()?;
+        }
+        #[cfg(not(windows))]
+        {
+            self.frame.check()?;
+            self.protected.check()?;
+        }
         if owner_observation(&selection.closeout)?.is_some() {
             return Err("原 STOP 账本出现其他控制器".into());
         }
@@ -201,6 +218,11 @@ impl<'a> StoppedCandidate<'a> {
 
     pub(in crate::recovery) fn boundary(&self) -> Result<()> {
         let selection = self.frame.selection;
+        #[cfg(windows)]
+        {
+            self.frame.check()?;
+            self.protected.check()?;
+        }
         self.checkpoint()?;
         self.frame.scope.assert_unchanged()?;
         if ledger::read_passed(selection, self.descriptor)? != self.stage_state
@@ -217,7 +239,13 @@ impl<'a> StoppedCandidate<'a> {
             return Err("原候选 STOP 账本或完整角色退出归档变化".into());
         }
         self.observe_storage()?;
-        self.checkpoint()
+        self.checkpoint()?;
+        #[cfg(windows)]
+        {
+            self.protected.check()?;
+            self.frame.check()?;
+        }
+        Ok(())
     }
 }
 

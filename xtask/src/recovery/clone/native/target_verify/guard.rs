@@ -201,17 +201,9 @@ impl Inputs {
     #[cfg(windows)]
     pub(in crate::recovery) fn file_digest(&self, path: &Path) -> Result<digest::FileDigest> {
         if !crate::recovery::runtime::dataset_authority::reads::is_active()
-            && let Some(entry) = self
-                .entries
-                .iter()
-                .find(|entry| entry.path.as_os_str() == path.as_os_str())
-            && let Some(sha256) = &entry.sha256
+            && let Some(value) = digest::held::HeldDigests::lookup(self, path)?
         {
-            entry.check_identity()?;
-            return Ok(digest::FileDigest {
-                bytes: entry.identity.bytes,
-                sha256: sha256.clone(),
-            });
+            return Ok(value);
         }
         digest::file(path)
     }
@@ -564,4 +556,23 @@ fn handle_identity(handle: &Handle, directory: bool) -> Result<Identity> {
 #[cfg(not(any(windows, unix)))]
 fn handle_identity(_handle: &Handle, _directory: bool) -> Result<Identity> {
     Err("当前平台不能核验目标保护输入的内核身份".into())
+}
+
+#[cfg(windows)]
+impl digest::held::HeldDigests for Inputs {
+    fn lookup(&self, path: &Path) -> Result<Option<digest::FileDigest>> {
+        if let Some(entry) = self
+            .entries
+            .iter()
+            .find(|entry| entry.path.as_os_str() == path.as_os_str())
+            && let Some(sha256) = &entry.sha256
+        {
+            entry.check_identity()?;
+            return Ok(Some(digest::FileDigest {
+                bytes: entry.identity.bytes,
+                sha256: sha256.clone(),
+            }));
+        }
+        Ok(None)
+    }
 }

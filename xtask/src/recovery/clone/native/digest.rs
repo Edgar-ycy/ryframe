@@ -21,6 +21,12 @@ pub(crate) fn plan_hash(value: &Value) -> Result<String> {
 }
 
 pub(crate) fn file(path: &Path) -> Result<FileDigest> {
+    #[cfg(windows)]
+    if !crate::recovery::runtime::dataset_authority::reads::is_active()
+        && let Some(digest) = held::lookup(path)?
+    {
+        return Ok(digest);
+    }
     let stream = open(path)?;
     let mut reader = BufReader::new(stream);
     let mut digest = Sha256::new();
@@ -201,4 +207,52 @@ pub(crate) fn linked(metadata: &fs::Metadata) -> bool {
 #[cfg(not(windows))]
 pub(crate) fn linked(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
+}
+
+#[cfg(windows)]
+pub(in crate::recovery) mod held {
+    //! 仅在当前线程的单次受保护观察中查询已经持有的文件。未命中仍从文件读取。
+    use std::{cell::RefCell, path::Path, sync::Arc};
+
+    use super::FileDigest;
+    use crate::Result;
+
+    pub(in crate::recovery) trait HeldDigests: Send + Sync {
+        fn lookup(&self, path: &Path) -> Result<Option<FileDigest>>;
+    }
+
+    thread_local! {
+        static ACTIVE: RefCell<Option<Arc<dyn HeldDigests>>> = const { RefCell::new(None) };
+    }
+
+    struct Reset;
+
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            ACTIVE.with(|slot| {
+                slot.replace(None);
+            });
+        }
+    }
+
+    pub(in crate::recovery) fn observe<T>(
+        inputs: Arc<dyn HeldDigests>,
+        read: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        ACTIVE.with(|slot| {
+            if slot.borrow().is_some() {
+                return Err("受保护的摘要观察不允许嵌套".into());
+            }
+            slot.replace(Some(inputs));
+            let _reset = Reset;
+            read()
+        })
+    }
+
+    pub(super) fn lookup(path: &Path) -> Result<Option<FileDigest>> {
+        ACTIVE.with(|slot| match slot.borrow().as_ref() {
+            Some(held) => held.lookup(path),
+            None => Ok(None),
+        })
+    }
 }

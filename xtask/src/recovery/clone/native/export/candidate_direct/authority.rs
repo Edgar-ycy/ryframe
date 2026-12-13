@@ -33,6 +33,8 @@ pub(super) struct Lease<'a, 'scope> {
     tools: Value,
     private_environment: BTreeMap<String, String>,
     guards: Inputs,
+    #[cfg(windows)]
+    storage_tools: std::sync::Arc<Inputs>,
 }
 
 impl<'a, 'scope> Lease<'a, 'scope> {
@@ -67,7 +69,11 @@ impl<'a, 'scope> Lease<'a, 'scope> {
         let selected = selected(&verified.selected, &verified.configuration)?;
         let snapshot = snapshot(backend, stop, record, &admission, &storage)?;
         let guards = Inputs::open(guarded_files(backend, &snapshot, &selected, &tools)?)?;
+        #[cfg(windows)]
+        let storage_tools = std::sync::Arc::new(held_storage_tools(backend, &admission, &storage)?);
         let lease = Self {
+            #[cfg(windows)]
+            storage_tools,
             backend,
             seed,
             snapshot,
@@ -83,8 +89,15 @@ impl<'a, 'scope> Lease<'a, 'scope> {
 
     pub(super) fn checkpoint(&self) -> Result<()> {
         self.guards.checkpoint()?;
-        self.held.checkpoint()?;
-        if self.held.observe_storage()? != self.snapshot["storage"] {
+        // observe_storage 自带原 STOP 的前后检查，此处不重复前置检查。
+        #[cfg(windows)]
+        let observed = crate::recovery::clone::native::digest::held::observe(
+            self.storage_tools.clone(),
+            || self.held.observe_storage(),
+        )?;
+        #[cfg(not(windows))]
+        let observed = self.held.observe_storage()?;
+        if observed != self.snapshot["storage"] {
             return Err("候选导出读取期间原 RustFS 或 Redis 实际代次变化".into());
         }
         self.guards.checkpoint()
@@ -93,6 +106,8 @@ impl<'a, 'scope> Lease<'a, 'scope> {
     pub(super) fn boundary(&self) -> Result<()> {
         self.checkpoint()?;
         self.guards.check()?;
+        #[cfg(windows)]
+        self.storage_tools.check()?;
         self.held.boundary()?;
         let historic = storage_history(
             self.backend,
@@ -274,6 +289,40 @@ fn select_storage(history: &Value, storage: &Value, tree: &Value) -> Result<Valu
         return Err("候选导出的物理存储身份未唯一出现在原 seed 代次历史中".into());
     };
     Ok((*record).clone())
+}
+
+#[cfg(windows)]
+fn held_storage_tools(backend: &Path, admission: &Value, storage: &Value) -> Result<Inputs> {
+    let runtime = common::read_bound(
+        backend,
+        &admission["admission"]["storage_evidence"]["redis_runtime"],
+        "候选原 Redis 运行收据",
+    )?;
+    let launch = common::read_bound(backend, &runtime["launch"], "候选原 Redis 启动请求")?;
+    let tool = &storage["redis"]["tool"];
+    if launch["request"]["tool"] != *tool {
+        return Err("候选持有的 Redis 工具不同于原启动登记".into());
+    }
+    let redis = PathBuf::from(document::text(&tool["path"], "Redis 映像")?);
+    let parent = redis.parent().ok_or("Redis 映像缺少父目录")?;
+    let mut files = vec![
+        PathBuf::from(document::text(
+            &launch["coordinator"]["path"],
+            "Redis 监督器",
+        )?),
+        PathBuf::from(document::text(
+            &storage["rustfs"]["identity"]["executable"],
+            "RustFS 映像",
+        )?),
+        redis.clone(),
+    ];
+    for name in document::object(&tool["dlls"], "Redis 依赖库")?.keys() {
+        if Path::new(name).file_name() != Some(std::ffi::OsStr::new(name)) {
+            return Err("Redis 依赖库必须使用单个文件名".into());
+        }
+        files.push(parent.join(name));
+    }
+    Inputs::open(files)
 }
 
 fn guarded_files(
