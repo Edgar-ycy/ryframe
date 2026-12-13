@@ -225,7 +225,7 @@ fn runtime_new_plans_reject_secrets_unknown_fields_and_unconfirmed_results() {
             "control-database",
             json!({"databases":[{"key":"shared-control","kind":"private-source-secret"}]}),
         ),
-        ("receipt-fields", json!({"recovered":1})),
+        ("receipt-fields", json!({"recovered":true})),
         ("failed-entries", json!({"extra":"private-source-secret"})),
     ] {
         let (status, response) = invoke(&json!({"operation":"producer-ready","write":false,

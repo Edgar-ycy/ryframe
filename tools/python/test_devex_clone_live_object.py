@@ -18,17 +18,6 @@ from restore_reference_io import ExternalTools
 from test_devex_clone_capture import ObjectReads
 
 
-def same_logical_path(left: Path, right: Path) -> bool:
-    """比较普通路径与 Windows 扩展路径，使模拟链接与实际文件系统调用命中同一资源。"""
-    def logical(value: Path) -> str:
-        text = os.fspath(value)
-        if text.startswith("\\\\?\\"):
-            text = text[4:]
-        return os.path.normcase(os.path.normpath(text))
-
-    return logical(left) == logical(right)
-
-
 class CurrentObjects(ObjectReads):
     def __init__(self):
         super().__init__()

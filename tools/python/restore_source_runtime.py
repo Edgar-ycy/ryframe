@@ -221,10 +221,6 @@ def _producer_bindings(directory: Path) -> dict:
     return _runtime_policy("producer-bindings", backend=str(_evidence_backend(directory)), directory=str(directory))
 
 
-def receipt_fields(*, recovered=False) -> set[str]:
-    return set(_runtime_policy("receipt-fields", recovered=recovered))
-
-
 def _source_runtime_receipt(
     directory: Path,
     facts: dict,

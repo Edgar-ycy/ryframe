@@ -45,7 +45,3 @@ def validate_current_review_tools(review: dict) -> dict:
 def validated_recorded_review_tools(review: dict) -> dict:
     """只验证已发布预检收据的冻结工具，不声称当前本机工具仍可用。"""
     return copy.deepcopy(_preflight_binding(review))
-
-
-def validate_preflight_successor(previous: dict, review: dict) -> None:
-    environment_native("preflight-successor", {"previous": previous, "review": review})
