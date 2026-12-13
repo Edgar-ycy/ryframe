@@ -125,6 +125,10 @@ fn release_requirements_bind_both_workflows_to_the_tag() {
     assert_eq!(requirements.len(), 2);
     assert_eq!(requirements[0].workflow, "ci.yml");
     assert_eq!(requirements[1].workflow, "extended-ci.yml");
+    assert!(requirements[0].jobs.iter().any(|j| j == "Preflight Python"));
+    for name in ["Extended Plan", "Extended Required"] {
+        assert!(requirements[1].jobs.iter().any(|j| j == name));
+    }
     assert!(
         requirements[1]
             .jobs

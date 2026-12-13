@@ -2,9 +2,80 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 use super::{
     check::TaskExecutor,
-    ci::{CiJob, ci_execution_plan_for, ci_plan_for, plan_outputs, validate_required_jobs},
+    ci::{
+        CiJob, ci_execution_plan_for, ci_plan_for, plan_outputs,
+        validate_required_jobs as validate_expected,
+    },
     cli::{RequiredAction, RequiredEvent, RequiredJobResult, RequiredNeed, RequiredOptions},
 };
+
+fn validate_required_jobs(options: &RequiredOptions) -> crate::Result<Vec<String>> {
+    let action = options.action.map(RequiredAction::as_str).unwrap_or("");
+    let expected = ci_plan_for(options.event.as_str(), action, &Default::default(), false)?;
+    validate_expected(options, &expected, &"a".repeat(40), &"a".repeat(40))
+}
+
+#[test]
+fn isolated_tests_require_exact_scope_sources_and_all_selected_results() {
+    let jobs = [CiJob::Preflight, CiJob::RustGate];
+    let head = "a".repeat(40);
+    let full = ci_plan_for("push", "", &Default::default(), false).unwrap();
+    for (event, action) in [
+        (RequiredEvent::Push, None),
+        (RequiredEvent::PullRequest, Some(RequiredAction::Opened)),
+    ] {
+        let mut base = options_for(event, action, &jobs);
+        let source = if event == RequiredEvent::PullRequest {
+            "c".repeat(40)
+        } else {
+            head.clone()
+        };
+        base.needs
+            .get_mut("rust-gate")
+            .unwrap()
+            .outputs
+            .insert("verified_backend".into(), source.clone());
+        let valid = |candidate: &RequiredOptions| {
+            validate_expected(candidate, &jobs, &head, &source)
+                .unwrap()
+                .is_empty()
+        };
+        assert!(valid(&base));
+        assert!(
+            !validate_expected(&base, &jobs, &"b".repeat(40), &source)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            !validate_expected(&base, &full, &head, &source)
+                .unwrap()
+                .is_empty()
+        );
+        for (name, need) in &base.needs {
+            let mut missing = base.clone();
+            missing.needs.remove(name);
+            assert!(!valid(&missing));
+            for result in [
+                RequiredJobResult::Skipped,
+                RequiredJobResult::Cancelled,
+                RequiredJobResult::Failure,
+                RequiredJobResult::Success,
+            ] {
+                let mut changed = base.clone();
+                changed.needs.get_mut(name).unwrap().result = result;
+                assert_eq!(valid(&changed), result == need.result);
+            }
+        }
+        let mut wrong = base.clone();
+        wrong
+            .needs
+            .get_mut("rust-gate")
+            .unwrap()
+            .outputs
+            .insert("verified_backend".into(), "b".repeat(40));
+        assert!(!valid(&wrong));
+    }
+}
 
 fn options_for(
     event: RequiredEvent,
@@ -50,8 +121,11 @@ fn options_for(
     })
     .collect::<BTreeMap<_, _>>();
     needs.get_mut("plan").unwrap().outputs = outputs;
-    if event == RequiredEvent::Push && enabled(CiJob::Preflight) {
+    if enabled(CiJob::Preflight) {
         for name in ["rust-gate", "resource-gate", "integration"] {
+            if needs[name].result != RequiredJobResult::Success {
+                continue;
+            }
             let proof = &mut needs.get_mut(name).unwrap().outputs;
             proof.insert("verified_backend".into(), "a".repeat(40));
             if name != "integration" {
@@ -261,6 +335,14 @@ fn fixed_and_dynamic_plans_preserve_shared_planner_invariants() {
         .insert("integration".into(), "false".into());
     assert!(contains_error(&push, "同一 CI 计划器"));
 
+    let dispatch = options_for(RequiredEvent::WorkflowDispatch, None, &full);
+    assert!(validate_required_jobs(&dispatch).unwrap().is_empty());
+    let limited = options_for(
+        RequiredEvent::WorkflowDispatch,
+        None,
+        &[CiJob::Preflight, CiJob::RustGate],
+    );
+    assert!(!validate_required_jobs(&limited).unwrap().is_empty());
     let mut dynamic = options_for(
         RequiredEvent::PullRequest,
         Some(RequiredAction::Synchronize),

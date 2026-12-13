@@ -385,6 +385,7 @@ fn job_for_command(command: &CiCommand) -> Result<CiJob> {
         | CiCommand::FullStackConfig(_)
         | CiCommand::FrontendSource(_)
         | CiCommand::Required(_)
+        | CiCommand::ExtendedRequired(_)
         | CiCommand::Security(_) => Err("该 CI 子命令不是独立 GitHub job 任务".into()),
     }
 }

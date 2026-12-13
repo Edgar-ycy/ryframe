@@ -18,7 +18,7 @@ struct Document {
     needs: BTreeMap<String, RequiredNeedDocument>,
 }
 
-pub(super) fn read(input: &str) -> Result<RequiredOptions, CliError> {
+fn read_input(input: &str) -> Result<Vec<u8>, CliError> {
     if !Path::new(input).is_absolute() {
         return Err(CliError::new("--input 必须是绝对 JSON 文件路径"));
     }
@@ -32,8 +32,24 @@ pub(super) fn read(input: &str) -> Result<RequiredOptions, CliError> {
             ))
         })?;
     if bytes.is_empty() || bytes.len() as u64 > LIMIT {
-        return Err(CliError::new(INVALID));
+        return Err(CliError::new(
+            "Required 输入必须是非空且不超过 1 MiB 的 JSON",
+        ));
     }
+    Ok(bytes)
+}
+
+pub(super) fn read_extended(
+    input: &str,
+) -> Result<BTreeMap<String, super::RequiredNeed>, CliError> {
+    let bytes = read_input(input)?;
+    let invalid = || CliError::new("Extended Required 输入必须是无重复键的 needs JSON 对象");
+    super::parse_required_needs(std::str::from_utf8(&bytes).map_err(|_| invalid())?)
+        .map_err(|_| invalid())
+}
+
+pub(super) fn read(input: &str) -> Result<RequiredOptions, CliError> {
+    let bytes = read_input(input)?;
     let document: Document = serde_json::from_slice(&bytes).map_err(|_| CliError::new(INVALID))?;
     let event = RequiredEvent::parse(&document.event)?;
     let action = RequiredAction::parse(event, document.action.as_deref())?;

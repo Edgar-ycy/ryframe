@@ -308,6 +308,44 @@ fn git(root: &std::path::Path, arguments: &[&str]) -> String {
 }
 
 #[test]
+fn independent_test_range_checks_real_git_modes_ancestry_and_mixed_inputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init", "--quiet"]);
+    let commit = || {
+        git(root, &["add", "-A"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=CI",
+                "-c",
+                "user.email=ci@example.invalid",
+                "commit",
+                "-qm",
+                "fixture",
+            ],
+        );
+        git(root, &["rev-parse", "HEAD"])
+    };
+    let path = root.join("xtask/tests/internal/doctor.rs");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "#[test] fn first() {}").unwrap();
+    let base = commit();
+    fs::write(&path, "#[test] fn second() {}").unwrap();
+    let tests = commit();
+    let check = |a: &str, b: &str| ci::independent::compare(root, a, b).unwrap();
+    assert!(check(&base, &tests));
+    assert!(!check(&tests, &base));
+    assert!(!check(&tests, &tests));
+    fs::write(root.join("Cargo.toml"), "[workspace]").unwrap();
+    let mixed = commit();
+    assert!(!check(&base, &mixed));
+    fs::rename(path, root.join("xtask/tests/internal/child_environment.rs")).unwrap();
+    assert!(!check(&mixed, &commit()));
+}
+
+#[test]
 fn prose_range_rejects_example_runtime_mixed_and_renamed_inputs() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

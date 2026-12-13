@@ -272,6 +272,7 @@ pub(crate) enum CiCommand {
     FrontendSource(FrontendSourceOptions),
     FullStackConfig(FullStackConfigOptions),
     Required(RequiredOptions),
+    ExtendedRequired(BTreeMap<String, RequiredNeed>),
     Security(SecurityCommand),
 }
 
@@ -352,6 +353,7 @@ pub(crate) struct DeploymentOptions {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RequiredEvent {
+    WorkflowDispatch,
     Push,
     PullRequest,
 }
@@ -370,7 +372,10 @@ impl RequiredAction {
         value: Option<&str>,
     ) -> Result<Option<Self>, CliError> {
         match (event, value.unwrap_or_default()) {
-            (RequiredEvent::Push, "") => Ok(None),
+            (RequiredEvent::Push | RequiredEvent::WorkflowDispatch, "") => Ok(None),
+            (RequiredEvent::WorkflowDispatch, _) => {
+                Err(CliError::new("手动全量事件不得提供 --action"))
+            }
             (RequiredEvent::Push, _) => Err(CliError::new("push 事件不得提供 --action")),
             (RequiredEvent::PullRequest, "opened") => Ok(Some(Self::Opened)),
             (RequiredEvent::PullRequest, "synchronize") => Ok(Some(Self::Synchronize)),
@@ -400,13 +405,17 @@ impl RequiredEvent {
         match value {
             "push" => Ok(Self::Push),
             "pull_request" => Ok(Self::PullRequest),
-            _ => Err(CliError::new("--event 只允许 push 或 pull_request")),
+            "workflow_dispatch" => Ok(Self::WorkflowDispatch),
+            _ => Err(CliError::new(
+                "--event 只允许 push、pull_request 或 workflow_dispatch",
+            )),
         }
     }
 
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Push => "push",
+            Self::WorkflowDispatch => "workflow_dispatch",
             Self::PullRequest => "pull_request",
         }
     }

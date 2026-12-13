@@ -4,12 +4,13 @@ on:
   push:
     branches: [ main ]
     tags: [ "v*.*.*" ]
+  workflow_dispatch:
   pull_request:
     branches: [ main ]
     types: [ opened, synchronize, reopened, edited ]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.run_id || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -227,7 +228,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: ${{ steps.frontend-ref.outputs.repository }}
-          ref: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.preflight_frontend_commit || steps.frontend-ref.outputs.ref }}
+          ref: ${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && needs.plan.outputs.preflight_frontend_commit || steps.frontend-ref.outputs.ref }}
           path: frontend
 
       - name: 安装 Node.js
@@ -376,7 +377,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: ${{ steps.contract-frontend-ref.outputs.repository || steps.resource-frontend-ref.outputs.repository }}
-          ref: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.preflight_frontend_commit || steps.contract-frontend-ref.outputs.ref || steps.resource-frontend-ref.outputs.ref }}
+          ref: ${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && needs.plan.outputs.preflight_frontend_commit || steps.contract-frontend-ref.outputs.ref || steps.resource-frontend-ref.outputs.ref }}
           path: frontend
 
       - name: 安装 Node.js

@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn extended_scope_preserves_matrix_and_recomputes_every_required_job() {
+    for file in ["ci.yml", "extended-ci.yml"] {
+        let flow = workflow(file);
+        assert!(flow.get("on").unwrap().get("workflow_dispatch").is_some());
+        assert!(text(flow.get("concurrency").unwrap(), "group").contains("github.run_id"));
+        let required = if file == "ci.yml" {
+            "required"
+        } else {
+            "extended-required"
+        };
+        for name in ["plan", required] {
+            let step = &steps(job(&flow, name))[0];
+            assert!(uses(step, "actions/checkout@"));
+            assert_eq!(
+                step.get("with").unwrap().get("fetch-depth"),
+                Some(&YamlValue::Integer(0))
+            );
+        }
+    }
+    let flow = workflow("extended-ci.yml");
+    assert!(job(&flow, "full-stack-e2e").get("if").is_none());
+    assert_eq!(
+        text(job(&flow, "devex-cgroup"), "if"),
+        "${{ needs.plan.outputs.extended_cgroup == 'true' }}"
+    );
+    let required = job(&flow, "extended-required");
+    assert_eq!(text(required, "if"), "${{ always() }}");
+    let names = required.get("needs").unwrap().as_sequence().unwrap();
+    assert!(names.iter().map(|v| v.as_str().unwrap()).eq([
+        "plan",
+        "devex-cgroup",
+        "full-stack-e2e"
+    ]));
+    let last = steps(required).last().unwrap();
+    assert_eq!(text(last, "run"), "${{ toJSON(needs) }}");
+    assert_eq!(
+        text(last, "shell"),
+        r#"cargo xtask check ci extended-required --input "{0}""#
+    );
+}
+
+#[test]
 fn push_proof_binds_checkout_outputs_to_the_actual_gate_step() {
     let ci = workflow("ci.yml");
     let plan = job(&ci, "plan");
@@ -53,7 +95,7 @@ fn push_proof_binds_checkout_outputs_to_the_actual_gate_step() {
             assert_eq!(
                 text(inputs, "ref"),
                 format!(
-                    "${{{{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.preflight_frontend_commit || {fallback} }}}}"
+                    "${{{{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && needs.plan.outputs.preflight_frontend_commit || {fallback} }}}}"
                 )
             );
         }

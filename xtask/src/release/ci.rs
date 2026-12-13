@@ -128,6 +128,7 @@ pub(crate) fn requirements(options: &ReleaseCiEvidenceOptions) -> [Requirement; 
             sha: options.backend_sha.as_str().to_owned(),
             jobs: [
                 "Plan & Preflight",
+                "Preflight Python",
                 "Rust Gate",
                 "Resource & Contract Gate",
                 "MySQL 8.0.46, Redis 7.4.9 & AWS-LC TLS Integration",
@@ -148,6 +149,8 @@ pub(crate) fn requirements(options: &ReleaseCiEvidenceOptions) -> [Requirement; 
                 "Real API MySQL Redis full-stack build",
                 "Generated business crate data migration build",
                 "Linux DevEx Cgroup Memory",
+                "Extended Plan",
+                "Extended Required",
             ]
             .into_iter()
             .map(str::to_owned)

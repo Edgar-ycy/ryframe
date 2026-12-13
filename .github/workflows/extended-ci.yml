@@ -33,7 +33,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.run_id || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -49,14 +49,46 @@ env:
   GIT_CONFIG_VALUE_0: main
 
 jobs:
+  plan:
+    name: Extended Plan
+    outputs:
+      backend_commit: ${{ steps.checkout.outputs.commit }}
+      extended_cgroup: ${{ steps.plan.outputs.extended_cgroup }}
+      extended_full_stack: ${{ steps.plan.outputs.extended_full_stack }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 检出后端完整历史
+        id: checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
+        with:
+          toolchain: "1.100.0"
+
+      - name: 计算扩展门禁范围
+        id: plan
+        run: >-
+          cargo xtask check ci plan
+          --base-sha "${{ github.ref_type == 'branch' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || '' }}"
+
   devex-cgroup:
+    needs: plan
+    if: ${{ needs.plan.outputs.extended_cgroup == 'true' }}
+    outputs:
+      verified_backend: ${{ steps.cgroup.outcome == 'success' && steps.cleanup.outcome == 'success' && steps.checkout.outputs.commit || 'unverified' }}
     name: Linux DevEx Cgroup Memory
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: 检出后端源码
+        id: checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          ref: ${{ needs.plan.outputs.backend_commit }}
           path: backend
 
       - name: 安装 Rust 工具链
@@ -74,6 +106,7 @@ jobs:
         run: cargo xtask check perf cgroup run --output .local-tests/ci-devex-cgroup
 
       - name: 复核并清理本 job 的精确 cgroup
+        id: cleanup
         if: ${{ always() && steps.cgroup.outcome != 'skipped' }}
         working-directory: backend
         run: cargo xtask check perf cgroup cleanup --output .local-tests/ci-devex-cgroup
@@ -89,6 +122,7 @@ jobs:
           retention-days: 14
 
   full-stack-e2e:
+    needs: plan
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     strategy:
@@ -144,6 +178,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
+          ref: ${{ needs.plan.outputs.backend_commit }}
           path: backend
 
       - name: 安装 Rust 工具链
@@ -398,3 +433,25 @@ jobs:
           path: ${{ runner.temp }}/supply-chain
           if-no-files-found: error
           retention-days: 30
+
+  extended-required:
+    name: Extended Required
+    if: ${{ always() }}
+    needs: [plan, devex-cgroup, full-stack-e2e]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 检出后端完整历史
+        id: checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
+        with:
+          toolchain: "1.100.0"
+
+      - name: 独立复核扩展门禁范围与实际结果
+        shell: cargo xtask check ci extended-required --input "{0}"
+        run: ${{ toJSON(needs) }}

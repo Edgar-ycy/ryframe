@@ -8,7 +8,7 @@ use crate::{
     },
 };
 
-use super::task_plan::{CiJob, ci_plan_for, plan_outputs, required_ci_jobs};
+use super::task_plan::{CiJob, plan_outputs, required_ci_jobs};
 
 const FIXED_REQUIRED_JOBS: &[&str] = &["plan", "windows-smoke", "security-audit"];
 const PREFLIGHT_SOURCE_OUTPUTS: [&str; 3] = [
@@ -18,7 +18,18 @@ const PREFLIGHT_SOURCE_OUTPUTS: [&str; 3] = [
 ];
 
 pub(super) fn run(options: &RequiredOptions) -> Result<()> {
-    let errors = validate_required_jobs(options)?;
+    let root = crate::workspace::root_dir();
+    let event = options.event.as_str();
+    if std::env::var("GITHUB_EVENT_NAME")? != event {
+        return Err("Required 事件与运行环境不符".into());
+    }
+    let action = options.action.map(RequiredAction::as_str).unwrap_or("");
+    let head = super::independent::checked_head(&root)?;
+    let base = super::documentation::event_base(event);
+    let isolated = super::independent::independent(&root, event, action, base.as_deref());
+    let expected = super::select_jobs(&root, event, action, base.as_deref(), isolated)?;
+    let source = super::independent::source_head(event, &head)?;
+    let errors = validate_required_jobs(options, &expected, &head, &source)?;
     if !errors.is_empty() {
         return Err(errors.join("\n").into());
     }
@@ -34,7 +45,12 @@ pub(super) fn run(options: &RequiredOptions) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn validate_required_jobs(options: &RequiredOptions) -> Result<Vec<String>> {
+pub(crate) fn validate_required_jobs(
+    options: &RequiredOptions,
+    expected: &[CiJob],
+    head: &str,
+    source: &str,
+) -> Result<Vec<String>> {
     let mut errors = Vec::new();
     validate_names(
         "required job",
@@ -71,23 +87,39 @@ pub(crate) fn validate_required_jobs(options: &RequiredOptions) -> Result<Vec<St
     if !errors.is_empty() {
         return Ok(errors);
     }
-    validate_plan_contract(options, &plan.outputs, &mut errors)?;
+    if plan_outputs(expected)
+        .into_iter()
+        .any(|(name, enabled)| plan.outputs[name] != bool_text(enabled))
+    {
+        errors.push("必须执行同一 CI 计划器独立选择的门禁".into());
+    }
+    if expected.contains(&CiJob::Preflight) && !output_enabled(&plan.outputs, CiJob::Preflight) {
+        errors.push("当前变更必须启用 preflight".into());
+    }
     validate_preflight_source(&plan.outputs, &mut errors);
     validate_results(options, &plan.outputs, &mut errors);
     if !plan
         .outputs
         .get("backend_commit")
-        .is_some_and(|sha| super::valid_git_sha(sha))
+        .is_some_and(|sha| super::valid_git_sha(sha) && sha == head)
     {
-        errors.push("CI plan 缺少后端实际检出提交".into());
+        errors.push("CI plan 缺少后端实际检出提交或与汇总检出不一致".into());
     }
-    if options.event == RequiredEvent::Push && output_enabled(&plan.outputs, CiJob::Preflight) {
-        for job in ["rust-gate", "resource-gate", "integration"] {
+    if expected.contains(&CiJob::Preflight) {
+        for (kind, job) in [
+            (CiJob::RustGate, "rust-gate"),
+            (CiJob::ResourceGate, "resource-gate"),
+            (CiJob::Integration, "integration"),
+        ] {
+            if !expected.contains(&kind) {
+                continue;
+            }
             let checked = &options.needs[job].outputs;
-            if checked.get("verified_backend") != plan.outputs.get("backend_commit") {
+            if checked.get("verified_backend").map(String::as_str) != Some(source) {
                 errors.push(format!("{job} 必需步骤未成功或后端实际检出不同源"));
             }
-            if job != "integration"
+            if options.event != RequiredEvent::PullRequest
+                && job != "integration"
                 && checked.get("frontend_commit") != plan.outputs.get("preflight_frontend_commit")
             {
                 errors.push(format!("{job} 前端实际检出与预检提交不一致"));
@@ -143,56 +175,6 @@ fn validate_preflight_source(outputs: &BTreeMap<String, String>, errors: &mut Ve
     if !valid {
         errors.push("CI plan 的预检前端仓库与精确检出 SHA 必须完整并与 preflight 状态一致".into());
     }
-}
-
-fn validate_plan_contract(
-    options: &RequiredOptions,
-    actual: &BTreeMap<String, String>,
-    errors: &mut Vec<String>,
-) -> Result<()> {
-    if !output_enabled(actual, CiJob::Preflight) {
-        let event = options.event.as_str();
-        let base = super::documentation::event_base(event);
-        let action = options.action.map(RequiredAction::as_str).unwrap_or("");
-        if super::documentation::verify(
-            &crate::workspace::root_dir(),
-            event,
-            action,
-            base.as_deref(),
-        )? {
-            if plan_outputs(&[])
-                .iter()
-                .any(|(name, _)| actual[*name] != "false")
-            {
-                errors.push("纯说明文字不得混用其他计划输出".into());
-            }
-            return Ok(());
-        }
-    }
-    let fixed =
-        options.event == RequiredEvent::Push || options.action == Some(RequiredAction::Edited);
-    if !fixed {
-        if !output_enabled(actual, CiJob::Preflight) {
-            errors.push("每个 pull_request CI 计划都必须启用 preflight".into());
-        }
-        return Ok(());
-    }
-    let action = options.action.map(RequiredAction::as_str).unwrap_or("");
-    let expected_jobs = ci_plan_for(options.event.as_str(), action, &Default::default(), false)?;
-    let mismatch = plan_outputs(&expected_jobs)
-        .into_iter()
-        .any(|(name, enabled)| actual.get(name).map(String::as_str) != Some(bool_text(enabled)));
-    if mismatch {
-        let action = options
-            .action
-            .map(|value| format!(".{}", value.as_str()))
-            .unwrap_or_default();
-        errors.push(format!(
-            "{}{action} 必须执行同一 CI 计划器选择的门禁",
-            options.event.as_str()
-        ));
-    }
-    Ok(())
 }
 
 fn validate_results(
