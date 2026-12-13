@@ -107,7 +107,7 @@ impl Fixture {
         fs::write(&secret, b"PrivateAdminSecret123!").unwrap();
         let mysql_secret = environment.join("mysql.cnf");
         fs::write(&mysql_secret, b"[client]\npassword=DatabaseSecret123!\n").unwrap();
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = crate::recovery_ports::reserve();
         let frontend_url = format!("http://{}", listener.local_addr().unwrap());
         let review = backend.join(".local-tests/review.json");
         put(
@@ -171,41 +171,7 @@ impl Fixture {
     }
     fn bind_fresh(&mut self) -> Value {
         assert!(self.frontend_reservation.is_some());
-        let result = self.execute("bind");
-        #[cfg(any(target_os = "linux", windows))]
-        let result = {
-            let mut result = result;
-            #[cfg(target_os = "linux")]
-            let codes = [rustix::io::Errno::ADDRINUSE.raw_os_error()];
-            // Windows 独占绑定冲突可能返回 WSAEACCES 或 WSAEADDRINUSE。
-            #[cfg(windows)]
-            let codes = [10013, 10048];
-            for _ in 0..2 {
-                let Err(error) = &result else { break };
-                let port = url::Url::parse(&self.frontend_url).unwrap().port().unwrap();
-                // 正式端口检查返回完整诊断，仅重选释放预约后被占用的这一端口。
-                let message = error.to_string();
-                if self.frontend_reservation.is_some()
-                    || !codes.iter().any(|&code| {
-                        let occupied = std::io::Error::from_raw_os_error(code);
-                        message == format!("资源端口 {port} 仍被占用或无法核验：{occupied}")
-                    })
-                {
-                    break;
-                }
-                assert!(
-                    !self
-                        .runtime
-                        .join("browser-binding-run-a.json")
-                        .try_exists()
-                        .unwrap()
-                );
-                *self = Self::new(&self.server);
-                result = self.execute("bind");
-            }
-            result
-        };
-        result.unwrap()
+        self.execute("bind").unwrap()
     }
     fn outputs(&self) -> BTreeMap<String, PathBuf> {
         plan::outputs(&self.frontend, &self.runtime, "run-a", &self.server)
@@ -271,7 +237,9 @@ impl Dependencies for Fixture {
             }
             "settings" => {
                 // 先完成来源、进程和审阅文件核对，交还配置时才释放预约，紧接着由正式入口试绑。
-                drop(self.frontend_reservation.take());
+                if let Some(listener) = self.frontend_reservation.take() {
+                    crate::recovery_ports::release(listener);
+                }
                 Ok(
                     json!({"app":{"host":"127.0.0.1","port":19001},"scope_id":"fixture-source","cors":{"allow_origins":[self.frontend_url]}}),
                 )

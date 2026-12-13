@@ -44,6 +44,8 @@ mod published_target_fixture;
 mod rate_limit;
 #[path = "../src/recovery.rs"]
 mod recovery;
+#[path = "internal/recovery_ports.rs"]
+mod recovery_ports;
 #[path = "../src/release.rs"]
 mod release;
 #[path = "../src/resource.rs"]

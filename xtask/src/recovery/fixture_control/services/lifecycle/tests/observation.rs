@@ -1,22 +1,7 @@
 use super::super::observation::{identities, observe, receipt};
 use super::*;
-use std::{collections::VecDeque, net::TcpListener};
-
-fn reserve_observation_port() -> TcpListener {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    // 避开 CI 上由 bind(0) 和出站连接共用的临时端口池。同一测试进程不重复分配。
-    static NEXT: AtomicUsize = AtomicUsize::new(20_000);
-    loop {
-        let port = NEXT.fetch_add(1, Ordering::Relaxed);
-        assert!(port < 30_000, "观察夹具端口已耗尽");
-        match TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, u16::try_from(port).unwrap())) {
-            Ok(listener) => return listener,
-            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
-            Err(error) => panic!("无法预约观察夹具端口 {port}：{error}"),
-        }
-    }
-}
+use crate::recovery_ports::{release, reserve as reserve_observation_port};
+use std::collections::VecDeque;
 
 struct Observer {
     fixture: Fixture,
@@ -41,6 +26,7 @@ impl Observer {
                 port.local_addr().unwrap().port()
             ));
         }
+        ports.into_iter().for_each(release);
         Self {
             fixture,
             responses: VecDeque::new(),
@@ -281,22 +267,7 @@ fn stopped_receipt_requires_complete_members_and_closed_ports() {
             error.contains(&format!("资源端口 {port} 仍被占用")),
             "{error}"
         );
-        drop(listener);
-        // 并发启动子进程时，系统可能尚未释放最后一份监听句柄。只等待刚释放的端口，
-        // 不更换地址、不吞掉其他错误，最后仍由真实观察入口确认所有端口均已关闭。
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        loop {
-            match TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)) {
-                Ok(_) => break,
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::AddrInUse
-                        && std::time::Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Err(e) => panic!("释放观察夹具端口 {port} 失败：{e}"),
-            }
-        }
+        release(listener);
         assert_eq!(runtime.observe().unwrap()["rustfs"], "stopped");
     }
 }
