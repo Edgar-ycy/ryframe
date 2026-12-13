@@ -2,6 +2,28 @@ use std::{fs, path::Path};
 
 use super::snapshot::SourceSnapshot;
 
+// 仅统计 Cargo 自报的耗时和等待提示，不回显路径或把提示次数当作等待时长。
+pub(super) fn build_summary(stderr: &str) -> (Vec<&str>, usize) {
+    let mut builds = Vec::new();
+    let mut waits = 0;
+    for line in stderr.lines().map(str::trim) {
+        if line.starts_with("Blocking waiting for file lock") {
+            waits += 1;
+        }
+        if line.starts_with("Finished `")
+            && let Some((_, duration)) = line.rsplit_once(" target(s) in ")
+            && duration.ends_with('s')
+            && duration.starts_with(|c: char| c.is_ascii_digit())
+            && duration
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'm' | b's' | b' '))
+        {
+            builds.push(duration);
+        }
+    }
+    (builds, waits)
+}
+
 pub(super) fn verify(
     backend: &Path,
     frontend: Option<&Path>,
@@ -22,11 +44,12 @@ pub(super) fn verify(
             }
             let started = std::time::Instant::now();
             let result = execute(sync);
-            eprintln!(
-                "跨模块冲突 {case} sync={sync} 耗时 {} ms",
-                started.elapsed().as_millis()
-            );
+            let elapsed = started.elapsed().as_millis();
             let error = result.expect_err("跨模块冲突必须在正式安装前拒绝");
+            let (builds, waits) = build_summary(&error);
+            eprintln!(
+                "跨模块冲突 {case} sync={sync} 耗时 {elapsed} ms，Cargo 已报告构建耗时 {builds:?}，文件锁等待提示 {waits} 次"
+            );
             assert!(error.contains(expected), "{case}, sync={sync}: {error}");
             assert!(error.contains("本批未安装"), "{error}");
             before.verify().unwrap();
