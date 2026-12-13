@@ -21,7 +21,7 @@ const DIAGNOSTICS: &[&str] = &[
     "fresh-target 参数必须严格匹配当前阶段；请核对当前操作的请求、环境、存储和观察目录参数",
     "fresh-target status 是只读操作，不接受 --write",
     "fresh-target 非 status 操作需要显式 --write",
-    "fresh-target 操作无效；请使用 prepare、resume-prepare、initialize、resume-initialize、reconcile-preflight、verify 或 status",
+    "fresh-target 操作无效；请使用 prepare、resume-prepare、initialize、resume-initialize、reconcile-preflight、verify、verify-incident 或 status",
     "fresh 目标登记类型无效；请核对 registration.json，禁止重放初始化",
     "fresh 目标目录必须固定在登记 workspace",
     "fresh 目标登记在读取期间变化；请保留现场并核对来源",
@@ -105,6 +105,7 @@ fn dispatch(args: &Value) -> Result<Value> {
     let operation = json_io::text(&args["operation"], "fresh-target 操作")?;
     let expected = match operation {
         "prepare" => [true, true, true, false],
+        "verify-incident" => [true, false, false, true],
         "verify" => [false, false, false, true],
         "status"
         | "resume-prepare"

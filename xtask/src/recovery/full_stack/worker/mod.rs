@@ -4,6 +4,7 @@ mod documents;
 mod environment;
 mod finite;
 mod guard;
+pub(in crate::recovery) use guard::Guard as RoleGuard;
 mod launch;
 mod operation;
 pub(in crate::recovery) mod preparation;

@@ -172,6 +172,7 @@ pub(crate) enum FreshTargetOperation {
     Initialize,
     ResumeInitialize,
     ReconcilePreflight,
+    VerifyIncident,
     Verify,
     Status,
 }
@@ -184,6 +185,7 @@ impl FreshTargetOperation {
             Self::Initialize => "initialize",
             Self::ResumeInitialize => "resume-initialize",
             Self::ReconcilePreflight => "reconcile-preflight",
+            Self::VerifyIncident => "verify-incident",
             Self::Verify => "verify",
             Self::Status => "status",
         }

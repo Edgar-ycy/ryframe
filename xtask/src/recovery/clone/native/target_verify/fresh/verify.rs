@@ -1,6 +1,9 @@
 //! 复制前完整初像复验；正式工作区和直接目标共用同一只读资源窗口。
+pub(in crate::recovery::clone::native) mod incident;
 pub(in crate::recovery::clone::native) mod inputs;
 pub(crate) mod window;
+use super::super::authority::generation::PortWindow;
+use incident::Incident;
 
 use super::super::super::{
     bridge::scope::Scope, export::transport::SystemTransport, json as document, resources::common,
@@ -18,7 +21,12 @@ use crate::{
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
-pub(crate) fn execute(backend: &Path, workspace: &Path, observation: &Path) -> Result<Value> {
+pub(crate) fn execute(
+    incident_request: Option<&Path>,
+    backend: &Path,
+    workspace: &Path,
+    observation: &Path,
+) -> Result<Value> {
     let scope = Scope::load(backend, &[], &[])?;
     let registration = Registration::load(backend, workspace)?;
     let control = Workspace::claim(backend, workspace)?;
@@ -34,14 +42,25 @@ pub(crate) fn execute(backend: &Path, workspace: &Path, observation: &Path) -> R
     disjoint(observation, workspace)?;
     disjoint(observation, &registration.storage)?;
     let descriptor = common::binding(&registration.target.join("initialized.json"))?;
+    let incident = incident_request
+        .map(|path| Incident::open(backend, path, &registration, &descriptor, observation))
+        .transpose()?;
     prepare_observation(
         backend,
         &descriptor,
         observation,
         Some(&registration.storage),
     )?;
-    let result = registration
-        .execute(|active| registered(&registration, observation, &descriptor, &scope, active));
+    let result = registration.execute(|active| {
+        registered(
+            &registration,
+            observation,
+            &descriptor,
+            &scope,
+            active,
+            incident.as_ref(),
+        )
+    });
     let result = combine(control.finish(result), scope.assert_unchanged());
     let result = result.and_then(|(value, protected, temporary, parent_inputs)| {
         published_inputs.check()?;
@@ -59,6 +78,9 @@ pub(crate) fn execute(backend: &Path, workspace: &Path, observation: &Path) -> R
         {
             return Err("fresh verify 父收尾后的初始化释放快照变化".into());
         }
+        if let Some(incident) = &incident {
+            return incident.seal(backend, value);
+        }
         Ok(value)
     });
     finish(observation, result).and_then(|value| Ok(json!({"status":value["status"],
@@ -72,6 +94,7 @@ fn registered(
     descriptor: &Value,
     scope: &Scope,
     active: Option<&Path>,
+    incident: Option<&Incident>,
 ) -> Result<(
     Value,
     super::super::guard::Inputs,
@@ -95,7 +118,7 @@ fn registered(
         active,
         &environment,
         scope,
-        None,
+        Check::Registered(incident),
     )?;
     protected.check()?;
     if published::unlocked_history(backend, &filename)? != original {
@@ -152,7 +175,7 @@ pub(crate) fn binding(backend: &Path, args: &Value) -> Result<Value> {
         active,
         &environment,
         &scope,
-        Some(&temporary_identity),
+        Check::Direct(&temporary_identity),
     );
     let result =
         combine(result, scope.assert_unchanged()).and_then(|(value, protected, temporary)| {
@@ -163,6 +186,11 @@ pub(crate) fn binding(backend: &Path, args: &Value) -> Result<Value> {
     finish(observation, result)
 }
 
+enum Check<'a> {
+    Registered(Option<&'a Incident>),
+    Direct(&'a Value),
+}
+
 fn run(
     backend: &Path,
     descriptor: &Value,
@@ -170,7 +198,7 @@ fn run(
     active: Option<&Path>,
     environment: &BTreeMap<String, String>,
     scope: &Scope,
-    temporary_identity: Option<&Value>,
+    check: Check<'_>,
 ) -> Result<(Value, super::super::guard::Inputs, Value)> {
     let filename = common::bound_file(backend, descriptor, "fresh 初始化绑定")?;
     let target = filename.parent().ok_or("初始化路径缺少目标目录")?;
@@ -184,7 +212,7 @@ fn run(
         return Err("fresh 复验 TEMP/TMP 必须保持同一已绑定私有目录".into());
     }
     let actual_temporary = environment::temporary_identity(backend, Path::new(temporary))?;
-    if temporary_identity.is_some_and(|expected| expected != &actual_temporary) {
+    if matches!(check, Check::Direct(expected) if expected != &actual_temporary) {
         return Err("fresh 私有临时目录在进入观察前发生身份变化；保留现场".into());
     }
     let temporary = actual_temporary;
@@ -205,7 +233,14 @@ fn run(
             run: active,
         };
         let observer = super::super::storage::SystemObserver;
-        let generation = || resources.generation_owned(Some(&owner), true);
+        let generation = || match check {
+            Check::Registered(Some(incident)) => resources.generation_in_window(
+                Some(&owner),
+                true,
+                PortWindow::Interrupted(incident),
+            ),
+            _ => resources.generation_owned(Some(&owner), true),
+        };
         window::Window {
             inputs: StorageInputs {
                 backend,

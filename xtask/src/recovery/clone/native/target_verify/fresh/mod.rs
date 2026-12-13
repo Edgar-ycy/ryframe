@@ -57,7 +57,8 @@ pub(crate) fn dispatch(
         "initialize" => initialize::execute(backend, &options.workspace, false),
         "resume-initialize" => initialize::execute(backend, &options.workspace, true),
         "reconcile-preflight" => reconcile::execute(backend, &options.workspace),
-        "verify" => verify::execute(
+        "verify" | "verify-incident" => verify::execute(
+            options.request.as_deref(),
             backend,
             &options.workspace,
             options

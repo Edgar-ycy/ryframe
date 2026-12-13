@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) struct Guard {
+pub(in crate::recovery) struct Guard {
     path: PathBuf,
     file: File,
     handle: same_file::Handle,
@@ -20,7 +20,10 @@ impl Guard {
         Self::acquire_with(role, directory, true)
     }
 
-    pub(super) fn acquire_existing(role: super::role::Role, directory: &Path) -> Result<Self> {
+    pub(in crate::recovery) fn acquire_existing(
+        role: super::role::Role,
+        directory: &Path,
+    ) -> Result<Self> {
         Self::acquire_with(role, directory, false)
     }
 

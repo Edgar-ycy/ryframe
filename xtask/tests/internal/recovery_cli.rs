@@ -60,6 +60,38 @@ impl Drop for RecoveryArgumentFixture {
     }
 }
 #[test]
+fn interrupted_api_verification_requires_a_distinct_request_and_output() {
+    let mut args = vec![
+        "check",
+        "recovery",
+        "fresh-target",
+        "--workspace",
+        ".local-tests/seed",
+        "--operation",
+        "verify-incident",
+        "--observation-dir",
+        ".local-tests/observation",
+        "--write",
+    ];
+    assert!(parse_command(&args).is_err());
+    args.extend(["--request", ".local-tests/incident.json"]);
+    assert!(matches!(
+        parse_command(&args).unwrap(),
+        Command::Check(CheckCommand::Recovery(RecoveryCommand::FreshTarget(
+            FreshTargetCommand::Run(FreshTargetOptions {
+                operation: FreshTargetOperation::VerifyIncident,
+                ..
+            })
+        )))
+    ));
+    args[6] = "verify";
+    assert!(parse_command(&args).is_err());
+    args[6] = "verify-incident";
+    args.remove(9);
+    assert!(parse_command(&args).is_err());
+}
+
+#[test]
 fn parses_recovery_check_groups() {
     for operation in [
         "build", "register", "start", "status", "stop", "recover", "bind", "verify",

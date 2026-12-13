@@ -221,7 +221,7 @@ fn fresh_verification_formal_wrapper_rejects_invalid_release_snapshot_before_res
             .backend
             .join(".local-tests")
             .join(format!("invalid-release-{index}"));
-        let error = verify::execute(&f.backend, &f.local, &observation).unwrap_err();
+        let error = verify::execute(None, &f.backend, &f.local, &observation).unwrap_err();
         assert_eq!(error.to_string(), "fresh 阶段文件集合、内容或登记发生变化");
         assert!(!observation.exists());
         assert_eq!(snapshot(&f.target), original);

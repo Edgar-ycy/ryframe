@@ -8,10 +8,12 @@ use crate::Result;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
+#[derive(Clone, Copy)]
 pub(in crate::recovery::clone::native) enum PortWindow<'a> {
     Closed,
     /// 仅已独立核验进程树及监听归属的 API 可以使用此窗口。
     LiveApi(&'a str),
+    Interrupted(&'a super::super::fresh::verify::incident::Incident),
 }
 
 pub(crate) fn observe(
@@ -40,7 +42,11 @@ pub(in crate::recovery::clone::native) fn observe_in_window(
     window: PortWindow<'_>,
 ) -> Result<Value> {
     let selected = request::validate(backend, target)?;
-    binding::never_started(backend, &selected.selected)?;
+    let check_history = || match window {
+        PortWindow::Interrupted(incident) => incident.check(backend, &selected),
+        _ => binding::never_started(backend, &selected.selected),
+    };
+    check_history()?;
     let mut generation = request_configuration::validate(backend, target, &selected, environment)?;
     require_addresses(&generation["physical"], &selected.selected)?;
     let path = manifest::bound_file(backend, &target["maintenance_build"], "目标维护构建", true)?;
@@ -50,7 +56,7 @@ pub(in crate::recovery::clone::native) fn observe_in_window(
         return Err("目标当前维护工具观察与绑定构建不同".into());
     }
     require_ports(&selected.selected, window, closed_port)?;
-    binding::never_started(backend, &selected.selected)?;
+    check_history()?;
     let after = maintenance(&selected.execution_backend, &path, &receipt)?;
     if request_configuration::validate(backend, target, &selected, environment)? != generation
         || request::validate(backend, target)?.execution != selected.execution
@@ -74,7 +80,7 @@ fn require_ports(
 ) -> Result<()> {
     let api = document::text(&selected["api_url"], "目标 API 地址")?;
     match window {
-        PortWindow::Closed => closed_port(api)?,
+        PortWindow::Closed | PortWindow::Interrupted(_) => closed_port(api)?,
         PortWindow::LiveApi(verified) if api == verified => (),
         PortWindow::LiveApi(_) => return Err("审阅的目标 API 地址不同于已核验的原 API 地址".into()),
     }

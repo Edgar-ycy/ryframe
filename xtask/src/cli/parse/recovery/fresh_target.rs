@@ -97,6 +97,7 @@ fn parse_operation(value: &str) -> Result<FreshTargetOperation, CliError> {
         "initialize" => Ok(FreshTargetOperation::Initialize),
         "resume-initialize" => Ok(FreshTargetOperation::ResumeInitialize),
         "reconcile-preflight" => Ok(FreshTargetOperation::ReconcilePreflight),
+        "verify-incident" => Ok(FreshTargetOperation::VerifyIncident),
         "verify" => Ok(FreshTargetOperation::Verify),
         "status" => Ok(FreshTargetOperation::Status),
         _ => Err(CliError::new(format!(
@@ -115,6 +116,7 @@ fn validate_shape(options: &FreshTargetOptions) -> Result<(), CliError> {
     );
     let expected = match options.operation {
         FreshTargetOperation::Prepare => (true, true, true, false, true),
+        FreshTargetOperation::VerifyIncident => (true, false, false, true, true),
         FreshTargetOperation::Verify => (false, false, false, true, true),
         FreshTargetOperation::Status => (false, false, false, false, false),
         FreshTargetOperation::ResumePrepare
