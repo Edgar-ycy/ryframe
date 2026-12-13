@@ -170,6 +170,7 @@ fn register_fixture(
     strict::write_new(
         &target,
         &json!({
+            "format_version":1,"kind":"restore-reference-target-plan",
             "target_side":"candidate","fresh_target":{},"maintenance_execution":{},"product_execution":{},
             "product_plan":{"scope_id":authority["scope_id"],"frontend_sha":authority["frontend_sha"],
                 "api_ready_url":authority["api_endpoint"],"worker_ready_url":authority["worker_endpoint"]},
