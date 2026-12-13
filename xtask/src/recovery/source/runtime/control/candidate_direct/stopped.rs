@@ -79,7 +79,14 @@ pub(in crate::recovery) fn verify_frozen_stop(backend: &Path, descriptor: &Value
         }
         Ok(())
     };
-    if archive::verify_pair(&selection, execution, &guards, &checkpoint)? != stop["runtime_roles"] {
+    if archive::verify_pair(
+        &selection,
+        execution,
+        &guards,
+        &checkpoint,
+        Some(&stop["runtime_roles"]),
+    )? != stop["runtime_roles"]
+    {
         return Err("候选冻结 STOP 与两角色完整退出归档不同".into());
     }
     verify_seal(
@@ -177,6 +184,7 @@ impl<'a> StoppedCandidate<'a> {
             &self.runtime().admission.runtime.execution,
             &self.stop["runtime_roles"],
             &self.runtime().selected,
+            true,
         )?;
         self.frame.locks.check(selection)
     }
@@ -203,6 +211,7 @@ impl<'a> StoppedCandidate<'a> {
                 &self.runtime().admission.runtime.execution,
                 &self.frame.locks.roles,
                 &|| self.checkpoint(),
+                Some(&self.stop["runtime_roles"]),
             )? != self.stop["runtime_roles"]
         {
             return Err("原候选 STOP 账本或完整角色退出归档变化".into());

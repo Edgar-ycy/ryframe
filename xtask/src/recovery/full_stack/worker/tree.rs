@@ -175,6 +175,34 @@ fn linux_monitor(identity: &Value) -> Result<Option<Member>> {
     Ok(monitor)
 }
 
+/// 仅用于已封口的 STOP。先核对原路径和原字节，再按创建代次复核监督器。
+pub(super) fn sealed_closure(tree: &Value, binding: &Value) -> Result<()> {
+    use crate::recovery::clone::native::resources::common;
+    let directory = Path::new(json::text(&tree["runtime_directory"], "原运行目录")?);
+    let role = Role::parse(&tree["role"])?;
+    let id = json::text(&tree["operation_id"], "原启动操作")?;
+    let file = path(directory, role, id, "stopped");
+    if !documents::hex(&tree["operation_id"], 32)
+        || binding["path"] != json!(file)
+        || binding["bytes"]
+            .as_u64()
+            .is_none_or(|n| n > 4 * 1024 * 1024)
+        || common::binding(&file)? != *binding
+    {
+        return Err("已封口的成员退出原件与 STOP 登记不同".into());
+    }
+    let proof = operation::read(&file)?;
+    let members = validate_proof(tree, &proof)?;
+    documents::identity(&tree["monitor"])?;
+    if proof_member_alive(tree, &tree["monitor"], true)?
+        || proof_member_alive(tree, &tree["process"], members.contains(&tree["process"]))?
+        || common::binding(&file)? != *binding
+    {
+        return Err("原成员监督器或产品仍在运行，或原证明已变化".into());
+    }
+    Ok(())
+}
+
 fn validate_proof<'a>(tree: &Value, value: &'a Value) -> Result<&'a [Value]> {
     json::exact(
         value,

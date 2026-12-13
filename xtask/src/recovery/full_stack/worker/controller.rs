@@ -34,10 +34,10 @@ pub(crate) use bound::{
 };
 #[path = "controller/archived_start.rs"]
 mod archived_start;
-pub(in crate::recovery) use archived_start::registered_start;
 #[cfg(test)]
 pub(crate) use archived_start::tests::{STOP_ID_START, archive_stopped_fixture, stopped_runtime};
 pub(crate) use archived_start::{ArchivedStop, archived_start_bound, archived_stop_bound};
+pub(in crate::recovery) use archived_start::{archived_stop_checked, registered_start};
 
 #[derive(Debug)]
 struct Pending(Role);
@@ -305,7 +305,7 @@ fn once(
             let stopped_tree =
                 tree::read(directory, &runtime, role, true)?.ok_or("原停止缺少进程树")?;
             stop.generation
-                .prove_closed(role, directory, &runtime, &stopped_tree)?;
+                .prove_closed(role, directory, &runtime, &stopped_tree, None)?;
             (stop.publish)()?;
             guard.check()?;
         }

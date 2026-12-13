@@ -144,6 +144,18 @@ pub(crate) fn archived_stop_bound(
     stop: &ArchivedStop<'_>,
     publish: impl FnOnce() -> Result<()>,
 ) -> Result<Option<Value>> {
+    archived_stop_checked(role, product, directory, environment, stop, None, publish)
+}
+
+pub(in crate::recovery) fn archived_stop_checked(
+    role: Role,
+    product: &Path,
+    directory: &Path,
+    environment: &Value,
+    stop: &ArchivedStop<'_>,
+    sealed: Option<&Value>,
+    publish: impl FnOnce() -> Result<()>,
+) -> Result<Option<Value>> {
     if !matches!(role, Role::Api | Role::Worker)
         || !documents::hex(&json!(stop.id), 32)
         || !documents::hex(&json!(stop.generation.start_id), 32)
@@ -197,7 +209,7 @@ pub(crate) fn archived_stop_bound(
             return Err("归档停止期间原角色闭口或冻结运行来源发生变化".into());
         }
         stop.generation
-            .prove_closed(role, directory, &current, &tree)?;
+            .prove_closed(role, directory, &current, &tree, sealed)?;
         protected.check()
     };
     check()?;

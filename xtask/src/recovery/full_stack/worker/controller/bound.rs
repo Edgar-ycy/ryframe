@@ -119,11 +119,16 @@ impl StopGeneration<'_> {
         directory: &Path,
         runtime: &Value,
         tree: &Value,
+        sealed: Option<&Value>,
     ) -> Result<()> {
         if tree["operation_id"] != self.start_id || tree["process"] != *self.identity {
             return Err("原停止结果不同于已预留的启动代次和进程身份".into());
         }
-        super::tree::closure(tree, std::time::Duration::ZERO, false)?;
+        if let Some(binding) = sealed.filter(|_| cfg!(windows)) {
+            super::tree::sealed_closure(tree, binding)?;
+        } else {
+            super::tree::closure(tree, std::time::Duration::ZERO, false)?;
+        }
         crate::recovery::clone::native::target_verify::authority::require_closed(
             runtime[role.ready()].as_str().ok_or("原角色端点无效")?,
         )?;
@@ -504,6 +509,7 @@ fn observe_completed(
             directory,
             runtime,
             tree.as_ref().ok_or("原停止缺少进程树")?,
+            None,
         )?;
     }
     let observed = super::observe(role, backend, directory)?;

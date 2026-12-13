@@ -42,7 +42,7 @@ pub(super) fn stop(
                 checkpoint()
             },
             publish: &|| {
-                let proof = frame.verify_native(guard, checkpoint)?;
+                let proof = frame.verify_native(guard, checkpoint, None)?;
                 document::write_new(&frame.receipt(), &proof)?;
                 checkpoint()
             },
@@ -51,7 +51,7 @@ pub(super) fn stop(
     if result["state"] != "stopped" || result["outcome"] != "succeeded" {
         return Err("候选停止未取得原生角色成功终态，保留现场".into());
     }
-    frame.verify_saved(guard, checkpoint)?;
+    frame.verify_saved(guard, checkpoint, None)?;
     Ok(())
 }
 
@@ -61,7 +61,7 @@ pub(super) fn worker_proof(
     guard: &ProcessGuard,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<Value> {
-    RoleFrame::read(selection, execution, Role::Worker)?.verify_native(guard, checkpoint)
+    RoleFrame::read(selection, execution, Role::Worker)?.verify_native(guard, checkpoint, None)
 }
 
 pub(super) fn adopt_worker(
@@ -71,9 +71,9 @@ pub(super) fn adopt_worker(
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<()> {
     let frame = RoleFrame::read(selection, execution, Role::Worker)?;
-    let proof = frame.verify_native(guard, checkpoint)?;
+    let proof = frame.verify_native(guard, checkpoint, None)?;
     document::write_new(&frame.receipt(), &proof)?;
-    frame.verify_saved(guard, checkpoint)?;
+    frame.verify_saved(guard, checkpoint, None)?;
     Ok(())
 }
 
@@ -82,11 +82,16 @@ pub(super) fn verify_pair(
     execution: &Path,
     guards: &[ProcessGuard; 2],
     checkpoint: &dyn Fn() -> Result<()>,
+    sealed_roles: Option<&Value>,
 ) -> Result<Value> {
     let mut proofs = Map::new();
     for (role, guard) in [Role::Api, Role::Worker].into_iter().zip(guards) {
         let frame = RoleFrame::read(selection, execution, role)?;
-        let proof = frame.verify_saved(guard, checkpoint)?;
+        let proof = frame.verify_saved(
+            guard,
+            checkpoint,
+            sealed_roles.map(|roles| &roles[role.name()]),
+        )?;
         proofs.insert(role.name().to_owned(), proof);
     }
     Ok(Value::Object(proofs))
@@ -97,6 +102,7 @@ pub(super) fn check_closed(
     execution: &Path,
     roles: &Value,
     source: &Value,
+    sealed: bool,
 ) -> Result<()> {
     let backend = selection.backend;
     let runtime = common::read_bound(
@@ -110,10 +116,13 @@ pub(super) fn check_closed(
     ] {
         let frame = RoleFrame::read(selection, execution, role)?;
         let value = common::read_bound(backend, &roles[role.name()], "候选原退出归档")?;
-        if value["start_tree"] != frame.original["tree"]
-            || NativeRuntime::new(execution).complete_registered_tree(&frame.tree)?
-                != value["completion"]
-        {
+        let completion = if sealed && cfg!(windows) {
+            frame.check_completion(&value["completion"])?;
+            value["completion"].clone()
+        } else {
+            NativeRuntime::new(execution).complete_registered_tree(&frame.tree)?
+        };
+        if value["start_tree"] != frame.original["tree"] || completion != value["completion"] {
             return Err("候选角色实际完整退出证据与已封存 STOP 不同".into());
         }
         require_closed(document::text(endpoint, "候选角色端口")?)?;
@@ -191,10 +200,38 @@ impl<'a> RoleFrame<'a> {
         document::write_new(&self.intent_path(), &self.intent(id, &executor))
     }
 
+    fn check_completion(&self, binding: &Value) -> Result<()> {
+        let id = self.generation()?.start_id;
+        let file = self
+            .selection
+            .runtime
+            .join(format!("{}-members-{id}-stopped.json", self.role.name()));
+        if id.len() != 32
+            || !id.bytes().all(|b| b.is_ascii_hexdigit())
+            || binding["path"] != json!(file)
+            || binding["bytes"]
+                .as_u64()
+                .is_none_or(|n| n > 4 * 1024 * 1024)
+        {
+            return Err("已封口的成员退出路径或长度无效".into());
+        }
+        let proof = common::read_bound(self.execution, binding, "原成员退出证明")?;
+        crate::recovery::fixture_control::services::lifecycle::readonly::check_restore_completion(
+            &self.tree, &proof,
+        )?;
+        let tool = crate::recovery::fixture_control::portable_path(&std::env::current_exe()?);
+        crate::recovery::clone::native::seed::source_registration::quiet::require_stopped(
+            self.execution,
+            &self.tree["monitor"],
+            &tool,
+        )
+    }
+
     fn verify_native(
         &self,
         guard: &ProcessGuard,
         checkpoint: &dyn Fn() -> Result<()>,
+        sealed: Option<&Value>,
     ) -> Result<Value> {
         let selection = self.selection;
         let path = self.intent_path();
@@ -212,7 +249,7 @@ impl<'a> RoleFrame<'a> {
         if intent != self.intent(id, &controller) {
             return Err("候选原生 STOP 意图与固定角色绑定不同".into());
         }
-        let archived = controller::archived_stop_bound(
+        let archived = controller::archived_stop_checked(
             self.role,
             self.execution,
             &selection.runtime,
@@ -223,6 +260,7 @@ impl<'a> RoleFrame<'a> {
                 generation: self.generation()?,
                 held_guard: Some(guard),
             },
+            sealed,
             checkpoint,
         )?
         .ok_or("候选 STOP 缺少该预留操作的原生归档")?;
@@ -233,7 +271,12 @@ impl<'a> RoleFrame<'a> {
         {
             return Err("候选原 STOP 操作退出或意图绑定在后验时变化".into());
         }
-        let completion = NativeRuntime::new(self.execution).complete_registered_tree(&self.tree)?;
+        let completion = if let Some(binding) = sealed.filter(|_| cfg!(windows)) {
+            self.check_completion(binding)?;
+            binding.clone()
+        } else {
+            NativeRuntime::new(self.execution).complete_registered_tree(&self.tree)?
+        };
         checkpoint()?;
         let mut proof = json!({"format_version":1,"kind":"restore-candidate-direct-role-stopped",
             "role":self.role.name(),"intent":intent_binding,"start_tree":self.original["tree"],
@@ -250,11 +293,15 @@ impl<'a> RoleFrame<'a> {
         &self,
         guard: &ProcessGuard,
         checkpoint: &dyn Fn() -> Result<()>,
+        sealed: Option<&Value>,
     ) -> Result<Value> {
         let path = self.receipt();
         let binding = common::binding(&path)?;
-        if common::read_bound(self.selection.backend, &binding, "候选已封存角色停止结果")?
-            != self.verify_native(guard, checkpoint)?
+        if sealed.is_some_and(|original| original != &binding) {
+            return Err("角色归档与原 STOP 封口绑定不同".into());
+        }
+        let saved = common::read_bound(self.selection.backend, &binding, "候选已封存角色停止结果")?;
+        if saved != self.verify_native(guard, checkpoint, sealed.map(|_| &saved["completion"]))?
             || common::binding(&path)? != binding
         {
             return Err("候选已封存角色停止结果与原生完整退出不同".into());
