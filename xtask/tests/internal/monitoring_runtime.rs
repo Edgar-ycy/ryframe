@@ -56,7 +56,9 @@ fn mock_http(
 ) -> MockHttp {
     let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
+    let (ready, started) = std::sync::mpsc::sync_channel(0);
     thread::spawn(move || {
+        ready.send(()).unwrap();
         for _ in 0..requests {
             let (mut stream, _) = listener.accept().unwrap();
             let request = read_http_request(&mut stream);
@@ -64,6 +66,7 @@ fn mock_http(
             write_http_response(&mut stream, status, content_type, &body);
         }
     });
+    started.recv_timeout(Duration::from_secs(5)).unwrap();
     MockHttp {
         url: format!("http://127.0.0.1:{port}"),
     }
@@ -208,8 +211,11 @@ fn metrics_reject_wrong_token_and_unexpected_http_status() {
     let fixture = Fixture::new("metrics-failure");
     let evidence = fixture.directory.join("evidence");
     fs::create_dir(&evidence).unwrap();
-    let server = mock_http(3, |request| {
-        if request.headers.get("authorization").map(String::as_str) == Some("Bearer correct") {
+    let (observed, requests) = std::sync::mpsc::channel();
+    let server = mock_http(3, move |request| {
+        let auth = request.headers.get("authorization").map(String::as_str);
+        observed.send(auth.map(str::to_owned)).unwrap();
+        if auth == Some("Bearer correct") {
             (500, "text/plain", b"wrong".to_vec())
         } else {
             (401, "text/plain", Vec::new())
@@ -218,7 +224,16 @@ fn metrics_reject_wrong_token_and_unexpected_http_status() {
     let binding = metric_binding(&server.url, &server.url);
     let error =
         observe::verify_metrics(&fixture.directory, &binding, "correct", &evidence).unwrap_err();
-    assert!(error.to_string().contains("Bearer"));
+    assert_eq!(
+        requests.try_iter().collect::<Vec<_>>(),
+        [
+            None,
+            Some("Bearer ryframe-invalid-probe".into()),
+            Some("Bearer correct".into())
+        ],
+        "指标探测未按预期完成：{error}"
+    );
+    assert_eq!(error.to_string(), "api 指标 Bearer 鉴权或媒体类型无效");
     assert!(!evidence.join("api-metrics.txt").exists());
 }
 
