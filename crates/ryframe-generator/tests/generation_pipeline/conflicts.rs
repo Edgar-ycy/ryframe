@@ -3,10 +3,25 @@ use std::{fs, path::Path};
 use super::snapshot::SourceSnapshot;
 
 // 仅统计 Cargo 自报的耗时和等待提示，不回显路径或把提示次数当作等待时长。
-pub(super) fn build_summary(stderr: &str) -> (Vec<&str>, usize) {
+pub(super) fn build_summary(stderr: &str) -> (Vec<String>, usize) {
     let mut builds = Vec::new();
     let mut waits = 0;
-    for line in stderr.lines().map(str::trim) {
+    for raw in stderr.lines() {
+        // 两条 CI 工作流均强制 Cargo 着色。只去掉 SGR 样式，保留其他字符参与白名单判断。
+        let mut plain = String::new();
+        let mut rest = raw;
+        while let Some((head, tail)) = rest.split_once("\x1b[") {
+            let Some((codes, suffix)) = tail.split_once('m') else {
+                break;
+            };
+            if !codes.bytes().all(|b| b.is_ascii_digit() || b == b';') {
+                break;
+            }
+            plain.push_str(head);
+            rest = suffix;
+        }
+        plain.push_str(rest);
+        let line = plain.trim();
         if line.starts_with("Blocking waiting for file lock") {
             waits += 1;
         }
@@ -18,7 +33,7 @@ pub(super) fn build_summary(stderr: &str) -> (Vec<&str>, usize) {
                 .bytes()
                 .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'm' | b's' | b' '))
         {
-            builds.push(duration);
+            builds.push(duration.to_owned());
         }
     }
     (builds, waits)

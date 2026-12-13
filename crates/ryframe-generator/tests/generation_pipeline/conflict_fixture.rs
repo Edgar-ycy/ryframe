@@ -20,8 +20,16 @@ fn build_summary_preserves_nested_durations_without_raw_diagnostics() {
         Finished `dev` profile [unoptimized] target(s) in 2m 10s\n\
         Finished `dev` profile [unoptimized] target(s) in 0.82s\n\
         Finished `dev` profile target(s) in 12 private-paths\n";
-    assert_eq!(build_summary(log), (vec!["2m 10s", "0.82s"], 1));
+    assert_eq!(
+        build_summary(log),
+        (vec!["2m 10s".to_owned(), "0.82s".to_owned()], 1)
+    );
     assert_eq!(build_summary("编译失败"), (vec![], 0));
+    let colored = "\x1b[1m\x1b[92m    Finished\x1b[0m `dev` profile target(s) in 2m 10s\x1b[0m\n\
+        \x1b[1;36m    Blocking\x1b[0m waiting for file lock on build directory\n\
+        Finished `dev` profile target(s) in 3 private-paths\x1b[0m\n\
+        Finished `dev` profile target(s) in 4\x1b[private-ms\n";
+    assert_eq!(build_summary(colored), (vec!["2m 10s".to_owned()], 1));
 }
 
 struct Baseline {
