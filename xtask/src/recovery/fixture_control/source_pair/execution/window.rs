@@ -167,16 +167,32 @@ impl Window {
         let (generated_backend, generated_frontend, backend, frontend) = thread::scope(|scope| {
             let gb = thread::Builder::new()
                 .name("execution-generated-backend".into())
-                .spawn_scoped(scope, move || generated_observation(generated, "backend"));
+                .spawn_scoped(
+                    scope,
+                    source::git_process::inherit(move || {
+                        generated_observation(generated, "backend")
+                    }),
+                );
             let gf = thread::Builder::new()
                 .name("execution-generated-frontend".into())
-                .spawn_scoped(scope, move || generated_observation(generated, "frontend"));
+                .spawn_scoped(
+                    scope,
+                    source::git_process::inherit(move || {
+                        generated_observation(generated, "frontend")
+                    }),
+                );
             let pb = thread::Builder::new()
                 .name("execution-published-backend".into())
-                .spawn_scoped(scope, move || published_observation(published_backend));
+                .spawn_scoped(
+                    scope,
+                    source::git_process::inherit(move || published_observation(published_backend)),
+                );
             let pf = thread::Builder::new()
                 .name("execution-published-frontend".into())
-                .spawn_scoped(scope, move || published_observation(published_frontend));
+                .spawn_scoped(
+                    scope,
+                    source::git_process::inherit(move || published_observation(published_frontend)),
+                );
             // 创建或观察失败也逐一 join，不能让后续根丢失错误或越过保护窗口。
             let gb = joined("生成来源 backend", gb);
             let gf = joined("生成来源 frontend", gf);
