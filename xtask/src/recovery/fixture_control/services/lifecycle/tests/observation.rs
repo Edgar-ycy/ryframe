@@ -282,6 +282,21 @@ fn stopped_receipt_requires_complete_members_and_closed_ports() {
             "{error}"
         );
         drop(listener);
+        // 并发启动子进程时，系统可能尚未释放最后一份监听句柄。只等待刚释放的端口，
+        // 不更换地址、不吞掉其他错误，最后仍由真实观察入口确认所有端口均已关闭。
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            match TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)) {
+                Ok(_) => break,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::AddrInUse
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => panic!("释放观察夹具端口 {port} 失败：{e}"),
+            }
+        }
         assert_eq!(runtime.observe().unwrap()["rustfs"], "stopped");
     }
 }
