@@ -527,12 +527,18 @@ jobs:
         working-directory: backend
         run: cargo xtask check ci integration
 
-      - name: 保存 AWS-LC TLS fixture 与测试日志
+      - name: 保存 AWS-LC TLS 诊断日志与摘要
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: tls-integration-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ryframe-tls-integration
+          path: |
+            ${{ runner.temp }}/ryframe-tls-integration/*/openssl.log
+            ${{ runner.temp }}/ryframe-tls-integration/*/fixtures.log
+            ${{ runner.temp }}/ryframe-tls-integration/*/redis-tls.log
+            ${{ runner.temp }}/ryframe-tls-integration/*/s3-https.log
+            ${{ runner.temp }}/ryframe-tls-integration/*/otlp-https.log
+            ${{ runner.temp }}/ryframe-tls-integration/*/summary.txt
           if-no-files-found: warn
           retention-days: 14
 

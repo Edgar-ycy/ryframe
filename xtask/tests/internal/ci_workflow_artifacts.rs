@@ -366,3 +366,34 @@ fn diagnostic_upload_excludes_private_files_but_keeps_public_api_log() {
         "公开 API 日志必须仍由当前正向上传路径包含"
     );
 }
+
+#[test]
+fn tls_upload_only_accepts_diagnostics_even_when_cleanup_keeps_private_material() {
+    let ci = workflow("ci.yml");
+    let uploads = steps(job(&ci, "integration"))
+        .iter()
+        .filter(|step| uses(step, "actions/upload-artifact@"))
+        .collect::<Vec<_>>();
+    assert_eq!(uploads.len(), 1);
+    assert_eq!(text(uploads[0], "if"), "${{ always() }}");
+    let patterns = text(uploads[0].get("with").unwrap(), "path");
+    let root = "${{ runner.temp }}/ryframe-tls-integration/*/";
+    let expected = ["openssl.log", "fixtures.log", "summary.txt"]
+        .into_iter()
+        .map(|name| format!("{root}{name}"))
+        .chain(
+            crate::ci::tls::TESTS
+                .iter()
+                .map(|spec| format!("{root}{}.log", spec.name)),
+        )
+        .collect::<BTreeSet<_>>();
+    let actual = patterns
+        .lines()
+        .map(str::trim)
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        actual, expected,
+        "不得递归上传失败时保留的 TLS 证书、私钥及配置"
+    );
+}
