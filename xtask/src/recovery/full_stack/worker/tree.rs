@@ -222,23 +222,14 @@ fn proof_member_alive(_tree: &Value, member: &Value, listed: bool) -> Result<boo
     if !listed {
         return process::alive(member);
     }
-    // 只读复核完整 Job 退出清单。不得用 PID 复用推断未登记进程退出或操作新进程。
-    let pid = u32::try_from(member["pid"].as_u64().ok_or("成员 PID 无效")?)?;
-    let observed = crate::recovery::clone::native::lifecycle::identity::process(pid)?;
-    let started = |identity: &Value| {
-        identity["started"]
-            .as_str()
-            .and_then(|value| value.parse::<u64>().ok())
-            .filter(|value| *value > 0)
-            .ok_or("成员创建时间无效")
-    };
-    let previous = started(member)?;
-    match observed {
-        None => Ok(false),
-        Some(actual) if actual == *member => Ok(true),
-        Some(actual) if actual["pid"] == member["pid"] && started(&actual)? > previous => Ok(false),
-        Some(_) => Err("完整成员证明与当前进程创建身份不符，不能确认原成员退出".into()),
-    }
+    // 只复核已封口的 Job 成员。内核拒绝访问时必须另取唯一且超过精度裕量的 CIM 后继证明。
+    let tool = crate::recovery::fixture_control::portable_path(&std::env::current_exe()?);
+    crate::recovery::clone::native::seed::source_registration::quiet::require_stopped(
+        &crate::workspace::root_dir(),
+        member,
+        &tool,
+    )?;
+    Ok(false)
 }
 
 #[cfg(not(windows))]
