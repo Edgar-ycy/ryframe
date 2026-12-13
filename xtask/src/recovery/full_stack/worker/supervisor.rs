@@ -175,7 +175,9 @@ pub(super) fn monitor(args: &Value) -> Result<Value> {
             #[cfg(not(any(windows, target_os = "linux")))]
             sample_members(&child, &mut members)?;
             #[cfg(windows)]
-            let status = group.observe_supervisor()?;
+            let status = preparation::step(&op, &monitor, Stage::MemberObservation, || {
+                group.observe_supervisor()
+            })?;
             #[cfg(not(windows))]
             let status = child.try_wait()?;
             if let Some(status) = status {

@@ -93,6 +93,37 @@ fn exit_status(code: u8) -> std::process::ExitStatus {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn observation_after_candidate_keeps_the_first_failure_and_does_not_certify_exit() {
+    let (_directory, op, monitor) = fixture(Role::Api);
+    let candidate = fixture_candidate(&op);
+    op.publish("candidate.json", &candidate, false).unwrap();
+    for code in [87, 5] {
+        let error = step::<()>(&op, &monitor, Stage::MemberObservation, || {
+            Err(std::io::Error::from_raw_os_error(code).into())
+        })
+        .unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<std::io::Error>()
+                .unwrap()
+                .raw_os_error(),
+            Some(code)
+        );
+        let diagnostic = operation::read(&op.path.join("preparation-failed.json")).unwrap();
+        validate_record(&diagnostic, op.directory(), &op.owner, &op.request).unwrap();
+        assert_eq!(diagnostic["detail"]["stage"], "member_observation");
+        assert_eq!(diagnostic["detail"]["os_code"], 87);
+        assert_eq!(
+            operation::read(&op.path.join("candidate.json")).unwrap(),
+            candidate
+        );
+        assert!(!op.path.join("result.json").exists());
+        assert!(!tree::path(op.directory(), op.role, op.id().unwrap(), "stopped").exists());
+    }
+}
+
 #[test]
 fn candidate_publication_failure_preserves_the_existing_candidate_and_original_error() {
     let (_directory, op, monitor) = fixture(Role::Worker);
