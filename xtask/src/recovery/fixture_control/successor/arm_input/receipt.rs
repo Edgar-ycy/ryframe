@@ -2,15 +2,18 @@
 use std::io::ErrorKind;
 
 use super::{
-    Bound, HeldPayloads, Observation, RESULT_KIND, RESULT_STATUS, RUN_KIND, arm_target::Target,
-    common, document, portable_path, registered_target, require_disjoint_paths, source_history,
+    Bound, Observation, RESULT_KIND, RESULT_STATUS, RUN_KIND, arm_target::Target, common, document,
+    portable_path, registered_target, require_disjoint_paths, source_history,
 };
 use crate::{
     Result,
     local_test_path::{LocalTestPathKind, validate_local_test_path},
     recovery::{
         clone::native::{lifecycle::identity, target_verify::guard::Inputs},
-        inputs::target::{TargetRequest, validate_b1_measurement, validate_candidate_recovery},
+        inputs::{
+            RestoreChecks,
+            target::{TargetRequest, validate_b1_measurement, validate_candidate_recovery},
+        },
         runtime::dataset_authority::reads,
     },
 };
@@ -34,12 +37,12 @@ impl<'a> IndependentB1Receipt<'a> {
     pub(in crate::recovery) fn read(
         backend: &'a Path,
         result: &Path,
-        held: Option<&HeldPayloads>,
+        checks: RestoreChecks<'_>,
     ) -> Result<Self> {
         let recorded = Recorded::read(backend, result)?;
         let request =
             document::binding_shape(&recorded.result.value["request"], "原独立 ARM 请求")?;
-        let bound = Bound::read(backend, &request.path, held)?;
+        let bound = Bound::read(backend, &request.path, checks.export)?;
         reads::optional(&bound.copy)?;
         validate_history(&recorded, &bound)?;
         let source_history = source_history::verify(&bound, &recorded.intent.value, &recorded.run)?;
@@ -66,9 +69,9 @@ impl<'a> IndependentB1Receipt<'a> {
         let (_, target_request) =
             document::bound_file(backend, &registration["request"], "独立 B1 目标请求")?;
         let target_request = if bound.is_candidate() {
-            validate_candidate_recovery(backend, target_request, None)?
+            validate_candidate_recovery(backend, target_request, checks.source)?
         } else {
-            validate_b1_measurement(backend, target_request, None)?
+            validate_b1_measurement(backend, target_request, checks.source)?
         };
         let (_, source_request) = document::bound_file(
             backend,

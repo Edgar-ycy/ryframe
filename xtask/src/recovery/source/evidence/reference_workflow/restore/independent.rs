@@ -136,17 +136,21 @@ fn run_writes(
     let export: Result<Option<HeldPayloads>> = Ok(None);
     // 打开导出原件失败时仍须核验已持有的备份原件。
     let result = export.and_then(|export| {
-        let result = window.run(
-            tasks,
-            &|checks| snapshot.check_runtime(&checkpoint(checks)?),
-            RestoreChecks {
-                backup: backup.as_ref(),
-                export: export.as_ref(),
-                ..RestoreChecks::default()
-            },
-            evidence,
-            verify_final,
-        );
+        // 来源打开失败也要对已持有的导出和备份执行完整后验。
+        let result =
+            super::with_source(window.stage.backend, snapshot.target_request(), |source| {
+                window.run(
+                    tasks,
+                    &|checks| snapshot.check_runtime(&checkpoint(checks)?),
+                    RestoreChecks {
+                        backup: backup.as_ref(),
+                        export: export.as_ref(),
+                        source,
+                    },
+                    evidence,
+                    verify_final,
+                )
+            });
         combine(
             result,
             export.as_ref().map_or(Ok(()), HeldPayloads::check_end),

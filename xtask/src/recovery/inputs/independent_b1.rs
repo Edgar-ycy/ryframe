@@ -79,7 +79,7 @@ impl<'a> Verified<'a> {
         if let Some(output) = output {
             reference::validate_publication_path(work_dir, output)?;
         }
-        let arm = IndependentB1Receipt::read(backend, arm, checks.export)?;
+        let arm = IndependentB1Receipt::read(backend, arm, checks)?;
         if envelope["arm_input"] != arm.result_binding() {
             return Err("独立 B1 产品计划未绑定原独立 ARM 结果".into());
         }

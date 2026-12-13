@@ -195,26 +195,18 @@ impl Stage<'_> {
             )?);
             #[cfg(not(windows))]
             let backup: Option<HeldArtifacts> = None;
-            #[cfg(windows)]
-            let source = hold_source(self.backend, &snapshot);
-            #[cfg(not(windows))]
-            let source: Result<Option<HeldTargetSource>> = Ok(None);
-            let result = source.and_then(|source| {
+            let result = with_source(self.backend, &snapshot.chain.arm.target, |source| {
                 let checks = RestoreChecks {
                     backup: backup.as_ref(),
-                    source: source.as_ref(),
+                    source,
                     ..RestoreChecks::default()
                 };
-                let result = window.run(
+                window.run(
                     &tasks,
                     &|checks| snapshot.check_runtime(&checkpoint(checks)?),
                     checks,
                     evidence,
                     || self.verify_final(request, &snapshot),
-                );
-                combine(
-                    result,
-                    source.as_ref().map_or(Ok(()), HeldTargetSource::check_end),
                 )
             });
             combine(
@@ -238,10 +230,18 @@ impl Stage<'_> {
     }
 }
 
-#[cfg(windows)]
-fn hold_source(backend: &Path, snapshot: &Snapshot) -> Result<Option<HeldTargetSource>> {
-    let target = &snapshot.chain.arm.target;
-    target
+fn with_source<T>(
+    backend: &Path,
+    target: &crate::recovery::inputs::target::TargetRequest,
+    run: impl FnOnce(Option<&HeldTargetSource>) -> Result<T>,
+) -> Result<T> {
+    #[cfg(not(windows))]
+    let source: Option<HeldTargetSource> = {
+        let _ = (backend, target);
+        None
+    };
+    #[cfg(windows)]
+    let source = target
         .document
         .value
         .get("execution_backend")
@@ -251,7 +251,12 @@ fn hold_source(backend: &Path, snapshot: &Snapshot) -> Result<Option<HeldTargetS
                 crate::recovery::fixture_control::portable_path(&backend.canonicalize()?);
             HeldTargetSource::open(&coordinator, declared, &target.execution_binding)
         })
-        .transpose()
+        .transpose()?;
+    let result = run(source.as_ref());
+    combine(
+        result,
+        source.as_ref().map_or(Ok(()), HeldTargetSource::check_end),
+    )
 }
 
 struct CopyInputs<'a> {

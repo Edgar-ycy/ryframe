@@ -167,6 +167,12 @@ impl ApplySnapshot {
         self.snapshot.inputs().registration
     }
 
+    pub(in super::super) fn target_request(
+        &self,
+    ) -> &crate::recovery::inputs::target::TargetRequest {
+        &self.snapshot.target_request
+    }
+
     pub(in super::super) fn binding(&self) -> &IndependentTargetBinding {
         &self.snapshot.binding
     }

@@ -189,6 +189,7 @@ pub(super) struct Snapshot {
     product_plan: document::Document,
     plan: Value,
     pub(super) binding: IndependentTargetBinding,
+    pub(super) target_request: crate::recovery::inputs::target::TargetRequest,
     pub(super) build_bridges: Vec<Value>,
     provenance: Inputs,
 }
@@ -247,7 +248,7 @@ impl Snapshot {
         let backup_receipt = backup_receipt.clone();
         let product_plan = product_plan.clone();
         evidence.check()?;
-        drop(evidence);
+        let target_request = evidence.arm.target_request;
         frame.check()?;
         drop(frame);
         let snapshot = Self {
@@ -257,6 +258,7 @@ impl Snapshot {
             product_plan,
             plan,
             binding,
+            target_request,
             build_bridges,
             provenance,
         };
