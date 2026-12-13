@@ -67,32 +67,6 @@ fn stage_roots_can_be_empty_but_unregistered_directories_cannot() {
     assert!(evidence_files(root).is_err());
 }
 
-#[test]
-fn recovery_queries_require_intent_and_same_control_database_command() {
-    let temporary = fixture();
-    let root = temporary.path();
-    let original = format!("audit/mysql-shared-control-{}.command.json", "a".repeat(32));
-    let successor = format!(
-        "recovery-audit/mysql-shared-control-{}.command.json",
-        "b".repeat(32)
-    );
-    let query = json!({"command":["mysql","--defaults-file=bound.cnf"],"returncode":0,"error_type":null,"stdout":"rows","stderr":""});
-    write(root, &original, &query);
-    let frozen = inputs(root);
-    write(root, &successor, &query);
-    assert!(verify_inputs(root, &frozen).is_err());
-    write(
-        root,
-        "source-verification-recovery-intent.json",
-        &json!({"intent":true}),
-    );
-    assert!(verify_inputs(root, &frozen).is_ok());
-    let mut changed = query;
-    changed["command"][1] = json!("--defaults-file=another.cnf");
-    fs::write(root.join(&successor), serde_json::to_vec(&changed).unwrap()).unwrap();
-    assert!(verify_inputs(root, &frozen).is_err());
-}
-
 fn kernel(started: &str, cpu: &str) -> Value {
     let mut fields = vec!["0"; 20];
     fields[0] = "R";

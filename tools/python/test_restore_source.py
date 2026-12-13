@@ -62,42 +62,6 @@ class SourceEvidenceTests(unittest.TestCase):
         self.backend, self.plan = environment(self)
         self.work = restore_reference.work_directory(self.plan)
 
-    def write(self, name, value):
-        path = self.work / name
-        restore_reference.write_json(path, value)
-        return path
-
-    def test_recovery_audit_accepts_only_same_control_query_command_records(self):
-        directory = self.work / "verification"
-        original = directory / "audit" / ("mysql-shared-control-" + "a" * 32 + ".command.json")
-        original.parent.mkdir(parents=True)
-        value = {"command": [sys.executable, "mysql-fixture"], "returncode": 0,
-                 "error_type": None, "stdout": "rows", "stderr": ""}
-        restore_reference.write_json(original, value)
-        inputs = [{"path": original.relative_to(directory).as_posix(),
-                   **restore_build.file_digest(original)}]
-        later = original.parent / ("mysql-shared-control-" + "c" * 32 + ".command.json")
-        restore_reference.write_json(later, value)
-        self.assertEqual(len(producer._verify_inputs(directory, inputs)), 2)
-        restore_reference.write_json(directory / "source-verification-recovery-intent.json", {"fixed": True})
-        recovery = directory / "recovery-audit" / ("mysql-shared-control-" + "b" * 32 + ".command.json")
-        recovery.parent.mkdir()
-        restore_reference.write_json(recovery, value)
-        observed = producer._verify_inputs(directory, inputs)
-        self.assertEqual(len(observed), 4)
-        recovery.write_text(json.dumps({**value, "command": ["other-database"]}), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "改变了原查询命令"):
-            producer._verify_inputs(directory, inputs)
-        recovery.write_text(json.dumps(value), encoding="utf-8")
-        unknown = recovery.parent / "unregistered.json"
-        unknown.write_text("{}", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "未知文件"):
-            producer._verify_inputs(directory, inputs)
-        unknown.unlink()
-        (directory / "source-verification-recovery-intent.json").unlink()
-        with self.assertRaisesRegex(ValueError, "明确恢复 intent"):
-            producer._verify_inputs(directory, inputs)
-
     def test_dynamic_image_records_change_only_uuid_and_output_directory(self):
         directory = self.work / "verification"
         before, after = directory / "before", directory / "after"

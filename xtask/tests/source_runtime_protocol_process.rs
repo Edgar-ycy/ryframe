@@ -82,3 +82,74 @@ fn ready_must_bind_operation_start_tool_contract_lineage_and_one_bounded_line() 
             .success()
     );
 }
+
+#[test]
+fn recovery_queries_require_intent_and_same_control_database_command() {
+    use sha2::{Digest, Sha256};
+    use std::{fs, path::Path};
+
+    let backend = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let local = backend.join(".local-tests");
+    fs::create_dir_all(&local).unwrap();
+    let root = tempfile::Builder::new()
+        .prefix("source-query-")
+        .tempdir_in(local)
+        .unwrap();
+    let directory = root.path().join("verification");
+    let audit = directory.join("audit");
+    fs::create_dir_all(&audit).unwrap();
+    let name = |id: &str| format!("mysql-shared-control-{}.command.json", id.repeat(32));
+    let mut query = json!({"command":["mysql","--defaults-file=bound.cnf"],"returncode":0,"error_type":null,"stdout":"rows","stderr":""});
+    let raw = serde_json::to_vec(&query).unwrap();
+    fs::write(audit.join(name("a")), &raw).unwrap();
+    let request = serde_json::to_vec(&json!({
+        "operation":"producer-inputs","write":false,
+        "arguments":{"backend":backend,"directory":directory,"inputs":[{
+            "path":format!("audit/{}",name("a")),"bytes":raw.len(),"sha256":hex::encode(Sha256::digest(&raw))
+        }]}
+    })).unwrap();
+    let verify = |expected: Result<usize, &str>| {
+        let output = invoke(&request);
+        assert!(output.stderr.is_empty());
+        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.success(), expected.is_ok(), "{response}");
+        assert_eq!(response["ok"], expected.is_ok());
+        match expected {
+            Ok(count) => assert_eq!(response["result"]["value"].as_array().unwrap().len(), count),
+            Err(reason) => {
+                let error = &response["error"];
+                assert!(
+                    error["message"].as_str().unwrap().contains(reason),
+                    "{response}"
+                );
+                assert_eq!(error["automatic_retry_permitted"], false);
+                assert_eq!(error["remote_write_may_have_occurred"], false);
+            }
+        }
+    };
+    fs::write(audit.join(name("c")), &raw).unwrap();
+    verify(Ok(2));
+    let recovery = directory.join("recovery-audit");
+    fs::create_dir(&recovery).unwrap();
+    let successor = recovery.join(name("b"));
+    fs::write(&successor, &raw).unwrap();
+    verify(Err("明确恢复 intent"));
+    let intent = directory.join("source-verification-recovery-intent.json");
+    fs::write(&intent, br#"{"intent":true}"#).unwrap();
+    verify(Ok(4));
+    for command in [
+        json!(["mysql", "--defaults-file=another.cnf"]),
+        json!(["other-database"]),
+    ] {
+        query["command"] = command;
+        fs::write(&successor, serde_json::to_vec(&query).unwrap()).unwrap();
+        verify(Err("改变了原查询命令"));
+    }
+    fs::write(&successor, &raw).unwrap();
+    let unknown = recovery.join("unregistered.json");
+    fs::write(&unknown, b"{}").unwrap();
+    verify(Err("未知文件"));
+    fs::remove_file(unknown).unwrap();
+    fs::remove_file(intent).unwrap();
+    verify(Err("明确恢复 intent"));
+}
