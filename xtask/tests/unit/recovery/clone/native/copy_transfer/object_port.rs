@@ -202,6 +202,7 @@ struct Mock {
     target_owner_buckets: Mutex<Vec<String>>,
     owner_checkpoints: Mutex<Vec<usize>>,
     owner_fault: Option<OwnerReadFault>,
+    change_during_source_head: Option<PathBuf>,
 }
 
 enum OwnerReadFault {
@@ -250,6 +251,11 @@ impl Transport for Mock {
                 version,
             } => {
                 self.calls.lock().unwrap().push(key.clone());
+                if key.starts_with(SOURCE)
+                    && let Some(path) = &self.change_during_source_head
+                {
+                    fs::write(path, b"changed during HEAD").expect("模拟来源 HEAD 返回前改写证明");
+                }
                 if key.starts_with(SOURCE) && self.source_error {
                     return Err("测试来源 HEAD 失败".into());
                 }
@@ -373,6 +379,46 @@ fn assert_only_first_object_is_usable(fixture: &Fixture) {
     assert!(port.observe(&[&second], &|| Ok(())).is_err());
     assert!(port.verify_source(&|| Ok(()), &|| Ok(())).is_err());
     assert_eq!(mock.requests.load(Ordering::SeqCst), requests);
+}
+
+#[test]
+fn source_head_rechecks_selected_proofs_before_target_and_all_proofs_at_completion() {
+    for changed in [0, 1] {
+        let fixture = Fixture::new(2);
+        let diagnostic = fixture.export_root.join(format!(
+            "objects/item-{changed}/head-before.diagnostic.json"
+        ));
+        let mock = Mock {
+            change_during_source_head: Some(diagnostic.clone()),
+            ..Mock::default()
+        };
+        let mut port = ObjectPort::new(fixture.inputs(), &mock).unwrap();
+        let first = fixture.step(0);
+        let observed = port.observe(&[&first], &|| Ok(()));
+        assert_eq!(fs::read(diagnostic).unwrap(), b"changed during HEAD");
+        if changed == 0 {
+            assert!(observed.is_err());
+            assert!(port.latest.is_empty());
+            let calls = mock.calls.lock().unwrap();
+            assert!(calls.iter().all(|key| key.starts_with(SOURCE)));
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|key| key.as_str() == first.item["source_key"].as_str().unwrap())
+                    .count(),
+                1
+            );
+        } else {
+            let observed = observed.unwrap();
+            port.check_observation(&observed.images, &observed.evidence)
+                .unwrap();
+            require_complete_batch_requests(&mock.calls.lock().unwrap(), &[first]);
+        }
+        let requests = mock.requests.load(Ordering::SeqCst);
+        assert_eq!(requests, mock.calls.lock().unwrap().len());
+        assert!(port.verify_source(&|| Ok(()), &|| Ok(())).is_err());
+        assert_eq!(mock.requests.load(Ordering::SeqCst), requests);
+    }
 }
 
 #[test]
