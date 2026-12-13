@@ -550,7 +550,7 @@ jobs:
     needs: plan
     if: >-
       ${{ needs.plan.result == 'success' &&
-          github.event.action != 'edited' }}
+          needs.plan.outputs.preflight == 'true' && github.event.action != 'edited' }}
     runs-on: windows-latest
     env:
       RUSTC_WRAPPER: sccache
@@ -748,6 +748,8 @@ jobs:
     steps:
       - name: 检出汇总规则
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
 
       - name: 安装 Rust 工具链
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30

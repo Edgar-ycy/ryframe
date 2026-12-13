@@ -20,6 +20,8 @@ use crate::{
 
 #[path = "ci/databases.rs"]
 pub(crate) mod databases;
+#[path = "ci/documentation.rs"]
+pub(crate) mod documentation;
 
 #[path = "ci/frontend_source.rs"]
 pub(crate) mod frontend_source;
@@ -104,15 +106,24 @@ fn plan(base: Option<&str>) -> Result<()> {
     let root = root_dir();
     let event = env::var("GITHUB_EVENT_NAME").unwrap_or_else(|_| "local".to_owned());
     let action = env::var("GITHUB_EVENT_ACTION").unwrap_or_default();
+    if documentation::verify(&root, &event, &action, base)? {
+        println!("CI 事件：{event}，纯说明文字已通过格式、双语和引用检查，保留独立安全检查");
+        return write_github_outputs(&[]);
+    }
     let (paths, repository_range_valid) = ci_changed_paths(&root, &event, base)?;
     let graph = load_workspace_graph(&root)?;
-    let selection = ci_selection_for_paths(&paths, &graph);
+    let mut selection = ci_selection_for_paths(&paths, &graph);
+    if selection.backend_documentation && selection.full_reason.is_none() {
+        selection.full_reason = Some("文档含示例、部署输入或混合变更，执行完整检查".into());
+    }
     let resource_gate = resource_gate::should_run_for_paths(&paths)
         || resource_gate_required_for_ci_range(&event, repository_range_valid);
     let plan = ci_plan_for(&event, &action, &selection, resource_gate)?;
 
     println!("CI 事件：{event}{}", action_label(&action));
-    if paths.is_empty() {
+    if FULL_CI_EVENTS.contains(&event.as_str()) {
+        println!("CI 变更：按事件执行完整计划。");
+    } else if paths.is_empty() {
         println!("CI 变更：没有检测到文件差异。");
     } else {
         println!("CI 变更：{}", paths.join(", "));

@@ -308,6 +308,58 @@ fn git(root: &std::path::Path, arguments: &[&str]) -> String {
 }
 
 #[test]
+fn prose_range_rejects_example_runtime_mixed_and_renamed_inputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init", "--quiet"]);
+    let commit = || {
+        git(root, &["add", "-A"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=CI",
+                "-c",
+                "user.email=ci@example.invalid",
+                "commit",
+                "-qm",
+                "fixture",
+            ],
+        );
+        git(root, &["rev-parse", "HEAD"])
+    };
+    let readme = root.join("README.md");
+    let source = root.join("lib.rs");
+    fs::create_dir(root.join("docs")).unwrap();
+    fs::write(&readme, "开始\n~~~rust\nlet x = 1;\n~~~\n").unwrap();
+    fs::write(&source, "fn start() {}\n").unwrap();
+    fs::write(root.join("docs/operations.md"), "运行\n").unwrap();
+    let base = commit();
+    fs::write(&readme, "开始使用\n~~~rust\nlet x = 1;\n~~~\n").unwrap();
+    let prose = commit();
+    let check = |a: &str, b: &str| ci::documentation::prose_only(root, a, b).unwrap();
+    assert!(check(&base, &prose));
+    assert!(!check(&prose, &prose));
+    assert!(!check("invalid", &prose));
+    fs::write(&source, "fn changed() {}\n").unwrap();
+    let code = commit();
+    assert!(!check(&base, &code));
+    assert!(!check(&prose, &code));
+    assert!(!check(&base, &prose));
+    fs::write(&readme, "开始使用\n~~~rust\nlet x = 2;\n~~~\n").unwrap();
+    let example = commit();
+    assert!(!check(&code, &example));
+    fs::write(&readme, "执行 `cargo test`\n").unwrap();
+    let command = commit();
+    assert!(!check(&example, &command));
+    fs::write(root.join("docs/operations.md"), "部署\n").unwrap();
+    let deploy = commit();
+    assert!(!check(&command, &deploy));
+    fs::rename(source, root.join("docs/data.md")).unwrap();
+    assert!(!check(&deploy, &commit()));
+}
+
+#[test]
 fn detects_openapi_change_and_selects_the_exact_marker() {
     let repository = tempfile::tempdir().unwrap();
     git(repository.path(), &["init", "--quiet"]);

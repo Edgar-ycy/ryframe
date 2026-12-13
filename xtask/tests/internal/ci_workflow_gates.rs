@@ -35,7 +35,7 @@ fn edited_pull_requests_keep_consumer_and_security_while_skipping_windows_replay
         text(job(&ci, "windows-smoke"), "if")
             .split_whitespace()
             .collect::<String>(),
-        "${{needs.plan.result=='success'&&github.event.action!='edited'}}"
+        "${{needs.plan.result=='success'&&needs.plan.outputs.preflight=='true'&&github.event.action!='edited'}}"
     );
     let (_, windows) = command(job(&ci, "windows-smoke"), "cargo xtask check ci rust-gate");
     assert_eq!(argument(windows, "--profile"), "windows-smoke");

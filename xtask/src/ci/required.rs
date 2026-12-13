@@ -127,6 +127,25 @@ fn validate_plan_contract(
     actual: &BTreeMap<String, String>,
     errors: &mut Vec<String>,
 ) -> Result<()> {
+    if !output_enabled(actual, CiJob::Preflight) {
+        let event = options.event.as_str();
+        let base = super::documentation::event_base(event);
+        let action = options.action.map(RequiredAction::as_str).unwrap_or("");
+        if super::documentation::verify(
+            &crate::workspace::root_dir(),
+            event,
+            action,
+            base.as_deref(),
+        )? {
+            if plan_outputs(&[])
+                .iter()
+                .any(|(name, _)| actual[*name] != "false")
+            {
+                errors.push("纯说明文字不得混用其他计划输出".into());
+            }
+            return Ok(());
+        }
+    }
     let fixed =
         options.event == RequiredEvent::Push || options.action == Some(RequiredAction::Edited);
     if !fixed {
@@ -180,7 +199,7 @@ fn validate_results(
         );
     }
     expected.insert("security-audit", RequiredJobResult::Success);
-    if options.action != Some(RequiredAction::Edited) {
+    if options.action != Some(RequiredAction::Edited) && output_enabled(outputs, CiJob::Preflight) {
         expected.insert("windows-smoke", RequiredJobResult::Success);
     }
     for (name, expected_result) in expected {

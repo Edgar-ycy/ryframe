@@ -274,6 +274,10 @@ fn workflow_calls_xtask_required_with_the_complete_needs_document() {
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(jobs, expected.needs.keys().map(String::as_str).collect());
     let steps = required.get("steps").unwrap().as_sequence().unwrap();
+    assert_eq!(
+        steps[0].get("with").unwrap().get("fetch-depth"),
+        Some(&yaml::YamlValue::Integer(0))
+    );
     let invocation = steps
         .iter()
         .position(|step| step.get("shell").is_some())

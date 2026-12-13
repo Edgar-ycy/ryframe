@@ -32,6 +32,24 @@ const EXCLUDED_DIRECTORIES: &[&str] = &[
 ];
 const SYSTEM_DOMAINS: &[&str] = &["content", "identity", "operations", "platform"];
 
+pub(crate) fn manual_path(path: &str) -> bool {
+    DOCUMENT_LIMITS
+        .iter()
+        .any(|(name, _)| path == *name || path == bilingual::english_path(name))
+}
+
+pub(crate) fn same_examples(previous: &str, current: &str) -> bool {
+    fn technical_lines(source: &str) -> impl Iterator<Item = &str> {
+        source
+            .lines()
+            .filter(|line| line.contains('`') || line.starts_with("    ") || line.starts_with('\t'))
+    }
+    !current.contains('\0')
+        && !previous.contains('\0')
+        && technical_lines(previous).eq(technical_lines(current))
+        && markdown::parse(previous).blocks == markdown::parse(current).blocks
+}
+
 pub(crate) fn run(root: &Path) -> crate::Result<()> {
     let mut errors = Vec::new();
     validate_documentation(root, &mut errors);
