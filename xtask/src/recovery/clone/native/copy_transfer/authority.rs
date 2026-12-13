@@ -212,6 +212,7 @@ pub(super) struct Source {
     storage: Option<Value>,
     held: Inputs,
     runtime_source: Option<HeldTargetSource>,
+    global: export::frozen::GlobalProofs,
 }
 
 impl Source {
@@ -234,6 +235,13 @@ impl Source {
         let configuration = context.source()["s3"]["configuration"].clone();
         let public = app_configuration::public_configuration(backend, &configuration)?;
         request["config_dir"] = configuration["directory"].clone();
+        let global = export::frozen::GlobalProofs::open(
+            backend,
+            &root,
+            &export,
+            &frozen,
+            &context.execution_backend,
+        )?;
         let held = protect_source(&context)?;
         let runtime_source = resume_runtime_source(stage, &context)?;
         let source = Self {
@@ -248,18 +256,21 @@ impl Source {
             storage: source_storage(stage)?,
             held,
             runtime_source,
+            global,
         };
         source.check_generation(stage)?;
         Ok(source)
     }
 
     pub(super) fn check_inputs(&self) -> Result<()> {
+        self.global.checkpoint()?;
         self.held.checkpoint()
     }
 
     pub(super) fn check_generation(&self, stage: &Stage<'_>) -> Result<()> {
         stage.check()?;
         self.check_inputs()?;
+        self.global.check_catalog(&self.execution, &self.export)?;
         let generation = export::proof::copy::request_in(
             &json!({"backend":stage.backend,"run_dir":stage.run}),
             self.runtime_source.as_ref(),

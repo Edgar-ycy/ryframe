@@ -17,6 +17,8 @@ use crate::{
 };
 
 mod facts;
+mod global;
+pub(in crate::recovery::clone::native) use global::GlobalProofs;
 mod held;
 mod objects;
 

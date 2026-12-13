@@ -333,6 +333,49 @@ fn basis_checks_original_small_proofs_and_selected_artifact() {
 }
 
 #[test]
+fn selected_object_defers_unrelated_proof_drift_until_selection_or_final_verification() {
+    let mut fixture = Fixture::new(2);
+    let diagnostic = fixture
+        .export_root
+        .join("objects/item-1/head-before.diagnostic.json");
+    let original = fs::read(&diagnostic).unwrap();
+    fs::write(&diagnostic, b"other\n").unwrap();
+    assert_only_first_object_is_usable(&fixture);
+    fs::remove_file(&diagnostic).unwrap();
+    assert_only_first_object_is_usable(&fixture);
+
+    // 还原原件后只修改第二项已载入的采集快照。
+    fs::write(&diagnostic, original).unwrap();
+    let key = fixture.items[1]["source_key"].as_str().unwrap();
+    let capture = fixture
+        .captures
+        .get_mut(BUCKET)
+        .unwrap()
+        .get_mut(key)
+        .unwrap();
+    capture["metadata"]["ContentType"] = json!("application/json");
+    assert_only_first_object_is_usable(&fixture);
+}
+
+fn assert_only_first_object_is_usable(fixture: &Fixture) {
+    let mock = Mock::default();
+    let mut port = ObjectPort::new(fixture.inputs(), &mock).unwrap();
+    let first = fixture.step(0);
+    let second = fixture.step(1);
+    port.basis(&first).unwrap();
+    let observed = port.observe(&[&first], &|| Ok(())).unwrap();
+    port.check_observation(&observed.images, &observed.evidence)
+        .unwrap();
+    require_complete_batch_requests(&mock.calls.lock().unwrap(), &[first]);
+    let requests = mock.requests.load(Ordering::SeqCst);
+    assert_eq!(requests, 7);
+    assert!(port.basis(&second).is_err());
+    assert!(port.observe(&[&second], &|| Ok(())).is_err());
+    assert!(port.verify_source(&|| Ok(()), &|| Ok(())).is_err());
+    assert_eq!(mock.requests.load(Ordering::SeqCst), requests);
+}
+
+#[test]
 fn batch_completes_source_before_target_and_rechecks_unchanged_local_proofs() {
     let fixture = Fixture::new(2);
     let mock = Mock::default();

@@ -37,6 +37,37 @@ pub(super) fn frozen_paths(
     export: &Value,
     root: &Path,
 ) -> Result<BTreeSet<PathBuf>> {
+    let mut paths = global_paths(backend, source, export, root)?;
+    extend_objects(&mut paths, export, root)?;
+    Ok(paths)
+}
+
+pub(super) fn extend_objects(
+    paths: &mut BTreeSet<PathBuf>,
+    export: &Value,
+    root: &Path,
+) -> Result<()> {
+    for bucket in json_io::array(&export["objects"], "完整对象桶")? {
+        for entry in json_io::array(&bucket["entries"], "完整对象条目")? {
+            let capture = digest::safe_file(
+                root,
+                json_io::text(&entry["capture"]["file"], "对象采集路径")?,
+            )?;
+            let directory = capture.parent().ok_or("对象采集缺少目录")?;
+            for name in capture_names() {
+                paths.insert(digest::safe_file(directory, &name)?);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn global_paths(
+    backend: &Path,
+    source: &Value,
+    export: &Value,
+    root: &Path,
+) -> Result<BTreeSet<PathBuf>> {
     let mut paths = BTreeSet::new();
     paths.insert(manifest::bound_file(
         backend,
@@ -59,18 +90,6 @@ pub(super) fn frozen_paths(
     }
     for phase in ["before", "after"] {
         paths.extend(inventory_files(source, root, phase)?);
-    }
-    for bucket in json_io::array(&export["objects"], "完整对象桶")? {
-        for entry in json_io::array(&bucket["entries"], "完整对象条目")? {
-            let capture = digest::safe_file(
-                root,
-                json_io::text(&entry["capture"]["file"], "对象采集路径")?,
-            )?;
-            let directory = capture.parent().ok_or("对象采集缺少目录")?;
-            for name in capture_names() {
-                paths.insert(digest::safe_file(directory, &name)?);
-            }
-        }
     }
     Ok(paths)
 }
