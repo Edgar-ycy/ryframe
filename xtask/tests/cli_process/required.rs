@@ -135,7 +135,7 @@ fn documentation_plan_and_required_recheck_the_event_and_reject_missing_security
         (
             "pull_request",
             "synchronize",
-            json!({"pull_request":{"base":{"sha":base}}}),
+            json!({"pull_request":{"base":{"sha":base},"head":{"sha":head}}}),
         ),
     ] {
         fs::write(&event, payload.to_string()).unwrap();
@@ -161,11 +161,13 @@ fn documentation_plan_and_required_recheck_the_event_and_reject_missing_security
             .lines()
             .map(|line| {
                 let (key, value) = line.split_once('=').unwrap();
-                assert_eq!(value, "false");
                 (key.to_owned(), value.to_owned())
             })
             .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(flags.remove("extended_cgroup").as_deref(), Some("true"));
+        assert_eq!(flags.remove("extended_full_stack").as_deref(), Some("true"));
         assert_eq!(flags.len(), 5);
+        assert!(flags.values().all(|flag| flag == "false"));
         flags.insert("backend_commit".into(), head.clone());
         let mut needs = json!({"plan":{"result":"success","outputs":flags},"security-audit":{"result":"success"}});
         for job in [
@@ -198,4 +200,104 @@ fn documentation_plan_and_required_recheck_the_event_and_reject_missing_security
         fs::write(&event, "{}").unwrap();
         assert!(!required(&needs).status.success());
     }
+}
+
+#[test]
+fn required_ci_command_preserves_usage_and_task_failure_exit_codes() {
+    let valid = r#"{"plan":{"result":"success","outputs":{"backend_commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","preflight":"true","rust_gate":"true","resource_gate":"true","integration":"true","consumer_contract":"false","preflight_frontend_repository":"owner/frontend","preflight_frontend_commit":"1111111111111111111111111111111111111111"}},"preflight-python":{"result":"success"},"rust-gate":{"result":"success","outputs":{"verified_backend":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","frontend_commit":"1111111111111111111111111111111111111111"}},"resource-gate":{"result":"success","outputs":{"verified_backend":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","frontend_commit":"1111111111111111111111111111111111111111"}},"integration":{"result":"success","outputs":{"verified_backend":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},"windows-smoke":{"result":"success"},"security-audit":{"result":"success"}}"#;
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "--verify", "HEAD^{commit}"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let head = String::from_utf8(output.stdout).unwrap();
+    let head = head.trim();
+    // 固定为无比较范围的完整推送，不继承宿主 CI 的事件和分支。
+    let invoke = |args: &[&str]| {
+        super::xtask_command()
+            .args(args)
+            .env_remove("GITHUB_OUTPUT")
+            .env_remove("GITHUB_EVENT_PATH")
+            .env("GITHUB_EVENT_NAME", "push")
+            .env("GITHUB_REF", "refs/heads/main")
+            .env("GITHUB_SHA", head)
+            .output()
+            .unwrap()
+    };
+    let valid = valid.replace("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", head);
+    let success = invoke(&[
+        "check",
+        "ci",
+        "required",
+        "--event",
+        "push",
+        "--action",
+        "",
+        "--needs-json",
+        &valid,
+    ]);
+    assert!(
+        success.status.success(),
+        "{}",
+        String::from_utf8_lossy(&success.stderr)
+    );
+    let stdout = String::from_utf8(success.stdout).unwrap();
+    assert!(
+        stdout.contains("开始 CI 原子任务：ci.required-jobs"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("Required 汇总校验通过"), "{stdout}");
+    let directory = super::temporary_directory();
+    let input = directory.path().join("required 中文.json");
+    std::fs::write(
+        &input,
+        format!(r#"{{"event":"push","action":null,"needs":{valid}}}"#),
+    )
+    .unwrap();
+    let file_success = invoke(&[
+        "check",
+        "ci",
+        "required",
+        "--input",
+        input.to_str().unwrap(),
+    ]);
+    assert!(
+        file_success.status.success(),
+        "{}",
+        String::from_utf8_lossy(&file_success.stderr)
+    );
+    assert_eq!(file_success.stdout, stdout.as_bytes());
+
+    let failed = valid.replacen(
+        r#""rust-gate":{"result":"success""#,
+        r#""rust-gate":{"result":"failure""#,
+        1,
+    );
+    let failure = invoke(&[
+        "check",
+        "ci",
+        "required",
+        "--event",
+        "push",
+        "--needs-json",
+        &failed,
+    ]);
+    assert_eq!(failure.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&failure.stderr).contains("rust-gate 期望 success，实际 failure")
+    );
+    std::fs::write(
+        &input,
+        format!(r#"{{"event":"push","action":"","needs":{failed}}}"#),
+    )
+    .unwrap();
+    let file_failure = invoke(&[
+        "check",
+        "ci",
+        "required",
+        "--input",
+        input.to_str().unwrap(),
+    ]);
+    assert_eq!(file_failure.status.code(), Some(1));
+    assert_eq!(file_failure.stderr, failure.stderr);
 }
