@@ -321,7 +321,11 @@ fn api_control_diagnostics_recognize_only_complete_safe_responses() {
         "API监督准备失败；阶段=member_spawn；原因=permission_denied；系统码=13；原因摘要={}；核对成员创建权限与系统资源；保留现场，显式核对，不重放",
         "a".repeat(64)
     );
-    for message in [API_RUNTIME_REJECTION, preparation.as_str()] {
+    for message in [
+        API_RUNTIME_REJECTION,
+        preparation.as_str(),
+        "API成员监督失败；启动结果未确认，保留控制锁，不自动重放",
+    ] {
         let response = api_rejection(message);
         assert_eq!(
             worker::api_control_diagnostic(response.as_bytes()).as_deref(),

@@ -292,3 +292,42 @@ fn other_completed_operations_do_not_wait_for_startup() {
     fixture.result(false);
     assert_eq!(archive_completed(&fixture.op).unwrap()["outcome"], "failed");
 }
+
+#[cfg(windows)]
+#[test]
+fn terminal_member_failure_reports_before_timeout_without_archiving_or_unlocking() {
+    let f = Fixture::new("start");
+    let op = &f.op;
+    let dir = op.directory();
+    let id = op.id().unwrap();
+    let runtime = operation::read(&dir.join("runtime.json")).unwrap();
+    let identity = |pid, started| json!({"executable":std::env::current_exe().unwrap(),"pid":pid,"started":started});
+    let monitor = identity(101, "10");
+    let supervisor = identity(102, "20");
+    let product = identity(103, "30");
+    let ready = json!({"format_version":1,"role":"worker","operation_id":id,
+        "directory":dir,"scope_id":runtime["scope_id"],"monitor":monitor,"supervisor":supervisor});
+    operation::write_new(&tree::path(dir, op.role, id, "ready"), &ready).unwrap();
+    let registration = json!({"format_version":2,"kind":"full-stack-process-tree","runtime_directory":dir,
+        "operation_id":id,"role":"worker","scope_id":runtime["scope_id"],"process":product,
+        "monitor":monitor,"supervisor":supervisor,"group_id":102});
+    operation::write_new(&dir.join("worker-tree.json"), &registration).unwrap();
+    operation::write_new(&dir.join("worker.json"), &json!({"identity":product})).unwrap();
+    let mut failure = ready;
+    failure["members"] = json!([supervisor, product]);
+    failure["error_type"] = json!("MemberCleanupFailed");
+    failure["status"] = json!("failed");
+    operation::write_new(&tree::path(dir, op.role, id, "stopped"), &failure).unwrap();
+    let error = finish(
+        dir,
+        dir,
+        &runtime,
+        &operation::source(dir).unwrap(),
+        op,
+        Instant::now() + Duration::from_secs(3),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("成员监督失败"), "{error}");
+    assert!(op.path.join("owner.json").exists());
+    assert!(!op.path.join("result.json").exists());
+}

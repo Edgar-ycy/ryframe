@@ -171,6 +171,7 @@ pub(super) fn api_control_diagnostic(bytes: &[u8]) -> Option<String> {
             "API运行合同核验失败；核对冻结来源、配置与产物，保留现场且不启动或停止进程"
                 | "API start 的 owner/request 发布未确认；保留控制目录，不重放"
                 | "API成员监督器启动未确认"
+                | "API成员监督失败；启动结果未确认，保留控制锁，不自动重放"
                 | "API启动授权未确认；保留候选、成员关闭证明和控制锁"
                 | "API候选与实际监督进程不匹配"
                 | "API监督候选登记前成员监督器已退出"

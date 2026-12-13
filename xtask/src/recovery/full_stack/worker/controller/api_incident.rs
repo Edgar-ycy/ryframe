@@ -58,7 +58,12 @@ pub(crate) fn observe_windows_api_incident(
             return Err("事故监听端点与原运行登记不匹配".into());
         }
         let failed = operation::read(&failure)?;
-        let members = failed_members(&registration, &operation::read(&ready)?, &failed)?;
+        let members = failed_members(
+            super::Role::Api,
+            &registration,
+            &operation::read(&ready)?,
+            &failed,
+        )?;
         let monitor = &registration["monitor"];
         let before = same_boot(members, monitor)?;
         for _ in 0..2 {
@@ -191,13 +196,18 @@ fn started(identity: &Value) -> Result<u64> {
 }
 
 #[cfg(any(windows, test))]
-fn failed_members<'a>(tree: &Value, ready: &Value, failed: &'a Value) -> Result<&'a [Value]> {
+pub(super) fn failed_members<'a>(
+    role: super::Role,
+    tree: &Value,
+    ready: &Value,
+    failed: &'a Value,
+) -> Result<&'a [Value]> {
     use std::collections::BTreeSet;
 
     let (monitor, supervisor, process) = (&tree["monitor"], &tree["supervisor"], &tree["process"]);
     let supervisor_start = started(supervisor)?;
     let mut owner = json!({"format_version":1,"operation_id":tree["operation_id"],
-        "directory":tree["runtime_directory"],"role":"api","scope_id":tree["scope_id"],
+        "directory":tree["runtime_directory"],"role":role.name(),"scope_id":tree["scope_id"],
         "supervisor":supervisor,"monitor":monitor});
     if *ready != owner
         || supervisor["pid"] == process["pid"]
@@ -256,21 +266,32 @@ fn api_incident_requires_exact_failed_scope_and_original_members() {
     failed["status"] = json!("failed");
     failed["error_type"] = json!("MemberCleanupFailed");
     failed["members"] = json!([supervisor, product]);
-    assert_eq!(failed_members(&tree, &ready, &failed).unwrap().len(), 2);
+    assert_eq!(
+        failed_members(super::Role::Api, &tree, &ready, &failed)
+            .unwrap()
+            .len(),
+        2
+    );
 
+    assert!(failed_members(super::Role::Worker, &tree, &ready, &failed).is_err());
+    let mut worker_ready = ready.clone();
+    let mut worker_failure = failed.clone();
+    worker_ready["role"] = json!("worker");
+    worker_failure["role"] = json!("worker");
+    assert!(failed_members(super::Role::Worker, &tree, &worker_ready, &worker_failure).is_ok());
     let mut wrong_scope = failed.clone();
     wrong_scope["scope_id"] = json!("other");
-    assert!(failed_members(&tree, &ready, &wrong_scope).is_err());
+    assert!(failed_members(super::Role::Api, &tree, &ready, &wrong_scope).is_err());
     let mut wrong_ready = ready.clone();
     wrong_ready["operation_id"] = json!("other");
-    assert!(failed_members(&tree, &wrong_ready, &failed).is_err());
+    assert!(failed_members(super::Role::Api, &tree, &wrong_ready, &failed).is_err());
     let mut missing = failed.clone();
     missing["members"] = json!([supervisor]);
-    assert!(failed_members(&tree, &ready, &missing).is_err());
+    assert!(failed_members(super::Role::Api, &tree, &ready, &missing).is_err());
     let mut success = failed.clone();
     success["status"] = json!("stopped");
     success["error_type"] = Value::Null;
-    assert!(failed_members(&tree, &ready, &success).is_err());
+    assert!(failed_members(super::Role::Api, &tree, &ready, &success).is_err());
     tree["process"]["pid"] = supervisor["pid"].clone();
-    assert!(failed_members(&tree, &ready, &failed).is_err());
+    assert!(failed_members(super::Role::Api, &tree, &ready, &failed).is_err());
 }
