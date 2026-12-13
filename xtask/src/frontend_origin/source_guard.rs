@@ -37,7 +37,7 @@ struct Compiled {
 
 #[derive(Debug)]
 pub(super) struct Failure {
-    category: &'static str,
+    pub(super) category: &'static str,
     path: String,
 }
 

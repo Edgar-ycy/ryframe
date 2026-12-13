@@ -272,7 +272,11 @@ mod tests {
         let tool = json!({"path":executable,"bytes":observed.bytes,"sha256":observed.sha256});
         let mut inputs = Inputs::new(&coordinator);
         verify_tool(&verifier, &tool, &mut inputs).unwrap();
-        assert!(verify_tool(&coordinator, &tool, &mut inputs).is_err());
+        let error = verify_tool(&coordinator, &tool, &mut inputs).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "编译来源核验失败（binding）：请核对编译根目录、来源清单和文件状态。"
+        );
         inputs.finish(Ok(())).unwrap();
     }
 

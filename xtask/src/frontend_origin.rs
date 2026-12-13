@@ -165,12 +165,16 @@ pub(crate) fn normalize_origin(value: &str, allow_empty: bool) -> Result<String,
 pub(crate) fn verify_compiled_sources(
     root: &std::path::Path,
     files: &Value,
-) -> Result<Value, &'static str> {
+) -> Result<Value, String> {
     let bytes = serde_json::to_vec(&json!({"format_version":1,"root":root,"sources":files}))
-        .map_err(|_| EXECUTABLE_READ)?;
-    let token =
-        source_guard::execute(&mut std::io::Cursor::new(bytes)).map_err(|_| EXECUTABLE_READ)?;
-    serde_json::to_value(token).map_err(|_| EXECUTABLE_READ)
+        .map_err(|_| "无法序列化编译来源核验请求")?;
+    let token = source_guard::execute(&mut std::io::Cursor::new(bytes)).map_err(|failure| {
+        format!(
+            "编译来源核验失败（{}）：请核对编译根目录、来源清单和文件状态。",
+            failure.category
+        )
+    })?;
+    serde_json::to_value(token).map_err(|_| "无法序列化编译来源核验结果".to_owned())
 }
 
 #[derive(Deserialize)]
