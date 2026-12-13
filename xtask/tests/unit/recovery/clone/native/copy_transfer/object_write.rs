@@ -169,13 +169,22 @@ fn records_pending_intent_before_put_and_requires_independent_observation() {
 }
 
 #[test]
-fn conditional_http_conflicts_leave_one_unknown_copy_intent() {
+fn conditional_http_without_independent_observation_leaves_one_unknown_copy_intent() {
     for (status, outcome, reason) in [
+        (
+            200,
+            "created_unverified",
+            "independent_observation_required",
+        ),
         (409, "needs_reconciliation", "native_put_unconfirmed"),
         (412, "already_exists", "precondition_rejected"),
     ] {
-        let response =
-            format!("HTTP/1.1 {status} Conflict\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        let response = if status == 200 {
+            "HTTP/1.1 200 OK\r\nETag: \"created\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                .to_owned()
+        } else {
+            format!("HTTP/1.1 {status} Conflict\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+        };
         let (endpoint, received, server) = s3::tests::put_server(response.into_bytes(), || {});
         let mut fixture = Fixture::with_endpoint(&endpoint);
         let copy = LedgerFixture::in_root(&fixture.backend, &json!({"target":true}));
@@ -191,7 +200,9 @@ fn conditional_http_conflicts_leave_one_unknown_copy_intent() {
             Mode::New,
             |session, _| {
                 session.intent(spec.step, &before, &after, &artifact.digest.sha256)?;
-                create(&spec, session, &|| Ok(()))
+                create(&spec, session, &|| Ok(()))?;
+                // 真实条件 PUT 已成功，但尚未取得独立后像。
+                Err::<(), _>("模拟对象后像采集失败".into())
             },
             |_| {
                 published.set(true);
@@ -200,14 +211,18 @@ fn conditional_http_conflicts_leave_one_unknown_copy_intent() {
         );
         let request = received.recv_timeout(Duration::from_secs(10));
         server.join().unwrap();
-        assert_conflict_request(&request.unwrap());
+        assert_conditional_request(&request.unwrap());
         assert!(matches!(
             received.try_recv(),
             Err(mpsc::TryRecvError::Disconnected)
         ));
         assert_eq!(
             result.unwrap_err().to_string(),
-            format!("条件创建返回 {outcome}；保持原 intent，必须显式核对")
+            if status == 200 {
+                "模拟对象后像采集失败".to_owned()
+            } else {
+                format!("条件创建返回 {outcome}；保持原 intent，必须显式核对")
+            }
         );
         assert!(!published.get());
         let diagnostic = fixture.diagnostic();
@@ -241,7 +256,7 @@ fn conditional_http_conflicts_leave_one_unknown_copy_intent() {
     }
 }
 
-fn assert_conflict_request(request: &[u8]) {
+fn assert_conditional_request(request: &[u8]) {
     let header_end = request
         .windows(4)
         .position(|part| part == b"\r\n\r\n")

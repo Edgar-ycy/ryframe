@@ -295,6 +295,16 @@ fn completed_copy_reconciles_and_resumes_without_rewriting_original_result() {
     assert_eq!(first["status"], "data_steps_verified");
     assert_eq!(first["written_steps"], 3);
     assert_eq!(first["unchanged_databases"], 2);
+    assert_eq!(first["target_ready"], false);
+    assert_eq!(first["restore_success"], false);
+    assert_eq!(first["worker_stopped"], true);
+    assert_eq!(first["requires_final_live_verification"], true);
+    assert_eq!(first["pending_target_actions"], json!([]));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(fixture.copy.join("result.json")).unwrap())
+            .unwrap(),
+        first
+    );
     assert_eq!(first_ledger["status"], "ledger_evidence_complete");
     assert_eq!(io.writes, expected_writes);
     assert_eq!(io.complete_checks, 1);
