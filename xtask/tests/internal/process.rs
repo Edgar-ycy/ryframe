@@ -186,13 +186,13 @@ fn tool_program_invalid_paths_and_files_never_disclose_values() {
         for (document, cause, remedy) in [
             (
                 format!("[verification]\n{field}={{ password='SECRET_SENTINEL' }}"),
-                "工具配置字段或类型错误",
-                "字段名与类型",
+                "工具配置 config/tools.toml 的字段或类型错误",
+                "请检查字段名和字段类型",
             ),
             (
                 "[verification]\nSECRET_SENTINEL='unknown'".into(),
-                "工具配置字段或类型错误",
-                "字段名与类型",
+                "工具配置 config/tools.toml 的字段或类型错误",
+                "请检查字段名和字段类型",
             ),
             (
                 format!("[verification]\n{field}='SECRET_SENTINEL"),
@@ -234,8 +234,8 @@ fn invalid_local_tool_program_never_falls_back_to_public_selection() {
         for (document, cause, remedy) in [
             (
                 format!("[verification]\n{field}={{ password='SECRET_SENTINEL' }}"),
-                "工具配置字段或类型错误",
-                "字段名与类型",
+                "工具配置 config/tools.toml、.local-tests/tools.toml 的字段或类型错误",
+                "请检查字段名和字段类型",
             ),
             (
                 format!("[verification]\n{field}='SECRET_SENTINEL"),
