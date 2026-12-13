@@ -261,13 +261,14 @@ pub(super) fn valid_sha256(value: &str, label: &str) -> Result<()> {
 }
 
 pub(super) fn git_root(path: &Path, label: &str) -> Result<PathBuf> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(["rev-parse", "--show-toplevel"])
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .output()
-        .map_err(|error| format!("无法核验{label} Git 根目录：{error}"))?;
+    let output = super::clone::native::source::git_process::output(
+        Command::new("git")
+            .arg("-C")
+            .arg(path)
+            .args(["rev-parse", "--show-toplevel"])
+            .env("GIT_OPTIONAL_LOCKS", "0"),
+    )
+    .map_err(|error| format!("无法核验{label} Git 根目录：{error}"))?;
     if !output.status.success() {
         return Err(format!("{label}不是 Git 工作树").into());
     }

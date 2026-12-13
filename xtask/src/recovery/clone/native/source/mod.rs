@@ -13,6 +13,7 @@ use super::{digest, json as native_json};
 use crate::{Result, recovery::runtime::dataset_authority::reads, source_scan};
 
 mod domains;
+pub(in crate::recovery) mod git_process;
 pub(crate) mod protocol;
 mod root;
 use root::Root;
@@ -456,11 +457,12 @@ pub(in crate::recovery) fn git(root: &Path, arguments: &[&str]) -> Result<Vec<u8
             command.env_remove(name);
         }
     }
-    let output = command
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .output()
-        .map_err(|error| format!("无法执行 Git 源码观察：{error}"))?;
+    let output = git_process::output(
+        command
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_NO_REPLACE_OBJECTS", "1"),
+    )
+    .map_err(|error| format!("无法执行 Git 源码观察：{error}"))?;
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr);
         return Err(format!("Git 源码观察失败（{}）：{}", output.status, detail.trim()).into());

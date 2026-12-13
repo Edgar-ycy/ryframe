@@ -67,7 +67,7 @@ fn command(root: &Path) -> Command {
 }
 
 fn output(mut command: Command, args: &[&str]) -> Result<Vec<u8>> {
-    let result = command.args(args).output().map_err(|error| {
+    let result = source::git_process::output(command.args(args)).map_err(|error| {
         format!(
             "执行源码 Git 阶段启动失败（{:?}，OS {:?}）；检查 Git 安装和目录权限",
             error.kind(),

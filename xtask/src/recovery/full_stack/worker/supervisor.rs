@@ -254,6 +254,12 @@ fn wait_for_members(
 
 pub(super) fn run(args: &Value) -> Result<Value> {
     let (role, backend, directory, id) = inputs(args)?;
+    #[cfg(windows)]
+    let _git_handles = if role != Role::Frontend {
+        Some(crate::recovery::clone::native::source::git_process::SupervisorHandles::begin()?)
+    } else {
+        None
+    };
     let op = operation(role, &backend, &directory, &id)?;
     let identity = process::current()?;
     let ready_path = tree::path(&directory, role, &id, "ready");
