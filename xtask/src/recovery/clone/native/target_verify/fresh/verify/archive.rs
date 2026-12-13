@@ -1,6 +1,6 @@
 //! 先记录意图，逐个保留原件，最后同卷移交旧锁。不得为失败代次生成正常停机证明。
 use super::super::receipts;
-use super::{Incident, Inputs, common, digest, directory, document, expected_files};
+use super::{Incident, Inputs, common, digest, directory, document, history};
 use crate::Result;
 use serde_json::{Value, json};
 use std::{
@@ -75,7 +75,14 @@ impl Closure {
             bound_intent.checkpoint()?;
             protected.checkpoint()
         };
-        relocate(&runtime, &archive, id, &request["files"], check)?;
+        relocate(
+            &runtime,
+            &archive,
+            id,
+            incident.prior.as_deref(),
+            &request["files"],
+            check,
+        )?;
         let result = json!({"status":"interrupted_api_archived","intent":common::binding(&intent_path)?,
             "archive":archive,"operation_id":id,"normal_job_exit_proof":null,
             "remote_writes":0,"restore_qualified":false,"automatic_retry":false});
@@ -89,7 +96,10 @@ fn validate(value: &Value) -> Result<()> {
         || value["remote_writes"] != 0
         || value["restart_authorized"] != false
         || value["restore_qualified"] != false
-        || value["incident"]["kind"] != "windows-api-interrupted-start-incident"
+        || !matches!(
+            value["incident"]["kind"].as_str(),
+            Some("windows-api-interrupted-start-incident" | "windows-api-preparation-incident")
+        )
         || value["incident"].get("normal_job_exit_proof") != Some(&Value::Null)
         || !value["incident"]["reused_git_pids"].is_array()
         || !value["reused_git_pids_after"].is_array()
@@ -100,7 +110,7 @@ fn validate(value: &Value) -> Result<()> {
     Ok(())
 }
 
-fn matching(before: &Value, after: &Value) -> Result<()> {
+pub(super) fn matching(before: &Value, after: &Value) -> Result<()> {
     validate(before)?;
     validate(after)?;
     let stable = |value: &Value| {
@@ -123,10 +133,11 @@ fn relocate(
     runtime: &Path,
     archive: &Path,
     id: &str,
+    prior: Option<&str>,
     files: &Value,
     check: impl Fn() -> Result<()>,
 ) -> Result<()> {
-    let expected = expected_files(id)?;
+    let expected = history::layout(id, prior)?;
     if !cfg!(windows)
         || archive != runtime.join(format!("interrupted-start-{id}"))
         || archive.try_exists()?
@@ -155,7 +166,10 @@ fn relocate(
         format!("api-members-{id}-ready.json"),
         format!("api-members-{id}-stopped.json"),
         "api-control.lock".to_owned(),
-    ] {
+    ]
+    .into_iter()
+    .skip(if prior.is_some() { 3 } else { 0 })
+    {
         verify(&moved)?;
         move_new(&runtime.join(&name), &archive.join(&name))?;
         moved.push(name);
@@ -170,14 +184,29 @@ fn verify_split(
     files: &Value,
     moved: &[String],
 ) -> Result<()> {
-    let mut active =
-        std::collections::BTreeSet::from([archive.file_name().ok_or("归档目录无效")?.to_owned()]);
+    let prefix = archive
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("归档目录无效")?;
+    let current = names
+        .iter()
+        .map(|n| {
+            if moved
+                .iter()
+                .any(|e| n.split('/').next() == Some(e.as_str()))
+            {
+                format!("{prefix}/{n}")
+            } else {
+                n.clone()
+            }
+        })
+        .collect();
+    history::check_entries(runtime, &current, moved.is_empty().then_some(archive))?;
     for name in names {
         let entry = name.split('/').next().ok_or("事故文件无效")?;
         let root = if moved.iter().any(|e| e == entry) {
             archive
         } else {
-            active.insert(std::ffi::OsString::from(entry));
             runtime
         };
         if name == "api-control.guard" {
@@ -192,26 +221,6 @@ fn verify_split(
         if files[name.as_str()] != json!({"bytes":file.bytes,"sha256":file.sha256}) {
             return Err("事故归档期间原件变化，保留现场".into());
         }
-    }
-    let entries = |root: &Path| -> Result<std::collections::BTreeSet<std::ffi::OsString>> {
-        if digest::linked(&fs::symlink_metadata(root)?) {
-            return Err("事故目录拒绝链接".into());
-        }
-        Ok(fs::read_dir(root)?
-            .map(|e| e.map(|item| item.file_name()))
-            .collect::<std::io::Result<_>>()?)
-    };
-    let lock = if moved.iter().any(|n| n == "api-control.lock") {
-        archive
-    } else {
-        runtime
-    };
-    if entries(runtime)? != active
-        || entries(archive)? != moved.iter().map(std::ffi::OsString::from).collect()
-        || entries(&lock.join("api-control.lock"))?.len() != 5
-        || entries(&runtime.join("artifacts"))?.len() != 4
-    {
-        return Err("事故归档期间文件集合变化，禁止重放".into());
     }
     Ok(())
 }
@@ -254,53 +263,56 @@ fn closure_rejects_fresh_proof_and_different_incident_or_inventory() {
 #[test]
 fn closure_moves_lock_last_preserves_all_bytes_and_never_replaces() -> Result<()> {
     use std::cell::Cell;
-    for stop in [None, Some(3)] {
-        let tmp = tempfile::tempdir()?;
-        let runtime = tmp.path().canonicalize()?;
-        let id = "a".repeat(32);
-        let archive = runtime.join(format!("interrupted-start-{id}"));
-        let mut files = json!({});
-        fs::create_dir(runtime.join("api-control.lock"))?;
-        fs::create_dir(runtime.join("artifacts"))?;
-        for name in expected_files(&id)? {
-            let path = runtime.join(&name);
-            fs::write(&path, name.as_bytes())?;
-            let file = digest::file(&path)?;
-            files[name.as_str()] = json!({"bytes":file.bytes,"sha256":file.sha256});
-        }
-        let calls = Cell::new(0);
-        let result = relocate(&runtime, &archive, &id, &files, || {
-            calls.set(calls.get() + 1);
-            if Some(calls.get()) == stop {
-                return Err("模拟归档中断".into());
-            }
-            Ok(())
-        });
-        if stop.is_some() {
-            assert!(result.is_err());
-            assert!(runtime.join("api-control.lock").is_dir());
-            assert!(archive.join("api.json").is_file());
+    let prev = "b".repeat(32);
+    for prior in [None, Some(prev.as_str())] {
+        let first = if prior.is_some() {
+            format!("api-members-{}-ready.json", "a".repeat(32))
         } else {
-            result?;
-            assert!(archive.join("api-control.lock").is_dir());
-            assert!(!runtime.join("api-control.lock").try_exists()?);
-        }
-        assert!(relocate(&runtime, &archive, &id, &files, || Ok(())).is_err());
-        assert!(
-            move_new(
-                &runtime.join("api-control.guard"),
-                &archive.join("api.json")
-            )
-            .is_err()
-        );
-        for name in expected_files(&id)? {
-            let a = runtime.join(&name);
-            let b = archive.join(&name);
-            assert_ne!(a.try_exists()?, b.try_exists()?);
-            assert_eq!(
-                fs::read(if a.try_exists()? { a } else { b })?,
-                name.as_bytes()
-            );
+            "api.json".to_owned()
+        };
+        for stop in [None, Some(3)] {
+            let tmp = tempfile::tempdir()?;
+            let runtime = tmp.path().canonicalize()?;
+            let id = "a".repeat(32);
+            let archive = runtime.join(format!("interrupted-start-{id}"));
+            let mut files = json!({});
+            fs::create_dir(runtime.join("api-control.lock"))?;
+            fs::create_dir(runtime.join("artifacts"))?;
+            for name in history::layout(&id, prior)? {
+                let path = runtime.join(&name);
+                fs::create_dir_all(path.parent().unwrap())?;
+                fs::write(&path, name.as_bytes())?;
+                let file = digest::file(&path)?;
+                files[name.as_str()] = json!({"bytes":file.bytes,"sha256":file.sha256});
+            }
+            let calls = Cell::new(0);
+            let result = relocate(&runtime, &archive, &id, prior, &files, || {
+                calls.set(calls.get() + 1);
+                if Some(calls.get()) == stop {
+                    return Err("模拟归档中断".into());
+                }
+                Ok(())
+            });
+            if stop.is_some() {
+                assert!(result.is_err());
+                assert!(runtime.join("api-control.lock").is_dir());
+                assert!(archive.join(&first).is_file());
+            } else {
+                result?;
+                assert!(archive.join("api-control.lock").is_dir());
+                assert!(!runtime.join("api-control.lock").try_exists()?);
+            }
+            assert!(relocate(&runtime, &archive, &id, prior, &files, || Ok(())).is_err());
+            assert!(move_new(&runtime.join("api-control.guard"), &archive.join(&first)).is_err());
+            for name in history::layout(&id, prior)? {
+                let a = runtime.join(&name);
+                let b = archive.join(&name);
+                assert_ne!(a.try_exists()?, b.try_exists()?);
+                assert_eq!(
+                    fs::read(if a.try_exists()? { a } else { b })?,
+                    name.as_bytes()
+                );
+            }
         }
     }
     Ok(())

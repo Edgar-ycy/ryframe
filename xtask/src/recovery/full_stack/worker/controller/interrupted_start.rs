@@ -129,7 +129,7 @@ fn check_ready(owner: &Value, tree: &Value, supervisor: &Value, progress: &Value
 }
 
 #[cfg(any(windows, test))]
-fn git_member(expected: &Value, controller: &Value, tree: &Value) -> bool {
+pub(super) fn git_member(expected: &Value, controller: &Value, tree: &Value) -> bool {
     expected["pid"] != controller["pid"]
         && ["supervisor", "monitor", "process"]
             .iter()

@@ -24,7 +24,9 @@ pub(crate) use observation::observe;
 use observation::verify_running;
 #[path = "controller/api_incident.rs"]
 mod api_incident;
-pub(crate) use api_incident::{observe_interrupted_api_start, observe_windows_api_incident};
+pub(crate) use api_incident::{
+    observe_failed_api_preparation, observe_interrupted_api_start, observe_windows_api_incident,
+};
 #[path = "controller/bound.rs"]
 mod bound;
 pub(crate) use bound::{

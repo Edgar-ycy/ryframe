@@ -1,6 +1,8 @@
 //! API 交接中断后只读比对初始化像。绝不把发生过启动的现场登记为 fresh。
 #[path = "archive.rs"]
 mod archive;
+#[path = "history.rs"]
+mod history;
 use super::{Registration, common, disjoint, document};
 use crate::{
     Result,
@@ -14,9 +16,10 @@ use crate::{
 };
 pub(super) use archive::Closure;
 use serde_json::{Value, json};
+#[cfg(test)]
+use std::fs;
 use std::{
     collections::BTreeSet,
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -26,6 +29,7 @@ pub(in crate::recovery::clone::native) struct Incident {
     request: Value,
     inputs: Inputs,
     guard: RoleGuard,
+    prior: Option<String>,
 }
 
 impl Incident {
@@ -42,23 +46,16 @@ impl Incident {
         let path = common::common_file(backend, path, "事故请求")?;
         let original = common::binding(&path)?;
         let data = document::read(&path)?;
-        document::exact(
-            &data,
-            &["format_version", "operation_id", "initialized", "files"],
-            "事故请求",
-        )?;
         let target = common::read_bound(backend, &registration.value["request"], "原种子请求")?;
-        if data["format_version"] != 1
-            || data["initialized"] != *initialized
-            || target["side"] != "seed"
-        {
+        if data["initialized"] != *initialized || target["side"] != "seed" {
             return Err("事故请求未绑定原种子初始化".into());
         }
         let binding = request::validate(backend, &target)?;
         let runtime = directory(&binding)?;
         disjoint(observation, &runtime)?;
+        let prior = history::previous(backend, &runtime, &data)?;
         let guard = RoleGuard::acquire_existing(Role::Api, &runtime)?;
-        let names = check_layout(backend, &binding, &data["operation_id"])?;
+        let names = check_layout(backend, &binding, &data["operation_id"], prior.as_deref())?;
         let mut paths = vec![path.clone()];
         for name in names.iter().filter(|n| n.as_str() != "api-control.guard") {
             paths.push(runtime.join(name));
@@ -74,6 +71,7 @@ impl Incident {
             request: original,
             inputs,
             guard,
+            prior,
         };
         incident.guard.check()?;
         Ok(incident)
@@ -92,7 +90,12 @@ impl Incident {
         }
         self.guard.check()?;
         self.inputs.checkpoint()?;
-        check_layout(backend, binding, &self.evidence["operation_id"])?;
+        check_layout(
+            backend,
+            binding,
+            &self.evidence["operation_id"],
+            self.prior.as_deref(),
+        )?;
         Ok(())
     }
 
@@ -132,7 +135,8 @@ fn directory(binding: &request::Binding) -> Result<PathBuf> {
 fn observe(backend: &Path, binding: &request::Binding, data: &Value) -> Result<Value> {
     let runtime = directory(binding)?;
     let id = &data["operation_id"];
-    let names = check_layout(backend, binding, id)?;
+    let prior = history::previous(backend, &runtime, data)?;
+    let names = check_layout(backend, binding, id, prior.as_deref())?;
     let mut files = json!({});
     for name in names {
         // Windows 对已加锁字节禁止其他句柄读取，Guard::check 从同一句柄确认唯一零字节。
@@ -147,7 +151,12 @@ fn observe(backend: &Path, binding: &request::Binding, data: &Value) -> Result<V
         return Err("事故目录与原始封存文件清单不一致".into());
     }
     let scope = &binding.selected;
-    let evidence = controller::observe_interrupted_api_start(
+    let inspect = if prior.is_some() {
+        controller::observe_failed_api_preparation
+    } else {
+        controller::observe_interrupted_api_start
+    };
+    let evidence = inspect(
         &binding.execution_backend,
         &runtime,
         document::text(&scope["api_url"], "事故 API")?,
@@ -166,6 +175,7 @@ fn check_layout(
     backend: &Path,
     binding: &request::Binding,
     id: &Value,
+    prior: Option<&str>,
 ) -> Result<BTreeSet<String>> {
     use crate::local_test_path::{LocalTestPathKind, validate_local_test_path};
     let history = Path::new(document::text(
@@ -177,38 +187,8 @@ fn check_layout(
         return Err("事故发生后已有身份准备目录".into());
     }
     let root = directory(binding)?;
-    let names = expected_files(document::text(id, "原操作")?)?;
-    let mut actual = BTreeSet::new();
-    for prefix in ["", "api-control.lock", "artifacts"] {
-        for entry in fs::read_dir(root.join(prefix))? {
-            let entry = entry?;
-            let name = entry
-                .file_name()
-                .into_string()
-                .map_err(|_| "事故文件名无效")?;
-            let metadata = fs::symlink_metadata(entry.path())?;
-            if digest::linked(&metadata) {
-                return Err("事故目录拒绝链接".into());
-            }
-            if prefix.is_empty()
-                && matches!(name.as_str(), "api-control.lock" | "artifacts")
-                && metadata.is_dir()
-            {
-                continue;
-            }
-            if !metadata.is_file() {
-                return Err("事故目录出现未知子目录或设备".into());
-            }
-            actual.insert(if prefix.is_empty() {
-                name
-            } else {
-                format!("{prefix}/{name}")
-            });
-        }
-    }
-    if actual != names {
-        return Err("事故目录缺失原件或已有其他操作".into());
-    }
+    let names = history::layout(document::text(id, "原操作")?, prior)?;
+    history::check_entries(&root, &names, None)?;
     Ok(names)
 }
 
@@ -273,8 +253,8 @@ fn incident_layout_excludes_other_actions_and_preserves_fresh_rejection() -> Res
     }
     assert_eq!(names.len(), 21);
     assert!(super::super::super::binding::never_started(&backend, &binding.selected).is_err());
-    assert_eq!(check_layout(&backend, &binding, &json!(id))?, names);
-    assert!(check_layout(&backend, &binding, &json!("b".repeat(32))).is_err());
+    assert_eq!(check_layout(&backend, &binding, &json!(id), None)?, names);
+    assert!(check_layout(&backend, &binding, &json!("b".repeat(32)), None).is_err());
     for file in [
         "api-control.lock/result.json",
         "worker.json",
@@ -282,14 +262,14 @@ fn incident_layout_excludes_other_actions_and_preserves_fresh_rejection() -> Res
     ] {
         let path = runtime.join(file);
         fs::write(&path, b"unknown")?;
-        assert!(check_layout(&backend, &binding, &json!(id)).is_err());
+        assert!(check_layout(&backend, &binding, &json!(id), None).is_err());
         fs::remove_file(path)?;
     }
     let progress = runtime.join("api-control.lock/progress.json");
     fs::remove_file(&progress)?;
-    assert!(check_layout(&backend, &binding, &json!(id)).is_err());
+    assert!(check_layout(&backend, &binding, &json!(id), None).is_err());
     fs::write(progress, b"test")?;
     fs::create_dir(&ledger)?;
-    assert!(check_layout(&backend, &binding, &json!(id)).is_err());
+    assert!(check_layout(&backend, &binding, &json!(id), None).is_err());
     Ok(())
 }

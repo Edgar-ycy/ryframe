@@ -3,6 +3,9 @@ use crate::Result;
 use serde_json::Value;
 use std::path::Path;
 
+#[path = "failed_preparation.rs"]
+mod failed_preparation;
+pub(crate) use failed_preparation::observe_failed_api_preparation;
 #[path = "interrupted_start.rs"]
 mod interrupted_start;
 pub(crate) use interrupted_start::observe_interrupted_api_start;
