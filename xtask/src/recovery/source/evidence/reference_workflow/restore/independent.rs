@@ -131,7 +131,8 @@ fn run_writes(
     #[cfg(not(windows))]
     let backup: Option<HeldArtifacts> = None;
     #[cfg(windows)]
-    let export = HeldPayloads::open(window.stage.backend, snapshot.source_export()).map(Some);
+    let export =
+        HeldPayloads::for_restore(window.stage.backend, snapshot.source_export()).map(Some);
     #[cfg(not(windows))]
     let export: Result<Option<HeldPayloads>> = Ok(None);
     // 打开导出原件失败时仍须核验已持有的备份原件。

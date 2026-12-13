@@ -73,12 +73,40 @@ pub(in crate::recovery) fn verify_with_payloads(
     let catalog = Models::load_saved(&execution)?;
     let generation = facts::verify(&inputs, &bound.values, &catalog)?;
     let receipts = receipts(backend, &execution, &inputs.request, &generation)?;
-    let proof_files = evidence::frozen_files(
-        backend,
-        &inputs.request["source"],
-        &inputs.export,
-        &inputs.root,
-    )?;
+    #[cfg(windows)]
+    if let Some(held) = held
+        && let Some(original) = held.frozen()
+    {
+        // 完整目录和全部证明文件均在写入锁内受保护，现场依赖仍每次读取。
+        dumps(&inputs, &catalog, Some(held))?;
+        for receipt in receipts {
+            receipt.assert_unchanged()?;
+        }
+        bound.check(&inputs)?;
+        if generation != original.generation
+            || catalog.fingerprint()? != Models::load_saved(&execution)?.fingerprint()?
+        {
+            return Err("受保护导出代次或源 catalog 发生变化".into());
+        }
+        inputs.check()?;
+        held.check(backend, descriptor, &inputs)?;
+        return Ok(FrozenExport {
+            request: inputs.request,
+            generation,
+            inventory: inputs.inventory,
+            captures: original.captures.clone(),
+            proof_files: original.proof_files.clone(),
+        });
+    }
+    let read_proofs = || {
+        evidence::frozen_files(
+            backend,
+            &inputs.request["source"],
+            &inputs.export,
+            &inputs.root,
+        )
+    };
+    let proof_files = read_proofs()?;
     let authority = verify_saved_object_captures(backend, descriptor, held)?;
     dumps(&inputs, &catalog, held)?;
     let captures = objects::verify(
@@ -93,13 +121,7 @@ pub(in crate::recovery) fn verify_with_payloads(
     }
     bound.check(&inputs)?;
     if catalog.fingerprint()? != Models::load_saved(&execution)?.fingerprint()?
-        || proof_files
-            != evidence::frozen_files(
-                backend,
-                &inputs.request["source"],
-                &inputs.export,
-                &inputs.root,
-            )?
+        || proof_files != read_proofs()?
     {
         return Err("源 catalog 或完整原始小型证据在核验期间变化".into());
     }

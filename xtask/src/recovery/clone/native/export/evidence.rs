@@ -20,6 +20,23 @@ pub(super) fn frozen_files(
     export: &Value,
     root: &Path,
 ) -> Result<Value> {
+    let mut files = Map::new();
+    for path in frozen_paths(backend, source, export, root)? {
+        let actual = digest::file(&path)?;
+        files.insert(
+            manifest::path_text(&path, "原始证明路径")?,
+            json!({"bytes":actual.bytes,"sha256":actual.sha256}),
+        );
+    }
+    Ok(Value::Object(files))
+}
+
+pub(super) fn frozen_paths(
+    backend: &Path,
+    source: &Value,
+    export: &Value,
+    root: &Path,
+) -> Result<BTreeSet<PathBuf>> {
     let mut paths = BTreeSet::new();
     paths.insert(manifest::bound_file(
         backend,
@@ -55,15 +72,7 @@ pub(super) fn frozen_files(
             }
         }
     }
-    let mut files = Map::new();
-    for path in paths {
-        let actual = digest::file(&path)?;
-        files.insert(
-            manifest::path_text(&path, "原始证明路径")?,
-            json!({"bytes":actual.bytes,"sha256":actual.sha256}),
-        );
-    }
-    Ok(Value::Object(files))
+    Ok(paths)
 }
 
 fn inventory_files(source: &Value, root: &Path, phase: &str) -> Result<Vec<PathBuf>> {

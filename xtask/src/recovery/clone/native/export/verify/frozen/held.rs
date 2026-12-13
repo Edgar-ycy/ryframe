@@ -1,4 +1,4 @@
-//! 恢复写入期间持有已封存的源 SQL 和对象正文，其他导出证据继续按原规则读取。
+//! 持有已封存的 SQL 和对象正文。独立恢复写入期间还保护完整的导出证明。
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -52,6 +52,8 @@ pub(crate) struct HeldPayloads {
     request: Value,
     #[cfg(windows)]
     inventory: Value,
+    #[cfg(windows)]
+    frozen: Option<super::FrozenExport>,
     #[cfg(not(windows))]
     impossible: std::convert::Infallible,
 }
@@ -59,17 +61,53 @@ pub(crate) struct HeldPayloads {
 impl HeldPayloads {
     #[cfg(windows)]
     pub(crate) fn open(backend: &Path, descriptor: &Value) -> Result<Self> {
+        Self::open_inner(backend, descriptor, false)
+    }
+
+    #[cfg(windows)]
+    pub(in crate::recovery) fn for_restore(backend: &Path, descriptor: &Value) -> Result<Self> {
+        Self::open_inner(backend, descriptor, true)
+    }
+
+    #[cfg(windows)]
+    fn open_inner(backend: &Path, descriptor: &Value, hold_proofs: bool) -> Result<Self> {
         let inputs = SavedObjectInputs::load(backend, descriptor)?;
         let payloads = declared_payloads(&inputs.root, &inputs.export)?;
         let export = inputs.root.join("export.json");
         let paths = || payloads.keys().chain([&export]);
-        let tree = HeldSourceTree::open(&inputs.root, paths().cloned(), &[])?;
+        let proofs = if hold_proofs {
+            super::evidence::frozen_paths(
+                backend,
+                &inputs.request["source"],
+                &inputs.export,
+                &inputs.root,
+            )?
+        } else {
+            Default::default()
+        };
+        // 根外只允许原请求，SavedObjectInputs 每次都按收据摘要重新读取它。
+        let request = Path::new(super::document::text(
+            &inputs.export["request"]["path"],
+            "原请求路径",
+        )?);
+        let protected = proof_paths(&inputs.root, request, &proofs)?;
+        let tree = HeldSourceTree::open(&inputs.root, paths().cloned().chain(protected), &[])?;
         let metadata = paths()
             .map(|path| Ok((path.clone(), Metadata::read(path)?)))
             .collect::<Result<_>>()?;
         let full = super::verify(backend, descriptor)?;
         if full.request != inputs.request || full.inventory != inputs.inventory {
             return Err("源导出请求或库存与取得文件句柄前不同".into());
+        }
+        if hold_proofs {
+            let verified = super::document::object(&full.proof_files, "原导出完整证明")?;
+            if verified.len() != proofs.len()
+                || verified
+                    .keys()
+                    .any(|name| !proofs.contains(Path::new(name)))
+            {
+                return Err("持有的原始证明集合与完整导出复核不同".into());
+            }
         }
         let held = Self {
             backend: backend.to_path_buf(),
@@ -78,11 +116,17 @@ impl HeldPayloads {
             payloads,
             metadata,
             tree,
-            request: full.request,
-            inventory: full.inventory,
+            request: full.request.clone(),
+            inventory: full.inventory.clone(),
+            frozen: hold_proofs.then_some(full),
         };
         held.check_tree()?;
         Ok(held)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn frozen(&self) -> Option<&super::FrozenExport> {
+        self.frozen.as_ref()
     }
 
     pub(super) fn check(
@@ -94,7 +138,19 @@ impl HeldPayloads {
         self.require_binding(backend, descriptor, inputs)?;
         #[cfg(windows)]
         {
-            self.check_tree()
+            self.check_tree()?;
+            if self.frozen.is_some() {
+                let source = &inputs.request["source"];
+                let public =
+                    crate::recovery::clone::native::s3::app_configuration::public_configuration(
+                        backend,
+                        &source["s3"]["configuration"],
+                    )?;
+                if public != inputs.export["source"]["s3"] {
+                    return Err("受保护导出对象配置与原来源不一致".into());
+                }
+            }
+            Ok(())
         }
         #[cfg(not(windows))]
         match self.impossible {}
@@ -163,6 +219,13 @@ impl HeldPayloads {
         {
             let before = self.check_tree();
             let full = super::verify(&self.backend, &self.descriptor).and_then(|full| {
+                if let Some(original) = &self.frozen
+                    && (full.proof_files != original.proof_files
+                        || full.captures != original.captures
+                        || full.generation != original.generation)
+                {
+                    return Err("导出终检与写入前的证明、对象或代次不同".into());
+                }
                 if full.request != self.request || full.inventory != self.inventory {
                     return Err("源导出完整终检的请求或库存不同".into());
                 }
@@ -185,6 +248,23 @@ impl HeldPayloads {
         }
         Ok(())
     }
+}
+
+#[cfg(windows)]
+fn proof_paths(
+    root: &Path,
+    request: &Path,
+    proofs: &std::collections::BTreeSet<PathBuf>,
+) -> Result<Vec<PathBuf>> {
+    let mut protected = Vec::new();
+    for path in proofs {
+        if path.starts_with(root) {
+            protected.push(path.clone());
+        } else if path != request {
+            return Err("导出目录外只能引用已绑定的原请求".into());
+        }
+    }
+    Ok(protected)
 }
 
 #[cfg(windows)]
@@ -229,6 +309,24 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn windows_held_export_protects_proofs_and_rejects_unbound_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let request = root.parent().unwrap().join("outside.json");
+        let proof = root.join("capture.json");
+        fs::write(&proof, b"original").unwrap();
+        let mut paths = std::collections::BTreeSet::from([request.clone(), proof.clone()]);
+        let protected = proof_paths(&root, &request, &paths).unwrap();
+        assert_eq!(protected, std::slice::from_ref(&proof));
+        let held = HeldSourceTree::open(&root, protected, &[]).unwrap();
+        assert!(fs::write(&proof, b"modified").is_err());
+        fs::write(root.join("failure.json"), b"{}").unwrap();
+        assert!(held.checkpoint().is_err());
+        paths.insert(request.with_extension("other"));
+        assert!(proof_paths(&root, &request, &paths).is_err());
+    }
 
     #[test]
     fn windows_held_export_requires_the_exact_payload_closure() {
