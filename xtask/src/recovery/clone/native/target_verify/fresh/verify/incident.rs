@@ -29,7 +29,7 @@ pub(in crate::recovery::clone::native) struct Incident {
     request: Value,
     inputs: Inputs,
     guard: RoleGuard,
-    prior: Option<String>,
+    prior: Vec<String>,
 }
 
 impl Incident {
@@ -55,7 +55,7 @@ impl Incident {
         disjoint(observation, &runtime)?;
         let prior = history::previous(backend, &runtime, &data)?;
         let guard = RoleGuard::acquire_existing(Role::Api, &runtime)?;
-        let names = check_layout(backend, &binding, &data["operation_id"], prior.as_deref())?;
+        let names = check_layout(backend, &binding, &data["operation_id"], &prior)?;
         let mut paths = vec![path.clone()];
         for name in names.iter().filter(|n| n.as_str() != "api-control.guard") {
             paths.push(runtime.join(name));
@@ -94,7 +94,7 @@ impl Incident {
             backend,
             binding,
             &self.evidence["operation_id"],
-            self.prior.as_deref(),
+            &self.prior,
         )?;
         Ok(())
     }
@@ -136,7 +136,7 @@ fn observe(backend: &Path, binding: &request::Binding, data: &Value) -> Result<V
     let runtime = directory(binding)?;
     let id = &data["operation_id"];
     let prior = history::previous(backend, &runtime, data)?;
-    let names = check_layout(backend, binding, id, prior.as_deref())?;
+    let names = check_layout(backend, binding, id, &prior)?;
     let mut files = json!({});
     for name in names {
         // Windows 对已加锁字节禁止其他句柄读取，Guard::check 从同一句柄确认唯一零字节。
@@ -151,17 +151,24 @@ fn observe(backend: &Path, binding: &request::Binding, data: &Value) -> Result<V
         return Err("事故目录与原始封存文件清单不一致".into());
     }
     let scope = &binding.selected;
-    let inspect = if prior.is_some() {
-        controller::observe_failed_api_preparation
+    let api = document::text(&scope["api_url"], "事故 API")?;
+    let worker = document::text(&scope["worker_ready_url"], "事故 Worker")?;
+    let evidence = if prior.len() == 1 {
+        controller::observe_failed_api_preparation(
+            &binding.execution_backend,
+            &runtime,
+            api,
+            worker,
+        )?
     } else {
-        controller::observe_interrupted_api_start
+        controller::observe_interrupted_api_start(
+            &binding.execution_backend,
+            &runtime,
+            api,
+            worker,
+            &prior,
+        )?
     };
-    let evidence = inspect(
-        &binding.execution_backend,
-        &runtime,
-        document::text(&scope["api_url"], "事故 API")?,
-        document::text(&scope["worker_ready_url"], "事故 Worker")?,
-    )?;
     if evidence["scope_id"] != scope["scope_id"]
         || evidence["operation_id"] != *id
         || evidence.get("normal_job_exit_proof") != Some(&Value::Null)
@@ -175,7 +182,7 @@ fn check_layout(
     backend: &Path,
     binding: &request::Binding,
     id: &Value,
-    prior: Option<&str>,
+    prior: &[String],
 ) -> Result<BTreeSet<String>> {
     use crate::local_test_path::{LocalTestPathKind, validate_local_test_path};
     let history = Path::new(document::text(
@@ -253,8 +260,8 @@ fn incident_layout_excludes_other_actions_and_preserves_fresh_rejection() -> Res
     }
     assert_eq!(names.len(), 21);
     assert!(super::super::super::binding::never_started(&backend, &binding.selected).is_err());
-    assert_eq!(check_layout(&backend, &binding, &json!(id), None)?, names);
-    assert!(check_layout(&backend, &binding, &json!("b".repeat(32)), None).is_err());
+    assert_eq!(check_layout(&backend, &binding, &json!(id), &[])?, names);
+    assert!(check_layout(&backend, &binding, &json!("b".repeat(32)), &[]).is_err());
     for file in [
         "api-control.lock/result.json",
         "worker.json",
@@ -262,14 +269,14 @@ fn incident_layout_excludes_other_actions_and_preserves_fresh_rejection() -> Res
     ] {
         let path = runtime.join(file);
         fs::write(&path, b"unknown")?;
-        assert!(check_layout(&backend, &binding, &json!(id), None).is_err());
+        assert!(check_layout(&backend, &binding, &json!(id), &[]).is_err());
         fs::remove_file(path)?;
     }
     let progress = runtime.join("api-control.lock/progress.json");
     fs::remove_file(&progress)?;
-    assert!(check_layout(&backend, &binding, &json!(id), None).is_err());
+    assert!(check_layout(&backend, &binding, &json!(id), &[]).is_err());
     fs::write(progress, b"test")?;
     fs::create_dir(&ledger)?;
-    assert!(check_layout(&backend, &binding, &json!(id), None).is_err());
+    assert!(check_layout(&backend, &binding, &json!(id), &[]).is_err());
     Ok(())
 }

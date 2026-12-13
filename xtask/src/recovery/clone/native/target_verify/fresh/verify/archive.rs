@@ -79,7 +79,7 @@ impl Closure {
             &runtime,
             &archive,
             id,
-            incident.prior.as_deref(),
+            &incident.prior,
             &request["files"],
             check,
         )?;
@@ -133,7 +133,7 @@ fn relocate(
     runtime: &Path,
     archive: &Path,
     id: &str,
-    prior: Option<&str>,
+    prior: &[String],
     files: &Value,
     check: impl Fn() -> Result<()>,
 ) -> Result<()> {
@@ -168,7 +168,7 @@ fn relocate(
         "api-control.lock".to_owned(),
     ]
     .into_iter()
-    .skip(if prior.is_some() { 3 } else { 0 })
+    .skip(if prior.len() == 1 { 3 } else { 0 })
     {
         verify(&moved)?;
         move_new(&runtime.join(&name), &archive.join(&name))?;
@@ -264,8 +264,9 @@ fn closure_rejects_fresh_proof_and_different_incident_or_inventory() {
 fn closure_moves_lock_last_preserves_all_bytes_and_never_replaces() -> Result<()> {
     use std::cell::Cell;
     let prev = "b".repeat(32);
-    for prior in [None, Some(prev.as_str())] {
-        let first = if prior.is_some() {
+    let history = [prev, "c".repeat(32)];
+    for prior in [&history[..0], &history[..1], &history[..]] {
+        let first = if prior.len() == 1 {
             format!("api-members-{}-ready.json", "a".repeat(32))
         } else {
             "api.json".to_owned()

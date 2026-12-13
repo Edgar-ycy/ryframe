@@ -31,7 +31,7 @@ fn observe(
     runtime: &Value,
     api_url: &str,
     worker_url: &str,
-    locked: Option<&super::Operation>,
+    locked: Option<(&super::Operation, &[String])>,
 ) -> Result<Value> {
     use super::super::{operation, role::Role, tree};
     use crate::recovery::{
@@ -119,7 +119,7 @@ fn verify_rounds(
     registration: &Value,
     members: &[Value],
     before: u64,
-    locked: Option<&super::Operation>,
+    locked: Option<(&super::Operation, &[String])>,
     endpoints: (&str, &str),
 ) -> Result<Option<Vec<Value>>> {
     use crate::recovery::clone::native::target_verify::authority::require_closed;
@@ -129,13 +129,13 @@ fn verify_rounds(
         .ok_or("原 API 操作ID无效")?;
     let (api_root, worker_url) = endpoints;
     let check_control = || match locked {
-        Some(op) => interrupted_start::check_lock(op, registration),
+        Some((op, prior)) => interrupted_start::check_lock(op, registration, prior),
         None => require_unowned(directory, id),
     };
     let mut reused = None;
     for _ in 0..2 {
         check_control()?;
-        if let Some(op) = locked {
+        if let Some((op, _)) = locked {
             let current = interrupted_start::check_members(op, registration, members, before)?;
             if reused.as_ref().is_some_and(|old| *old != current) {
                 return Err("两轮核验期间 Git 成员 PID 复用证据变化".into());

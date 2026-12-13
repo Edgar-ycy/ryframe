@@ -10,7 +10,13 @@ use super::{Path, Result, Value};
 use super::{json, started};
 
 #[cfg(not(windows))]
-pub(crate) fn observe_interrupted_api_start(_: &Path, _: &Path, _: &str, _: &str) -> Result<Value> {
+pub(crate) fn observe_interrupted_api_start(
+    _: &Path,
+    _: &Path,
+    _: &str,
+    _: &str,
+    _: &[String],
+) -> Result<Value> {
     Err("中断的 API 启动观察仅支持 Windows".into())
 }
 
@@ -24,13 +30,30 @@ const FILES: [&str; 5] = [
 ];
 
 #[cfg(any(windows, test))]
-fn check_names(path: &Path) -> Result<()> {
+const FAILURE: &str = "preparation-failed.json";
+
+#[cfg(any(windows, test))]
+fn lock_files(prior: &[String]) -> Vec<&'static str> {
+    let mut files = FILES.to_vec();
+    if !prior.is_empty() {
+        files.push(FAILURE);
+        files.sort_unstable();
+    }
+    files
+}
+
+#[cfg(any(windows, test))]
+fn check_names(path: &Path, files: &[&str]) -> Result<()> {
     let mut names = std::fs::read_dir(path)?
         .map(|entry| entry.map(|e| e.file_name()))
         .collect::<std::io::Result<Vec<_>>>()?;
     names.sort();
-    if names.iter().map(|n| n.to_str()).ne(FILES.map(Some)) {
-        return Err("中断的 API 启动锁须精确包含五份原收据且没有结果".into());
+    if names
+        .iter()
+        .map(|n| n.to_str())
+        .ne(files.iter().copied().map(Some))
+    {
+        return Err("中断的 API 启动锁须精确包含对应阶段原收据且没有结果".into());
     }
     Ok(())
 }
@@ -41,6 +64,7 @@ pub(crate) fn observe_interrupted_api_start(
     directory: &Path,
     api_url: &str,
     worker_url: &str,
+    prior: &[String],
 ) -> Result<Value> {
     use crate::recovery::{
         clone::native::resources::common, monitoring::execution::ProtectedInputs,
@@ -48,8 +72,9 @@ pub(crate) fn observe_interrupted_api_start(
     let directory = operation::canonical(directory)?;
     let backend = operation::canonical(backend)?;
     let path = directory.join(Role::Api.lock());
-    check_names(&path)?;
-    let protected = ProtectedInputs::open(FILES.map(|name| path.join(name)))?;
+    let files = lock_files(prior);
+    check_names(&path, &files)?;
+    let protected = ProtectedInputs::open(files.iter().map(|name| path.join(name)))?;
     protected.finish((|| {
         let op = Operation::read(Role::Api, &directory, &operation::source(&directory)?)?;
         if op.request["operation"] != "start"
@@ -63,12 +88,18 @@ pub(crate) fn observe_interrupted_api_start(
         }
         op.load_request(&backend)?.validate()?;
         let runtime = operation::read(&directory.join("runtime.json"))?;
-        let mut result = observe(&directory, &runtime, api_url, worker_url, Some(&op))?;
+        let mut result = observe(
+            &directory,
+            &runtime,
+            api_url,
+            worker_url,
+            Some((&op, prior)),
+        )?;
         let mut receipts = serde_json::Map::new();
-        for name in FILES {
+        for &name in &files {
             receipts.insert(name.to_owned(), common::binding(&path.join(name))?);
         }
-        check_names(&path)?;
+        check_names(&path, &files)?;
         op.check_source()?;
         result["kind"] = json!("windows-api-interrupted-start-incident");
         result["lock_receipts"] = Value::Object(receipts);
@@ -78,11 +109,61 @@ pub(crate) fn observe_interrupted_api_start(
 }
 
 #[cfg(windows)]
-pub(super) fn check_lock(op: &Operation, tree: &Value) -> Result<()> {
-    let id = op.id()?;
-    for entry in std::fs::read_dir(op.directory())? {
-        let name = entry?.file_name();
+pub(super) fn check_lock(op: &Operation, tree: &Value, prior: &[String]) -> Result<()> {
+    check_directory(op.directory(), op.id()?, prior)?;
+    check_names(&op.path, &lock_files(prior))?;
+    if !prior.is_empty() {
+        let failure = operation::read(&op.path.join(FAILURE))?;
+        super::super::super::preparation::validate_record(
+            &failure,
+            op.directory(),
+            &op.owner,
+            &op.request,
+        )?;
+        check_failure(&failure, tree)?;
+    }
+    op.check_source()?;
+    op.child("candidate.json")?;
+    let supervisor = op.child("supervisor.json")?;
+    let progress = op.validate("progress", operation::read(&op.path.join("progress.json"))?)?;
+    check_ready(&op.owner, tree, &supervisor, &progress)
+}
+
+#[cfg(any(windows, test))]
+fn check_failure(failure: &Value, tree: &Value) -> Result<()> {
+    if failure["detail"]["stage"] != "member_observation" || failure["monitor"] != tree["monitor"] {
+        return Err("就绪后事故的监督阶段或监视进程身份不同".into());
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn check_directory(directory: &Path, id: &str, prior: &[String]) -> Result<()> {
+    match prior {
+        [] => (),
+        [first, second]
+            if first != second
+                && prior
+                    .iter()
+                    .all(|old| old != id && super::documents::hex(&json!(old), 32)) => {}
+        _ => return Err("就绪后事故的前代归档编号无效".into()),
+    }
+    let mut archives = 0;
+    for entry in std::fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
         let name = name.to_str().ok_or("运行目录含非文本名称")?;
+        if let Some(old) = name.strip_prefix("interrupted-start-") {
+            let meta = std::fs::symlink_metadata(entry.path())?;
+            if !meta.is_dir()
+                || crate::recovery::clone::native::digest::linked(&meta)
+                || !prior.iter().any(|expected| expected == old)
+            {
+                return Err("就绪后事故存在未绑定或非原始归档目录".into());
+            }
+            archives += 1;
+            continue;
+        }
         if !matches!(
             name,
             "artifacts"
@@ -103,12 +184,10 @@ pub(super) fn check_lock(op: &Operation, tree: &Value) -> Result<()> {
             return Err("中断的启动存在其他控制或运行证据".into());
         }
     }
-    check_names(&op.path)?;
-    op.check_source()?;
-    op.child("candidate.json")?;
-    let supervisor = op.child("supervisor.json")?;
-    let progress = op.validate("progress", operation::read(&op.path.join("progress.json"))?)?;
-    check_ready(&op.owner, tree, &supervisor, &progress)
+    if archives != prior.len() {
+        return Err("缺少前代事故归档目录".into());
+    }
+    Ok(())
 }
 
 #[cfg(any(windows, test))]
@@ -169,14 +248,56 @@ pub(super) fn check_members(
 #[cfg(test)]
 #[test]
 fn interrupted_api_lock_excludes_results_and_partial_sets() {
-    let dir = tempfile::tempdir().unwrap();
-    for name in FILES {
-        assert!(check_names(dir.path()).is_err());
-        std::fs::write(dir.path().join(name), b"{}").unwrap();
+    for prior in [vec![], vec!["a".repeat(32), "b".repeat(32)]] {
+        let files = lock_files(&prior);
+        let dir = tempfile::tempdir().unwrap();
+        for &name in &files {
+            assert!(check_names(dir.path(), &files).is_err());
+            std::fs::write(dir.path().join(name), b"{}").unwrap();
+        }
+        check_names(dir.path(), &files).unwrap();
+        if !prior.is_empty() {
+            assert!(check_names(dir.path(), &FILES).is_err());
+        }
+        std::fs::write(dir.path().join("result.json"), b"{}").unwrap();
+        assert!(check_names(dir.path(), &files).is_err());
     }
-    check_names(dir.path()).unwrap();
-    std::fs::write(dir.path().join("result.json"), b"{}").unwrap();
-    assert!(check_names(dir.path()).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn interrupted_api_requires_exact_prior_archives_and_failure_identity() -> Result<()> {
+    use std::fs;
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    let id = "c".repeat(32);
+    let prior = ["a".repeat(32), "b".repeat(32)];
+    let check = |ids: &[String]| check_directory(dir, &id, ids);
+    check(&[])?;
+    let first = dir.join(format!("interrupted-start-{}", prior[0]));
+    let second = dir.join(format!("interrupted-start-{}", prior[1]));
+    fs::create_dir(first)?;
+    assert!(check(&prior).is_err());
+    fs::write(&second, b"")?;
+    assert!(check(&prior).is_err());
+    fs::remove_file(&second)?;
+    fs::create_dir(second)?;
+    check(&prior)?;
+    assert!(check(&[]).is_err());
+    assert!(check(&prior[..1]).is_err());
+    assert!(check_directory(dir, &prior[0], &prior).is_err());
+    assert!(check(&[prior[0].clone(), prior[0].clone()]).is_err());
+    fs::create_dir(dir.join(format!("interrupted-start-{}", "d".repeat(32))))?;
+    assert!(check(&prior).is_err());
+    let tree = json!({"monitor":{"pid":1,"started":"100"}});
+    let mut failure = json!({"monitor":tree["monitor"],"detail":{"stage":"member_observation"}});
+    check_failure(&failure, &tree)?;
+    failure["monitor"]["started"] = json!("200");
+    assert!(check_failure(&failure, &tree).is_err());
+    failure["monitor"] = tree["monitor"].clone();
+    failure["detail"]["stage"] = json!("candidate_publication");
+    assert!(check_failure(&failure, &tree).is_err());
+    Ok(())
 }
 
 #[cfg(test)]
