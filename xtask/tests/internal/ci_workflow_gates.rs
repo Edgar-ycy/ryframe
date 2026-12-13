@@ -34,7 +34,28 @@ fn push_proof_binds_checkout_outputs_to_the_actual_gate_step() {
                 .iter()
                 .find(|s| s.get("id").and_then(YamlValue::as_str) == Some("frontend-checkout"))
                 .unwrap();
-            assert!(text(checkout.get("with").unwrap(), "ref").starts_with("${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.preflight_frontend_commit || "));
+            let inputs = checkout.get("with").unwrap();
+            let (repository, fallback) = if name == "rust-gate" {
+                (
+                    "steps.frontend-ref.outputs.repository",
+                    "steps.frontend-ref.outputs.ref",
+                )
+            } else {
+                (
+                    "steps.contract-frontend-ref.outputs.repository || steps.resource-frontend-ref.outputs.repository",
+                    "steps.contract-frontend-ref.outputs.ref || steps.resource-frontend-ref.outputs.ref",
+                )
+            };
+            assert_eq!(
+                text(inputs, "repository"),
+                format!("${{{{ {repository} }}}}")
+            );
+            assert_eq!(
+                text(inputs, "ref"),
+                format!(
+                    "${{{{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.preflight_frontend_commit || {fallback} }}}}"
+                )
+            );
         }
     }
 }

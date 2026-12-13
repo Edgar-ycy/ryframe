@@ -139,7 +139,6 @@ fn frontend_checkouts_share_repository_and_ref_selection_without_project_environ
             "ci.yml",
             vec![
                 "steps.preflight-frontend-ref.outputs",
-                "steps.frontend-ref.outputs",
                 "steps.windows-frontend-ref.outputs",
             ],
         ),
@@ -151,10 +150,6 @@ fn frontend_checkouts_share_repository_and_ref_selection_without_project_environ
             assert!(workflow.contains(&format!("repository: ${{{{ {selection}.repository }}}}")));
             assert!(workflow.contains(&format!("ref: ${{{{ {selection}.ref }}}}")));
         }
-    }
-    let ci = read(".github/workflows/ci.yml");
-    for field in ["repository", "ref"] {
-        assert!(ci.contains(&format!("{field}: ${{{{ steps.contract-frontend-ref.outputs.{field} || steps.resource-frontend-ref.outputs.{field} }}}}")));
     }
 }
 
