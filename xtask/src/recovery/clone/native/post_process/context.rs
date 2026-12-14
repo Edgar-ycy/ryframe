@@ -398,7 +398,10 @@ fn source_proof(
             return Err("seed 的原导出不属于本次复制的固定来源请求".into());
         }
         saved.check_proofs(&source.backend, binding)?;
-        return Ok((saved.generation, saved.proof_files));
+        return Ok((
+            saved.generation,
+            std::sync::Arc::unwrap_or_clone(saved.proof_files).into_value(),
+        ));
     }
     let proof = source.verify_copy_export(binding)?;
     let observed = export::proof::generation_in(source, scope)?;

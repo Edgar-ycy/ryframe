@@ -29,7 +29,13 @@ impl GlobalProofs {
         let mut all = global.clone();
         evidence::extend_objects(&mut all, export, root)?;
         let catalog = catalog::load_ordered(execution, true)?;
-        Self::bind(root, global, &all, &frozen.proof_files, catalog.sources)
+        Self::bind(
+            root,
+            global,
+            &all,
+            frozen.proof_files.value(),
+            catalog.sources,
+        )
     }
 
     fn bind(

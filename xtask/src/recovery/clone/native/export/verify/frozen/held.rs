@@ -145,7 +145,7 @@ impl HeldPayloads {
             return Err("源导出请求或库存与取得文件句柄前不同".into());
         }
         if hold_proofs {
-            let verified = super::document::object(&full.proof_files, "原导出完整证明")?;
+            let verified = super::document::object(full.proof_files.value(), "原导出完整证明")?;
             if verified.len() != proofs.len()
                 || verified
                     .keys()
@@ -272,7 +272,7 @@ impl HeldPayloads {
             let before = self.check_tree();
             let full = super::verify(&self.backend, &self.descriptor).and_then(|full| {
                 if let Some(original) = &self.frozen
-                    && (full.proof_files != original.proof_files
+                    && (full.proof_files.value() != original.proof_files.value()
                         || full.captures != original.captures
                         || full.generation != original.generation)
                 {

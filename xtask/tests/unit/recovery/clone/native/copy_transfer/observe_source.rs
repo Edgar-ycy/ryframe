@@ -8,7 +8,7 @@ use std::{
 
 use super::*;
 use crate::recovery::clone::native::export::{
-    frozen::FrozenExport,
+    frozen::{FrozenExport, ProofFiles},
     transport::{CommandOutput, CommandSpec},
 };
 
@@ -652,11 +652,12 @@ fn changed_source_proof_during_parallel_heads_blocks_publication() {
         request: Value::Null,
         generation: Value::Null,
         inventory: Value::Null,
-        captures: BTreeMap::new(),
-        proof_files: json!({
+        captures: BTreeMap::new().into(),
+        proof_files: ProofFiles::new(json!({
             (manifest::path_text(&schema, "测试源证明").unwrap()):
                 {"bytes":original.bytes,"sha256":original.sha256}
-        }),
+        }))
+        .into(),
     };
     let verify_proofs = || frozen.check_proofs(fixture.root.path(), &fixture.export);
     verify_proofs().unwrap();

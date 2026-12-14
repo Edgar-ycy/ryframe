@@ -232,7 +232,7 @@ pub(super) fn result(
         "export":captured.export,"inventory":captured.inventory,
         "summary":{"export_sha256":captured.export["sha256"],"logical_inventory_sha256":digest::plan_hash(&logical)?,
             "generation_sha256":digest::plan_hash(&captured.verified.generation)?,
-            "proof_files_sha256":digest::plan_hash(&captured.verified.proof_files)?},
+            "proof_files_sha256":captured.verified.proof_files.sha256()?},
         "remote_writes":0,"restore_qualified":false
     }))
 }

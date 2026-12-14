@@ -240,7 +240,8 @@ impl<'a> Window<'a> {
         }
         self.storage()?;
         verified.check_proofs(backend, exported)?;
-        let summary = recovery::summary_for(&export, &verified.generation, &verified.proof_files)?;
+        let summary =
+            recovery::summary_for(&export, &verified.generation, verified.proof_files.value())?;
         Ok((summary, verified))
     }
 

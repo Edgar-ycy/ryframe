@@ -103,7 +103,7 @@ impl<'a> Live<'a> {
                 },
                 export: operation.files.source_export,
                 captures: &source.frozen.captures,
-                proof_files: &source.frozen.proof_files,
+                proof_files: source.frozen.proof_files.value(),
                 plan_sha256: document::text(&plan["plan_sha256"], "复制计划")?,
                 generation_sha256: generation,
             },

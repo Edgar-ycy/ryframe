@@ -168,7 +168,10 @@ fn final_publication_rejects_changed_seal_and_saved_generation_proof() {
             generation: saved_generation.clone(),
             inventory: Value::Null,
             captures: Default::default(),
-            proof_files: json!({(proof_path):{"bytes":bound["bytes"],"sha256":bound["sha256"]}}),
+            proof_files: frozen::ProofFiles::new(
+                json!({(proof_path):{"bytes":bound["bytes"],"sha256":bound["sha256"]}}),
+            )
+            .into(),
         },
     };
     assert_eq!(

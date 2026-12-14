@@ -1,5 +1,9 @@
 //! 停机导出的离线证明只消费原文件和保存的产物。
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
 use serde_json::{Value, json};
 
@@ -28,8 +32,39 @@ pub(crate) struct FrozenExport {
     pub(crate) request: Value,
     pub(crate) generation: Value,
     pub(crate) inventory: Value,
-    pub(crate) captures: BTreeMap<String, BTreeMap<String, Value>>,
-    pub(crate) proof_files: Value,
+    pub(crate) captures: Arc<BTreeMap<String, BTreeMap<String, Value>>>,
+    pub(crate) proof_files: Arc<ProofFiles>,
+}
+
+// 摘要与完成核验的同一份不可变清单共享生命周期。全量复核重新构造清单。
+#[derive(Clone)]
+pub(crate) struct ProofFiles {
+    files: Value,
+    sha256: OnceLock<std::result::Result<String, String>>,
+}
+
+impl ProofFiles {
+    pub(crate) fn new(files: Value) -> Self {
+        Self {
+            files,
+            sha256: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn value(&self) -> &Value {
+        &self.files
+    }
+
+    pub(crate) fn into_value(self) -> Value {
+        self.files
+    }
+
+    pub(crate) fn sha256(&self) -> Result<&str> {
+        self.sha256
+            .get_or_init(|| digest::plan_hash(&self.files).map_err(|error| error.to_string()))
+            .as_deref()
+            .map_err(|error| error.clone().into())
+    }
 }
 
 impl FrozenExport {
@@ -40,7 +75,8 @@ impl FrozenExport {
         let export = common::bound_file(backend, descriptor, "原复制导出收据")?;
         let root = export.parent().ok_or("原复制导出缺少证据目录")?;
         reject_failure(root)?;
-        for (name, binding) in document::object(&self.proof_files, "原导出小型证明")? {
+        for (name, binding) in document::object(self.proof_files.value(), "原导出小型证明")?
+        {
             let path = common::common_file(backend, Path::new(name), "原导出小型证明")?;
             let actual = digest::file(&path)?;
             if binding["bytes"].as_u64() != Some(actual.bytes) || binding["sha256"] != actual.sha256
@@ -100,8 +136,8 @@ pub(in crate::recovery) fn verify_with_payloads(
             request: inputs.request,
             generation,
             inventory: inputs.inventory,
-            captures: original.captures.clone(),
-            proof_files: original.proof_files.clone(),
+            captures: Arc::clone(&original.captures),
+            proof_files: Arc::clone(&original.proof_files),
         });
     }
     let read_proofs = || {
@@ -140,9 +176,25 @@ pub(in crate::recovery) fn verify_with_payloads(
         request: inputs.request,
         generation,
         inventory: inputs.inventory,
-        captures,
-        proof_files,
+        captures: Arc::new(captures),
+        proof_files: Arc::new(ProofFiles::new(proof_files)),
     })
+}
+
+#[cfg(test)]
+#[test]
+fn frozen_proof_digest_tracks_only_its_verified_manifest() -> Result<()> {
+    let mut files = json!({"a/capture.json":{"bytes":4182,"sha256":"ab".repeat(32)}});
+    let expected = digest::plan_hash(&files)?;
+    let first = Arc::new(ProofFiles::new(files.clone()));
+    let held = Arc::clone(&first);
+    assert_eq!(first.sha256()?, expected);
+    assert!(std::ptr::eq(first.sha256()?, held.sha256()?));
+    files["a/capture.json"]["bytes"] = json!(4183);
+    let next = ProofFiles::new(files.clone());
+    assert_eq!(next.sha256()?, digest::plan_hash(&files)?);
+    assert_ne!(next.sha256()?, held.sha256()?);
+    Ok(())
 }
 
 const EVIDENCE: &[&str] = &[
