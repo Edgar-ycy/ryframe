@@ -64,8 +64,8 @@ pub(super) fn run(command: &SourceCommand, root: &Path) -> Result<()> {
         SourceCommand::CandidateExportInspect { ledger } => {
             candidate_export::inspect_complete(root, ledger)?
         }
-        SourceCommand::CandidateExportIncident { ledger } => {
-            candidate_export::inspect_failed(root, ledger)?
+        SourceCommand::CandidateExportIncident { ledger, review } => {
+            candidate_export::inspect_failed(root, ledger, review.as_deref())?
         }
         SourceCommand::CandidateRelationship(options) => {
             crate::recovery::clone::native::cache::binding::source::relationship::publish_direct(
@@ -180,8 +180,16 @@ pub(crate) fn validate_command(command: &SourceCommand, root: &Path) -> Result<(
             local(receipt, root, LocalTestPathKind::ExistingFile)
         }
         SourceCommand::CandidateExportInspect { ledger }
-        | SourceCommand::CandidateExportIncident { ledger } => {
-            local(ledger, root, LocalTestPathKind::ExistingDirectory)
+        | SourceCommand::CandidateExportIncident {
+            ledger,
+            review: None,
+        } => local(ledger, root, LocalTestPathKind::ExistingDirectory),
+        SourceCommand::CandidateExportIncident {
+            ledger,
+            review: Some(review),
+        } => {
+            local(ledger, root, LocalTestPathKind::ExistingDirectory)?;
+            local(review, root, LocalTestPathKind::ExistingFile)
         }
         SourceCommand::CandidateRelationship(options) => {
             local(&options.review, root, LocalTestPathKind::ExistingFile)?;

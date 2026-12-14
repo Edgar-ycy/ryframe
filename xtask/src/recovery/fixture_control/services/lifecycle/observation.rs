@@ -148,7 +148,11 @@ pub(super) fn closed(request: &Value) -> Result<()> {
     Ok(())
 }
 
-fn external(runtime: &mut dyn Runtime, services: &Value, observations: &Value) -> Result<Value> {
+pub(super) fn external(
+    runtime: &mut dyn Runtime,
+    services: &Value,
+    observations: &Value,
+) -> Result<Value> {
     let tree = &services["tree"];
     let ready = receipt(tree, "ready")?;
     let expected = json!({"format_version":1,"operation_id":tree["operation_id"],

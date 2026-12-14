@@ -20,6 +20,14 @@ pub(crate) fn cim(pid: u32, rows: &[Value]) -> Result<Creation> {
         return Err("CIM 返回的 PID 与请求不一致".into());
     }
     let text = document::text(&rows[0]["CreationDate"], "CIM 创建时间")?;
+    Ok(Creation {
+        pid,
+        started: filetime(text)?,
+        precision_ticks: 10,
+    })
+}
+
+pub(crate) fn filetime(text: &str) -> crate::Result<u64> {
     if !text.is_ascii()
         || text.len() != 25
         || text.as_bytes()[14] != b'.'
@@ -64,11 +72,7 @@ pub(crate) fn cim(pid: u32, rows: &[Value]) -> Result<Creation> {
         .and_then(|n| u64::try_from(n).ok())
         .filter(|n| *n > 0 && n.to_string().len() <= 18)
         .ok_or("CIM 创建时间不能转换为正 FILETIME")?;
-    Ok(Creation {
-        pid,
-        started: ticks,
-        precision_ticks: 10,
-    })
+    Ok(ticks)
 }
 
 pub(crate) fn require_newer(expected: &Value, observed: &Creation) -> Result<()> {

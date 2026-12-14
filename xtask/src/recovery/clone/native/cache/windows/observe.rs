@@ -20,6 +20,9 @@ pub(super) mod incident;
 #[path = "observe/retained_markers.rs"]
 pub(super) mod retained_markers;
 
+#[path = "observe/remount.rs"]
+pub(super) mod remount;
+
 const RUNTIME_FIELDS: &[&str] = &[
     "format_version",
     "request_sha256",

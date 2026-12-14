@@ -35,7 +35,9 @@ mod start_deadline;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(in crate::recovery) use windows::{observe_retained_markers, restore_retained_markers};
+pub(in crate::recovery) use windows::{
+    observe_remounted, observe_retained_markers, restore_retained_markers,
+};
 #[cfg(windows)]
 pub(in crate::recovery) use windows::{redis_reboot_evidence, redis_reboot_incident};
 pub(in crate::recovery) mod windows_tool;

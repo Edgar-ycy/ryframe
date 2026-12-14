@@ -239,15 +239,32 @@ fn build_command(
             Ok(SourceCommand::CandidateExport { receipt })
         }
         SourceOperation::CandidateExportInspect | SourceOperation::CandidateExportIncident => {
-            ensure_only(values, &["--ledger"], operation.as_str())?;
+            let incident = operation == SourceOperation::CandidateExportIncident;
+            let allowed: &[&str] = if incident {
+                &["--ledger", "--review"]
+            } else {
+                &["--ledger"]
+            };
+            ensure_only(values, allowed, operation.as_str())?;
             let ledger = local_path(
                 required(values, "--ledger")?,
                 &root_dir(),
                 LocalTestPathKind::ExistingDirectory,
                 "候选来源导出账本目录",
             )?;
-            if operation == SourceOperation::CandidateExportIncident {
-                Ok(SourceCommand::CandidateExportIncident { ledger })
+            if incident {
+                let review = values
+                    .get("--review")
+                    .map(|path| {
+                        local_path(
+                            path,
+                            &root_dir(),
+                            LocalTestPathKind::ExistingFile,
+                            "原卷事故核验文件",
+                        )
+                    })
+                    .transpose()?;
+                Ok(SourceCommand::CandidateExportIncident { ledger, review })
             } else {
                 Ok(SourceCommand::CandidateExportInspect { ledger })
             }

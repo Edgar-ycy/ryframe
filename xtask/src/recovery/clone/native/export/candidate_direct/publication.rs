@@ -336,10 +336,14 @@ pub(in crate::recovery) fn inspect_complete(backend: &Path, root: &Path) -> Resu
 }
 
 /// 仅核对未发布的失败记录。完整导出仍须由 inspect_complete 和发布入口分别验证。
-pub(in crate::recovery) fn inspect_failed(backend: &Path, root: &Path) -> Result<Value> {
+pub(in crate::recovery) fn inspect_failed(
+    backend: &Path,
+    root: &Path,
+    review: Option<&Path>,
+) -> Result<Value> {
     let paths = paths(backend, root)?;
     common::local_directory(backend, &paths.output(), "候选原导出采集目录")?;
-    let originals = [
+    let mut originals = vec![
         paths.launch.clone(),
         paths.seed.join("manifest.json"),
         paths.seed.join("state.json"),
@@ -351,26 +355,107 @@ pub(in crate::recovery) fn inspect_failed(backend: &Path, root: &Path) -> Result
         paths.producers(),
         paths.request(),
     ];
+    if let Some(file) = review {
+        originals.push(file.to_owned());
+    }
     for path in &originals {
         common::common_file(backend, path, "候选原导出失败输入")?;
     }
     let held = crate::recovery::monitoring::execution::ProtectedInputs::open(originals)?;
-    held.finish(verify_failed_record(backend, &paths))
+    held.finish(verify_failed_record(backend, &paths, review))
 }
 
-fn verify_failed_record(backend: &Path, paths: &Paths) -> Result<Value> {
+fn verify_failed_record(backend: &Path, paths: &Paths, review: Option<&Path>) -> Result<Value> {
     let (record, snapshot) = failed_record(backend, paths)?;
     authority::check_frozen_stop(backend, paths, &snapshot, None)?;
     stop_images(backend, &snapshot)?;
     let request = common::read_bound(backend, &record["request"], "候选原导出请求")?;
     authority::check_frozen_request(backend, paths, &snapshot, &request)?;
+    let observation = match review {
+        None => Value::Null,
+        Some(path) => observe_incident(backend, paths, &record, &snapshot, path)?,
+    };
     if failed_record(backend, paths)? != (record.clone(), snapshot) {
         return Err("核对期间原导出失败记录变化".into());
     }
     Ok(
         json!({"status":"candidate_export_failure_verified","stage_passed":false,
-        "record":record,"remote_writes":0}),
+        "record":record,"observation":observation,"remote_writes":0}),
     )
+}
+
+#[cfg(not(windows))]
+fn observe_incident(_: &Path, _: &Paths, _: &Value, _: &Value, _: &Path) -> Result<Value> {
+    Err("卷重挂事故只能在原 Windows 主机只读观察".into())
+}
+
+#[cfg(windows)]
+fn observe_incident(
+    backend: &Path,
+    paths: &Paths,
+    record: &Value,
+    snapshot: &Value,
+    path: &Path,
+) -> Result<Value> {
+    use crate::recovery::fixture_control::services::lifecycle::query;
+    let binding = common::binding(path)?;
+    let review = common::read_bound(backend, &binding, "候选卷重挂观察审阅")?;
+    let redis = common::binding(&common::common_file(
+        backend,
+        &paths.seed.join("redis/runtime.json"),
+        "候选首代缓存运行收据",
+    )?)?;
+    verify_review(&review, record, &redis)?;
+    let observed =
+        query::observe_export_incident(backend, &paths.seed, snapshot, &review["events"])?;
+    if observed["rustfs"]["evidence"]["redis_runtime"] != redis
+        || observed["rustfs"]["status"] != "external-termination-unreconciled"
+        || !observed["rustfs"]
+            .get("normal_shutdown_proof")
+            .is_some_and(Value::is_null)
+    {
+        return Err("候选存储事故现场与原缓存或外部终止证据不同".into());
+    }
+    let cache = &observed["redis"];
+    if cache["before"] != review["events"]["before"] || cache["after"] != review["events"]["after"]
+    {
+        return Err("候选卷重挂的两次登记事件与实查不同".into());
+    }
+    require_incident_time(record, cache)?;
+    Ok(json!({"review":binding,"services":observed}))
+}
+
+#[cfg(any(windows, test))]
+fn verify_review(review: &Value, record: &Value, redis: &Value) -> Result<()> {
+    let events = &review["events"];
+    document::exact(events, &["before", "after"], "原卷与重挂事件")?;
+    let [before, after] =
+        ["before", "after"].map(|field| events[field].as_u64().and_then(|n| u32::try_from(n).ok()));
+    if !matches!((before,after),(Some(a),Some(b)) if a>0 && a<b)
+        || *review
+            != json!({"format_version":1,"kind":"candidate-export-remount-observation",
+        "intent_sha256":record["intent"]["sha256"],"failure_sha256":record["failure"]["sha256"],
+        "state_sha256":record["state"]["sha256"],"stop_sha256":record["stop"]["sha256"],
+        "redis_runtime_sha256":redis["sha256"],"events":events})
+    {
+        return Err("卷观察必须绑定同一导出意图、失败、状态、STOP、缓存及有序事件号".into());
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn require_incident_time(record: &Value, cache: &Value) -> Result<()> {
+    let ticks = cache["after_ticks"].as_u64().ok_or("重挂事件时间缺失")?;
+    let time = (
+        i64::try_from(ticks / 10_000_000)? - 11_644_473_600,
+        u32::try_from(ticks % 10_000_000)? * 100,
+    );
+    let start = rfc3339_order_key(document::text(&record["started_at"], "导出开始")?)?;
+    let end = rfc3339_order_key(document::text(&record["finished_at"], "导出失败")?)?;
+    if time < start || time > end {
+        return Err("重挂事件不在原导出窗口内".into());
+    }
+    Ok(())
 }
 
 fn failed_record(backend: &Path, paths: &Paths) -> Result<(Value, Value)> {
@@ -401,7 +486,7 @@ fn failed_record(backend: &Path, paths: &Paths) -> Result<(Value, Value)> {
     let request = common::binding(&paths.request())?;
     let record = json!({"intent":launch,"controller":controller,"failure":failure,
         "state":common::binding(&root.join("state.json"))?,"request":request,
-        "stop":intent["snapshot"]["stop"],"finished_at":entry["finished_at"]});
+        "stop":intent["snapshot"]["stop"],"started_at":entry["started_at"],"finished_at":entry["finished_at"]});
     Ok((record, intent["snapshot"].clone()))
 }
 
@@ -508,6 +593,47 @@ fn history(backend: &Path, paths: &Paths) -> Result<(Value, Value, Value)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remount_observation_rejects_cross_ledger_and_out_of_window_events() -> Result<()> {
+        let record = json!({"intent":{"sha256":"a"},"failure":{"sha256":"b"},"state":{"sha256":"c"},
+            "stop":{"sha256":"d"},"started_at":"1970-01-01T00:00:01Z","finished_at":"1970-01-01T00:00:02Z"});
+        let redis = json!({"sha256":"e"});
+        let review = json!({"format_version":1,"kind":"candidate-export-remount-observation",
+            "intent_sha256":"a","failure_sha256":"b","state_sha256":"c","stop_sha256":"d",
+            "redis_runtime_sha256":"e","events":{"before":7,"after":9}});
+        verify_review(&review, &record, &redis)?;
+        for key in [
+            "failure_sha256",
+            "intent_sha256",
+            "state_sha256",
+            "redis_runtime_sha256",
+            "stop_sha256",
+            "extra",
+        ] {
+            let mut changed = review.clone();
+            changed[key] = json!("other");
+            assert!(verify_review(&changed, &record, &redis).is_err());
+        }
+        for event in [0, 7, 10] {
+            let mut changed = review.clone();
+            changed["events"]["after"] = json!(event);
+            assert_eq!(
+                verify_review(&changed, &record, &redis).is_ok(),
+                event == 10
+            );
+        }
+        for (delta, allowed) in [
+            (9_999_999, false),
+            (10_000_000, true),
+            (20_000_000, true),
+            (20_000_001, false),
+        ] {
+            let cache = json!({"after_ticks":116_444_736_000_000_000_u64+delta});
+            assert_eq!(require_incident_time(&record, &cache).is_ok(), allowed);
+        }
+        Ok(())
+    }
 
     #[test]
     fn candidate_export_failure_rejects_unfinished_published_or_unbound_attempts() -> Result<()> {

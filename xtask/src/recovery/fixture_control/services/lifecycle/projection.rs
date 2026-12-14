@@ -1,6 +1,10 @@
 //! 服务代次只读投影；只沿已经验证的账本 lineage 更新调用方身份。
 use super::*;
 
+#[cfg(windows)]
+#[path = "projection/export_incident.rs"]
+pub(super) mod export_incident;
+
 pub(super) fn transition(
     runtime: &mut dyn Runtime,
     backend: &Path,

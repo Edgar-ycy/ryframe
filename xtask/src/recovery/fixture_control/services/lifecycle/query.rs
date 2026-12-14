@@ -95,6 +95,17 @@ pub(crate) fn storage_history(backend: &Path, run: &Path) -> Result<Value> {
     projection::historical(&mut runtime, backend, run)
 }
 
+#[cfg(windows)]
+pub(in crate::recovery) fn observe_export_incident(
+    backend: &Path,
+    run: &Path,
+    snapshot: &Value,
+    events: &Value,
+) -> Result<Value> {
+    let mut runtime = readonly::NativeRuntime::new(backend);
+    projection::export_incident::observe(&mut runtime, backend, run, snapshot, events)
+}
+
 /// 为已冻结 arm 代次复用原服务进程、监听和认证观察。
 pub(in crate::recovery) fn observe_arm_generation(
     backend: &Path,

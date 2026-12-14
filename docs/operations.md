@@ -140,6 +140,8 @@ cargo xtask check recovery clone seed-runtime --operation source-register --run-
 
 当唯一导出已记录失败、控制器已退出且没有完整导出时，可用 `cargo xtask check recovery source candidate-export-incident --ledger <ledger>` 只读核对失败收据、控制器、原请求及 STOP 双像。核对通过仅说明失败记录与原来源一致。它不接管锁、不启动服务、不补写对象，也不授权恢复或发布备份。
 
+若 Windows 上首代 RustFS 意外退出且原 Redis 监督器的映像卷重挂，可在上述事故命令追加 `--review <review.json>`。文件须在私有验收目录内。用 `format_version` 为 `1`、`kind` 为 `candidate-export-remount-observation` 的 JSON 对象，填写原意图、失败收据、导出状态、STOP 和首代缓存运行收据的 `intent_sha256`、`failure_sha256`、`state_sha256`、`stop_sha256`、`redis_runtime_sha256`，以及 `events.before` 和 `events.after` 两个本机系统日志记录号。工具只读核对卷事件、同代进程、端口与缓存认证事实。外部终止仍未和解，不能当作正常停止。
+
 | 阶段 | 操作与输出 |
 | --- | --- |
 | `dataset` | Rust 先核对源库归属、已登记 API 和普通租户为空，再通过受管原生子进程按计划时限建立套餐、十个租户、业务记录和关联对象。保存逐条创建证据与 `dataset/result.json`，阶段失败收据保留在 `dataset.json`。已有阶段证据时拒绝重放。 |
