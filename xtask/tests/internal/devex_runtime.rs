@@ -264,7 +264,7 @@ fn homepage_failure_is_counted_once_across_metrics_and_session_failures_block_su
         .map(|(index, line)| {
             let mut sample: serde_json::Value = serde_json::from_str(line).unwrap();
             let failed = index as u64;
-            let metric = json!({"completed": 10 - failed, "failed": failed, "elapsed_ms": 100,
+            let metric = json!({"http_429":0,"business_limits":0,"completed": 10 - failed, "failed": failed, "elapsed_ms": 100,
             "p50_ms": 10, "p95_ms": 20, "p99_ms": 30, "throughput": 100,
             "queue_p95_ms": null, "execution_p95_ms": null});
             sample["runtime"] = json!({"input_sha256": "a".repeat(64), "cache_state": "cold",
@@ -351,7 +351,7 @@ fn partial_queue_measurements_cannot_disappear_from_success_summary() {
         .map(|line| {
             let mut sample: serde_json::Value = serde_json::from_str(line).unwrap();
             sample["cache_state"] = json!("warm");
-            let metric = json!({"completed": 10, "failed": 0, "elapsed_ms": 100,
+            let metric = json!({"http_429":0,"business_limits":0,"completed": 10, "failed": 0, "elapsed_ms": 100,
                 "p50_ms": 10, "p95_ms": 20, "p99_ms": 30, "throughput": 100,
                 "queue_p95_ms": 5, "execution_p95_ms": 15});
             sample["runtime"] = json!({
@@ -382,6 +382,45 @@ fn partial_queue_measurements_cannot_disappear_from_success_summary() {
     assert!(report.contains("周期 P99 的样本 P95 ms"));
     assert!(report.contains("不是合并全部周期后的分位数"));
     assert!(report.contains("服务 RSS 采样峰值"));
+    let mut limited = samples.clone();
+    let evidence = &mut limited[0]["runtime"];
+    evidence["completed_cycles"] = json!(39);
+    evidence["failed_cycles"] = json!(1);
+    let metric = &mut evidence["scenarios"]["export"];
+    metric["completed"] = json!(9);
+    metric["failed"] = json!(1);
+    metric["http_429"] = json!(1);
+    metric["business_limits"] = json!(1);
+    save(&limited);
+    assert!(super::devex::summarize(&run).is_err());
+    let meta = run.join("metadata.json");
+    for count in [50, 100] {
+        metadata["variant"] = json!(count.to_string());
+        metadata["runtime"]["concurrency"] = json!(count);
+        fs::write(&meta, serde_json::to_vec(&metadata).unwrap()).unwrap();
+        super::devex::summarize(&run).unwrap();
+        assert!(
+            fs::read_to_string(run.join("summary.md"))
+                .unwrap()
+                .contains("| export | 1 | 1 | 1 |")
+        );
+        for (field, value) in [
+            ("/runtime/scenarios/export/business_limits", json!(0)),
+            ("/runtime/scenarios/export/http_429", json!(2)),
+            ("/runtime/session_failures", json!(1)),
+            ("/runtime/collector_failures", json!(1)),
+            ("/kind", json!("warmup")),
+        ] {
+            let mut invalid = limited.clone();
+            *invalid[0].pointer_mut(field).unwrap() = value;
+            save(&invalid);
+            assert!(super::devex::summarize(&run).is_err(), "{field}");
+        }
+        save(&limited);
+    }
+    metadata["variant"] = json!("10");
+    metadata["runtime"]["concurrency"] = json!(10);
+    fs::write(&meta, serde_json::to_vec(&metadata).unwrap()).unwrap();
     let mut inconsistent = samples.clone();
     inconsistent[1]["status"] = json!("failed");
     inconsistent[1]["exit_code"] = json!(1);
@@ -442,7 +481,7 @@ fn runtime_comparison_rejects_hidden_regression_missing_metrics_and_failures() {
     let stats = distribution(&[100.0, 100.0, 100.0, 100.0, 100.0]).unwrap();
     let mut base = summary(DevexSuite::RuntimeJobs, "10");
     let mut candidate = base.clone();
-    let document = json!({ "input_sha256": "a".repeat(64), "network_requests": 100,
+    let document = json!({ "failures_by_scenario":{}, "input_sha256": "a".repeat(64), "network_requests": 100,
         "completed_cycles": 100, "failed_cycles": 0, "cycle_failure_rate": 0, "session_failures": 0,
         "scenarios": {"export": {"p50_ms": stats, "p95_ms": stats, "p99_ms": stats,
         "throughput": stats, "queue_p95_ms": stats, "execution_p95_ms": stats}},

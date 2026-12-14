@@ -127,6 +127,11 @@ fn validate_sample(metadata: &RunMetadata, sample: &SampleRecord) -> Result<()> 
             evidence,
             metadata.suite,
             sample.status == SampleStatus::Passed,
+            super::super::runtime::capacity(
+                &metadata.variant,
+                metadata.pairing.is_some(),
+                sample.kind == SampleKind::Measurement,
+            ),
         )?;
         if !metadata.suite.is_runtime()
             || evidence.cache_state != metadata.cache_state

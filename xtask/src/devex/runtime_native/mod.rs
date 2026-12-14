@@ -35,6 +35,7 @@ pub(crate) struct Input {
     pub suite: String,
     pub cache: String,
     pub concurrency: u64,
+    pub capacity: bool,
     pub input_sha256: String,
     pub driver_fingerprint: String,
     pub runner_frontend_fingerprint: String,
@@ -51,6 +52,7 @@ impl Input {
                 && (!matches!(self.concurrency, 10 | 50 | 100) || self.cache != "warm"))
             || !matches!(self.app_env.as_str(), "dev" | "test")
             || (self.suite == "homepage" && self.concurrency != 0)
+            || (self.capacity && !matches!(self.concurrency, 50 | 100))
             || !self.native_tool.valid()
             || !configuration::fingerprint(&self.source_fingerprints.backend)
             || self
@@ -127,12 +129,16 @@ pub(crate) fn publish(
     }
     cancel.check()?;
     let failed = output["collector_failures"].as_u64().unwrap_or(1) != 0
-        || output["failed_cycles"].as_u64().unwrap_or(1) != 0
+        || (!input.capacity && output["failed_cycles"].as_u64() != Some(0))
         || output["session_failures"].as_u64().unwrap_or(1) != 0
         || output["scenarios"].as_object().is_none_or(|rows| {
             rows.values().any(|row| {
-                row["failed"].as_u64().unwrap_or(1) != 0
-                    || row["completed"].as_u64().unwrap_or(0) == 0
+                row["failed"].as_u64().is_none_or(|failed| {
+                    failed != 0
+                        && (!input.capacity
+                            || row["business_limits"].as_u64() != Some(failed)
+                            || row["http_429"].as_u64() != Some(failed))
+                }) || row["completed"].as_u64().unwrap_or(0) == 0
             })
         });
     artifacts::write(&input.output, &output)?;

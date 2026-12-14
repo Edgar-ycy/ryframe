@@ -159,6 +159,7 @@ fn native_step_keeps_only_app_env_from_project_protocol_environment() {
         suite: "api".into(),
         cache: "warm".into(),
         concurrency: 10,
+        capacity: false,
         input_sha256: "a".repeat(64),
         driver_fingerprint: format!("sha256:{}", "d".repeat(64)),
         runner_frontend_fingerprint: format!("sha256:{}", "e".repeat(64)),

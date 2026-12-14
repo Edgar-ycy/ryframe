@@ -102,6 +102,11 @@ fn step_command(
             .ok_or("原生运行时步骤缺少显式输入")?
             .clone();
         input.output = roots.target.join(format!("runtime-{label}.json"));
+        input.capacity = super::super::runtime::capacity(
+            invocation.variant,
+            invocation.pairing.is_some(),
+            label.starts_with("sample-"),
+        );
         if args.get(1) != Some(&input.suite)
             || (input.suite != "homepage" && invocation.variant != input.concurrency.to_string())
         {

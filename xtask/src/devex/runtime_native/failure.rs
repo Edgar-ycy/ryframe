@@ -45,6 +45,7 @@ impl Failure {
         if !matches!(
             self.category,
             "http_status"
+                | "middleware_limit"
                 | "business_response"
                 | "invalid_response"
                 | "poll_failed"

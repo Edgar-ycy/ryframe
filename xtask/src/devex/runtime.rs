@@ -31,6 +31,8 @@ pub(super) struct RuntimeEvidence {
 pub(super) struct RuntimeMetric {
     pub(super) completed: u64,
     pub(super) failed: u64,
+    pub(super) http_429: u64,
+    pub(super) business_limits: u64,
     pub(super) elapsed_ms: f64,
     pub(super) p50_ms: f64,
     pub(super) p95_ms: f64,
@@ -42,6 +44,7 @@ pub(super) struct RuntimeMetric {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct RuntimeSummary {
+    pub(super) failures_by_scenario: BTreeMap<String, ScenarioFailures>,
     pub(super) network_requests: u64,
     pub(super) completed_cycles: u64,
     pub(super) failed_cycles: u64,
@@ -63,6 +66,13 @@ pub(super) struct ScenarioSummary {
     pub(super) throughput: Distribution,
     pub(super) queue_p95_ms: Option<Distribution>,
     pub(super) execution_p95_ms: Option<Distribution>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub(super) struct ScenarioFailures {
+    pub(super) failed: u64,
+    pub(super) http_429: u64,
+    pub(super) business_limits: u64,
 }
 
 /// 报告只保存无凭据的测量契约；不再借进程环境保存协议字段。
@@ -128,6 +138,7 @@ pub(super) fn prepare(
             .into(),
         cache: options.cache_state.as_str().into(),
         concurrency,
+        capacity: false,
         input_sha256,
         driver_fingerprint,
         runner_frontend_fingerprint,
@@ -139,22 +150,32 @@ pub(super) fn prepare(
     Ok(input)
 }
 
+pub(super) fn capacity(variant: &str, paired: bool, measurement: bool) -> bool {
+    measurement && !paired && matches!(variant, "50" | "100")
+}
+
 pub(super) fn read(
     target: &Path,
     label: &str,
     suite: DevexSuite,
     success: bool,
+    capacity: bool,
 ) -> Result<Option<RuntimeEvidence>> {
     let path = target.join(format!("runtime-{label}.json"));
     if !path.exists() && !success {
         return Ok(None);
     }
     let evidence: RuntimeEvidence = serde_json::from_slice(&fs::read(path)?)?;
-    validate(&evidence, suite, success)?;
+    validate(&evidence, suite, success, capacity)?;
     Ok(Some(evidence))
 }
 
-pub(super) fn validate(evidence: &RuntimeEvidence, suite: DevexSuite, success: bool) -> Result<()> {
+pub(super) fn validate(
+    evidence: &RuntimeEvidence,
+    suite: DevexSuite,
+    success: bool,
+    capacity: bool,
+) -> Result<()> {
     if evidence.input_sha256.len() != 64
         || !evidence.input_sha256.bytes().all(|v| v.is_ascii_hexdigit())
         || evidence.scenarios.is_empty()
@@ -165,7 +186,8 @@ pub(super) fn validate(evidence: &RuntimeEvidence, suite: DevexSuite, success: b
     {
         return Err("运行时证据缺少负载指纹、场景或有效周期计数".into());
     }
-    if success && (evidence.failed_cycles != 0 || evidence.session_failures != 0) {
+    let capacity = capacity && suite != DevexSuite::RuntimeHomepage;
+    if success && ((!capacity && evidence.failed_cycles != 0) || evidence.session_failures != 0) {
         return Err("运行时样本含失败周期或会话失败".into());
     }
     if success && evidence.network_requests == 0 {
@@ -180,6 +202,16 @@ pub(super) fn validate(evidence: &RuntimeEvidence, suite: DevexSuite, success: b
         finite(value)?;
     }
     for (key, metric) in &evidence.scenarios {
+        if metric.business_limits > metric.failed
+            || metric.business_limits > metric.http_429
+            || metric.http_429 > evidence.network_requests
+            || (success
+                && (metric.failed != metric.business_limits
+                    || metric.http_429 != metric.business_limits
+                    || (key == "login-refresh" && metric.failed > 0)))
+        {
+            return Err("运行时限流请求与失败周期不一致".into());
+        }
         if key.is_empty()
             || key.len() > 64
             || metric
@@ -210,7 +242,7 @@ pub(super) fn validate(evidence: &RuntimeEvidence, suite: DevexSuite, success: b
         }
         if metric.p50_ms > metric.p95_ms
             || metric.p95_ms > metric.p99_ms
-            || (success && (metric.failed > 0 || metric.completed == 0))
+            || (success && metric.completed == 0)
             || (success
                 && (metric.elapsed_ms == 0.0 || metric.p99_ms == 0.0 || metric.throughput == 0.0))
         {
@@ -301,6 +333,26 @@ pub(super) fn summarize(records: &[&SampleRecord]) -> Result<Option<RuntimeSumma
         .filter_map(|r| r.runtime.as_ref())
         .collect::<Vec<_>>();
     let mut scenarios = BTreeMap::new();
+    let mut failures_by_scenario = BTreeMap::new();
+    for sample in &samples {
+        for (key, row) in &sample.scenarios {
+            let counts = failures_by_scenario
+                .entry(key.clone())
+                .or_insert_with(ScenarioFailures::default);
+            counts.failed = counts
+                .failed
+                .checked_add(row.failed)
+                .ok_or("失败计数溢出")?;
+            counts.http_429 = counts
+                .http_429
+                .checked_add(row.http_429)
+                .ok_or("限流计数溢出")?;
+            counts.business_limits = counts
+                .business_limits
+                .checked_add(row.business_limits)
+                .ok_or("业务限流计数溢出")?;
+        }
+    }
     for key in first.scenarios.keys() {
         let rows = successful
             .iter()
@@ -344,6 +396,7 @@ pub(super) fn summarize(records: &[&SampleRecord]) -> Result<Option<RuntimeSumma
     let completed_cycles = samples.iter().map(|sample| sample.completed_cycles).sum();
     let failed_cycles = samples.iter().map(|sample| sample.failed_cycles).sum();
     Ok(Some(RuntimeSummary {
+        failures_by_scenario,
         network_requests: samples.iter().map(|v| v.network_requests).sum(),
         completed_cycles,
         failed_cycles,

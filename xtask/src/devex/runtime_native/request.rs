@@ -187,6 +187,12 @@ impl<'a> Session<'a> {
                     status = Some(response.status().as_u16());
                     request_id = response_request_id(response.headers());
                     self.cookies(response.headers())?;
+                    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                        if request_id.is_some() && middleware_limit(response).await {
+                            return Err(Failure::request("middleware_limit", name, Some(429)));
+                        }
+                        return Err(Failure::request("http_status", name, Some(429)));
+                    }
                     if !response.status().is_success() {
                         return Err(Failure::request(
                             "http_status",
@@ -407,6 +413,36 @@ impl<'a> Session<'a> {
         }
         Ok(())
     }
+}
+
+// 只识别当前服务在调用处理器之前返回的限流响应，不保留响应正文。
+async fn middleware_limit(response: Response) -> bool {
+    let mut retry = response.headers().get_all("retry-after").iter();
+    if retry
+        .next()
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+        .is_none()
+        || retry.next().is_some()
+    {
+        return false;
+    }
+    let mut stream = response.bytes_stream();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let Ok(chunk) = chunk else { return false };
+        if chunk.len() > 128 - bytes.len() {
+            return false;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    matches!(
+        std::str::from_utf8(&bytes),
+        Ok("请求过于频繁，请稍后再试"
+            | "用户请求过于频繁，请稍后再试"
+            | "接口请求过于频繁，请稍后再试"
+            | "租户请求频率超过配额")
+    )
 }
 
 fn response_request_id(headers: &HeaderMap) -> Option<Uuid> {

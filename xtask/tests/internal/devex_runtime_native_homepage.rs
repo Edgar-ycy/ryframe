@@ -115,7 +115,7 @@ fn homepage_summaries_keep_nearest_rank_and_count_only_login_as_session_failure(
     for summary in measured.scenarios.values() {
         assert_eq!(
             summary,
-            &json!({"completed":4,"failed":6,"elapsed_ms":2000.0,
+            &json!({"http_429":0,"business_limits":0,"completed":4,"failed":6,"elapsed_ms":2000.0,
             "p50_ms":10.0,"p95_ms":99.0,"p99_ms":99.0,"throughput":2.0,
             "queue_p95_ms":null,"execution_p95_ms":null})
         );

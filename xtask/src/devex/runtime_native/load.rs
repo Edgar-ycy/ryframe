@@ -28,7 +28,7 @@ pub(crate) fn summarize(
     queues: &[f64],
     executions: &[f64],
 ) -> Value {
-    json!({"completed":durations.len(),"failed":failed,"elapsed_ms":elapsed,"p50_ms":quantile(durations,0.5),
+    json!({"http_429":0,"business_limits":0,"completed":durations.len(),"failed":failed,"elapsed_ms":elapsed,"p50_ms":quantile(durations,0.5),
         "p95_ms":quantile(durations,0.95),"p99_ms":quantile(durations,0.99),
         "throughput":if elapsed>0.0 { durations.len() as f64/(elapsed/1000.0) }else{0.0},
         "queue_p95_ms":(!queues.is_empty()).then(||quantile(queues,0.95)),
@@ -45,6 +45,13 @@ pub(crate) struct Cycle {
     pub failure: Option<Value>,
     pub queue: Option<f64>,
     pub execution: Option<f64>,
+}
+fn rejected(row: &Cycle) -> bool {
+    !row.succeeded
+        && row
+            .failure
+            .as_ref()
+            .is_some_and(|error| error["business_limit"] == true)
 }
 pub(crate) struct Pending {
     pub workflow: Value,
@@ -77,6 +84,9 @@ impl Measurement {
         for item in &mut self.pending {
             if item.workflow.get("job").is_some() {
                 for row in &mut item.records {
+                    if rejected(row) {
+                        continue;
+                    }
                     let mut variables = row.variables.clone();
                     variables["business_duration_ms"] = json!(row.elapsed);
                     variables["business_succeeded"] = json!(row.succeeded);
@@ -108,15 +118,22 @@ impl Measurement {
                 .filter_map(|row| row.execution)
                 .collect::<Vec<_>>();
             let failed = item.failed + item.records.len() as u64 - valid.len() as u64;
-            self.scenarios.insert(
-                name.into(),
-                summarize(&durations, failed, item.elapsed, &queues, &executions),
+            let mut metric = summarize(&durations, failed, item.elapsed, &queues, &executions);
+            metric["http_429"] = json!(
+                item.http_requests
+                    .iter()
+                    .flatten()
+                    .filter(|row| row.status == Some(429))
+                    .count()
             );
+            metric["business_limits"] =
+                json!(item.records.iter().filter(|row| rejected(row)).count());
+            self.scenarios.insert(name.into(), metric);
             let rows=item.records.iter().map(|row| {
                 let mut document=json!({"scenario":name,"worker":row.variables["worker"],"cycle":row.variables["cycle"],
                     "business_duration_ms":row.elapsed,"request_duration_ms":row.request_elapsed,"succeeded":row.succeeded,"proof":row.proof});
                 if let Some(failure)=&row.failure {document["failure"]=failure.clone();}
-                if !row.proof {document["proof_failure"]=json!({"category":"job_timing_evidence_invalid"});}
+                if !row.proof && !rejected(row) {document["proof_failure"]=json!({"category":"job_timing_evidence_invalid"});}
                 document
             }).collect::<Vec<_>>();
             artifacts::append(&directory.join("cycles.jsonl"), &rows)?;
@@ -250,6 +267,38 @@ pub(crate) async fn run(
     Ok(result)
 }
 
+pub(crate) fn business_limit(
+    error: &Failure,
+    requests: &[RequestObservation],
+    catalog: &BTreeMap<String, Value>,
+) -> bool {
+    let Some((last, prior)) = requests.split_last() else {
+        return false;
+    };
+    let business = |request: &RequestObservation| {
+        catalog.get(&request.operation).is_some_and(|entry| {
+            entry["path"]
+                .as_str()
+                .is_some_and(|path| !path.split('/').any(|part| part == "auth"))
+                && !request.operation.contains("_auth_")
+        })
+    };
+    error.category == "middleware_limit"
+        && error.status == Some(429)
+        && error.secondary.is_empty()
+        && error.operation.as_ref() == Some(&last.operation)
+        && last.status == Some(429)
+        && last.request_id.is_some()
+        && business(last)
+        && prior.iter().all(|row| {
+            business(row)
+                && catalog[&row.operation]["method"] == "GET"
+                && row
+                    .status
+                    .is_some_and(|status| (200..300).contains(&status))
+        })
+}
+
 struct WorkerResult {
     records: Vec<Cycle>,
     events: Vec<Value>,
@@ -299,13 +348,21 @@ async fn worker_run(
     for cycle in 0..cycles {
         let before = Instant::now();
         let mut variables = json!({"tenant_id":identity["tenant_id"],"username":identity["username"],"unique":format!("bench-{}",uuid::Uuid::new_v4()),"cycle":cycle,"worker":worker});
+        let start = session.observations.len();
         let executed = session
             .workflow(workflow, &mut variables, pacing, cancel)
             .await;
         let request_elapsed = super::milliseconds(before.elapsed());
         let mut failure = executed.as_ref().err().map(Failure::document);
         let mut succeeded = executed.is_ok();
-        let completion = if workflow.get("job").is_some() {
+        let limited = name != "login-refresh"
+            && executed
+                .as_ref()
+                .is_err_and(|error| business_limit(error, &session.observations[start..], catalog));
+        if limited {
+            failure.as_mut().expect("限流已有失败记录")["business_limit"] = json!(true);
+        }
+        let completion = if workflow.get("job").is_some() && !limited {
             let completion = match (waiter, jobs::selection(workflow, &variables)) {
                 (Some(waiter), Ok(selection)) => waiter
                     .wait(

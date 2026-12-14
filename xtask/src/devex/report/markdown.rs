@@ -109,6 +109,19 @@ fn runtime_metrics(summary: &RunSummary) -> String {
             ));
         }
     }
+    if !runtime.scenarios.contains_key("navigation")
+        && !runtime.failures_by_scenario.contains_key("navigation")
+    {
+        result.push_str(
+            "\n| 场景 | 失败周期 | HTTP 429 | 已核实业务限流周期 |\n|---|---:|---:|---:|\n",
+        );
+        for (name, row) in &runtime.failures_by_scenario {
+            result.push_str(&format!(
+                "| {name} | {} | {} | {} |\n",
+                row.failed, row.http_429, row.business_limits
+            ));
+        }
+    }
     result
 }
 

@@ -29,6 +29,53 @@ fn asynchronous<T>(future: impl std::future::Future<Output = T>) -> T {
         .unwrap()
         .block_on(future)
 }
+#[test]
+fn only_confirmed_business_rejections_before_writes_count_for_capacity() {
+    let catalog = BTreeMap::from([
+        (
+            "write".to_string(),
+            json!({"path":"/api/depts","method":"POST"}),
+        ),
+        (
+            "read".to_string(),
+            json!({"path":"/api/list","method":"GET"}),
+        ),
+        (
+            "refresh".to_string(),
+            json!({"path":"/api/auth/refresh","method":"POST"}),
+        ),
+    ]);
+    let observation = |op: &str, status| request::RequestObservation {
+        operation: op.into(),
+        status: Some(status),
+        duration_ms: 2.,
+        request_id: Some(uuid::Uuid::parse_str("0193acb4-6a29-73be-a500-223344556677").unwrap()),
+    };
+    let limit = Failure::request("middleware_limit", "write", Some(429));
+    assert!(load::business_limit(
+        &limit,
+        &[observation("read", 200), observation("write", 429)],
+        &catalog
+    ));
+    for op in ["refresh", "write", "unknown"] {
+        assert!(!load::business_limit(
+            &limit,
+            &[observation(op, 200), observation("write", 429)],
+            &catalog
+        ));
+    }
+    assert!(!load::business_limit(
+        &Failure::request("middleware_limit", "refresh", Some(429)),
+        &[observation("refresh", 429)],
+        &catalog
+    ));
+    assert!(!load::business_limit(
+        &Failure::request("http_status", "write", Some(429)),
+        &[observation("write", 429)],
+        &catalog
+    ));
+}
+
 fn input(root: &Path) -> Input {
     Input {
         backend: root.into(),
@@ -39,6 +86,7 @@ fn input(root: &Path) -> Input {
         suite: "api".into(),
         cache: "warm".into(),
         concurrency: 10,
+        capacity: false,
         input_sha256: "a".repeat(64),
         driver_fingerprint: format!("sha256:{}", "d".repeat(64)),
         runner_frontend_fingerprint: format!("sha256:{}", "e".repeat(64)),

@@ -111,7 +111,17 @@ pub(in crate::devex) fn execute_sample(
         resource_gate_decision,
         resource_gate_accepted,
         runtime: if suite.is_runtime() {
-            runtime::read(target, label, suite, status.success())?
+            runtime::read(
+                target,
+                label,
+                suite,
+                status.success(),
+                runtime::capacity(
+                    variant,
+                    session.pairing.is_some(),
+                    label.starts_with("sample-"),
+                ),
+            )?
         } else {
             None
         },
