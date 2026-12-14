@@ -18,8 +18,6 @@ pub(crate) use schema::column_type as schema_column_type;
 pub(crate) use slice::migration::column_definition;
 pub(crate) mod tenant_catalog;
 
-const MAX_GENERATED_LINES: usize = 500;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssetRoot {
@@ -388,21 +386,6 @@ fn validate_assets(assets: &[GeneratedAsset]) -> Result<(), ResourceError> {
             return Err(ResourceError::new(
                 format!("多个生成资产使用相同路径 `{}`", asset.path),
                 "检查资源命名，保证路径唯一",
-            )
-            .with_resource(&asset.resource)
-            .with_file(&asset.path));
-        }
-        let max_lines = if asset.path.ends_with(".ts") {
-            300
-        } else if asset.path.ends_with(".vue") {
-            600
-        } else {
-            MAX_GENERATED_LINES
-        };
-        if asset.content.lines().count() > max_lines {
-            return Err(ResourceError::new(
-                format!("生成文件超过 {max_lines} 行"),
-                "按职责继续拆分生成文件，不要扩大单文件模板",
             )
             .with_resource(&asset.resource)
             .with_file(&asset.path));

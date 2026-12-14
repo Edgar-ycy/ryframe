@@ -1,6 +1,17 @@
 use super::diff::unified;
 
 #[test]
+fn large_preview_retains_changes_without_a_quadratic_matrix() {
+    let prefix = "same\n".repeat(3000);
+    let old = format!("{prefix}old\nend\n");
+    let new = format!("{prefix}new\nnext\nend\n");
+    assert!(unified(&old, &old, "wide.rs").is_empty());
+    let diff = unified(&old, &new, "wide.rs");
+    assert!(diff.contains("-old\n+new\n+next\n end\n"));
+    assert!(diff.contains("@@ -2998,5 +2998,6 @@"));
+}
+
+#[test]
 fn unchanged_content_has_no_diff() {
     assert!(unified("same\n", "same\n", "generated/a.rs").is_empty());
 }

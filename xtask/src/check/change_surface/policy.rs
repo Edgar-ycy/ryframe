@@ -31,50 +31,41 @@ pub(crate) struct WarningBudgets {
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub(crate) struct SoftSourceSize {
-    pub(crate) warning_percent: usize,
-    pub(crate) attention_percent: usize,
-    pub(crate) backend_rust_hard_limit: usize,
-    pub(crate) frontend_typescript_hard_limit: usize,
-    pub(crate) frontend_composable_hard_limit: usize,
-    pub(crate) frontend_sfc_hard_limit: usize,
-    pub(crate) frontend_style_hard_limit: usize,
-    pub(crate) frontend_script_hard_limit: usize,
+    pub(crate) backend_rust: [usize; 3],
+    pub(crate) backend_tool: [usize; 3],
+    pub(crate) frontend_typescript: [usize; 3],
+    pub(crate) frontend_composable: [usize; 3],
+    pub(crate) frontend_sfc: [usize; 3],
+    pub(crate) frontend_style: [usize; 3],
+    pub(crate) frontend_script: [usize; 3],
 }
 
 impl SoftSourceSize {
-    pub(super) fn budget(&self, hard_limit: usize) -> SourceSizeBudget {
-        SourceSizeBudget {
-            warning: percent_of(hard_limit, self.warning_percent),
-            attention: percent_of(hard_limit, self.attention_percent),
-            hard_limit,
-        }
-    }
-
     fn validate(&self) -> Result<()> {
-        if self.warning_percent != 80 || self.attention_percent != 90 {
-            return Err("修改文件源码规模软阈值必须固定为 80% 提醒和 90% 高关注".into());
-        }
-        for (label, hard_limit) in [
-            ("后端 Rust", self.backend_rust_hard_limit),
-            ("前端 TypeScript", self.frontend_typescript_hard_limit),
-            ("前端 Composable", self.frontend_composable_hard_limit),
-            ("前端 SFC", self.frontend_sfc_hard_limit),
-            ("前端样式", self.frontend_style_hard_limit),
-            ("前端脚本", self.frontend_script_hard_limit),
+        for [warning, attention, hard_limit] in [
+            self.backend_rust,
+            self.backend_tool,
+            self.frontend_typescript,
+            self.frontend_composable,
+            self.frontend_sfc,
+            self.frontend_style,
+            self.frontend_script,
         ] {
-            let budget = self.budget(hard_limit);
-            if hard_limit == 0
-                || budget.warning == 0
-                || budget.warning >= budget.attention
-                || budget.attention >= hard_limit
-            {
-                return Err(format!(
-                    "{label} 源码规模阈值必须满足 0 < 80% 提醒 < 90% 高关注 < 硬上限"
-                )
-                .into());
+            if warning == 0 || warning >= attention || attention >= hard_limit {
+                return Err("源码规模阈值必须满足 0 < 提醒 < 高关注 < 硬上限".into());
             }
         }
         Ok(())
+    }
+}
+
+impl From<[usize; 3]> for SourceSizeBudget {
+    fn from([warning, attention, hard_limit]: [usize; 3]) -> Self {
+        Self {
+            warning,
+            attention,
+            hard_limit,
+        }
     }
 }
 
@@ -189,10 +180,6 @@ pub(crate) fn parse_change_surface_policy(source: &str) -> Result<ChangeSurfaceP
         .map_err(|error| format!("TOML 结构无效：{error}"))?;
     policy.validate()?;
     Ok(policy)
-}
-
-fn percent_of(limit: usize, percent: usize) -> usize {
-    limit.saturating_mul(percent).div_ceil(100)
 }
 
 fn validate_invalidation_path(rule: &FullInvalidationPath) -> Result<()> {

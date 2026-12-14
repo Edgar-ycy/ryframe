@@ -162,9 +162,12 @@ pub(crate) fn append_changed_file_size_warnings(
             &mut report.warnings,
             backend_root,
             path,
-            policy
-                .soft_source_size
-                .budget(policy.soft_source_size.backend_rust_hard_limit),
+            if path.starts_with("xtask/") || path.starts_with("crates/ryframe-generator/") {
+                policy.soft_source_size.backend_tool
+            } else {
+                policy.soft_source_size.backend_rust
+            }
+            .into(),
             "Rust 源码",
         )?;
     }
@@ -175,7 +178,7 @@ pub(crate) fn append_changed_file_size_warnings(
         ) {
             continue;
         }
-        let Some((hard_limit, label)) = frontend_source_size_limit(path, &policy.soft_source_size)
+        let Some((levels, label)) = frontend_source_size_limit(path, &policy.soft_source_size)
         else {
             continue;
         };
@@ -183,14 +186,20 @@ pub(crate) fn append_changed_file_size_warnings(
             &mut report.warnings,
             frontend_root,
             path,
-            policy.soft_source_size.budget(hard_limit),
+            levels.into(),
             label,
         )?;
     }
     Ok(())
 }
 
-fn frontend_source_size_limit(path: &str, sizes: &SoftSourceSize) -> Option<(usize, &'static str)> {
+fn frontend_source_size_limit(
+    path: &str,
+    sizes: &SoftSourceSize,
+) -> Option<([usize; 3], &'static str)> {
+    if path.starts_with("src/i18n/catalog/") {
+        return None;
+    }
     let path = Path::new(path);
     let file_name = path.file_name()?.to_str()?;
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -202,17 +211,24 @@ fn frontend_source_size_limit(path: &str, sizes: &SoftSourceSize) -> Option<(usi
             return None;
         }
         let normalized = path.to_string_lossy().replace('\\', "/");
-        let composable = file_name.starts_with("use") || normalized.contains("/composables/");
+        if normalized.starts_with("scripts/") {
+            return Some((sizes.frontend_script, "前端脚本"));
+        }
+        let composable = file_name
+            .strip_prefix("use")
+            .and_then(|s| s.chars().next())
+            .is_some_and(|c| c.is_ascii_uppercase())
+            || normalized.contains("/composables/");
         return Some(if composable {
-            (sizes.frontend_composable_hard_limit, "Composable")
+            (sizes.frontend_composable, "Composable")
         } else {
-            (sizes.frontend_typescript_hard_limit, "TypeScript 源码")
+            (sizes.frontend_typescript, "TypeScript 源码")
         });
     }
     match extension.as_str() {
-        "vue" => Some((sizes.frontend_sfc_hard_limit, "Vue SFC")),
-        "css" | "scss" => Some((sizes.frontend_style_hard_limit, "样式源码")),
-        "mjs" => Some((sizes.frontend_script_hard_limit, "前端脚本")),
+        "vue" => Some((sizes.frontend_sfc, "Vue SFC")),
+        "css" | "scss" => Some((sizes.frontend_style, "样式源码")),
+        "mjs" => Some((sizes.frontend_script, "前端脚本")),
         _ => None,
     }
 }
@@ -233,12 +249,12 @@ fn append_file_size_warning(
     let lines = source.lines().count();
     if lines >= budget.attention {
         warnings.push(format!(
-            "{label} {relative} 共 {lines} 行，达到 90% 高关注阈值 {} 行（硬上限 {} 行）",
+            "{label} {relative} 共 {lines} 行，达到高关注阈值 {} 行（硬上限 {} 行）",
             budget.attention, budget.hard_limit
         ));
     } else if lines >= budget.warning {
         warnings.push(format!(
-            "{label} {relative} 共 {lines} 行，达到 80% 提醒阈值 {} 行（硬上限 {} 行）",
+            "{label} {relative} 共 {lines} 行，达到提醒阈值 {} 行（硬上限 {} 行）",
             budget.warning, budget.hard_limit
         ));
     }

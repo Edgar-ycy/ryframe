@@ -8,15 +8,12 @@ fn policy_source() -> String {
 fn change_surface_policy_rejects_invalid_soft_thresholds() {
     for (source, expected) in [
         (
-            policy_source().replace("warning_percent = 80", "warning_percent = 79"),
-            "80% 提醒和 90% 高关注",
+            policy_source().replace("[600, 900, 1200]", "[0, 900, 1200]"),
+            "0 < 提醒",
         ),
         (
-            policy_source().replace(
-                "backend_rust_hard_limit = 600",
-                "backend_rust_hard_limit = 1",
-            ),
-            "80% 提醒 < 90% 高关注 < 硬上限",
+            policy_source().replace("[600, 900, 1200]", "[600, 1200, 1200]"),
+            "高关注 < 硬上限",
         ),
     ] {
         let error = parse_change_surface_policy(&source)

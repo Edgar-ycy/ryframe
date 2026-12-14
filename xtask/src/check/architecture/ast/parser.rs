@@ -132,6 +132,16 @@ fn functions(path: &str, source: &str, root: Node<'_>, records: &mut Vec<Functio
                         end_line,
                         lines: end_line - start_line + 1,
                         private,
+                        complexity: complexity(node),
+                        test: path.split('/').any(|part| part == "tests")
+                            || std::iter::successors(node.prev_named_sibling(), |n| {
+                                n.prev_named_sibling()
+                            })
+                            .take_while(|n| n.kind() == "attribute_item")
+                            .any(|n| {
+                                matches!(text(n, source), "#[test]" | "#[tokio::test]")
+                                    || text(n, source).starts_with("#[tokio::test(")
+                            }),
                     });
                 }
             }
@@ -146,6 +156,60 @@ fn functions(path: &str, source: &str, root: Node<'_>, records: &mut Vec<Functio
                 .map(|child| (child, child_scopes.clone())),
         );
     }
+}
+
+// 仅用于筛选人工复核对象。按源码中的控制流估算，不展开宏，也不重复计算内部函数。
+fn complexity(function: Node<'_>) -> super::Complexity {
+    let mut score = super::Complexity {
+        paths: 1,
+        ..Default::default()
+    };
+    if let Some(parameters) = function.child_by_field_name("parameters") {
+        let mut cursor = parameters.walk();
+        score.parameters = parameters
+            .named_children(&mut cursor)
+            .filter(|n| {
+                matches!(
+                    n.kind(),
+                    "parameter" | "self_parameter" | "variadic_parameter"
+                )
+            })
+            .count();
+    }
+    let Some(body) = function.child_by_field_name("body") else {
+        return score;
+    };
+    let mut stack = vec![(body, 0_usize)];
+    while let Some((node, mut depth)) = stack.pop() {
+        match node.kind() {
+            "function_item" | "macro_invocation" | "macro_definition" => continue,
+            "if_expression" | "while_expression" | "for_expression" | "loop_expression"
+            | "match_expression" => {
+                if node.kind() != "match_expression" {
+                    score.paths += 1;
+                }
+                if node.parent().is_some_and(|p| p.kind() == "else_clause") {
+                    depth = depth.saturating_sub(1);
+                }
+                depth += 1;
+                score.depth = score.depth.max(depth);
+                score.cognitive += depth;
+            }
+            "match_arm" if node.next_named_sibling().is_some() => score.paths += 1,
+            "binary_expression"
+                if node
+                    .child_by_field_name("operator")
+                    .is_some_and(|op| matches!(op.kind(), "&&" | "||")) =>
+            {
+                score.paths += 1;
+                score.cognitive += 1;
+            }
+            _ => {}
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.named_children(&mut cursor).map(|child| (child, depth)));
+    }
+    score
 }
 
 fn unsafe_tokens(path: &str, root: Node<'_>, records: &mut Vec<UnsafeSyntaxRecord>) {
@@ -325,6 +389,21 @@ mod selectable;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         response.boot_ports.validate(&mut response.errors);
         response.errors
+    }
+
+    #[test]
+    fn complexity_separates_inner_functions_and_recognizes_test_attributes() {
+        let response = parse(
+            "#[test]\nfn sample() { if true && true { while false {} } fn nested(a: bool) { if a {} } }",
+            false,
+        );
+        let outer = &response.functions[0];
+        assert!(outer.test);
+        assert!(!response.functions[1].test);
+        assert_eq!(outer.complexity.paths, 4);
+        assert_eq!(outer.complexity.cognitive, 4);
+        assert_eq!(outer.complexity.depth, 2);
+        assert_eq!(response.functions[1].complexity.parameters, 1);
     }
 
     #[test]
