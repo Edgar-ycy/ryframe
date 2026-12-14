@@ -64,8 +64,13 @@ pub(crate) fn run(root: &Path, base_sha: Option<&str>) -> Result<()> {
         );
         scanned = source_stats.scanned;
         scanned_by_package = source_stats.by_package.len();
-        let (checked_sources, targets) =
-            test_layout::validate_test_layout(root, &policy.test_layout, &packages, &mut errors);
+        let (checked_sources, targets) = test_layout::validate_test_layout(
+            root,
+            &policy.test_layout,
+            &packages,
+            source_stats.unit_test_max_lines,
+            &mut errors,
+        );
         checked_test_sources = checked_sources;
         integration_targets = targets;
         let sources = syntax::workspace_rust_sources(root, active, &packages);

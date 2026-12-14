@@ -20,6 +20,7 @@ pub(crate) fn validate_test_layout(
     root: &Path,
     raw: &Table,
     packages: &Packages,
+    unit_limit: usize,
     errors: &mut Vec<String>,
 ) -> (usize, usize) {
     let directory = validate_fixed_values(raw, errors);
@@ -69,7 +70,7 @@ pub(crate) fn validate_test_layout(
         };
         let test_root = package_root.join(&directory);
         if test_root.is_dir() {
-            check_integration_files(&canonical_root, &test_root, max_lines, errors);
+            check_test_files(&canonical_root, &test_root, unit_limit, max_lines, errors);
         }
         for target in &package.targets {
             if target.kind.iter().any(|kind| kind == "bin") {
@@ -184,22 +185,41 @@ fn repository_package_root(
     Some(package_root)
 }
 
-fn check_integration_files(root: &Path, test_root: &Path, limit: usize, errors: &mut Vec<String>) {
+fn check_test_files(
+    root: &Path,
+    test_root: &Path,
+    unit_limit: usize,
+    integration_limit: usize,
+    errors: &mut Vec<String>,
+) {
     match collect_files(root, test_root, true, is_rust_file) {
         Ok(files) => {
             for relative in files {
-                let lines = fs::read_to_string(root.join(&relative))
+                let path = root.join(&relative);
+                let unit = path.starts_with(test_root.join("unit"))
+                    || path.starts_with(test_root.join("internal"))
+                    || relative == Path::new("xtask/tests/internal.rs");
+                let (label, hint, strong, limit) = if unit {
+                    ("独立单测", 800, 1200, unit_limit)
+                } else {
+                    ("集成测试", 1000, 1600, integration_limit)
+                };
+                let lines = fs::read_to_string(path)
                     .map(|source| source.trim_end_matches(['\r', '\n']).lines().count())
                     .unwrap_or(0);
                 if lines > limit {
                     errors.push(format!(
-                        "集成测试文件超过 {limit} 行: {}（{lines} 行）",
+                        "{label}文件超过 {limit} 行: {}（{lines} 行）",
                         relative.to_string_lossy().replace('\\', "/")
                     ));
-                } else if lines >= 1000 {
-                    let level = if lines >= 1600 { "强警告" } else { "提示" };
+                } else if lines >= hint {
+                    let level = if lines >= strong {
+                        "强警告"
+                    } else {
+                        "提示"
+                    };
                     eprintln!(
-                        "{level}：集成测试 {}（{lines}/{limit} 行）",
+                        "{level}：{label} {}（{lines}/{limit} 行）",
                         relative.display()
                     );
                 }
