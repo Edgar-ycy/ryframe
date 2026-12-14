@@ -10,6 +10,7 @@ use super::super::{
     digest,
     json::{self as json_io, exact, text},
     lifecycle::{manifest, stage::StageRequest, state},
+    target_verify::guard::Inputs,
 };
 use crate::{
     Result,
@@ -286,20 +287,55 @@ pub(crate) fn validate_request(backend: &Path, request: &Value) -> Result<()> {
         request,
         "devex-clone-source-export",
         &["mysql", "mysqldump", "node"],
+        None,
     )
 }
 
 pub(super) const CANDIDATE_REQUEST: &str = "restore-candidate-direct-export-request";
 
 pub(super) fn validate_candidate_request(backend: &Path, request: &Value) -> Result<()> {
-    validate_request_shape(backend, request, CANDIDATE_REQUEST, &["mysql", "mysqldump"])
+    validate_request_shape(
+        backend,
+        request,
+        CANDIDATE_REQUEST,
+        &["mysql", "mysqldump"],
+        None,
+    )
 }
 
-pub(super) fn validate_saved_request(backend: &Path, request: &Value) -> Result<()> {
+pub(super) fn validate_saved_request(
+    backend: &Path,
+    request: &Value,
+    tools: Option<&Inputs>,
+) -> Result<()> {
     if request["kind"] == CANDIDATE_REQUEST {
-        return validate_candidate_request(backend, request);
+        return validate_request_shape(
+            backend,
+            request,
+            CANDIDATE_REQUEST,
+            &["mysql", "mysqldump"],
+            tools,
+        );
     }
     validate_request(backend, request)
+}
+
+fn check_tool(path: &Path, expected: &str, held: Option<&Inputs>) -> Result<()> {
+    if !path.is_absolute() || digest::linked_path(path)?.into_iter().any(|value| value) {
+        return Err("源导出外部工具路径无效".into());
+    }
+    let actual = match held {
+        #[cfg(windows)]
+        Some(tools) => digest::held::HeldDigests::lookup(tools, path)?
+            .ok_or("源导出工具路径未受原恢复句柄保护")?,
+        #[cfg(not(windows))]
+        Some(_) => return Err("当前平台不支持持有导出工具".into()),
+        None => digest::file(path)?,
+    };
+    if actual.sha256 != expected {
+        return Err("源导出外部工具实际文件与绑定不符".into());
+    }
+    Ok(())
 }
 
 fn validate_request_shape(
@@ -307,6 +343,7 @@ fn validate_request_shape(
     request: &Value,
     kind: &str,
     tool_keys: &[&str],
+    held: Option<&Inputs>,
 ) -> Result<()> {
     let value = exact(request, REQUEST_FIELDS, "源导出请求")?;
     if value.get("format_version").and_then(Value::as_u64) != Some(1)
@@ -332,12 +369,7 @@ fn validate_request_shape(
         let item = exact(item, &["path", "sha256"], "源导出外部工具")?;
         let path = PathBuf::from(text(item.get("path").unwrap(), "外部工具路径")?);
         let expected = text(item.get("sha256").unwrap(), "外部工具摘要")?;
-        if !path.is_absolute()
-            || digest::linked_path(&path)?.into_iter().any(|value| value)
-            || digest::file(&path)?.sha256 != expected
-        {
-            return Err("源导出外部工具实际文件与绑定不符".into());
-        }
+        check_tool(&path, expected, held)?;
     }
     for field in ["backend_build", "runtime", "producers_registry"] {
         manifest::bound_file(backend, value.get(field).unwrap(), field, true)?;
@@ -540,38 +572,5 @@ fn registration_attempt(run: &Path, number: u64) -> Result<Value> {
 }
 
 #[cfg(test)]
-mod candidate_tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn direct_capture_request_kind_cannot_cross_into_legacy_execution() {
-        let candidate = REQUEST_FIELDS
-            .iter()
-            .map(|name| (name.to_string(), Value::Null))
-            .collect::<serde_json::Map<_, _>>();
-        let mut candidate = Value::Object(candidate);
-        candidate["format_version"] = json!(1);
-        candidate["kind"] = json!(CANDIDATE_REQUEST);
-        let root = Path::new(".");
-        assert!(
-            validate_request(root, &candidate)
-                .unwrap_err()
-                .to_string()
-                .contains("源导出请求类型无效")
-        );
-        assert!(
-            validate_saved_request(root, &candidate)
-                .unwrap_err()
-                .to_string()
-                .contains("源导出 ID")
-        );
-        candidate["kind"] = json!("devex-clone-source-export");
-        assert!(
-            validate_candidate_request(root, &candidate)
-                .unwrap_err()
-                .to_string()
-                .contains("源导出请求类型无效")
-        );
-    }
-}
+#[path = "../../../../../tests/unit/recovery/clone/native/export/input.rs"]
+mod candidate_tests;

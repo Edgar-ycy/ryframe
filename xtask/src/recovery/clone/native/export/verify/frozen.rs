@@ -66,7 +66,11 @@ pub(in crate::recovery) fn verify_with_payloads(
     descriptor: &Value,
     held: Option<&HeldPayloads>,
 ) -> Result<FrozenExport> {
-    let inputs = SavedObjectInputs::load(backend, descriptor)?;
+    #[cfg(windows)]
+    let tools = held.and_then(HeldPayloads::tools);
+    #[cfg(not(windows))]
+    let tools = None;
+    let inputs = SavedObjectInputs::load_with_tools(backend, descriptor, tools)?;
     if let Some(held) = held {
         held.check(backend, descriptor, &inputs)?;
     }

@@ -147,6 +147,10 @@ pub(crate) struct SavedObjectInputs {
 
 impl SavedObjectInputs {
     pub(crate) fn load(backend: &Path, descriptor: &Value) -> Result<Self> {
+        Self::load_with_tools(backend, descriptor, None)
+    }
+
+    fn load_with_tools(backend: &Path, descriptor: &Value, tools: Option<&Inputs>) -> Result<Self> {
         let path = manifest::bound_file(backend, descriptor, "已保存对象的原导出", true)?;
         if path.file_name().and_then(|name| name.to_str()) != Some("export.json") {
             return Err("已保存对象必须绑定正式 export.json".into());
@@ -173,7 +177,7 @@ impl SavedObjectInputs {
             return Err("已保存对象的导出收据在建立保护时变化".into());
         }
         let request = json_io::read(&request_path)?;
-        super::input::validate_saved_request(backend, &request)?;
+        super::input::validate_saved_request(backend, &request, tools)?;
         validate_shape(
             backend,
             &request,

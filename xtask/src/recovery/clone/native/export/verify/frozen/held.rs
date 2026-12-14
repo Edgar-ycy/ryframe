@@ -8,7 +8,7 @@ use crate::{Result, recovery::fixture_control::artifact::runtime::HeldRuntime};
 
 #[cfg(windows)]
 use {
-    crate::recovery::clone::native::target_verify::guard::HeldSourceTree,
+    crate::recovery::clone::native::target_verify::guard::{HeldSourceTree, Inputs},
     std::{collections::BTreeMap, os::windows::fs::MetadataExt},
 };
 
@@ -48,6 +48,8 @@ pub(crate) struct HeldPayloads {
     metadata: BTreeMap<PathBuf, Metadata>,
     #[cfg(windows)]
     tree: HeldSourceTree,
+    #[cfg(windows)]
+    tools: Option<Inputs>,
     #[cfg(windows)]
     request: Value,
     #[cfg(windows)]
@@ -126,6 +128,18 @@ impl HeldPayloads {
         let metadata = paths()
             .map(|path| Ok((path.clone(), Metadata::read(path)?)))
             .collect::<Result<_>>()?;
+        // 仅在独立恢复期间持有已验证请求中的工具。取得句柄后再做一次完整验证。
+        let tools = if hold_proofs && inputs.request["kind"] == super::input::CANDIDATE_REQUEST {
+            let paths = super::document::object(&inputs.request["tools"], "原导出工具")?
+                .values()
+                .map(|tool| {
+                    super::document::text(&tool["path"], "原导出工具路径").map(PathBuf::from)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Some(Inputs::open(paths)?)
+        } else {
+            None
+        };
         let full = super::verify(backend, descriptor)?;
         if full.request != inputs.request || full.inventory != inputs.inventory {
             return Err("源导出请求或库存与取得文件句柄前不同".into());
@@ -147,6 +161,7 @@ impl HeldPayloads {
             payloads,
             metadata,
             tree,
+            tools,
             request: full.request.clone(),
             inventory: full.inventory.clone(),
             frozen: hold_proofs.then_some(full),
@@ -154,6 +169,11 @@ impl HeldPayloads {
         };
         held.check_tree()?;
         Ok(held)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn tools(&self) -> Option<&Inputs> {
+        self.tools.as_ref()
     }
 
     #[cfg(windows)]
@@ -273,6 +293,9 @@ impl HeldPayloads {
 
     #[cfg(windows)]
     fn check_tree(&self) -> Result<()> {
+        if let Some(tools) = &self.tools {
+            tools.check_identities()?;
+        }
         self.tree.checkpoint()?;
         for (path, expected) in &self.metadata {
             if Metadata::read(path)? != *expected {
