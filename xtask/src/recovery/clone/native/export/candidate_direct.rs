@@ -90,26 +90,36 @@ fn execute(
     }
     let (_, owner) = owner_observation(&paths.root)?.ok_or("导出原控制锁缺失")?;
     state::bind_controller(&paths.root, ATTEMPT, &owner, &attempt)?;
+    let timings = guard::Timings::default();
     let checkpoint = || {
-        lock.verify()?;
-        common::bound_file(lease.backend, launch, "唯一候选导出启动意图")?;
-        lease.checkpoint()
+        timings.checkpoint.measure(|| {
+            lock.verify()?;
+            common::bound_file(lease.backend, launch, "唯一候选导出启动意图")?;
+            lease.checkpoint()
+        })
     };
-    let result =
-        capture_record(paths, lease, launch, scope, transport, &checkpoint).and_then(|record| {
-            checkpoint()?;
-            state::finish(&paths.root, ATTEMPT, Some(&record), None)?;
-            common::binding(&state::result_path(&paths.root, ATTEMPT))
-        });
-    match result {
-        Ok(binding) => Ok(binding),
-        Err(error) => {
-            if let Err(close) = preserve_failure(paths, lock, error.as_ref()) {
-                return Err(format!("首次导出失败：{error}；原失败现场封存未确认：{close}").into());
-            }
-            Err(error)
-        }
-    }
+    let result = capture_record(
+        paths,
+        lease,
+        launch,
+        scope,
+        transport,
+        &timings,
+        &checkpoint,
+    )
+    .and_then(|record| {
+        checkpoint()?;
+        state::finish(&paths.root, ATTEMPT, Some(&record), None)?;
+        common::binding(&state::result_path(&paths.root, ATTEMPT))
+    });
+    let result = result.map_err(
+        |error| match preserve_failure(paths, lock, error.as_ref()) {
+            Ok(()) => error,
+            Err(close) => format!("首次导出失败：{error}；原失败现场封存未确认：{close}").into(),
+        },
+    );
+    timings.report(std::io::stderr().lock());
+    result
 }
 
 fn capture_record(
@@ -118,10 +128,11 @@ fn capture_record(
     launch: &Value,
     scope: &Scope,
     transport: &impl Transport,
+    timings: &guard::Timings,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<Value> {
     let context = lease.write_context(paths)?;
-    let guarded = guard::ReadOnly::from_context(&context, transport, checkpoint)?;
+    let guarded = guard::ReadOnly::from_context(&context, transport, timings, checkpoint)?;
     fs::create_dir(&context.output_dir)?;
     let generation = || {
         (guarded.checkpoint)()?;
