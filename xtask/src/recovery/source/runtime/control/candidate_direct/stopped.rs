@@ -110,6 +110,8 @@ pub(in crate::recovery) struct StoppedCandidate<'a> {
     stop: &'a Value,
     stage_state: Value,
     protected: Inputs,
+    #[cfg(windows)]
+    storage_tools: std::sync::Arc<Inputs>,
     before: Value,
     after: Value,
 }
@@ -150,7 +152,15 @@ impl<'a> StoppedCandidate<'a> {
         let after = read_image("after")?;
         require_same_image(&frame.verified.after, &before)?;
         require_same_image(&before, &after)?;
+        #[cfg(windows)]
+        let storage_tools = std::sync::Arc::new(held_storage_tools(
+            selection.backend,
+            &selection.intent,
+            &after["image"]["storage"],
+        )?);
         Ok(Self {
+            #[cfg(windows)]
+            storage_tools,
             frame,
             descriptor,
             stop,
@@ -221,10 +231,22 @@ impl<'a> StoppedCandidate<'a> {
         Ok(storage)
     }
 
+    /// 仅用于本次 STOP 锁内的逐次观察，阶段边界仍读取全部原件。
+    pub(in crate::recovery) fn observe_storage_in_window(&self) -> Result<Value> {
+        #[cfg(windows)]
+        return crate::recovery::clone::native::digest::held::observe(
+            self.storage_tools.clone(),
+            || self.observe_storage(),
+        );
+        #[cfg(not(windows))]
+        self.observe_storage()
+    }
+
     pub(in crate::recovery) fn boundary(&self) -> Result<()> {
         let selection = self.frame.selection;
         #[cfg(windows)]
         {
+            self.storage_tools.check()?;
             self.frame.check()?;
             self.protected.check()?;
         }
@@ -253,6 +275,87 @@ impl<'a> StoppedCandidate<'a> {
         }
         Ok(())
     }
+}
+
+#[cfg(windows)]
+fn held_storage_tools(backend: &Path, admission: &Value, storage: &Value) -> Result<Inputs> {
+    use std::path::PathBuf;
+
+    let runtime = common::read_bound(
+        backend,
+        &admission["admission"]["storage_evidence"]["redis_runtime"],
+        "候选原 Redis 运行收据",
+    )?;
+    let launch = common::read_bound(backend, &runtime["launch"], "候选原 Redis 启动请求")?;
+    let tool = &storage["redis"]["tool"];
+    if launch["request"]["tool"] != *tool {
+        return Err("候选持有的 Redis 工具不同于原启动登记".into());
+    }
+    let redis = PathBuf::from(document::text(&tool["path"], "Redis 映像")?);
+    let parent = redis.parent().ok_or("Redis 映像缺少父目录")?;
+    let mut files = vec![
+        PathBuf::from(document::text(
+            &launch["coordinator"]["path"],
+            "Redis 监督器",
+        )?),
+        PathBuf::from(document::text(
+            &storage["rustfs"]["identity"]["executable"],
+            "RustFS 映像",
+        )?),
+        redis.clone(),
+    ];
+    for name in document::object(&tool["dlls"], "Redis 依赖库")?.keys() {
+        if Path::new(name).file_name() != Some(std::ffi::OsStr::new(name)) {
+            return Err("Redis 依赖库必须使用单个文件名".into());
+        }
+        files.push(parent.join(name));
+    }
+    Inputs::open(files)
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn stopped_storage_holds_registered_programs_only_until_window_closes() -> Result<()> {
+    use std::fs;
+
+    let backend = crate::workspace::root_dir();
+    let base = backend.join(".local-tests");
+    fs::create_dir_all(&base)?;
+    let scope = tempfile::tempdir_in(base)?;
+    let root = scope.path();
+    let files =
+        ["redis.exe", "redis.dll", "supervisor.exe", "rustfs.exe"].map(|name| root.join(name));
+    for path in &files {
+        fs::write(path, b"original")?;
+    }
+    let tool = json!({"path":files[0],"dlls":{"redis.dll":{}}});
+    let launch = root.join("launch.json");
+    let runtime = root.join("runtime.json");
+    fs::write(
+        &launch,
+        serde_json::to_vec(&json!({
+            "request":{"tool":tool},"coordinator":{"path":files[2]}
+        }))?,
+    )?;
+    fs::write(
+        &runtime,
+        serde_json::to_vec(&json!({"launch":common::binding(&launch)?}))?,
+    )?;
+    let admission =
+        json!({"admission":{"storage_evidence":{"redis_runtime":common::binding(&runtime)?}}});
+    let mut storage = json!({"redis":{"tool":tool},"rustfs":{"identity":{"executable":files[3]}}});
+    let held = held_storage_tools(&backend, &admission, &storage)?;
+    for path in &files {
+        assert!(fs::write(path, b"changed").is_err());
+    }
+    held.check()?;
+    drop(held);
+    for path in &files {
+        fs::write(path, b"changed")?;
+    }
+    storage["redis"]["tool"]["dlls"] = json!({});
+    assert!(held_storage_tools(&backend, &admission, &storage).is_err());
+    Ok(())
 }
 
 fn require_result(selection: &Selection<'_>, receipt: &Value, stop: &Value) -> Result<()> {

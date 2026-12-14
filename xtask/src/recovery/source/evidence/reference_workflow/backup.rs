@@ -111,7 +111,7 @@ fn run_direct(
             protected.check_identities()?;
             #[cfg(not(windows))]
             protected.checkpoint()?;
-            if stopped.observe_storage()? != storage {
+            if stopped.observe_storage_in_window()? != storage {
                 return Err("候选备份读取期间原存储或受管角色发生变化".into());
             }
             Ok(())
