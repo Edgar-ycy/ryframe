@@ -197,9 +197,6 @@ fn frontend_source_size_limit(
     path: &str,
     sizes: &SoftSourceSize,
 ) -> Option<([usize; 3], &'static str)> {
-    if path.starts_with("src/i18n/catalog/") {
-        return None;
-    }
     let path = Path::new(path);
     let file_name = path.file_name()?.to_str()?;
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -211,6 +208,12 @@ fn frontend_source_size_limit(
             return None;
         }
         let normalized = path.to_string_lossy().replace('\\', "/");
+        if normalized.starts_with("src/i18n/catalog/") {
+            return Some((
+                sizes.frontend_typescript,
+                "国际化目录候选（纯词条由前端静态检查豁免）",
+            ));
+        }
         if normalized.starts_with("scripts/") {
             return Some((sizes.frontend_script, "前端脚本"));
         }
@@ -241,11 +244,12 @@ fn append_file_size_warning(
     label: &str,
 ) -> Result<()> {
     let path = root.join(relative);
-    if !path.is_file() {
-        return Ok(());
-    }
-    let source = fs::read_to_string(&path)
-        .map_err(|error| format!("读取修改文件 {} 失败：{error}", path.display()))?;
+    let source = match fs::read_to_string(&path) {
+        Ok(source) => source,
+        // 变更集合同时包含已删除路径。其他读取错误不能视为删除。
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("读取修改文件 {relative} 失败：{error}").into()),
+    };
     let lines = source.lines().count();
     if lines >= budget.attention {
         warnings.push(format!(

@@ -888,7 +888,17 @@ fn workspace_change_surface_policy_is_valid_and_versioned() {
     let policy = load_change_surface_policy(&super::workspace::root_dir()).unwrap();
     assert!(!policy.central_hotspots.is_empty());
     assert_eq!(policy.warning_budgets.backend_handwritten_product, 7);
+    let boundaries: toml::Table =
+        toml::from_str(include_str!("../../../architecture/crate-boundaries.toml")).unwrap();
+    let size = &boundaries["source_size"];
+    for (key, levels) in [
+        ("max_lines", policy.soft_source_size.backend_rust),
+        ("tool_max_lines", policy.soft_source_size.backend_tool),
+    ] {
+        assert_eq!(size[key].as_integer(), Some(levels[2] as i64), "{key}");
+    }
     assert_eq!(policy.soft_source_size.backend_rust, [600, 900, 1200]);
+    assert_eq!(policy.soft_source_size.backend_tool, [800, 1200, 1600]);
     assert_eq!(policy.soft_source_size.frontend_sfc, [600, 900, 1200]);
     assert!(
         policy
@@ -950,8 +960,19 @@ fn change_surface_warns_only_for_changed_files_over_soft_size_limits() {
         "xtask/src/large.rs".to_owned(),
         "xtask/src/small.rs".to_owned(),
     ];
-    let frontend_paths = ["src/views/demo/useLarge.ts".to_owned()];
+    fs::create_dir_all(frontend.join("src/i18n/catalog")).unwrap();
+    fs::write(
+        frontend.join("src/i18n/catalog/loader.ts"),
+        "line\n".repeat(400),
+    )
+    .unwrap();
+    let frontend_paths = [
+        "src/views/demo/useLarge.ts".to_owned(),
+        "src/i18n/catalog/loader.ts".to_owned(),
+        "src/removed.ts".to_owned(),
+    ];
     let mut report = analyze_change_surface(&backend_paths, &frontend_paths, &policy);
+    let baseline = report.warnings.len();
     append_changed_file_size_warnings(
         &backend,
         &frontend,
@@ -961,8 +982,9 @@ fn change_surface_warns_only_for_changed_files_over_soft_size_limits() {
         &mut report,
     )
     .unwrap();
-    assert_eq!(report.warnings.len(), 2);
-    let warnings = report.warnings.join("\n");
+    assert_eq!(report.warnings.len(), baseline + 3);
+    let warnings = report.warnings[baseline..].join("\n");
+    assert!(warnings.contains("loader.ts") && warnings.contains("前端静态检查"));
     assert!(warnings.contains("large.rs") && warnings.contains("提醒"));
     assert!(warnings.contains("useLarge.ts") && warnings.contains("高关注"));
     assert!(!warnings.contains("small.rs"));

@@ -9,7 +9,7 @@ use toml::{Table, Value};
 
 use super::{
     policy::Profile,
-    support::{collect_files, is_rust_file, read_text, relative_posix},
+    support::{collect_files, is_rust_file, read_text, relative_posix, required_lines},
     workspace::{Packages, report_outside_repository},
 };
 
@@ -70,7 +70,6 @@ pub(super) fn validate_source_size(
         let candidates = package_candidates(root, &package_root, errors);
         let mut count = 0;
         for relative in candidates {
-            let path = root.join(&relative);
             scanned.insert(relative.clone());
             count += 1;
             if frozen_migrations.contains(&relative) {
@@ -80,7 +79,9 @@ pub(super) fn validate_source_size(
                 length_exempt.insert(relative);
                 continue;
             }
-            let lines = count_lines(&path);
+            let Some(lines) = required_lines(root, Path::new(&relative), errors) else {
+                continue;
+            };
             let (hint, strong, limit) = if relative.contains("/tests/") {
                 (800, 1200, policy.unit_test_max_lines)
             } else if profile.tools.contains(name) {
@@ -210,12 +211,6 @@ fn repository_root(
 
 fn to_posix(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
-}
-
-fn count_lines(path: &Path) -> usize {
-    fs::read_to_string(path)
-        .map(|content| content.trim_end_matches(['\r', '\n']).lines().count())
-        .unwrap_or(0)
 }
 
 #[derive(serde::Deserialize)]

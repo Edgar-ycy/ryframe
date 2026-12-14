@@ -1,6 +1,5 @@
 use std::{
     collections::BTreeSet,
-    fs,
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -9,7 +8,7 @@ use regex::Regex;
 use toml::{Table, Value};
 
 use super::{
-    support::{collect_files, is_rust_file, read_text, relative_posix},
+    support::{collect_files, is_rust_file, read_text, relative_posix, required_lines},
     workspace::Packages,
 };
 
@@ -204,9 +203,9 @@ fn check_test_files(
                 } else {
                     ("集成测试", 1000, 1600, integration_limit)
                 };
-                let lines = fs::read_to_string(path)
-                    .map(|source| source.trim_end_matches(['\r', '\n']).lines().count())
-                    .unwrap_or(0);
+                let Some(lines) = required_lines(root, &relative, errors) else {
+                    continue;
+                };
                 if lines > limit {
                     errors.push(format!(
                         "{label}文件超过 {limit} 行: {}（{lines} 行）",
