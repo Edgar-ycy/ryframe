@@ -202,6 +202,18 @@ fn documentation_plan_and_required_recheck_the_event_and_reject_missing_security
     }
 }
 
+// 两次独立运行的 metadata 耗时允许不同，仍要求各有一条合法耗时并逐字比较其余输出。
+fn required_output(stdout: &str) -> (&str, &str) {
+    let (before, rest) = stdout.split_once("\n✓ ").expect("缺少 metadata 成功耗时");
+    assert!(before.contains("→ cargo metadata --format-version 1 --no-deps --locked --offline"));
+    let (elapsed, after) = rest.split_once("s\n").expect("缺少耗时单位");
+    let (seconds, tenth) = elapsed.split_once('.').expect("耗时缺少小数点");
+    assert!(!seconds.is_empty() && seconds.bytes().all(|b| b.is_ascii_digit()));
+    assert!(tenth.len() == 1 && tenth.as_bytes()[0].is_ascii_digit());
+    assert!(!after.contains("\n✓ ") && !after.starts_with("✓ "));
+    (before, after)
+}
+
 #[test]
 fn required_ci_command_preserves_usage_and_task_failure_exit_codes() {
     let valid = r#"{"plan":{"result":"success","outputs":{"backend_commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","preflight":"true","rust_gate":"true","resource_gate":"true","integration":"true","consumer_contract":"false","preflight_frontend_repository":"owner/frontend","preflight_frontend_commit":"1111111111111111111111111111111111111111"}},"preflight-python":{"result":"success"},"rust-gate":{"result":"success","outputs":{"verified_backend":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","frontend_commit":"1111111111111111111111111111111111111111"}},"resource-gate":{"result":"success","outputs":{"verified_backend":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","frontend_commit":"1111111111111111111111111111111111111111"}},"integration":{"result":"success","outputs":{"verified_backend":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},"windows-smoke":{"result":"success"},"security-audit":{"result":"success"}}"#;
@@ -266,7 +278,8 @@ fn required_ci_command_preserves_usage_and_task_failure_exit_codes() {
         "{}",
         String::from_utf8_lossy(&file_success.stderr)
     );
-    assert_eq!(file_success.stdout, stdout.as_bytes());
+    let file_stdout = String::from_utf8(file_success.stdout).unwrap();
+    assert_eq!(required_output(&file_stdout), required_output(&stdout));
 
     let failed = valid.replacen(
         r#""rust-gate":{"result":"success""#,
