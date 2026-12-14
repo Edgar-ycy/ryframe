@@ -257,6 +257,37 @@ fn rejected(message: &'static str) -> Box<dyn std::error::Error> {
     Box::new(PolicyFailure(message))
 }
 
+// 对没有固定诊断的观察错误只报告所在步骤。保留协议已有的类型、退出码和诊断。
+#[cfg(any(windows, test))]
+fn observation_error(
+    stage: &'static str,
+) -> impl FnOnce(Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+    move |error| {
+        let cause = cleanup_diagnostic::primary(error.as_ref());
+        if cause.is::<std::io::Error>()
+            || cause.is::<process::ControlFailure>()
+            || cause.is::<process::RemoteFailure>()
+            || error.is::<cleanup_diagnostic::Failure>()
+            || policy_message(error.as_ref()).is_some()
+            || primitive_message(error.as_ref()).is_some()
+            || primitive_detail(error.as_ref()) != (Value::Null, Value::Null)
+        {
+            error
+        } else {
+            #[cfg(windows)]
+            if error.is::<super::lifecycle::identity::ImageNotReady>() {
+                return rejected(
+                    "Windows Redis 进程映像设备未就绪（错误码21），请核对原卷挂载和进程代次",
+                );
+            }
+            if super::lifecycle::identity::is_access_denied(error.as_ref()) {
+                return error;
+            }
+            rejected(stage)
+        }
+    }
+}
+
 fn require_windows(request: &Value) -> Result<()> {
     match request["format_version"].as_u64() {
         Some(3) => Ok(()),

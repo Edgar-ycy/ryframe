@@ -199,7 +199,8 @@ fn bound_path(value: &Value, key: &str) -> Result<PathBuf> {
 
 fn exact_arguments(identity: &Value, executable: &str, expected: &[&str]) -> Result<()> {
     let path = document::text(&identity["executable"], "Windows Redis 内核映像")?;
-    let actual = process::arguments(identity)?;
+    let actual = process::arguments(identity)
+        .map_err(super::observation_error("Windows Redis 完整参数读取失败"))?;
     if !same_path(path, executable)
         || !actual
             .first()

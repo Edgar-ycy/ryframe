@@ -6,7 +6,7 @@ use super::{
 use crate::{
     Result,
     recovery::clone::native::{
-        cache::{facts, host_control},
+        cache::{facts, host_control, observation_error},
         target_verify::authority,
     },
 };
@@ -250,7 +250,9 @@ impl<'a> Registered<'a> {
         let path = output.join(LAUNCH);
         let launch = match generation {
             Generation::Current | Generation::Incident { frozen: false } => {
-                BoundLaunch::load(&path, sha)?
+                BoundLaunch::load(&path, sha).map_err(observation_error(
+                    "Windows Redis 启动请求及工具登记核对失败",
+                ))?
             }
             Generation::SourceReboot | Generation::Incident { frozen: true } => {
                 BoundLaunch::load_reboot(&path, sha)?
@@ -264,7 +266,9 @@ impl<'a> Registered<'a> {
         {
             return Err("Windows Redis 运行收据与冻结启动请求不同".into());
         }
-        let launch_inputs = launch.protect()?;
+        let launch_inputs = launch
+            .protect()
+            .map_err(observation_error("Windows Redis 启动输入保护核对失败"))?;
         let exited = entry_exists(&output.join("exited.json"))?;
         let mut paths = RECEIPTS
             .iter()
@@ -286,11 +290,14 @@ impl<'a> Registered<'a> {
             launch,
             runtime,
             launch_inputs,
-            receipt_inputs: ProtectedInputs::open(paths)?,
+            receipt_inputs: ProtectedInputs::open(paths)
+                .map_err(observation_error("Windows Redis 收据保护核对失败"))?,
             exited,
             incident_failure,
         };
-        registered.check_evidence()?;
+        registered
+            .check_evidence()
+            .map_err(observation_error("Windows Redis 登记证据核对失败"))?;
         Ok(registered)
     }
 
@@ -364,13 +371,18 @@ impl<'a> Registered<'a> {
         if self.exited {
             return Err("Windows Redis 已有退出收据，不能证明当前存活".into());
         }
-        self.launch.check_supervisor(&self.runtime["supervisor"])?;
+        self.launch
+            .check_supervisor(&self.runtime["supervisor"])
+            .map_err(observation_error("Windows Redis 监督器身份和参数核对失败"))?;
         let identity = &self.runtime["process"];
         let request = &self.launch.request;
         let executable = document::text(&request["tool"]["path"], "Windows Redis 工具路径")?;
         let port = u16::try_from(request["port"].as_u64().ok_or("Redis 端口无效")?)?;
-        exact_arguments(identity, executable, &["redis.conf"])?;
-        if !process::loopback_listener(identity, port)? {
+        exact_arguments(identity, executable, &["redis.conf"])
+            .map_err(observation_error("Windows Redis 进程身份和参数核对失败"))?;
+        if !process::loopback_listener(identity, port)
+            .map_err(observation_error("Windows Redis 回环监听身份核对失败"))?
+        {
             return Err("Windows Redis 登记进程未在原回环端点监听".into());
         }
         Ok(())
@@ -380,7 +392,8 @@ impl<'a> Registered<'a> {
         self.check_running()?;
         let identity = &self.runtime["process"];
         let request = &self.launch.request;
-        let observed = facts::bounded_windows(&self.launch.backend, request, identity)?;
+        let observed = facts::bounded_windows(&self.launch.backend, request, identity)
+            .map_err(observation_error("Windows Redis 认证事实子进程核对失败"))?;
         self.check_running()?;
         facts::check(
             request,

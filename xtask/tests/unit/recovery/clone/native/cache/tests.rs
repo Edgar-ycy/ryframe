@@ -9,6 +9,31 @@ use std::io::Cursor;
 
 const BOOT: &str = "5a81dc04-9e9a-416b-8eab-1b059bddf489";
 
+#[test]
+fn observation_reports_only_the_fixed_stage_and_preserves_connection_failures() {
+    let stage = "Windows Redis 登记证据核对失败";
+    for (error, category) in [
+        (
+            Box::<dyn std::error::Error>::from("sensitive-input"),
+            "CacheProcessRejected",
+        ),
+        (
+            std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "sensitive-input").into(),
+            "CacheConnectionRefused",
+        ),
+    ] {
+        let (code, response) =
+            super::protocol_response(Err(super::observation_error(stage)(error)));
+        assert_eq!(code, 1);
+        assert_eq!(response["error"], category);
+        assert_eq!(
+            response["message"].as_str().unwrap().contains(stage),
+            category == "CacheProcessRejected"
+        );
+        assert!(!response.to_string().contains("sensitive-input"));
+    }
+}
+
 pub(super) fn request() -> Value {
     json!({"scope_id":"cache-test","wsl":{"path":"D:\\wsl.exe","sha256":"a".repeat(64)},
         "distribution":"Ubuntu-24.04","launcher":"/usr/bin/redis-server","executable":"/usr/bin/redis-check-rdb",

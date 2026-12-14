@@ -69,7 +69,28 @@ pub(crate) fn is_access_denied(error: &(dyn Error + 'static)) -> bool {
 }
 
 #[cfg(windows)]
+#[derive(Debug)]
+pub(crate) struct ImageNotReady(u32);
+
+#[cfg(windows)]
+impl fmt::Display for ImageNotReady {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "无法读取进程 {} 映像：设备未就绪（错误码21）",
+            self.0
+        )
+    }
+}
+
+#[cfg(windows)]
+impl Error for ImageNotReady {}
+
+#[cfg(windows)]
 fn windows_error(pid: u32, operation: &'static str, error: winsafe::co::ERROR) -> Box<dyn Error> {
+    if operation == "读取映像" && error == winsafe::co::ERROR::NOT_READY {
+        return Box::new(ImageNotReady(pid));
+    }
     if error == winsafe::co::ERROR::ACCESS_DENIED {
         Box::new(AccessDenied { pid, operation })
     } else {
