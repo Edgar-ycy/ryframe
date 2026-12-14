@@ -101,6 +101,35 @@ fn reference_uses_the_existing_observation_directory_without_a_copy_directory() 
 }
 
 #[test]
+fn copy_missing_temp_rejects_before_native_observation() -> Result<()> {
+    let fixture = crate::target_verify_fixture::Fixture::for_status();
+    let mut manifest = document::read(&fixture.run.join("manifest.json"))?;
+    let environment = fixture.local.join("only-tmp.json");
+    fs::write(
+        &environment,
+        serde_json::to_vec(&json!({
+            "environment":{"APP_ENV":"test","TMP":fixture.local}
+        }))?,
+    )?;
+    manifest["target_environment"] = common::binding(&environment)?;
+    let observation = fixture.local.join("observation");
+    fs::create_dir(&observation)?;
+    let error = Target::<Scope>::bind(
+        &fixture.backend,
+        &manifest,
+        &fixture.run,
+        &observation,
+        None,
+        || panic!("缺少 TEMP 时不能打开原生观察范围"),
+    )
+    .err()
+    .expect("只有 TMP 不得进入复制");
+    assert_eq!(error.to_string(), "目标必须登记 TEMP 和 TMP");
+    assert_eq!(fs::read_dir(observation)?.count(), 0);
+    Ok(())
+}
+
+#[test]
 fn independent_target_uses_original_history_and_the_locked_storage_state() -> Result<()> {
     let fixture = crate::target_verify_fixture::Fixture::for_status();
     let root = &fixture.backend;

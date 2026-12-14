@@ -234,14 +234,6 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual(self.case.writes(), [])
         self.assertTrue((self.output / "failure.json").exists())
 
-    def test_missing_target_temporary_directory_never_invokes_native_verification_or_copy_writes(self):
-        self.environments["target"].pop("TEMP")
-        with patch.object(factory, "target_binding") as verify:
-            with self.assertRaisesRegex(ValueError, "TEMP/TMP"):
-                self.execute()
-            verify.assert_not_called()
-        self.assertEqual(self.case.writes(), [])
-
     def test_different_mysql_tool_rejected_before_any_write(self):
         self.target_request["tools"] = copy.deepcopy(self.target_request["tools"])
         self.target_request["tools"]["mysql"]["sha256"] = "f" * 64

@@ -136,6 +136,9 @@ fn source_must_match_old_export_schema_and_every_saved_row_without_losing_preser
     drift["databases"][0]["tables"][0]["rows"] = json!(16);
     assert!(source_matches_export(&source.observations, &declared, SOURCE, &drift).is_err());
     drift = inventory.clone();
+    drift["databases"][0]["tables"][0]["sha256"] = json!("f".repeat(64));
+    assert!(source_matches_export(&source.observations, &declared, SOURCE, &drift).is_err());
+    drift = inventory.clone();
     drift["databases"][0]["database"] = json!("other_physical");
     assert!(source_matches_export(&source.observations, &declared, SOURCE, &drift).is_err());
 
