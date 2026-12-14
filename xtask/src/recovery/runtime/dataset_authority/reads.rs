@@ -66,6 +66,19 @@ impl Window {
         })
     }
 
+    #[cfg(test)]
+    pub(in crate::recovery) fn recorded_files(&self) -> BTreeSet<PathBuf> {
+        ACTIVE.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .expect("读取窗口未打开")
+                .files
+                .keys()
+                .cloned()
+                .collect()
+        })
+    }
+
     pub(in crate::recovery) fn finish<T>(&self, result: Result<T>) -> Result<T> {
         finish(result, self.check_inputs(None))
     }

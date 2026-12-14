@@ -117,8 +117,12 @@ mod tests {
         wrong.as_object_mut().unwrap().remove(&binding(&object));
         wrong["other"] = json!({});
         assert!(bind(&wrong).is_err());
+        let window = crate::recovery::runtime::dataset_authority::reads::Window::direct().unwrap();
         let held = bind(&proofs).unwrap();
         held.checkpoint().unwrap();
+        assert_eq!(window.recorded_files(), global);
+        window.finish(Ok(())).unwrap();
+        drop(window);
         assert!(!object.exists());
         fs::write(root.join("failure.json"), b"{}").unwrap();
         assert!(held.checkpoint().is_err());

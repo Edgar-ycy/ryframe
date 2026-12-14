@@ -339,6 +339,58 @@ fn basis_checks_original_small_proofs_and_selected_artifact() {
 }
 
 #[test]
+fn selected_object_reads_all_its_proofs_and_no_other_object_files() -> Result<()> {
+    use crate::recovery::runtime::dataset_authority::reads::Window;
+
+    let mut fixture = Fixture::new(2);
+    let mut names = BTreeSet::from(["intent.json".to_owned(), "capture.json".to_owned()]);
+    for phase in ["head-before", "get", "head-after"] {
+        names.insert(format!("{phase}.json"));
+        names.insert(format!("{phase}.diagnostic.json"));
+    }
+    for phase in ["owner-before", "owner-after"] {
+        for bucket in TARGET_OWNER_BUCKETS {
+            for suffix in ["bin", "json", "diagnostic.json"] {
+                names.insert(format!("{phase}-{bucket}.{suffix}"));
+            }
+        }
+    }
+    assert_eq!(names.len(), 38);
+    let objects = fixture.export_root.join("objects");
+    for index in 0..2 {
+        let directory = objects.join(format!("item-{index}"));
+        for name in &names {
+            let path = directory.join(name);
+            if !path.exists() {
+                fs::write(&path, name.as_bytes())?;
+                let actual = digest::file(&path)?;
+                fixture.proof_files[manifest::path_text(&path, "测试证明")?] =
+                    json!({"bytes":actual.bytes,"sha256":actual.sha256});
+            }
+        }
+    }
+
+    let mock = Mock::default();
+    for index in 0..2 {
+        let window = Window::direct()?;
+        let port = ObjectPort::new(fixture.inputs(), &mock)?;
+        port.basis(&fixture.step(index))?;
+        let directory = objects.join(format!("item-{index}"));
+        let mut expected: BTreeSet<_> = names.iter().map(|name| directory.join(name)).collect();
+        expected.insert(directory.join("object.bin"));
+        let observed: BTreeSet<_> = window
+            .recorded_files()
+            .into_iter()
+            .filter(|path| path.starts_with(&objects))
+            .collect();
+        assert_eq!(observed, expected);
+        window.finish(Ok(()))?;
+    }
+    assert_eq!(mock.requests.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
 fn selected_object_defers_unrelated_proof_drift_until_selection_or_final_verification() {
     let mut fixture = Fixture::new(2);
     let diagnostic = fixture
