@@ -13,7 +13,30 @@ pub(in crate::recovery) struct Continuation {
     cutoff: (i64, u32),
 }
 
+#[cfg(windows)]
+#[path = "restore_history.rs"]
+mod restore_history;
+#[cfg(windows)]
+pub(in crate::recovery) use restore_history::RestoreHistory;
+
 impl Continuation {
+    // 只有历史读取允许复用，现场观察始终单独执行。
+    pub(in crate::recovery) fn historical<T>(
+        backend: &Path,
+        root: &Path,
+        successor: &Value,
+        read: impl FnOnce(&Self, Option<&Value>) -> Result<T>,
+    ) -> Result<T> {
+        #[cfg(windows)]
+        {
+            restore_history::current(backend, root, successor, read)
+        }
+        #[cfg(not(windows))]
+        {
+            read(&Self::open(backend, root, successor)?, None)
+        }
+    }
+
     pub(in crate::recovery) fn open(
         backend: &Path,
         root: &Path,

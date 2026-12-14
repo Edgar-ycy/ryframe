@@ -34,6 +34,8 @@ mod guard;
 #[path = "candidate_direct/publication.rs"]
 mod publication;
 
+#[cfg(windows)]
+pub(in crate::recovery) use publication::RestoreHistory;
 pub(in crate::recovery) use publication::{
     Continuation, IDENTIFICATION, Published, inspect_complete, inspect_failed, read_published,
     read_published_stopped, read_published_with_payloads, restart_rustfs,

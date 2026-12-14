@@ -26,6 +26,8 @@ mod continuation;
 #[path = "publication/prefix.rs"]
 mod prefix;
 pub(in crate::recovery) use continuation::Continuation;
+#[cfg(windows)]
+pub(in crate::recovery) use continuation::RestoreHistory;
 fn window(captured: (i64, u32), now: (i64, u32)) -> Result<()> {
     let limit = (
         captured.0.checked_add(86400).ok_or("事故窗口溢出")?,
@@ -526,6 +528,17 @@ fn require_incident_time(record: &Value, cache: &Value) -> Result<()> {
     Ok(())
 }
 
+fn require_unpublished(output: &Path) -> Result<()> {
+    for name in ["export.json", "inventory-after.json"] {
+        match std::fs::symlink_metadata(output.join(name)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+            Ok(_) => return Err("原导出已有后像或完整件，不能按中断核对".into()),
+        }
+    }
+    Ok(())
+}
+
 fn failed_record(backend: &Path, paths: &Paths) -> Result<(Value, Value)> {
     let root = &paths.root;
     let (launch, intent, entry) = history(backend, paths)?;
@@ -537,13 +550,7 @@ fn failed_record(backend: &Path, paths: &Paths) -> Result<(Value, Value)> {
     if std::fs::read_dir(results)?.next().transpose()?.is_some() {
         return Err("原导出已有结果，不能按未发布事故核对".into());
     }
-    for name in ["export.json", "inventory-after.json"] {
-        match std::fs::symlink_metadata(paths.output().join(name)) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e.into()),
-            Ok(_) => return Err("原导出已有后像或完整件，不能按中断核对".into()),
-        }
-    }
+    require_unpublished(&paths.output())?;
     if common::binding(&paths.seed.join("state.json"))? != intent["snapshot"]["storage_state"] {
         return Err("原服务账本已变化，不能以原停机状态核对失败记录".into());
     }
@@ -638,11 +645,18 @@ fn history(backend: &Path, paths: &Paths) -> Result<(Value, Value, Value)> {
     let lineage = intent["execution_source"].get("continuation");
     if paths.resumed() {
         let bound = lineage.ok_or("接续意图缺少 RustFS 绑定")?;
-        let proof = Continuation::open(backend, &paths.seed.join(super::ROOT), &bound["result"])?;
-        proof.require_stop(&paths.seed, &snapshot["stop"], &snapshot["storage"])?;
-        if proof.binding() != bound {
-            return Err("后继导出绑定发生变化".into());
-        }
+        Continuation::historical(
+            backend,
+            &paths.seed.join(super::ROOT),
+            &bound["result"],
+            |proof, _| {
+                proof.require_stop(&paths.seed, &snapshot["stop"], &snapshot["storage"])?;
+                if proof.binding() != bound {
+                    return Err("后继导出绑定发生变化".into());
+                }
+                Ok(())
+            },
+        )?;
     } else if lineage.is_some() {
         return Err("首次导出不可冒用后继身份".into());
     }

@@ -104,9 +104,50 @@ fn execute(
             target: &target,
             scope: &scope,
         };
-        run_writes(&window, &tasks, snapshot, checkpoint, evidence, || {
+        #[cfg(windows)]
+        let history =
+            crate::recovery::clone::native::export::candidate_direct::RestoreHistory::open(
+                stage.backend,
+                &storage.directory,
+                snapshot.candidate(),
+            )?;
+        #[cfg(windows)]
+        let compared = std::cell::Cell::new(false);
+        let guarded = |checks: RestoreChecks<'_>| {
+            #[cfg(windows)]
+            if checks.export.is_some()
+                && let Some(history) = &history
+            {
+                if !compared.get() {
+                    let start = std::time::Instant::now();
+                    let original = checkpoint(checks)?;
+                    let full = start.elapsed();
+                    let start = std::time::Instant::now();
+                    let observed = history.checkpoint(|| checkpoint(checks))?;
+                    if observed != original {
+                        return Err("首次恢复写入前持有证明与完整检查结果不同".into());
+                    }
+                    eprintln!(
+                        "independent-restore full_ms={} held_ms={}",
+                        full.as_millis(),
+                        start.elapsed().as_millis()
+                    );
+                    compared.set(true);
+                    return Ok(observed);
+                }
+                return history.checkpoint(|| checkpoint(checks));
+            }
+            checkpoint(checks)
+        };
+        let result = run_writes(&window, &tasks, snapshot, &guarded, evidence, || {
             snapshot.check_final(stage.backend, request, claim)
-        })?;
+        });
+        #[cfg(windows)]
+        let result = combine(
+            result,
+            history.as_ref().map_or(Ok(()), |held| held.finish()),
+        );
+        result?;
         model::restore_result(&json!({
             "record":snapshot.record().value,"bindings":snapshot.bindings(),
             "runtime":runtime,"images":evidence,

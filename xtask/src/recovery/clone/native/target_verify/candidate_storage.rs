@@ -56,11 +56,21 @@ pub(in crate::recovery) fn select(
     if admission["admission"]["review"] != request["review"] {
         return Err("候选接续与原停止结果的审阅不一致".into());
     }
-    let proof = candidate_direct::Continuation::open(backend, &root, &lineage["result"])?;
-    if proof.binding() != lineage {
-        return Err("候选已发布血缘与原事故、存储后继不一致".into());
-    }
-    let mut runtime = proof.target_runtime(backend, run, &snapshot["stop"], original, live)?;
+    let mut runtime = candidate_direct::Continuation::historical(
+        backend,
+        &root,
+        &lineage["result"],
+        |proof, held| {
+            if proof.binding() != lineage {
+                return Err("候选已发布血缘与原事故、存储后继不一致".into());
+            }
+            if !live && let Some(runtime) = held {
+                proof.require_stop(run, &snapshot["stop"], original)?;
+                return Ok(runtime.clone());
+            }
+            proof.target_runtime(backend, run, &snapshot["stop"], original, live)
+        },
+    )?;
     runtime["storage"] = storage_projection(&lineage["storage"]);
     let value = json!({"rustfs":runtime["storage"],"redis":original["redis"]});
     for bound in [
