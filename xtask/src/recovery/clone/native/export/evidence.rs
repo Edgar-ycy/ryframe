@@ -94,7 +94,7 @@ pub(super) fn global_paths(
     Ok(paths)
 }
 
-fn inventory_files(source: &Value, root: &Path, phase: &str) -> Result<Vec<PathBuf>> {
+pub(super) fn inventory_files(source: &Value, root: &Path, phase: &str) -> Result<Vec<PathBuf>> {
     let saved = json_io::read(&root.join(format!("inventory-{phase}-targets.json")))?;
     json_io::exact(&saved, &["runtime", "targets"], "逐目标库存证明")?;
     let runtime_name = format!("inventory-{phase}-runtime.json");

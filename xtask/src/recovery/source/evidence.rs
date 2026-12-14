@@ -78,7 +78,9 @@ pub(in crate::recovery) use execution::saved::candidate::{
     VerifiedCandidateRuntime, read_sealed as candidate_verified_runtime,
 };
 pub(in crate::recovery) use images::verify_saved_object_captures;
-pub(in crate::recovery) use images::{inspect_object, object_capture_result};
+pub(in crate::recovery) use images::{
+    inspect_object, object_capture_result, verify_object_capture,
+};
 pub(in crate::recovery) use lineage::candidate_tenants as candidate_dataset_tenants;
 pub(crate) use ready::policy::cache_transaction::cleanup as cleanup_source_cache;
 pub(crate) use running::history::cache_port::dispatch as cache_history;

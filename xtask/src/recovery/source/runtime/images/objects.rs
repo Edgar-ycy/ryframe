@@ -80,7 +80,7 @@ pub(super) fn owner(
     )
 }
 
-pub(super) fn verify(
+pub(in crate::recovery) fn verify(
     backend: &Path,
     selected: &Value,
     directory: &Path,

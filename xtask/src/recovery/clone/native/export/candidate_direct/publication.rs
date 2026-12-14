@@ -21,6 +21,9 @@ use crate::{
     utc_timestamp::{now_order_key, rfc3339_order_key},
 };
 
+#[path = "publication/prefix.rs"]
+mod prefix;
+
 pub(in crate::recovery) const IDENTIFICATION: &str = "restore-candidate-direct-source-export";
 const INTENT: &str = "restore-candidate-direct-export-intent";
 
@@ -122,6 +125,21 @@ fn compare_stop(
     captured: &FrozenExport,
 ) -> Result<()> {
     let after = stop_images(backend, snapshot)?;
+    compare_inventory(backend, paths, snapshot, &after, &captured.inventory)?;
+    let image = &after["image"];
+    compare_objects(&captured.captures, &image["objects"])?;
+    check_owners(paths, image)?;
+    common::bound_file(backend, &snapshot["stop_after"], "候选原停机后像")?;
+    Ok(())
+}
+
+fn compare_inventory(
+    backend: &Path,
+    paths: &Paths,
+    snapshot: &Value,
+    after: &Value,
+    before: &Value,
+) -> Result<()> {
     let image = &after["image"];
     let path = common::bound_file(backend, &snapshot["stop_after"], "候选原停机后像")?;
     let path = path.parent().ok_or("候选原后像缺少根目录")?;
@@ -133,15 +151,12 @@ fn compare_stop(
     }
     let stop_inventory = common::read_bound(backend, binding, "候选 STOP 原逻辑库存")?;
     if business_inventory(&stop_inventory, "observed_at")?
-        != business_inventory(&captured.inventory, "quiesced_at")?
+        != business_inventory(before, "quiesced_at")?
         || document::read(&paths.output().join("schema-before.json"))?["databases"]
             != image["schema"]
     {
         return Err("候选停机后的四库库存或完整 schema 与同一次冻结导出不同".into());
     }
-    compare_objects(&captured.captures, &image["objects"])?;
-    check_owners(paths, image)?;
-    common::bound_file(backend, &snapshot["stop_after"], "候选原停机后像")?;
     Ok(())
 }
 
@@ -172,19 +187,24 @@ fn compare_objects(
         }
         for (key, saved) in actual {
             let original = expected.get(key).ok_or("候选冻结导出对象键不同于 STOP")?;
-            if saved["metadata"] != original["metadata"]
-                || saved["identity"] != original["identity"]
-                || saved["artifact"]["bytes"] != original["bytes"]
-                || saved["artifact"]["bytes"] != (4 * 1024 * 1024_u64)
-                || saved["artifact"]["sha256"] != original["sha256"]
-            {
-                return Err("候选冻结导出的对象正文、版本或元数据不同于 STOP".into());
-            }
+            compare_object(saved, original)?;
             objects += 1;
         }
     }
     if objects != 256 {
         return Err("候选冻结导出必须覆盖原完整 256 个对象".into());
+    }
+    Ok(())
+}
+
+fn compare_object(saved: &Value, original: &Value) -> Result<()> {
+    if saved["metadata"] != original["metadata"]
+        || saved["identity"] != original["identity"]
+        || saved["artifact"]["bytes"] != original["bytes"]
+        || saved["artifact"]["bytes"] != (4 * 1024 * 1024_u64)
+        || saved["artifact"]["sha256"] != original["sha256"]
+    {
+        return Err("候选冻结导出的对象正文、版本或元数据不同于 STOP".into());
     }
     Ok(())
 }
@@ -368,12 +388,17 @@ pub(in crate::recovery) fn inspect_failed(
 fn verify_failed_record(backend: &Path, paths: &Paths, review: Option<&Path>) -> Result<Value> {
     let (record, snapshot) = failed_record(backend, paths)?;
     authority::check_frozen_stop(backend, paths, &snapshot, None)?;
-    stop_images(backend, &snapshot)?;
+    let after = stop_images(backend, &snapshot)?;
     let request = common::read_bound(backend, &record["request"], "候选原导出请求")?;
     authority::check_frozen_request(backend, paths, &snapshot, &request)?;
     let observation = match review {
         None => Value::Null,
-        Some(path) => observe_incident(backend, paths, &record, &snapshot, path)?,
+        Some(path) => {
+            let mut observation = observe_incident(backend, paths, &record, &snapshot, path)?;
+            observation["object_prefix"] =
+                prefix::inspect(backend, paths, &snapshot, &after, &request, &record)?;
+            observation
+        }
     };
     if failed_record(backend, paths)? != (record.clone(), snapshot) {
         return Err("核对期间原导出失败记录变化".into());
