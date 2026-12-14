@@ -15,8 +15,10 @@ use crate::{
     recovery::clone::native::{
         copy_transfer::{
             Runner,
+            authority::Stage,
             proofs::Proofs,
             record::{Facts, Files, Prepared},
+            runner::Preparation,
         },
         digest,
         lifecycle::stage::{self, StageRequest, StageRunner},
@@ -159,28 +161,30 @@ fn empty_copy_reconciles_and_resumes_with_the_original_prepared_inputs() {
     let journal = ledger.join("events.ndjson");
     let result_file = fixture.copy.join("result.json");
     assert_resume_preflight_rejects(&fixture, &run_dir);
-    // 正式 Runner 负责只读预检，受管账本与发布逻辑使用隔离的 I/O 替身。
+    // 使用正式预检和准备分派，目标首次核验及重新发布证明均不允许。
     let continue_saved = |name: &str, mode, io: &mut FixtureIo| {
-        Runner
-            .preflight(&StageRequest {
-                backend: &fixture.backend,
-                run_dir: &run_dir,
-                stage: "copy",
-                mode: name,
-                attempt: None,
-            })
-            .unwrap();
-        let files = bind();
-        let saved = files.continuation("source_to_seed").unwrap();
-        let proofs = Proofs::open(
-            &source.export,
-            &saved.declaration["evidence"],
-            source_stopped,
-            initial,
-            &initialized,
-        )
+        let stage = Stage::load(&StageRequest {
+            backend: &fixture.backend,
+            run_dir: &run_dir,
+            stage: "copy",
+            mode: name,
+            attempt: None,
+        })
         .unwrap();
-        let hydrated = files.hydrate(&saved, facts()).unwrap();
+        let inputs = Preparation::load(&stage).unwrap();
+        assert!(stage.mode == mode);
+        let files = Files::bind(stage.backend, &stage.manifest, &stage.descriptor).unwrap();
+        let proofs = inputs
+            .proofs(
+                stage.backend,
+                &source.export,
+                source_stopped,
+                files.initialized,
+                &initialized,
+                || panic!("空账本接续不得重新核验初始目标或发布新证明"),
+            )
+            .unwrap();
+        let hydrated = inputs.bind(&files, facts()).unwrap();
         assert_eq!(proofs.descriptors, declaration["evidence"]);
         assert_eq!(hydrated.plan, failed.plan);
         assert_eq!(hydrated.record, failed.record);
@@ -331,6 +335,7 @@ fn assert_empty_reconcile(
         json!(failed.planned.iter().collect::<BTreeSet<_>>())
     );
     assert_eq!(result["remote_writes"], 0);
+    assert_eq!(result["steps"], json!({}));
     assert_eq!(ledger["steps"], json!({}));
     assert_eq!(ledger["status"], "partial");
     let events = journal_events(partial.strip_prefix(failed.journal.as_slice()).unwrap());

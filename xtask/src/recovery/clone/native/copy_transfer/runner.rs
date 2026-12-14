@@ -49,7 +49,7 @@ impl StageRunner for Runner {
         if request.attempt.is_some() {
             return Err("复制只读预检必须在申请阶段序号之前执行".into());
         }
-        Stage::load(request)?.preflight().map(|_| ())
+        Preparation::load(&Stage::load(request)?).map(|_| ())
     }
 
     fn execute(&self, request: &StageRequest<'_>) -> Result<Value> {
@@ -57,20 +57,82 @@ impl StageRunner for Runner {
             return Err("复制必须由持锁的正式阶段执行".into());
         }
         let stage = Stage::load(request)?;
-        let saved = stage.preflight()?;
+        let inputs = Preparation::load(&stage)?;
         let storage = Storage::acquire(stage.backend, stage.run, &stage.manifest)?;
-        let result = match saved {
-            None => start(&stage, &storage),
-            Some(saved) => continue_copy(&stage, &storage, &saved),
-        };
+        let result = inputs.dispatch(
+            || start(&stage, &storage, &inputs),
+            |saved| continue_copy(&stage, &storage, &inputs, saved),
+        );
         storage.finish(result)
     }
 }
 
-fn start(stage: &Stage<'_>, storage: &Storage) -> Result<Value> {
+/// 由正式预检一次决定证据和计划的来源，空账本也必须复用原准备结果。
+pub(super) struct Preparation {
+    saved: Option<Continuation>,
+}
+
+impl Preparation {
+    pub(super) fn load(stage: &Stage<'_>) -> Result<Self> {
+        let saved = stage.preflight()?;
+        if saved.is_none() != (stage.mode == session::Mode::New) {
+            return Err("复制模式与原准备记录不一致".into());
+        }
+        Ok(Self { saved })
+    }
+
+    fn dispatch<T>(
+        &self,
+        first: impl FnOnce() -> Result<T>,
+        resume: impl FnOnce(&Continuation) -> Result<T>,
+    ) -> Result<T> {
+        self.saved.as_ref().map_or_else(first, resume)
+    }
+
+    pub(super) fn proofs(
+        &self,
+        backend: &Path,
+        root: &Path,
+        source: &Value,
+        initial: &Value,
+        initialized: &Value,
+        verify_initial: impl FnOnce() -> Result<Value>,
+    ) -> Result<Proofs> {
+        self.dispatch(
+            || {
+                Proofs::publish(
+                    backend,
+                    root,
+                    source,
+                    initial,
+                    initialized,
+                    &verify_initial()?,
+                )
+            },
+            |saved| {
+                Proofs::open(
+                    root,
+                    &saved.declaration["evidence"],
+                    source,
+                    initial,
+                    initialized,
+                )
+            },
+        )
+    }
+
+    pub(super) fn bind(&self, files: &Files<'_>, facts: Facts<'_>) -> Result<Prepared> {
+        match &self.saved {
+            Some(saved) => files.hydrate(saved, facts),
+            None => files.prepare(facts),
+        }
+    }
+}
+
+fn start(stage: &Stage<'_>, storage: &Storage, inputs: &Preparation) -> Result<Value> {
     Attempt::start(stage.backend, &stage.copy, |attempt, phase| {
         let operation = Operation::load(stage, storage, None)?;
-        let data = operation.prepare(None, None)?;
+        let data = operation.prepare(inputs, None)?;
         *phase = "register-owner";
         let owner = operation.claim_owner()?;
         *phase = "transfer";
@@ -78,7 +140,12 @@ fn start(stage: &Stage<'_>, storage: &Storage) -> Result<Value> {
     })
 }
 
-fn continue_copy(stage: &Stage<'_>, storage: &Storage, saved: &Continuation) -> Result<Value> {
+fn continue_copy(
+    stage: &Stage<'_>,
+    storage: &Storage,
+    inputs: &Preparation,
+    saved: &Continuation,
+) -> Result<Value> {
     let attempt = Attempt::new(stage.mode, &stage.copy);
     let result = (|| {
         let files = Files::bind(stage.backend, &stage.manifest, &stage.descriptor)?;
@@ -89,7 +156,7 @@ fn continue_copy(stage: &Stage<'_>, storage: &Storage, saved: &Continuation) -> 
             saved,
             |owner| {
                 let operation = Operation::load(stage, storage, Some(owner))?;
-                let data = operation.prepare(Some(saved), Some(owner))?;
+                let data = operation.prepare(inputs, Some(owner))?;
                 Ok((operation, data))
             },
             |owner, (operation, data)| operation.transfer(owner, &data, &attempt),
@@ -199,10 +266,22 @@ impl<'a> Operation<'a> {
         )?)
     }
 
-    fn prepare(&self, saved: Option<&Continuation>, owner: Option<&Generation>) -> Result<Bound> {
+    fn prepare(&self, inputs: &Preparation, owner: Option<&Generation>) -> Result<Bound> {
         self.checkpoint(owner)?;
-        let proofs = self.proofs(saved)?;
-        let window = self.database_window(saved.map(|saved| &saved.record["source_observation"]));
+        let proofs = inputs.proofs(
+            self.stage.backend,
+            &self.source.root,
+            &self.source.export["evidence"]["generation-after"],
+            self.files.initialized,
+            &self.target.initialized,
+            || self.target.verify_initial(&self.output("target-precopy")),
+        )?;
+        let window = self.database_window(
+            inputs
+                .saved
+                .as_ref()
+                .map(|saved| &saved.record["source_observation"]),
+        );
         let check = || self.checkpoint(owner);
         let baseline =
             window.baseline(&self.output("source-inventory"), &SystemTransport, &check)?;
@@ -225,10 +304,7 @@ impl<'a> Operation<'a> {
             source_observation: &baseline.source_observation(),
             declaration: &declaration,
         };
-        let prepared = match saved {
-            Some(record) => self.files.hydrate(record, facts)?,
-            None => self.files.prepare(facts)?,
-        };
+        let prepared = inputs.bind(&self.files, facts)?;
         self.checkpoint(owner)?;
         proofs.checkpoint()?;
         Ok(Bound {
@@ -237,28 +313,6 @@ impl<'a> Operation<'a> {
             proofs,
             prepared,
         })
-    }
-
-    fn proofs(&self, saved: Option<&Continuation>) -> Result<Proofs> {
-        let source = &self.source.export["evidence"]["generation-after"];
-        if let Some(saved) = saved {
-            return Proofs::open(
-                &self.source.root,
-                &saved.declaration["evidence"],
-                source,
-                self.files.initialized,
-                &self.target.initialized,
-            );
-        }
-        let stopped = self.target.verify_initial(&self.output("target-precopy"))?;
-        Proofs::publish(
-            self.stage.backend,
-            &self.source.root,
-            source,
-            self.files.initialized,
-            &self.target.initialized,
-            &stopped,
-        )
     }
 
     fn check_source_proofs(&self) -> Result<()> {
