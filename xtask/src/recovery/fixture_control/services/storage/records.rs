@@ -1,4 +1,5 @@
 //! 历史 actor 只核验原授权与实际收据，不要求旧锁或启动阶段仍在运行。
+use super::binding::export_successor;
 use super::*;
 use crate::recovery::clone::native::lifecycle::{manifest, state};
 use std::collections::BTreeSet;
@@ -55,16 +56,19 @@ fn authorization(backend: &Path, run: &Path, attempt: &Value, actor: &actor::Act
     let number = attempt["number"]
         .as_u64()
         .ok_or("历史 RustFS 阶段编号无效")?;
+    let manifest = document::read(&run.join("manifest.json"))?;
+    let successor = manifest["kind"] == export_successor::KIND;
     check(
         number == 1
             && actor.number == number
             && attempt["stage"] == "storage-target"
-            && attempt["mode"] == "initial"
+            && (successor || attempt["mode"] == "initial")
             && matches!(attempt["status"].as_str(), Some("failed" | "passed")),
-        "历史 actor 不属于已收尾 RustFS 首代",
+        "历史 actor 不属于已收尾 RustFS 首代或独立导出后继",
     )?;
-    let manifest = document::read(&run.join("manifest.json"))?;
-    super::super::history::validate_manifest(&manifest)?;
+    if !successor {
+        super::super::history::validate_manifest(&manifest)?;
+    }
     let controller_path = state::controller_path(run, number);
     let controller = document::read(&controller_path)?;
     crate::recovery::clone::native::lifecycle::identity::validate(&controller["owner"], run)?;
@@ -109,7 +113,7 @@ fn authorization(backend: &Path, run: &Path, attempt: &Value, actor: &actor::Act
             )?) == run.join("run.lock/owner.json"),
         "历史 actor 原请求、bootstrap 或 owner 描述符变化",
     )?;
-    snapshots(backend, attempt, actor, &manifest)
+    snapshots(backend, attempt, actor, &manifest, &controller["owner"])
 }
 
 fn snapshots(
@@ -117,6 +121,7 @@ fn snapshots(
     attempt: &Value,
     actor: &actor::Actor,
     manifest: &Value,
+    owner: &Value,
 ) -> Result<()> {
     let bootstrap = common::read_bound(backend, &manifest["bootstrap"], "原 bootstrap")?;
     let review = common::read_bound(backend, &attempt["sources"]["review"], "原审阅")?;
@@ -169,6 +174,17 @@ fn snapshots(
         "历史 RustFS 工具字节不同于原授权",
     )?;
     expected.push(common::binding(executable)?);
+    let export_owner = if manifest["kind"] == export_successor::KIND {
+        let run = actor.output.parent().ok_or("后继输出无父目录")?;
+        for path in export_successor::originals(backend, run, manifest, attempt, &actor.request)? {
+            expected.push(common::binding(&path)?);
+        }
+        let original = export_successor::owner_binding(run, owner)?;
+        expected.push(original.clone());
+        Some(original)
+    } else {
+        None
+    };
     check(
         actor.snapshots.len() == expected.len(),
         "历史 actor 输入集合不完整",
@@ -186,7 +202,7 @@ fn snapshots(
             .filter(|snapshot| snapshot["binding"] == normalized)
             .collect::<Vec<_>>();
         check(matches.len() == 1, "历史 actor 原授权输入缺失或重复")?;
-        if descriptor != &actor.owner_binding {
+        if descriptor != &actor.owner_binding && Some(descriptor) != export_owner.as_ref() {
             binding::verify_snapshot(matches[0])?;
         }
     }

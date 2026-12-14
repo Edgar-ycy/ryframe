@@ -23,6 +23,15 @@ use crate::{
 
 #[path = "publication/prefix.rs"]
 mod prefix;
+#[cfg(windows)]
+#[path = "publication/successor.rs"]
+mod successor;
+#[cfg(windows)]
+pub(in crate::recovery) use successor::restart_rustfs;
+#[cfg(not(windows))]
+pub(in crate::recovery) fn restart_rustfs(_: &Path, _: &Path, _: &Path) -> Result<Value> {
+    Err("原卷重挂后继只允许在原 Windows 主机执行".into())
+}
 
 pub(in crate::recovery) const IDENTIFICATION: &str = "restore-candidate-direct-source-export";
 const INTENT: &str = "restore-candidate-direct-export-intent";
@@ -363,6 +372,16 @@ pub(in crate::recovery) fn inspect_failed(
 ) -> Result<Value> {
     let paths = paths(backend, root)?;
     common::local_directory(backend, &paths.output(), "候选原导出采集目录")?;
+    let held = protect_failure(backend, &paths, review)?;
+    held.finish(verify_failed_record(backend, &paths, review))
+}
+
+fn protect_failure(
+    backend: &Path,
+    paths: &Paths,
+    review: Option<&Path>,
+) -> Result<crate::recovery::monitoring::execution::ProtectedInputs> {
+    let root = &paths.root;
     let mut originals = vec![
         paths.launch.clone(),
         paths.seed.join("manifest.json"),
@@ -381,8 +400,7 @@ pub(in crate::recovery) fn inspect_failed(
     for path in &originals {
         common::common_file(backend, path, "候选原导出失败输入")?;
     }
-    let held = crate::recovery::monitoring::execution::ProtectedInputs::open(originals)?;
-    held.finish(verify_failed_record(backend, &paths, review))
+    crate::recovery::monitoring::execution::ProtectedInputs::open(originals)
 }
 
 fn verify_failed_record(backend: &Path, paths: &Paths, review: Option<&Path>) -> Result<Value> {

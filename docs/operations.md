@@ -146,6 +146,8 @@ Windows 在候选导出和独立备份各自的 STOP 锁内持有 Redis、其依
 
 若 Windows 上首代 RustFS 意外退出且原 Redis 监督器的映像卷重挂，可在上述事故命令追加 `--review <review.json>`。文件须在私有验收目录内。用 `format_version` 为 `1`、`kind` 为 `candidate-export-remount-observation` 的 JSON 对象，填写原意图、失败收据、导出状态、STOP 和首代缓存运行收据的 `intent_sha256`、`failure_sha256`、`state_sha256`、`stop_sha256`、`redis_runtime_sha256`，以及 `events.before` 和 `events.after` 两个本机系统日志记录号。工具只读核对卷事件、同代进程、端口与缓存认证事实。已进入对象采集时，`observation.object_prefix` 按原库存顺序报告与停机后像一致的连续完整收据数量，未封口目录不计入。其中的 `observed_dumps` 只记录本次检查四份 SQL 转储时观察到的长度和摘要。工具按正式转储目录解析 SQL，用原库存核对每张转储表的行数（包括空表），检查租户关系和对象引用。这些结果不能替代事故前的转储收据，不证明实时存储状态，也不允许续写导出。外部终止仍未和解，不能当作正常停止。
 
+仅当上述事故已核实、四库转储存在、256 项中前 170 项封口且下一项目录未封口时，可在原 Windows 主机执行 `cargo xtask check recovery source candidate-export-restart-rustfs --ledger <ledger> --review <review.json> --write`。命令要求仍在原库存 24 小时窗口内，在原账本的 `rustfs-successor` 中登记一次启动，复用原目录、端口和凭据，保留在线 Redis。已有后继目录或意图时停止并保全现场。成功只证明 RustFS 后继已登记，不能据此认定导出、备份或恢复完成。
+
 | 阶段 | 操作与输出 |
 | --- | --- |
 | `dataset` | Rust 先核对源库归属、已登记 API 和普通租户为空，再通过受管原生子进程按计划时限建立套餐、十个租户、业务记录和关联对象。保存逐条创建证据与 `dataset/result.json`，阶段失败收据保留在 `dataset.json`。已有阶段证据时拒绝重放。 |

@@ -6,7 +6,8 @@ use crate::{
     Result,
     cli::{
         SOURCE_USAGE, SourceCandidateCaptureOptions, SourceCommand, SourceComparisonCaptureOptions,
-        is_source_runtime_output, is_source_runtime_resume_output, is_source_runtime_retry_output,
+        is_candidate_export_ledger, is_source_runtime_output, is_source_runtime_resume_output,
+        is_source_runtime_retry_output,
     },
     local_test_path::{LocalTestPathKind, validate_absolute_path, validate_local_test_path},
 };
@@ -66,6 +67,9 @@ pub(super) fn run(command: &SourceCommand, root: &Path) -> Result<()> {
         }
         SourceCommand::CandidateExportIncident { ledger, review } => {
             candidate_export::inspect_failed(root, ledger, review.as_deref())?
+        }
+        SourceCommand::CandidateExportRestartRustfs { ledger, review } => {
+            candidate_export::restart_rustfs(root, ledger, review)?
         }
         SourceCommand::CandidateRelationship(options) => {
             crate::recovery::clone::native::cache::binding::source::relationship::publish_direct(
@@ -187,8 +191,14 @@ pub(crate) fn validate_command(command: &SourceCommand, root: &Path) -> Result<(
         SourceCommand::CandidateExportIncident {
             ledger,
             review: Some(review),
-        } => {
+        }
+        | SourceCommand::CandidateExportRestartRustfs { ledger, review } => {
             local(ledger, root, LocalTestPathKind::ExistingDirectory)?;
+            if matches!(command, SourceCommand::CandidateExportRestartRustfs { .. })
+                && !is_candidate_export_ledger(ledger)
+            {
+                return Err("RustFS 接续只接受原 candidate-source-export 账本目录".into());
+            }
             local(review, root, LocalTestPathKind::ExistingFile)
         }
         SourceCommand::CandidateRelationship(options) => {

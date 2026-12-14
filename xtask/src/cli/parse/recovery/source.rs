@@ -10,8 +10,8 @@ use crate::{
 
 use super::super::super::model::{
     CliError, SOURCE_USAGE, SourceCommand, SourceComparisonCaptureOptions, SourceOperation,
-    SourceVerifyOptions, SourceVerifyRetryOptions, is_source_runtime_output,
-    is_source_runtime_resume_output, is_source_runtime_retry_output,
+    SourceVerifyOptions, SourceVerifyRetryOptions, is_candidate_export_ledger,
+    is_source_runtime_output, is_source_runtime_resume_output, is_source_runtime_retry_output,
 };
 
 #[path = "source/candidate.rs"]
@@ -74,6 +74,9 @@ pub(super) fn parse(args: &[String]) -> Result<SourceCommand, CliError> {
     let operation = parse_operation(operation)?;
     let parsed = parse_options(operation, values)?;
     if parsed.help {
+        if operation == SourceOperation::CandidateExportRestartRustfs && values.len() != 1 {
+            return Err(CliError::new("候选 RustFS 接续帮助不接受其他参数"));
+        }
         return Ok(SourceCommand::Help(Some(operation)));
     }
     if parsed.plan {
@@ -164,6 +167,7 @@ fn parse_operation(value: &str) -> Result<SourceOperation, CliError> {
         "candidate-export" => Ok(SourceOperation::CandidateExport),
         "candidate-export-inspect" => Ok(SourceOperation::CandidateExportInspect),
         "candidate-export-incident" => Ok(SourceOperation::CandidateExportIncident),
+        "candidate-export-restart-rustfs" => Ok(SourceOperation::CandidateExportRestartRustfs),
         "candidate-relationship" => Ok(SourceOperation::CandidateRelationship),
         "candidate-capture" => Ok(SourceOperation::CandidateCapture),
         _ => Err(CliError::new(format!(
@@ -173,6 +177,11 @@ fn parse_operation(value: &str) -> Result<SourceOperation, CliError> {
 }
 
 fn validate_write(operation: SourceOperation, write: bool) -> Result<(), CliError> {
+    if operation == SourceOperation::CandidateExportRestartRustfs && !write {
+        return Err(CliError::new(
+            "候选导出将重启 RustFS 并写入原账本，必须显式传入 --write",
+        ));
+    }
     if operation == SourceOperation::CandidateStop {
         return Ok(());
     }
@@ -238,12 +247,14 @@ fn build_command(
             )?;
             Ok(SourceCommand::CandidateExport { receipt })
         }
-        SourceOperation::CandidateExportInspect | SourceOperation::CandidateExportIncident => {
-            let incident = operation == SourceOperation::CandidateExportIncident;
-            let allowed: &[&str] = if incident {
-                &["--ledger", "--review"]
-            } else {
+        SourceOperation::CandidateExportInspect
+        | SourceOperation::CandidateExportIncident
+        | SourceOperation::CandidateExportRestartRustfs => {
+            let inspect = operation == SourceOperation::CandidateExportInspect;
+            let allowed: &[&str] = if inspect {
                 &["--ledger"]
+            } else {
+                &["--ledger", "--review"]
             };
             ensure_only(values, allowed, operation.as_str())?;
             let ledger = local_path(
@@ -252,22 +263,32 @@ fn build_command(
                 LocalTestPathKind::ExistingDirectory,
                 "候选来源导出账本目录",
             )?;
-            if incident {
-                let review = values
-                    .get("--review")
-                    .map(|path| {
-                        local_path(
-                            path,
-                            &root_dir(),
-                            LocalTestPathKind::ExistingFile,
-                            "原卷事故核验文件",
-                        )
-                    })
-                    .transpose()?;
-                Ok(SourceCommand::CandidateExportIncident { ledger, review })
-            } else {
-                Ok(SourceCommand::CandidateExportInspect { ledger })
+            if inspect {
+                return Ok(SourceCommand::CandidateExportInspect { ledger });
             }
+            let review_path = |path: &str| {
+                local_path(
+                    path,
+                    &root_dir(),
+                    LocalTestPathKind::ExistingFile,
+                    "原卷事故核验文件",
+                )
+            };
+            if operation == SourceOperation::CandidateExportRestartRustfs {
+                if !is_candidate_export_ledger(&ledger) {
+                    return Err(CliError::new(
+                        "RustFS 接续只接受原 candidate-source-export 账本目录",
+                    ));
+                }
+                let review = review_path(required(values, "--review")?)?;
+                return Ok(SourceCommand::CandidateExportRestartRustfs { ledger, review });
+            }
+            let review = values
+                .get("--review")
+                .copied()
+                .map(review_path)
+                .transpose()?;
+            Ok(SourceCommand::CandidateExportIncident { ledger, review })
         }
         SourceOperation::CandidateRelationship => candidate::relationship(values),
         SourceOperation::CandidateCapture => candidate::capture(values),

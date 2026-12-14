@@ -323,6 +323,86 @@ fn candidate_export_incident_is_read_only_and_distinct_from_complete_export() {
 }
 
 #[test]
+fn candidate_export_restart_rustfs_requires_original_ledger_review_and_explicit_write() {
+    let fixture = Fixture::new();
+    let ledger = fixture.directory.join("candidate-source-export");
+    fs::create_dir(&ledger).unwrap();
+    let review = write(&fixture.directory, "remount review.json");
+    let args = |operation: &str, paths: &[&str]| {
+        let mut values = strings(&["check", "recovery", "source", operation]);
+        values.extend(strings(paths));
+        values
+    };
+    let directory = text(&ledger);
+    let file = text(&review);
+    let paths = ["--ledger", directory.as_str(), "--review", file.as_str()];
+    let restart = "candidate-export-restart-rustfs";
+    let mut valid = args(restart, &paths);
+    assert!(
+        parse(valid.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("--write")
+    );
+    valid.push("--write".into());
+    let RecoveryCommand::Source(command @ SourceCommand::CandidateExportRestartRustfs { .. }) =
+        parsed_recovery(valid.clone())
+    else {
+        panic!("候选导出 RustFS 接续必须使用独立写入入口");
+    };
+    source::validate_command(&command, &root_dir()).unwrap();
+    assert!(
+        matches!(command, SourceCommand::CandidateExportRestartRustfs {
+        ledger: selected, review: evidence
+    } if selected == ledger && evidence == review)
+    );
+    for extra in [
+        vec!["--write"],
+        vec!["--help"],
+        vec!["--plan"],
+        vec!["--unknown"],
+        vec!["--ledger", &directory],
+        vec!["--review", &file],
+        vec!["--receipt", &file],
+    ] {
+        let mut invalid = valid.clone();
+        invalid.extend(strings(&extra));
+        assert!(parse(invalid).is_err());
+    }
+    let wrong = text(&fixture.directory);
+    let absent = text(&fixture.directory.join("absent.json"));
+    let outside = text(&root_dir().join("Cargo.toml"));
+    for invalid in [
+        vec!["--ledger", &directory, "--write"],
+        vec!["--review", &file, "--write"],
+        vec!["--ledger", &file, "--review", &file, "--write"],
+        vec!["--ledger", &wrong, "--review", &file, "--write"],
+        vec!["--ledger", &directory, "--review", &directory, "--write"],
+        vec!["--ledger", &directory, "--review", &absent, "--write"],
+        vec!["--ledger", &directory, "--review", &outside, "--write"],
+    ] {
+        assert!(parse(args(restart, &invalid)).is_err());
+    }
+    let mut incident = args("candidate-export-incident", &paths);
+    assert!(matches!(
+        parsed_recovery(incident.clone()),
+        RecoveryCommand::Source(SourceCommand::CandidateExportIncident {
+            review: Some(_),
+            ..
+        })
+    ));
+    incident.push("--write".into());
+    assert!(parse(incident).is_err());
+    fs::remove_file(&review).unwrap();
+    let stale = SourceCommand::CandidateExportRestartRustfs {
+        ledger: ledger.clone(),
+        review,
+    };
+    assert!(source::validate_command(&stale, &root_dir()).is_err());
+    assert!(fs::read_dir(ledger).unwrap().next().is_none());
+}
+
+#[test]
 fn candidate_stop_resume_requires_original_receipt_and_explicit_write() {
     let fixture = Fixture::new();
     let verification = fixture.directory.join("verification");

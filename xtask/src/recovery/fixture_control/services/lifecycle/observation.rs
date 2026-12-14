@@ -181,7 +181,7 @@ pub(super) fn external(
     )
 }
 
-fn no_close_receipts(tree: &Value) -> Result<()> {
+pub(super) fn no_close_receipts(tree: &Value) -> Result<()> {
     let directory = Path::new(text(tree, "runtime_directory")?);
     for entry in std::fs::read_dir(directory)? {
         let name = entry?.file_name();

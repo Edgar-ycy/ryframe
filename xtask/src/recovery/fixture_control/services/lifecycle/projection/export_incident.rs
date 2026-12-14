@@ -13,6 +13,30 @@ pub(in crate::recovery::fixture_control::services::lifecycle) fn observe(
     snapshot: &Value,
     events: &Value,
 ) -> Result<Value> {
+    inspect(runtime, backend, run, snapshot, events, None)
+}
+
+/// 后继的独立监督树和两处监听归调用方核验。这里只证明首代退出及 Redis 延续。
+pub(in crate::recovery::fixture_control::services::lifecycle) fn retained(
+    runtime: &mut dyn Runtime,
+    backend: &Path,
+    run: &Path,
+    snapshot: &Value,
+    events: &Value,
+    original: &Value,
+) -> Result<Value> {
+    inspect(runtime, backend, run, snapshot, events, Some(original))
+}
+
+fn inspect(
+    runtime: &mut dyn Runtime,
+    backend: &Path,
+    run: &Path,
+    snapshot: &Value,
+    events: &Value,
+    original: Option<&Value>,
+) -> Result<Value> {
+    // current 经 Context::load 执行首次 guard，返回前再次核对同一批原件。
     let (context, history) = current(runtime, backend, run)?;
     let result = (|| -> Result<Value> {
         check(
@@ -28,7 +52,7 @@ pub(in crate::recovery::fixture_control::services::lifecycle) fn observe(
         )?;
         let services = registered(runtime, &context, true)?;
         verify_origin(&context, snapshot, &services)?;
-        let termination = missing(runtime, &services)?;
+        let termination = missing(runtime, &services, original.is_some())?;
         let redis = cache::observe_remounted(
             backend,
             &services["requests"]["redis"],
@@ -36,7 +60,7 @@ pub(in crate::recovery::fixture_control::services::lifecycle) fn observe(
             events,
         )?;
         check(
-            missing(runtime, &services)? == termination,
+            missing(runtime, &services, original.is_some())? == termination,
             "Redis 核对期间 RustFS 事故证据变化",
         )?;
         check(
@@ -44,6 +68,10 @@ pub(in crate::recovery::fixture_control::services::lifecycle) fn observe(
             "导出事故观察期间首代请求、数据目录或服务登记发生变化",
         )?;
         verify_configuration(&context, &services["requests"])?;
+        if let Some(original) = original {
+            verify_retained(original, &termination, &redis)?;
+            return Ok(json!({"redis":redis,"request":services["requests"]["rustfs"]}));
+        }
         Ok(json!({"rustfs":termination,"redis":redis}))
     })();
     match (result, context.guard(None)) {
@@ -55,7 +83,7 @@ pub(in crate::recovery::fixture_control::services::lifecycle) fn observe(
     }
 }
 
-fn missing(runtime: &mut dyn Runtime, services: &Value) -> Result<Value> {
+fn missing(runtime: &mut dyn Runtime, services: &Value, retained: bool) -> Result<Value> {
     let identities = observation::identities(runtime, &services["tree"])?;
     check(
         ["supervisor", "monitor", "process"]
@@ -63,7 +91,35 @@ fn missing(runtime: &mut dyn Runtime, services: &Value) -> Result<Value> {
             .all(|role| identities[*role] == "missing"),
         "RustFS 原监督树仍有成员存活，拒绝认定外部终止",
     )?;
-    observation::external(runtime, services, &identities)
+    if !retained {
+        return observation::external(runtime, services, &identities);
+    }
+    let tree = &services["tree"];
+    observation::no_close_receipts(tree)?;
+    let ready = observation::receipt(tree, "ready")?;
+    let descriptor = binding(&ready)?;
+    check(
+        read(&ready)?
+            == json!({"format_version":1,"operation_id":tree["operation_id"],
+            "directory":tree["runtime_directory"],"role":tree["role"],"scope_id":tree["scope_id"],
+            "supervisor":tree["supervisor"],"monitor":tree["monitor"]})
+            && binding(&ready)? == descriptor,
+        "原 RustFS 监督器启动收据与首代进程树不同",
+    )?;
+    let mut evidence = services["evidence"].clone();
+    evidence["rustfs_monitor_ready"] = descriptor;
+    Ok(
+        json!({"status":"external-termination-unreconciled","identities":identities,
+        "normal_shutdown_proof":null,"evidence":evidence}),
+    )
+}
+
+fn verify_retained(original: &Value, termination: &Value, redis: &Value) -> Result<()> {
+    // observe_remounted 已复查当前主机启动、两条事件和创建刻度；必须仍为事故窗口的原始四项。
+    check(
+        *original == json!({"rustfs":termination,"redis":redis}),
+        "首代外部终止证据、Redis 卷事件号或原观察刻度变化",
+    )
 }
 
 fn verify_origin(context: &Context, snapshot: &Value, services: &Value) -> Result<()> {
@@ -147,4 +203,43 @@ fn verify_configuration(context: &Context, requests: &Value) -> Result<()> {
                 == text(bootstrap, "configuration_sha256")?,
         "首代 Redis 请求或原应用配置变化",
     )
+}
+
+#[cfg(test)]
+#[test]
+fn retained_export_requires_original_tree_receipts_and_both_event_times() -> Result<()> {
+    let termination = json!({
+        "status":"external-termination-unreconciled",
+        "identities":{"supervisor":"missing","monitor":"missing","process":"missing"},
+        "normal_shutdown_proof":null,
+        "evidence":{"rustfs_tree":"tree","rustfs_monitor_ready":"ready","redis_runtime":"runtime"}
+    });
+    let redis = json!({"before":7,"after":11,"before_ticks":100,"after_ticks":200});
+    let original = json!({"rustfs":termination,"redis":redis});
+    verify_retained(&original, &termination, &redis)?;
+    for field in ["before", "after", "before_ticks", "after_ticks"] {
+        let mut drift = redis.clone();
+        drift[field] = json!(42);
+        assert!(verify_retained(&original, &termination, &drift).is_err());
+    }
+    for (group, fields) in [
+        ("identities", ["supervisor", "monitor", "process"]),
+        (
+            "evidence",
+            ["rustfs_tree", "rustfs_monitor_ready", "redis_runtime"],
+        ),
+    ] {
+        for field in fields {
+            let mut drift = original.clone();
+            drift["rustfs"][group][field] = json!("changed");
+            assert!(verify_retained(&drift, &termination, &redis).is_err());
+        }
+    }
+    let mut missing = original;
+    missing["rustfs"]
+        .as_object_mut()
+        .unwrap()
+        .remove("normal_shutdown_proof");
+    assert!(verify_retained(&missing, &termination, &redis).is_err());
+    Ok(())
 }

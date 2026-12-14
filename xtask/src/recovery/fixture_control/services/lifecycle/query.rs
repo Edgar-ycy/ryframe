@@ -1,5 +1,10 @@
 //! 既有私有协议的服务只读操作，复用唯一 Rust 上下文与投影。
 use super::*;
+#[cfg(windows)]
+#[path = "export_storage.rs"]
+mod export_storage;
+#[cfg(windows)]
+pub(in crate::recovery) use export_storage::{start_export_storage, verify_export_storage};
 
 pub(crate) fn dispatch(backend: &Path, operation: &str, args: &Value) -> Result<Value> {
     match operation {
