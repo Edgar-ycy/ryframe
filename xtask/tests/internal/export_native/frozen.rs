@@ -36,12 +36,14 @@ fn saved_dump_rejects_missing_slot_even_if_the_original_inventory_declares_zero(
     let counts = json!({"biz_tenant_target_slot":1,"biz_post":0});
     let inventory = json!([
         {"table":"biz_tenant_target_slot","rows":1},
-        {"table":"biz_post","rows":0}
+        {"table":"biz_post","rows":0},
+        {"table":"sys_tenant_data_backup_point","rows":0}
     ]);
     dump_tables(counts.as_object().unwrap(), &inventory, &catalog).unwrap();
     for counts in [
         json!({"biz_tenant_target_slot":1}),
         json!({"biz_tenant_target_slot":1,"biz_post":1}),
+        json!({"biz_tenant_target_slot":1,"biz_post":0,"sys_tenant_data_backup_point":0}),
     ] {
         assert!(dump_tables(counts.as_object().unwrap(), &inventory, &catalog).is_err());
     }

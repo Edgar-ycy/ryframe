@@ -24,7 +24,10 @@ mod facts;
 mod global;
 pub(in crate::recovery::clone::native) use global::GlobalProofs;
 mod held;
+mod interrupted;
 mod objects;
+
+pub(in crate::recovery::clone::native::export) use interrupted::inspect_dumps;
 
 pub(crate) use held::HeldPayloads;
 

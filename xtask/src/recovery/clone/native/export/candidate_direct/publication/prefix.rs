@@ -50,7 +50,8 @@ pub(super) fn inspect(
     let inventory_path = root.join("inventory-before.json");
     let binding = common::binding(&inventory_path)?;
     let before = common::read_bound(backend, &binding, "中断前原库存")?;
-    if document::read(&root.join("request.json"))? != input::public_request(backend, request)? {
+    let public = input::public_request(backend, request)?;
+    if document::read(&root.join("request.json"))? != public {
         return Err("中断前公开请求与原请求不同".into());
     }
     evidence::inventory_files(source, &root, "before")?;
@@ -81,6 +82,13 @@ pub(super) fn inspect(
         source,
         max,
         &after["image"]["objects"],
+    )?;
+    report["observed_dumps"] = super::frozen::inspect_dumps(
+        backend,
+        &root,
+        request,
+        &before,
+        &public["source"]["s3"]["endpoint"],
     )?;
     held.check()?;
     report["inventory_sha256"] = binding["sha256"].clone();

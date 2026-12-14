@@ -418,7 +418,7 @@ fn normalize_dump(raw: &Path, output: &Path, catalog: &Catalog) -> Result<()> {
     Ok(())
 }
 
-fn validate_dump(path: &Path, catalog: &Catalog) -> Result<BTreeMap<String, u64>> {
+pub(super) fn validate_dump(path: &Path, catalog: &Catalog) -> Result<BTreeMap<String, u64>> {
     let mut counts = sql::empty_counts(catalog);
     sql::for_each_row(path, catalog, None, |table, _| {
         *counts.get_mut(table).ok_or("转储包含未知表")? += 1;
