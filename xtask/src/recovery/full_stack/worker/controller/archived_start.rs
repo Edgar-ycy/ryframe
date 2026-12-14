@@ -181,7 +181,8 @@ pub(in crate::recovery) fn archived_stop_checked(
     require_no_pending(role, directory)?;
     let environment = Environment::capture(environment)?;
     let archive = Archive::open(parent, path)?;
-    if archive.files.len() != 3 || !eligible_executor(stop)? {
+    let eligible = || eligible_executor(stop, product, sealed.is_some());
+    if archive.files.len() != 3 || !eligible()? {
         return Err("原停止归档包含其他收据或原执行者仍在运行".into());
     }
     let source = operation::source(directory)?;
@@ -211,7 +212,7 @@ pub(in crate::recovery) fn archived_stop_checked(
     let check = || {
         require_no_pending(role, directory)?;
         guard.check()?;
-        if stop.held_guard.is_some() && !eligible_executor(stop)? {
+        if stop.held_guard.is_some() && !eligible()? {
             return Err("归档停止原执行者不再符合持锁或已退出条件".into());
         }
         environment.check()?;
@@ -235,7 +236,21 @@ pub(in crate::recovery) fn archived_stop_checked(
     Ok(Some(frame.result))
 }
 
-fn eligible_executor(stop: &ArchivedStop<'_>) -> Result<bool> {
+fn eligible_executor(stop: &ArchivedStop<'_>, product: &Path, sealed: bool) -> Result<bool> {
+    // 已封口的候选归档只观察历史控制器，不向复用 PID 的进程发送信号。
+    #[cfg(windows)]
+    if sealed && stop.held_guard.is_some() {
+        documents::identity(stop.executor)?;
+        let tool = crate::recovery::fixture_control::portable_path(&std::env::current_exe()?);
+        crate::recovery::clone::native::seed::source_registration::quiet::require_stopped(
+            product,
+            stop.executor,
+            &tool,
+        )?;
+        return Ok(true);
+    }
+    #[cfg(not(windows))]
+    let _ = (product, sealed);
     // 同一执行者可在保留原内核互斥时核对本次成功归档。
     Ok(!process::alive(stop.executor)?
         || (stop.held_guard.is_some() && process::current()? == *stop.executor))

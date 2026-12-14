@@ -82,7 +82,7 @@ Rust 控制器在原运行锁下核对实际 API 代次和唯一 HTTP 200 记录
 
 ### 采集和登记
 
-在 Windows 维护机通过 `cargo xtask data` 执行备份和恢复登记；备份与恢复使用受控的私有配置，框架维护验收证据按对应命令登记。该维护能力不包含在生产运行镜像中。 Windows 历史生产者的停止核验先读取内核身份：进程不存在，或同一 PID 的创建时间严格晚于登记时间，才证明旧代次已经结束。仅在内核查询返回拒绝访问（错误码 `5`）时，使用受管 Rust 子进程查询本机 CIM；查询超时预算为 15 秒。CIM 保留微秒精度，创建时间必须严格晚于旧时间加 10 个 100 ns tick 的边界。同一代次、相邻精度边界、重复身份、未知时间或查询失败都拒绝登记，不再回退 PowerShell/PDH，也不会向占用该 PID 的进程发送信号。 若错误包含 CIM 的 HRESULT，先用 `Get-Service Winmgmt` 查看本机服务状态，并检查 `ROOT\CIMV2` 的读取权限。修复后重新执行原核验命令；保留已有阶段结果和局部文件，按实际状态恢复，不手工改写“已停止”或自动重放数据写入。`Get-Service Winmgmt` 仅用于人工排障，不是运行时回退。
+在 Windows 维护机通过 `cargo xtask data` 执行备份和恢复登记；备份与恢复使用受控的私有配置，框架维护验收证据按对应命令登记。该维护能力不包含在生产运行镜像中。 Windows 历史生产者的停止核验先读取内核身份。持有原角色锁并只读复核已封口的候选 STOP 归档时，对原控制器也采用相同规则。未封口的操作仍须按原执行身份核验。判断旧代次时，进程不存在，或同一 PID 的创建时间严格晚于登记时间，才证明旧代次已经结束。仅在内核查询返回拒绝访问（错误码 `5`）时，使用受管 Rust 子进程查询本机 CIM；查询超时预算为 15 秒。CIM 保留微秒精度，创建时间必须严格晚于旧时间加 10 个 100 ns tick 的边界。同一代次、相邻精度边界、重复身份、未知时间或查询失败都拒绝登记，不再回退 PowerShell/PDH，也不会向占用该 PID 的进程发送信号。 若错误包含 CIM 的 HRESULT，先用 `Get-Service Winmgmt` 查看本机服务状态，并检查 `ROOT\CIMV2` 的读取权限。修复后重新执行原核验命令；保留已有阶段结果和局部文件，按实际状态恢复，不手工改写“已停止”或自动重放数据写入。`Get-Service Winmgmt` 仅用于人工排障，不是运行时回退。
 ```powershell
 cargo xtask data backup inventory --output <absolute-new-file-in-backend-workspace/.local-tests> --source-sha <exact-backend-sha> --quiesced-at <writes-quiesced-at-rfc3339>
 ```

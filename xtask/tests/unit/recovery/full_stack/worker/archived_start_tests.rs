@@ -432,6 +432,28 @@ fn archived_stop_borrows_the_same_guard_through_publication() -> Result<()> {
             identity: &product,
         },
     };
+    #[cfg(windows)]
+    {
+        assert!(eligible_executor(&stop, &directory, true).is_err());
+        let mut previous = executor.clone();
+        previous["started"] = json!("1");
+        let historical = ArchivedStop {
+            executor: &previous,
+            id: ID,
+            generation: StopGeneration {
+                start_id: STOP_ID_START,
+                identity: &product,
+            },
+            held_guard: Some(&guard),
+        };
+        assert!(eligible_executor(&historical, &directory, true)?);
+        assert!(eligible_executor(&historical, &directory, false).is_err());
+        let unlocked = ArchivedStop {
+            held_guard: None,
+            ..historical
+        };
+        assert!(eligible_executor(&unlocked, &directory, true).is_err());
+    }
     let publish = || {
         assert!(Guard::acquire(role, &directory).is_err());
         count.set(count.get() + 1);
