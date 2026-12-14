@@ -334,7 +334,34 @@ fn stage_manifest(
     }
 }
 
+// 复制错误仍作为源错误传递，收据错误只能向阶段输出固定说明。
+pub(in crate::recovery::clone::native) struct CopyReceiptFailure {
+    pub(in crate::recovery::clone::native) original: Box<dyn std::error::Error>,
+    pub(in crate::recovery::clone::native) reason: &'static str,
+}
+
+impl std::fmt::Display for CopyReceiptFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.reason)
+    }
+}
+
+impl std::fmt::Debug for CopyReceiptFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for CopyReceiptFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.original.as_ref())
+    }
+}
+
 pub(crate) fn failure_type(error: &(dyn std::error::Error + 'static)) -> String {
+    if error.is::<CopyReceiptFailure>() {
+        return "CopyReceiptFailure".into();
+    }
     if let Some((category, _)) = super::super::resources::storage::diagnostic(error) {
         return category.into();
     }
@@ -375,6 +402,9 @@ pub(crate) fn failure_type(error: &(dyn std::error::Error + 'static)) -> String 
 }
 
 fn safe_diagnostic(error: &(dyn std::error::Error + 'static)) -> Option<String> {
+    if let Some(failure) = error.downcast_ref::<CopyReceiptFailure>() {
+        return Some(failure.reason.to_owned());
+    }
     if let Some((_, diagnostic)) = super::super::resources::storage::diagnostic(error) {
         return Some(diagnostic);
     }

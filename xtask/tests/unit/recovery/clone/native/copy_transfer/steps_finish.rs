@@ -183,7 +183,13 @@ fn run_published_copy_after_steps(
         assert!(!target_lock.try_exists()?);
         assert!(!ledger_lock.try_exists()?);
     }
-    let (_, ledger) = attempt.failure(&fixture.backend, &fixture.copy, transfer, "transfer")?;
+    let (_, ledger) = attempt.failure(
+        &fixture.backend,
+        &fixture.copy,
+        transfer,
+        "transfer",
+        "run_published_copy_after_steps",
+    )?;
     Ok((published.unwrap(), ledger))
 }
 

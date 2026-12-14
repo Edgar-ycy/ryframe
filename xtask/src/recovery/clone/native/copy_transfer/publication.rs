@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use super::super::{
-    copy_ledger::session::Mode, json as document, resources::common, target_verify::publication,
+    copy_ledger::session::Mode, json as document, lifecycle::stage::CopyReceiptFailure,
+    resources::common, target_verify::publication,
 };
 use super::{authority::Stage, record::Prepared, steps::Outcome};
 use crate::Result;
@@ -15,7 +16,37 @@ pub(super) struct Attempt {
     file: PathBuf,
 }
 
+fn system_code(mut error: &(dyn std::error::Error + 'static)) -> Option<i32> {
+    loop {
+        if let Some(code) = error
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::raw_os_error)
+        {
+            return Some(code);
+        }
+        error = error.source()?;
+    }
+}
+
+fn frame(file: &str, function: &str, line: u32) -> Value {
+    let name = file.rsplit(['/', '\\']).next().unwrap_or_default();
+    json!({"file":name,"function":function,"line":line})
+}
+
 impl Attempt {
+    pub(super) fn start<T>(
+        backend: &Path,
+        copy: &Path,
+        run: impl FnOnce(&Self, &mut &'static str) -> Result<T>,
+    ) -> Result<T> {
+        std::fs::create_dir(copy)?;
+        common::local_directory(backend, copy, "新复制目录")?;
+        let attempt = Self::new(Mode::New, copy);
+        let mut phase = "prepare";
+        let result = run(&attempt, &mut phase);
+        attempt.failure(backend, copy, result, phase, "Attempt::start")
+    }
+
     pub(super) fn new(mode: Mode, copy: &Path) -> Self {
         let file = if mode == Mode::New {
             copy.join("failure.json")
@@ -77,27 +108,41 @@ impl Attempt {
         Ok(reported)
     }
 
+    #[track_caller]
     pub(super) fn failure<T>(
         &self,
         backend: &Path,
         copy: &Path,
         result: Result<T>,
-        phase: &str,
+        phase: &'static str,
+        caller: &'static str,
     ) -> Result<T> {
         let Err(error) = result else {
             return result;
         };
         if self.file.parent() != Some(copy) {
-            return Err(format!("{error}；失败收据目录不属于原复制窗口").into());
+            return Err(Box::new(CopyReceiptFailure {
+                original: error,
+                reason: "失败收据目录不属于原复制窗口",
+            }));
         }
-        if let Err(check) = common::local_directory(backend, copy, "复制失败证据") {
-            return Err(format!("{error}；失败证据目录核验失败：{check}").into());
+        if common::local_directory(backend, copy, "复制失败证据").is_err() {
+            return Err(Box::new(CopyReceiptFailure {
+                original: error,
+                reason: "复制失败证据目录核验失败",
+            }));
         }
         let diagnostic = if self.mode == Mode::New {
+            let location = std::panic::Location::caller();
+            let code = system_code(error.as_ref());
+            let frames = [
+                frame(location.file(), caller, location.line()),
+                frame(file!(), "Attempt::failure", line!()),
+            ];
             json!({
                 "format_version":1,"kind":"devex-copy-failure","phase":phase,
-                "status":"needs_reconciliation","error_type":"NativeCopyError","frames":[],
-                "errno":null,"winerror":null,
+                "status":"needs_reconciliation","error_type":"NativeCopyError","frames":frames,
+                "errno":if cfg!(unix) {code} else {None},"winerror":if cfg!(windows) {code} else {None},
                 "automatic_retry":false,"automatic_resource_cleanup":false,
                 "target_ready":false,"restore_success":false,
             })
@@ -110,7 +155,10 @@ impl Attempt {
         };
         match publication::publish(&self.file, &diagnostic) {
             Ok(()) => Err(error),
-            Err(record) => Err(format!("{error}；复制失败位置证据保存失败：{record}").into()),
+            Err(_) => Err(Box::new(CopyReceiptFailure {
+                original: error,
+                reason: "复制失败位置证据保存失败，请保留现场并核对收据目录",
+            })),
         }
     }
 

@@ -1,5 +1,5 @@
 //! 正式复制阶段共用外层生命周期、目标锁及一次持久账本会话。
-use std::{fs, path::Path};
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -13,7 +13,6 @@ use super::super::{
         lock::ProcessGuard,
         stage::{StageRequest, StageRunner},
     },
-    resources::common,
     target_verify::{database::SourceBinding, guard::Generation, storage::StorageInputs},
 };
 use super::{
@@ -57,19 +56,14 @@ impl StageRunner for Runner {
 }
 
 fn start(stage: &Stage<'_>, storage: &Storage) -> Result<Value> {
-    fs::create_dir(&stage.copy)?;
-    common::local_directory(stage.backend, &stage.copy, "新复制目录")?;
-    let attempt = Attempt::new(stage.mode, &stage.copy);
-    let mut phase = "prepare";
-    let result = (|| {
+    Attempt::start(stage.backend, &stage.copy, |attempt, phase| {
         let operation = Operation::load(stage, storage, None)?;
         let data = operation.prepare(None, None)?;
-        phase = "register-owner";
+        *phase = "register-owner";
         let owner = operation.claim_owner()?;
-        phase = "transfer";
-        operation.transfer(owner, &data, &attempt)
-    })();
-    attempt.failure(stage.backend, &stage.copy, result, phase)
+        *phase = "transfer";
+        operation.transfer(owner, &data, attempt)
+    })
 }
 
 fn continue_copy(stage: &Stage<'_>, storage: &Storage, saved: &Continuation) -> Result<Value> {
@@ -89,7 +83,13 @@ fn continue_copy(stage: &Stage<'_>, storage: &Storage, saved: &Continuation) -> 
             |owner, (operation, data)| operation.transfer(owner, &data, &attempt),
         )
     })();
-    attempt.failure(stage.backend, &stage.copy, result, "continuation")
+    attempt.failure(
+        stage.backend,
+        &stage.copy,
+        result,
+        "continuation",
+        "continue_copy",
+    )
 }
 
 pub(super) fn with_continuation_owner<B, T>(

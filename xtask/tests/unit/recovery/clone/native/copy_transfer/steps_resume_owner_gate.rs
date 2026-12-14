@@ -183,7 +183,7 @@ fn continue_copy(
             Ok(published.unwrap())
         },
     );
-    attempt.failure(backend, root, result, "continuation")
+    attempt.failure(backend, root, result, "continuation", "continue_copy")
 }
 
 fn run_with_object_port(
