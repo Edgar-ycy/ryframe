@@ -3,13 +3,16 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::super::{document, reference_configuration::SourceProjection, source};
+use super::super::{
+    document, domain::timestamp, reference_configuration::SourceProjection, source,
+};
 use crate::{
     Result,
     recovery::{
         clone::native::export::candidate_direct::Published,
         source::evidence::reference_workflow::proof::backup_source,
     },
+    utc_timestamp::UtcOrderKey,
 };
 
 const KIND: &str = "restore-candidate-direct-source-export";
@@ -108,7 +111,7 @@ pub(super) fn validate_identity(
     plan: &Value,
     export: &Value,
     generation: &Value,
-) -> Result<()> {
+) -> Result<Option<UtcOrderKey>> {
     validate_shape(export, generation)?;
     let (_, published) = document::bound_file(backend, &export["result"], "候选唯一导出发布")?;
     let (_, stopped) = document::bound_file(backend, generation, "候选同代正式 STOP")?;
@@ -162,8 +165,50 @@ pub(super) fn validate_identity(
         return Err("候选正式备份供给的物理资源、工具或配置不同".into());
     }
     projection.assert_unchanged(backend, &request)?;
+    let captured = incident_capture(backend, &published)?;
     published.assert_unchanged()?;
-    stopped.assert_unchanged()
+    stopped.assert_unchanged()?;
+    Ok(captured)
+}
+
+/// 复用已绑定的结果原件。接续重新盘点不能推迟原失败导出的恢复点。
+fn incident_capture(backend: &Path, published: &document::Document) -> Result<Option<UtcOrderKey>> {
+    let path = &published.path;
+    let continuation = published.value.get("continuation");
+    if path.ends_with("candidate-source-export/results/0001.json") && continuation.is_none() {
+        return Ok(None);
+    }
+    if !path.ends_with("candidate-source-export/resumed/results/0001.json") {
+        return Err("候选导出结果必须位于原账本，且仅接续结果可包含事故血缘".into());
+    }
+    let lineage = continuation.ok_or("接续结果缺少原事故血缘")?;
+    let ledger = path.ancestors().nth(3).ok_or("接续结果缺少原账本目录")?;
+    let descriptor = &lineage["incident"];
+    if document::binding_shape(descriptor, "原导出事故")?.path
+        != ledger.join("rustfs-successor/incident.json")
+    {
+        return Err("接续事故必须来自同一原账本的固定收据".into());
+    }
+    let (_, incident) = document::bound_file(backend, descriptor, "原导出事故")?;
+    let expected = document::digest(
+        &incident.value["observation"]["object_prefix"]["inventory_sha256"],
+        "原事故库存摘要",
+    )?;
+    let inventory = document::read(
+        &ledger.join("e0001/inventory-before.json"),
+        backend,
+        "原事故库存",
+    )?;
+    if inventory.sha256() != expected {
+        return Err("接续的原库存内容与事故封口摘要不同".into());
+    }
+    let captured = timestamp(&inventory.value["captured_at"], "原事故库存采集时间")?;
+    if !captured.1.is_multiple_of(1_000) {
+        return Err("原事故库存采集时间必须符合微秒精度".into());
+    }
+    inventory.assert_unchanged()?;
+    incident.assert_unchanged()?;
+    Ok(Some(captured))
 }
 
 fn validate_shape(export: &Value, generation: &Value) -> Result<()> {
@@ -207,7 +252,70 @@ fn check_stop(stop: &Value) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
+
+    #[test]
+    fn resumed_backup_binds_original_incident_and_raw_inventory_in_same_ledger() -> Result<()> {
+        let backend = crate::workspace::root_dir();
+        let local = backend.join(".local-tests");
+        fs::create_dir_all(&local)?;
+        let temp = tempfile::tempdir_in(local)?;
+        let ledger = temp.path().join("candidate-source-export");
+        let save = |file: &Path, value: Value| -> Result<document::Document> {
+            fs::create_dir_all(file.parent().unwrap())?;
+            fs::write(file, serde_json::to_vec(&value)?)?;
+            document::read(file, &backend, "接续时间测试")
+        };
+        let inventory_path = ledger.join("e0001/inventory-before.json");
+        let time = "2026-01-01T00:00:00.000001Z";
+        let inventory = save(&inventory_path, json!({"captured_at":time}))?;
+        let proof =
+            json!({"observation":{"object_prefix":{"inventory_sha256":inventory.sha256()}}});
+        let incident_path = ledger.join("rustfs-successor/incident.json");
+        let incident = save(&incident_path, proof.clone())?;
+        let receipt = ledger.join("resumed/results/0001.json");
+        let publication = |binding: Value| json!({"continuation":{"incident":binding}});
+        let value = publication(document::binding(&incident));
+        let original = ledger.join("results/0001.json");
+        assert_eq!(
+            incident_capture(&backend, &save(&original, json!({}))?)?,
+            None
+        );
+        assert!(incident_capture(&backend, &save(&original, value.clone())?).is_err());
+        let foreign = save(
+            &temp
+                .path()
+                .join("other/candidate-source-export/rustfs-successor/incident.json"),
+            proof,
+        )?;
+        let mut forged = document::binding(&incident);
+        forged["sha256"] = json!("0".repeat(64));
+        for rejected in [
+            json!({}),
+            json!({"continuation":null}),
+            json!({"continuation":{}}),
+            publication(forged),
+            publication(document::binding(&foreign)),
+        ] {
+            assert!(incident_capture(&backend, &save(&receipt, rejected)?).is_err());
+        }
+        let published = save(&receipt, value)?;
+        assert_eq!(
+            incident_capture(&backend, &published)?,
+            Some(timestamp(&json!(time), "原采集")?)
+        );
+        // 语义等价的重写同样不能冒充原件。
+        fs::write(
+            &inventory_path,
+            serde_json::to_vec_pretty(&inventory.value)?,
+        )?;
+        assert!(incident_capture(&backend, &published).is_err());
+        fs::remove_file(&inventory_path)?;
+        assert!(incident_capture(&backend, &published).is_err());
+        Ok(())
+    }
 
     #[test]
     fn direct_backup_identity_rejects_mixed_and_rebound_stop_claims() -> Result<()> {

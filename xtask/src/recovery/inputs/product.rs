@@ -189,12 +189,16 @@ fn project_inputs(
 }
 
 fn validate_recovery_point(backup: &Backup, fault: UtcOrderKey) -> Result<()> {
+    const WINDOW_NANOS: i128 = 24 * 60 * 60 * 1_000_000_000;
     let captured = timestamp(&backup.manifest["captured_at"], "备份采集时间")?;
-    if fault < captured
-        || fault > now_order_key()
-        || elapsed_nanos(captured, fault) > 24 * 60 * 60 * 1_000_000_000
+    if fault < captured || fault > now_order_key() || elapsed_nanos(captured, fault) > WINDOW_NANOS
     {
         return Err("恢复故障时间必须位于实际备份采集后 24 小时内且不能在未来".into());
+    }
+    if let Some(original) = backup.incident_captured_at
+        && (original > captured || elapsed_nanos(original, fault) > WINDOW_NANOS)
+    {
+        return Err("接续采集不得早于原库存，故障时间不得超过原采集后 24 小时".into());
     }
     Ok(())
 }
@@ -206,8 +210,33 @@ mod tests {
     use crate::recovery_inputs_fixture::Fixture;
 
     #[test]
+    fn resumed_product_does_not_reset_the_original_recovery_window() -> Result<()> {
+        let parse = product_fault_time::parse;
+        let first = parse("2026-01-01T00:00:00.000001Z")?;
+        let mut backup = Backup {
+            result: Value::Null,
+            manifest: json!({"captured_at":"2026-01-01T23:00:00.000001Z"}),
+            incident_captured_at: Some(first),
+        };
+        let boundary = parse("2026-01-02T00:00:00.000001Z")?;
+        validate_recovery_point(&backup, boundary)?;
+        assert!(validate_recovery_point(&backup, first).is_err());
+        let late = parse("2026-01-02T00:00:00.000002Z")?;
+        assert!(validate_recovery_point(&backup, late).is_err());
+        backup.incident_captured_at = None;
+        validate_recovery_point(&backup, late)?;
+        backup.incident_captured_at = Some(first);
+        backup.manifest["captured_at"] = json!("2026-01-01T00:00:00Z");
+        assert!(validate_recovery_point(&backup, first).is_err());
+        backup.manifest["captured_at"] = json!("2026-01-01T00:00:00.000001Z");
+        validate_recovery_point(&backup, first)?;
+        Ok(())
+    }
+
+    #[test]
     fn product_recovery_window_preserves_the_legacy_utc_leap_second_boundary() -> Result<()> {
         let backup = Backup {
+            incident_captured_at: None,
             result: Value::Null,
             manifest: json!({"captured_at": "2017-01-01T05:29:60.250+05:30"}),
         };

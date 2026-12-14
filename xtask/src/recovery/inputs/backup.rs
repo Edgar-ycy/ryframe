@@ -143,6 +143,7 @@ fn verify_published_source_with_payloads(
 pub(crate) struct Backup {
     pub(crate) result: Value,
     pub(crate) manifest: Value,
+    pub(crate) incident_captured_at: Option<UtcOrderKey>,
 }
 
 pub(super) fn validate(
@@ -258,7 +259,7 @@ pub(super) fn validate(
         Some(held) => held.verify(&backup_root, &manifest_document.value)?,
         None => inventory::verify_artifacts(&backup_root, &manifest_document.value)?,
     }
-    validate_source_identity(
+    let incident_captured_at = validate_source_identity(
         backend,
         original,
         result.get("source_export").unwrap(),
@@ -270,6 +271,7 @@ pub(super) fn validate(
     Ok(Backup {
         result: receipt_value.get("result").unwrap().clone(),
         manifest: manifest_document.value,
+        incident_captured_at,
     })
 }
 
@@ -306,7 +308,7 @@ pub(crate) fn validate_source_identity(
     plan: &Value,
     export: &Value,
     generation: &Value,
-) -> Result<()> {
+) -> Result<Option<UtcOrderKey>> {
     if direct::is_direct(export) {
         return direct::validate_identity(backend, plan, export, generation);
     }
@@ -373,7 +375,7 @@ pub(crate) fn validate_source_identity(
     object(&generation.value, "备份 source-generation")?;
     projection.assert_unchanged(backend, &request)?;
     generation.assert_unchanged()?;
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(test)]

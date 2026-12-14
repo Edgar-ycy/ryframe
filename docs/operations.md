@@ -148,7 +148,7 @@ Windows 在候选导出和独立备份各自的 STOP 锁内持有 Redis、其依
 
 仅当上述事故已核实、四库转储存在、256 项中前 170 项封口且下一项目录未封口时，可在原 Windows 主机执行 `cargo xtask check recovery source candidate-export-restart-rustfs --ledger <ledger> --review <review.json> --write`。命令要求仍在原库存 24 小时窗口内，在原账本的 `rustfs-successor` 中登记一次启动，复用原目录、端口和凭据，保留在线 Redis。已有后继目录或意图时停止并保全现场。成功只证明 RustFS 后继已登记，不能据此认定导出、备份或恢复完成。
 
-后继已登记时，先用 `cargo xtask check recovery source candidate-export-resume-inspect --ledger <ledger> --successor <ledger>/rustfs-successor/results/0001.json` 只读核对原件和现场。控制器收口并核验唯一后继收据后，执行 `cargo xtask check recovery source candidate-export-resume --ledger <ledger> --successor <ledger>/rustfs-successor/results/0001.json --write`。命令核对原 STOP 与两代服务，重新导出并比对四库、核对五桶、复验前 170 项并采集剩余 86 项，只向新 `resumed` 账本及其独占意图写入。保留原失败件与原库存时间。已有意图或无法证明连续性时停止。只有完整核验通过的结果可以用于备份。
+后继已登记时，先用 `cargo xtask check recovery source candidate-export-resume-inspect --ledger <ledger> --successor <ledger>/rustfs-successor/results/0001.json` 只读核对原件和现场。控制器收口并核验唯一后继收据后，执行 `cargo xtask check recovery source candidate-export-resume --ledger <ledger> --successor <ledger>/rustfs-successor/results/0001.json --write`。命令核对原 STOP 与两代服务，重新导出并比对四库、核对五桶、复验前 170 项并采集剩余 86 项，只向新 `resumed` 账本及其独占意图写入。保留原失败件与原库存时间。恢复计划同时核对原库存和接续清单的真实采集时间。故障时间不得早于接续采集时间，也不得超过原库存采集时间加 24 小时。已有意图或无法证明连续性时停止。只有完整核验通过的结果可以用于备份。
 
 | 阶段 | 操作与输出 |
 | --- | --- |

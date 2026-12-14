@@ -56,6 +56,7 @@ pub(in crate::recovery::runtime) fn read(
                 backup: Backup {
                     manifest: manifest.clone(),
                     result: evidence.backup.result.clone(),
+                    incident_captured_at: evidence.backup.incident_captured_at,
                 },
                 backend_environment: arm["backend_environment"].clone(),
             })
