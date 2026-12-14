@@ -175,7 +175,8 @@ cargo xtask check recovery clone seed-runtime --operation source-register --run-
 
 恢复浏览器套件逐一登录十一个租户读取备份前已有的岗位，下载并校验全部原有上传对象，再执行正常核心业务。故障与 Worker 重启场景继续由普通全栈套件执行。每阶段保留独立收据，失败不覆盖、不自动清理资源；只有最终产品 CLI 核算后的成功记录能证明 24 小时恢复点与 60 分钟恢复时间。 旧复制运行可用 `cargo xtask check recovery clone runtime --run-dir <run> --side <source|target> --operation stop --roles <api|worker> --write` 停止已登记的单进程 API 或 Worker。Rust 只读取所选侧登记及原运行合同，先核对所有所选进程的创建身份，再按角色参数的逆序停止，确认端口关闭并保留原 v1 生产者历史。旧复制运行的 start 也由 Rust 执行，按角色参数顺序启动并核对实际进程与监听；目标侧在复制账本及待办校验通过后才启动，启动失败仅回收本次创建的进程。已登记的 post-copy 目标继续使用原完整树停止入口。
 
-目标对象最终 HEAD 和参考恢复资源像在发布前后检查本次绑定的子对象证据目录中是否存在失败标记。复制后业务核验先读取完整五桶范围。移交结果前，用本地证据复核五桶观察目录的身份，以及各补集对象的原目录身份、观察与采集收据、证据文件集合、字节数和摘要。该复核不发起新的 S3 请求。证据缺失、发生变化或目录出现 `failure.json` 时，阶段失败。保留已写出的原响应和收据，按对应阶段的失败证据核查现场。
+- 复制阶段核验源导出时，会将实际解析的 `export.json` 原始字节与登记的长度和 SHA-256 比对，返回结果前再次核对原文件。核验前后若导出目录存在 `failure.json`（包括悬空链接），或无法确认该标记不存在，均拒绝采用导出。保留原目录和失败证据，先核对对应尝试的账本。
+- 目标对象最终 HEAD 和参考恢复资源像在发布前后检查本次绑定的子对象证据目录中是否存在失败标记。复制后业务核验先读取完整五桶范围。移交结果前，用本地证据复核五桶观察目录的身份，以及各补集对象的原目录身份、观察与采集收据、证据文件集合、字节数和摘要。该复核不发起新的 S3 请求。证据缺失、发生变化或目录出现 `failure.json` 时，阶段失败。保留已写出的原响应和收据，按对应阶段的失败证据核查现场。
 
 - 已经开始复制后业务核验的 Windows 运行发生 API 监督清理事故时，先沿原夹具账本完成 Redis 接续和该事故绑定的目标标记确认。`cargo xtask check recovery clone runtime --run-dir <原运行> --side target --operation restart-api --write` 仅启动 API。独立后继目录继承原二进制和配置，启动前绑定旧停止失败、原运行身份、标记收据及唯一预留 ID。旧角色、业务登记和种子历史仍保留原文件。 若身份核验因第一代后继 API 的监督故障中断，在同一账本的 `restart-api` 命令中加入 `--request <api-restart-request.json>`。请求绑定原已通过的 API 接续阶段结果和身份核验失败收据。控制器只读核验并复用原 Redis 代次和归属标记，随后在原登记端口启动 API。
 - 启动结果未知时先核对原阶段和预留。外层控制器遗留运行锁时，用现有 `clone recover` 绑定该阶段的 `controller-NNNN.json` 收口原控制器。随后用 `cargo xtask check recovery clone runtime --run-dir <原运行> --side target --operation reconcile-api --write` 核对原预留的成功结果和实际进程及监听归属。若结果仍未知，保留现场。后继发布后，`status` 查询实际代次。Seed 启动前仍须按原顺序完成准备和后继 API 的受管关闭，核对后继监督树及原角色保留证据。 第二代启动结果未知时，在 `reconcile-api` 命令中传入同一 `--request` 文件，核对原启动意图及结果。

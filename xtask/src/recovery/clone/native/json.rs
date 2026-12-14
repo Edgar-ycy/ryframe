@@ -14,6 +14,10 @@ use crate::Result;
 pub(crate) const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
 
 pub(crate) fn read(path: &Path) -> Result<Value> {
+    read_checked(path, |_| Ok(()))
+}
+
+pub(super) fn read_checked(path: &Path, check: impl FnOnce(&[u8]) -> Result<()>) -> Result<Value> {
     crate::recovery::runtime::dataset_authority::reads::file(path)?;
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.file_type().is_file() || linked_metadata(&metadata) {
@@ -26,6 +30,7 @@ pub(crate) fn read(path: &Path) -> Result<Value> {
     if bytes.len() as u64 > MAX_JSON_BYTES {
         return Err("复制清单超过 16 MiB".into());
     }
+    check(&bytes)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| "复制清单必须是 UTF-8 JSON")?;
     let value = parse_fragment_with_label(text, "复制清单")?;
     if !value.is_object() {

@@ -18,34 +18,49 @@ use crate::Result;
 pub(crate) mod frozen;
 
 pub(crate) fn binding(context: &Context, descriptor: &Value) -> Result<Value> {
+    with_export(&context.backend, descriptor, |path, root, value| {
+        validate_export(context, &value, path)?;
+        Ok(json!({
+            "export": value,
+            "binding": descriptor,
+            "logical_inventory_sha256": value["logical_inventory_sha256"],
+            "generation": json_io::read(&root.join("generation-before.json"))?,
+            "proof_files": super::evidence::files(context, &value, root)?,
+        }))
+    })
+}
+
+fn with_export(
+    backend: &Path,
+    descriptor: &Value,
+    verify: impl FnOnce(&Path, &Path, Value) -> Result<Value>,
+) -> Result<Value> {
     let binding = manifest::validate_binding_shape(descriptor, "源导出绑定")?;
-    let path = PathBuf::from(
-        binding
-            .get("path")
-            .and_then(Value::as_str)
-            .ok_or("源导出绑定缺少路径")?,
-    );
-    let actual = digest::file(&path)?;
-    if actual.bytes != binding["bytes"].as_u64().unwrap_or_default()
-        || actual.sha256 != binding["sha256"].as_str().unwrap_or_default()
-        || path.file_name().and_then(|value| value.to_str()) != Some("export.json")
-    {
-        return Err("源导出绑定与 export.json 摘要不一致".into());
+    let path = PathBuf::from(json_io::text(&binding["path"], "源导出路径")?);
+    crate::local_test_path::validate_local_test_path(
+        &path,
+        backend,
+        crate::local_test_path::LocalTestPathKind::ExistingFile,
+    )
+    .map_err(|error| format!("源导出绑定无效：{error}"))?;
+    if path.file_name().and_then(|name| name.to_str()) != Some("export.json") {
+        return Err("源导出必须绑定正式 export.json".into());
     }
-    let failure = path.parent().unwrap_or(Path::new(".")).join("failure.json");
-    if failure.exists() {
-        return Err("源证据包含失败标记，不能使用残留成功文件".into());
-    }
-    let value = json_io::read(&path)?;
-    validate_export(context, &value, &path)?;
     let root = path.parent().ok_or("源导出缺少证据目录")?;
-    Ok(json!({
-        "export": value,
-        "binding": descriptor,
-        "logical_inventory_sha256": value["logical_inventory_sha256"],
-        "generation": json_io::read(&root.join("generation-before.json"))?,
-        "proof_files": super::evidence::files(context, &value, root)?,
-    }))
+    reject_failure(root)?;
+    let value = json_io::read_checked(&path, |bytes| {
+        use sha2::{Digest, Sha256};
+        if binding["bytes"] != bytes.len() as u64
+            || binding["sha256"] != hex::encode(Sha256::digest(bytes))
+        {
+            return Err("源导出绑定与登记摘要不一致".into());
+        }
+        Ok(())
+    })?;
+    let result = verify(&path, root, value)?;
+    manifest::bound_file(backend, descriptor, "源导出绑定", true)?;
+    reject_failure(root)?;
+    Ok(result)
 }
 
 fn validate_export(context: &Context, value: &Value, path: &Path) -> Result<()> {
@@ -468,6 +483,47 @@ fn validate_object_entry(entry: &Value, artifact_root: &Path) -> Result<()> {
 #[cfg(test)]
 mod generation_tests {
     use super::*;
+
+    #[test]
+    fn bound_export_rejects_changed_bytes_and_early_or_late_failure_markers() -> Result<()> {
+        use crate::recovery::clone::native::resources::common;
+        let temp = tempfile::tempdir_in(crate::workspace::root_dir())?;
+        let backend = temp.path();
+        let root = backend.join(".local-tests/export");
+        fs::create_dir_all(&root)?;
+        let export = root.join("export.json");
+        let failure = root.join("failure.json");
+        fs::write(&export, b"{}")?;
+        let descriptor = common::binding(&export)?;
+        let read = || with_export(backend, &descriptor, |_, _, value| Ok(value));
+        fs::write(root.join("target-proof.json"), b"{}")?;
+        assert_eq!(read()?, json!({}));
+        fs::write(&export, b"{}\n")?;
+        assert!(read().unwrap_err().to_string().contains("登记摘要不一致"));
+        fs::write(&export, b"{}")?;
+        let altered = with_export(backend, &descriptor, |_, _, value| {
+            fs::write(&export, b"{} ")?;
+            Ok(value)
+        });
+        assert!(altered.unwrap_err().to_string().contains("登记摘要不一致"));
+        fs::write(&export, b"{}")?;
+        let late = with_export(backend, &descriptor, |_, _, value| {
+            fs::write(&failure, b"{}")?;
+            Ok(value)
+        });
+        assert!(late.unwrap_err().to_string().contains("失败标记"));
+        let early = with_export(backend, &descriptor, |_, _, _| {
+            panic!("失败后不应核验残留导出")
+        });
+        assert!(early.unwrap_err().to_string().contains("失败标记"));
+        fs::remove_file(&failure)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("missing"), &failure)?;
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(root.join("missing"), &failure)?;
+        assert!(read().unwrap_err().to_string().contains("失败标记"));
+        Ok(())
+    }
 
     #[test]
     fn bound_source_cannot_accept_a_reduced_or_changed_physical_identity() {

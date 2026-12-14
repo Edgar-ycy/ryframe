@@ -272,17 +272,6 @@ class ExportVerificationTests(unittest.TestCase):
         verify.verify_export_bindings(self.fixture.backend, loaded)
         self.assertEqual(self.load()["export"], loaded["export"])
 
-    def test_external_binding_is_required_even_when_json_remains_valid(self):
-        path = Path(self.binding["path"])
-        path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-        with self.assertRaises(ValueError):
-            self.load()
-
-    def test_failure_marker_rejects_residual_export(self):
-        (self.fixture.output / "failure.json").write_text("{}", encoding="utf-8")
-        with self.assertRaises(ValueError):
-            self.load()
-
     def test_missing_original_evidence_cannot_be_replaced_with_empty_map(self):
         self.export["evidence"] = {}
         self.save_export()
