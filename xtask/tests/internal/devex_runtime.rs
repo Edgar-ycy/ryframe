@@ -345,7 +345,7 @@ fn partial_queue_measurements_cannot_disappear_from_success_summary() {
     metadata["runtime"] = json!({"input_sha256":"a".repeat(64),"concurrency":10});
     fs::write(path, serde_json::to_vec(&metadata).unwrap()).unwrap();
     let path = run.join("samples.jsonl");
-    let mut samples = fs::read_to_string(&path)
+    let samples = fs::read_to_string(&path)
         .unwrap()
         .lines()
         .map(|line| {
@@ -396,10 +396,18 @@ fn partial_queue_measurements_cannot_disappear_from_success_summary() {
             .to_string()
             .contains("场景计数不一致")
     );
-    samples[1]["runtime"]["scenarios"]["export"]["queue_p95_ms"] = json!(null);
-    save(&samples);
-    let error = super::devex::summarize(&run).unwrap_err().to_string();
-    assert!(error.contains("部分缺失"), "{error}");
+    for field in ["queue_p95_ms", "execution_p95_ms"] {
+        let mut missing = samples.clone();
+        for index in [1, 0] {
+            missing[index]["runtime"]["scenarios"]["export"][field] = json!(null);
+            save(&missing);
+            let error = super::devex::summarize(&run).unwrap_err().to_string();
+            assert!(
+                error.contains("任务场景 export 的排队或执行指标缺失"),
+                "{error}"
+            );
+        }
+    }
     fs::remove_dir_all(run).unwrap();
 }
 
@@ -470,6 +478,8 @@ fn runtime_comparison_rejects_hidden_regression_missing_metrics_and_failures() {
         .pointer_mut("/scenarios/export/queue_p95_ms")
         .unwrap() = json!(null);
     candidate.runtime = Some(serde_json::from_value(changed).unwrap());
+    assert!(comparison_checks(&base, &candidate, &stats, &stats).is_err());
+    base.runtime = candidate.runtime.clone();
     assert!(comparison_checks(&base, &candidate, &stats, &stats).is_err());
 }
 

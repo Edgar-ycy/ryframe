@@ -202,6 +202,12 @@ pub(super) fn validate(evidence: &RuntimeEvidence, suite: DevexSuite, success: b
         {
             finite(value)?;
         }
+        if success
+            && suite == DevexSuite::RuntimeJobs
+            && (metric.queue_p95_ms.is_none() || metric.execution_p95_ms.is_none())
+        {
+            return Err(format!("任务场景 {key} 的排队或执行指标缺失").into());
+        }
         if metric.p50_ms > metric.p95_ms
             || metric.p95_ms > metric.p99_ms
             || (success && (metric.failed > 0 || metric.completed == 0))

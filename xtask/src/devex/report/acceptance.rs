@@ -76,7 +76,8 @@ fn runtime_checks(baseline: &RunSummary, candidate: &RunSummary) -> Result<Vec<C
                     observed: format!("{name}/{metric}：{:.2} → {:.2} ms", a.p95, b.p95),
                     passed: b.p95 <= a.p95 * 1.10,
                 }),
-                (None, None) => {}
+                (None, None) if baseline.suite != DevexSuite::RuntimeJobs => {}
+                (None, None) => return Err(format!("任务场景 {name} 双侧缺少{metric}指标").into()),
                 _ => return Err("后台计时范围发生变化，不能比较".into()),
             }
         }
