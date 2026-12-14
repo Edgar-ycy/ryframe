@@ -291,6 +291,38 @@ fn parses_source_operations_and_validates_native_paths() {
 }
 
 #[test]
+fn candidate_export_incident_is_read_only_and_distinct_from_complete_export() {
+    let fixture = Fixture::new();
+    let ledger = fixture.directory.join("candidate-source-export");
+    fs::create_dir(&ledger).unwrap();
+    let mut args = strings(&[
+        "check",
+        "recovery",
+        "source",
+        "candidate-export-incident",
+        "--ledger",
+    ]);
+    args.push(text(&ledger));
+    let RecoveryCommand::Source(command @ SourceCommand::CandidateExportIncident { .. }) =
+        parsed_recovery(args.clone())
+    else {
+        panic!("候选导出事故必须使用独立只读入口");
+    };
+    source::validate_command(&command, &root_dir()).unwrap();
+    for extra in [
+        vec!["--write"],
+        vec!["--plan"],
+        vec!["--receipt", "other.json"],
+        vec!["--ledger", "other"],
+    ] {
+        let mut invalid = args.clone();
+        invalid.extend(strings(&extra));
+        assert!(parse(invalid).is_err());
+    }
+    assert!(fs::read_dir(ledger).unwrap().next().is_none());
+}
+
+#[test]
 fn candidate_stop_resume_requires_original_receipt_and_explicit_write() {
     let fixture = Fixture::new();
     let verification = fixture.directory.join("verification");

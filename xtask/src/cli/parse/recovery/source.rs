@@ -163,6 +163,7 @@ fn parse_operation(value: &str) -> Result<SourceOperation, CliError> {
         "candidate-stop-resume" => Ok(SourceOperation::CandidateStopResume),
         "candidate-export" => Ok(SourceOperation::CandidateExport),
         "candidate-export-inspect" => Ok(SourceOperation::CandidateExportInspect),
+        "candidate-export-incident" => Ok(SourceOperation::CandidateExportIncident),
         "candidate-relationship" => Ok(SourceOperation::CandidateRelationship),
         "candidate-capture" => Ok(SourceOperation::CandidateCapture),
         _ => Err(CliError::new(format!(
@@ -177,7 +178,9 @@ fn validate_write(operation: SourceOperation, write: bool) -> Result<(), CliErro
     }
     let read_only = matches!(
         operation,
-        SourceOperation::ComparisonVerify | SourceOperation::CandidateExportInspect
+        SourceOperation::ComparisonVerify
+            | SourceOperation::CandidateExportInspect
+            | SourceOperation::CandidateExportIncident
     );
     if read_only && write {
         Err(CliError::new(format!(
@@ -235,7 +238,7 @@ fn build_command(
             )?;
             Ok(SourceCommand::CandidateExport { receipt })
         }
-        SourceOperation::CandidateExportInspect => {
+        SourceOperation::CandidateExportInspect | SourceOperation::CandidateExportIncident => {
             ensure_only(values, &["--ledger"], operation.as_str())?;
             let ledger = local_path(
                 required(values, "--ledger")?,
@@ -243,7 +246,11 @@ fn build_command(
                 LocalTestPathKind::ExistingDirectory,
                 "候选来源导出账本目录",
             )?;
-            Ok(SourceCommand::CandidateExportInspect { ledger })
+            if operation == SourceOperation::CandidateExportIncident {
+                Ok(SourceCommand::CandidateExportIncident { ledger })
+            } else {
+                Ok(SourceCommand::CandidateExportInspect { ledger })
+            }
         }
         SourceOperation::CandidateRelationship => candidate::relationship(values),
         SourceOperation::CandidateCapture => candidate::capture(values),

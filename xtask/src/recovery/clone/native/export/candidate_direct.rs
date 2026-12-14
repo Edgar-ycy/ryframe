@@ -35,8 +35,8 @@ mod guard;
 mod publication;
 
 pub(in crate::recovery) use publication::{
-    IDENTIFICATION, Published, inspect_complete, read_published, read_published_stopped,
-    read_published_with_payloads,
+    IDENTIFICATION, Published, inspect_complete, inspect_failed, read_published,
+    read_published_stopped, read_published_with_payloads,
 };
 
 const ROOT: &str = "candidate-source-export";

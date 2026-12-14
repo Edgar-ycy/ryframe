@@ -121,16 +121,8 @@ fn compare_stop(
     snapshot: &Value,
     captured: &FrozenExport,
 ) -> Result<()> {
-    let after = common::read_bound(backend, &snapshot["stop_after"], "候选原停机后像")?;
-    let before = common::read_bound(backend, &snapshot["stop_before"], "候选原停机前像")?;
+    let after = stop_images(backend, snapshot)?;
     let image = &after["image"];
-    if image != &before["image"]
-        || image["storage"] != snapshot["storage"]
-        || before["image_sha256"] != digest::plan_hash(image)?
-        || after["image_sha256"] != before["image_sha256"]
-    {
-        return Err("候选正停机双像或其同代服务不再相同".into());
-    }
     let path = common::bound_file(backend, &snapshot["stop_after"], "候选原停机后像")?;
     let path = path.parent().ok_or("候选原后像缺少根目录")?;
     let binding = &after["logical_inventories"][0];
@@ -343,6 +335,109 @@ pub(in crate::recovery) fn inspect_complete(backend: &Path, root: &Path) -> Resu
     )
 }
 
+/// 仅核对未发布的失败记录。完整导出仍须由 inspect_complete 和发布入口分别验证。
+pub(in crate::recovery) fn inspect_failed(backend: &Path, root: &Path) -> Result<Value> {
+    let paths = paths(backend, root)?;
+    common::local_directory(backend, &paths.output(), "候选原导出采集目录")?;
+    let originals = [
+        paths.launch.clone(),
+        paths.seed.join("manifest.json"),
+        paths.seed.join("state.json"),
+        root.join("manifest.json"),
+        root.join("state.json"),
+        state::controller_path(root, ATTEMPT),
+        root.join("failure-0001.json"),
+        paths.seed_state(),
+        paths.producers(),
+        paths.request(),
+    ];
+    for path in &originals {
+        common::common_file(backend, path, "候选原导出失败输入")?;
+    }
+    let held = crate::recovery::monitoring::execution::ProtectedInputs::open(originals)?;
+    held.finish(verify_failed_record(backend, &paths))
+}
+
+fn verify_failed_record(backend: &Path, paths: &Paths) -> Result<Value> {
+    let (record, snapshot) = failed_record(backend, paths)?;
+    authority::check_frozen_stop(backend, paths, &snapshot, None)?;
+    stop_images(backend, &snapshot)?;
+    let request = common::read_bound(backend, &record["request"], "候选原导出请求")?;
+    authority::check_frozen_request(backend, paths, &snapshot, &request)?;
+    if failed_record(backend, paths)? != (record.clone(), snapshot) {
+        return Err("核对期间原导出失败记录变化".into());
+    }
+    Ok(
+        json!({"status":"candidate_export_failure_verified","stage_passed":false,
+        "record":record,"remote_writes":0}),
+    )
+}
+
+fn failed_record(backend: &Path, paths: &Paths) -> Result<(Value, Value)> {
+    let root = &paths.root;
+    let (launch, intent, entry) = history(backend, paths)?;
+    if owner_observation(root)?.is_some() {
+        return Err("原导出仍有控制锁，不能核对已结束的失败阶段".into());
+    }
+    common::require_recorded_stopped(&intent["controller"])?;
+    let results = common::local_directory(backend, &root.join("results"), "候选原导出结果目录")?;
+    if std::fs::read_dir(results)?.next().transpose()?.is_some() {
+        return Err("原导出已有结果，不能按未发布事故核对".into());
+    }
+    for name in ["export.json", "inventory-after.json"] {
+        match std::fs::symlink_metadata(paths.output().join(name)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+            Ok(_) => return Err("原导出已有后像或完整件，不能按中断核对".into()),
+        }
+    }
+    if common::binding(&paths.seed.join("state.json"))? != intent["snapshot"]["storage_state"] {
+        return Err("原服务账本已变化，不能以原停机状态核对失败记录".into());
+    }
+    let controller = common::binding(&state::controller_path(root, ATTEMPT))?;
+    let failure = common::binding(&root.join("failure-0001.json"))?;
+    let value = common::read_bound(backend, &failure, "候选导出失败记录")?;
+    verify_failure(&entry, &controller, &value)?;
+    let request = common::binding(&paths.request())?;
+    let record = json!({"intent":launch,"controller":controller,"failure":failure,
+        "state":common::binding(&root.join("state.json"))?,"request":request,
+        "stop":intent["snapshot"]["stop"],"finished_at":entry["finished_at"]});
+    Ok((record, intent["snapshot"].clone()))
+}
+
+fn verify_failure(entry: &Value, controller: &Value, failure: &Value) -> Result<()> {
+    let start = rfc3339_order_key(document::text(&entry["started_at"], "候选原导出开始时间")?)?;
+    let end = rfc3339_order_key(document::text(&entry["finished_at"], "候选原导出失败时间")?)?;
+    if entry["number"] != ATTEMPT
+        || entry["status"] != "failed"
+        || !entry.get("result").is_some_and(Value::is_null)
+        || entry["error_type"] != "StageError"
+        || start > end
+        || end > now_order_key()
+        || *failure
+            != json!({"format_version":2,"kind":"devex-stage-failure",
+            "attempt":ATTEMPT,"stage":STAGE,"mode":MODE,"error_type":entry["error_type"],
+            "operation_id":"clone.export.candidate-direct-source","controller":controller})
+    {
+        return Err("候选导出的失败状态、时序或原控制器收据不一致".into());
+    }
+    Ok(())
+}
+
+fn stop_images(backend: &Path, snapshot: &Value) -> Result<Value> {
+    let after = common::read_bound(backend, &snapshot["stop_after"], "候选原停机后像")?;
+    let before = common::read_bound(backend, &snapshot["stop_before"], "候选原停机前像")?;
+    let image = &after["image"];
+    if image != &before["image"]
+        || image["storage"] != snapshot["storage"]
+        || before["image_sha256"] != digest::plan_hash(image)?
+        || after["image_sha256"] != before["image_sha256"]
+    {
+        return Err("候选正停机双像或其同代服务不再相同".into());
+    }
+    Ok(after)
+}
+
 fn paths(backend: &Path, root: &Path) -> Result<Paths> {
     let absolute = common::local_directory(backend, root, "原 seed 唯一导出账本")?;
     let seed = absolute.parent().ok_or("候选原 seed 目录缺失")?;
@@ -400,7 +495,11 @@ fn history(backend: &Path, paths: &Paths) -> Result<(Value, Value, Value)> {
     }
     let (_, owner) = state::controller_record(&paths.root, ATTEMPT, &running)?;
     let current = common::validate_process_identity(&intent["controller"])?;
-    if owner["identity"] != current || owner["directory"] != json!(paths.root) {
+    crate::recovery::clone::native::lifecycle::identity::validate(&owner, &paths.root)?;
+    if owner["manifest_sha256"] != stored["manifest"]["sha256"]
+        || owner["identity"] != current
+        || owner["directory"] != json!(paths.root)
+    {
         return Err("候选原导出控制器未绑定确切原启动".into());
     }
     Ok((launch, intent, entry.clone()))
@@ -409,6 +508,34 @@ fn history(backend: &Path, paths: &Paths) -> Result<(Value, Value, Value)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn candidate_export_failure_rejects_unfinished_published_or_unbound_attempts() -> Result<()> {
+        let entry = json!({"number":1,"status":"failed","error_type":"StageError","result":null,
+            "started_at":"2024-01-01T00:00:00Z","finished_at":"2024-01-01T01:00:00Z"});
+        let controller = json!({"sha256":"f".repeat(64)});
+        let failure = json!({"format_version":2,"kind":"devex-stage-failure","attempt":1,
+            "stage":"export","mode":"candidate-direct-source","error_type":"StageError",
+            "operation_id":"clone.export.candidate-direct-source","controller":controller});
+        verify_failure(&entry, &controller, &failure)?;
+        for (key, value) in [
+            ("status", json!("running")),
+            ("result", json!({})),
+            ("number", json!(2)),
+            ("finished_at", json!("2023-12-31T23:59:59Z")),
+            ("error_type", Value::Null),
+        ] {
+            let mut changed = entry.clone();
+            changed[key] = value;
+            assert!(verify_failure(&changed, &controller, &failure).is_err());
+        }
+        for key in ["controller", "stage", "operation_id", "attempt", "extra"] {
+            let mut changed = failure.clone();
+            changed[key] = Value::Null;
+            assert!(verify_failure(&entry, &controller, &changed).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn candidate_export_inventory_ignores_only_observation_clocks() -> Result<()> {
