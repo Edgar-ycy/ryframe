@@ -1,7 +1,6 @@
 //! 生成资源预览使用的小型统一 diff。
 //!
-//! 生成文件受 500 行上限约束，直接使用 LCS 能保持实现清晰，也避免为一个只读预览
-//! 再引入外部 diff 工具或平台相关命令。
+//! 小范围使用 LCS。矩阵超过预算时保留相同前后缀并完整展示中间替换，限制预览内存。
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DiffLine<'a> {
@@ -104,6 +103,38 @@ fn display_content(line: &str) -> &str {
 }
 
 fn diff_lines<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<DiffLine<'a>> {
+    if (old.len() + 1).saturating_mul(new.len() + 1) > 1_000_000 {
+        let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        let suffix = old[prefix..]
+            .iter()
+            .rev()
+            .zip(new[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        return old[..prefix]
+            .iter()
+            .copied()
+            .map(DiffLine::Context)
+            .chain(
+                old[prefix..old.len() - suffix]
+                    .iter()
+                    .copied()
+                    .map(DiffLine::Remove),
+            )
+            .chain(
+                new[prefix..new.len() - suffix]
+                    .iter()
+                    .copied()
+                    .map(DiffLine::Add),
+            )
+            .chain(
+                old[old.len() - suffix..]
+                    .iter()
+                    .copied()
+                    .map(DiffLine::Context),
+            )
+            .collect();
+    }
     let mut lengths = vec![vec![0_usize; new.len() + 1]; old.len() + 1];
     for old_index in (0..old.len()).rev() {
         for new_index in (0..new.len()).rev() {

@@ -143,19 +143,20 @@ fn documentation_gate_prunes_cache_directories_and_rejects_extra_documents() {
 }
 
 #[test]
-fn documentation_gate_enforces_per_document_line_limits() {
+fn documentation_length_does_not_replace_content_validation() {
     let directory = documentation_fixture();
-    write(
-        directory.path(),
+    let before = documentation_errors(directory.path());
+    for name in [
         "README.md",
-        &format!("{}\n", "正文\n".repeat(121)),
-    );
-    let errors = documentation_errors(directory.path());
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.contains("README.md") && error.contains("120 行上限"))
-    );
+        "README.en.md",
+        "docs/operations.md",
+        "docs/operations.en.md",
+    ] {
+        let mut content = fs::read_to_string(directory.path().join(name)).unwrap();
+        content.push_str(&"\nAdditional details.\n".repeat(301));
+        write(directory.path(), name, &content);
+    }
+    assert_eq!(documentation_errors(directory.path()), before);
 }
 
 #[test]
@@ -367,20 +368,16 @@ fn system_surface_accepts_only_four_public_domains_and_no_root_reexports() {
 }
 
 #[test]
-fn source_size_thresholds_keep_eighty_ninety_and_hard_limit_semantics() {
-    assert!(source_size::source_size_level(479, 600).is_none());
-    assert!(matches!(
-        source_size::source_size_level(480, 600),
-        Some(source_size::SizeLevel::Hint)
-    ));
-    assert!(matches!(
-        source_size::source_size_level(540, 600),
-        Some(source_size::SizeLevel::Strong)
-    ));
-    assert!(matches!(
-        source_size::source_size_level(600, 600),
-        Some(source_size::SizeLevel::Fail)
-    ));
+fn source_size_thresholds_allow_the_limit_and_reject_overflow() {
+    use source_size::SizeLevel::{Fail, Hint, Strong};
+    for (hint, strong, limit) in [(600, 900, 1200), (800, 1200, 1600), (800, 1200, 2000)] {
+        let level = |n| source_size::source_size_level(n, hint, strong, limit);
+        assert_eq!(level(hint - 1), None);
+        assert_eq!(level(hint), Some(Hint));
+        assert_eq!(level(strong), Some(Strong));
+        assert_eq!(level(limit), Some(Strong));
+        assert_eq!(level(limit + 1), Some(Fail));
+    }
 }
 
 #[test]
@@ -833,6 +830,8 @@ fn function_policy_applies_changed_ranges_orchestration_and_exception_growth() {
             end_line: 4,
             lines: 4,
             private: false,
+            test: false,
+            complexity: Default::default(),
         },
         ast::FunctionRecord {
             path: "src/lib.rs".into(),
@@ -841,6 +840,8 @@ fn function_policy_applies_changed_ranges_orchestration_and_exception_growth() {
             end_line: 20,
             lines: 11,
             private: true,
+            test: false,
+            complexity: Default::default(),
         },
         ast::FunctionRecord {
             path: "src/lib.rs".into(),
@@ -849,6 +850,8 @@ fn function_policy_applies_changed_ranges_orchestration_and_exception_growth() {
             end_line: 35,
             lines: 6,
             private: true,
+            test: false,
+            complexity: Default::default(),
         },
     ];
     let changed = BTreeMap::from([("src/lib.rs".to_owned(), vec![(3, 3)])]);

@@ -14,6 +14,14 @@ pub(crate) mod changed;
 #[path = "ast/parser.rs"]
 mod parser;
 
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Complexity {
+    paths: usize,
+    cognitive: usize,
+    depth: usize,
+    parameters: usize,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct FunctionRecord {
     pub(crate) path: String,
@@ -22,6 +30,8 @@ pub(crate) struct FunctionRecord {
     pub(crate) end_line: usize,
     pub(crate) lines: usize,
     pub(crate) private: bool,
+    pub(crate) test: bool,
+    pub(crate) complexity: Complexity,
 }
 
 #[derive(Debug)]
@@ -68,7 +78,7 @@ pub(crate) struct AstStats {
     pub(crate) boot_port_violations: usize,
     pub(crate) checked_functions: usize,
     pub(crate) function_violations: usize,
-    pub(crate) excluded_frozen_functions: usize,
+    pub(crate) length_exempt_functions: usize,
 }
 
 pub(crate) fn validate_ast(
@@ -76,7 +86,7 @@ pub(crate) fn validate_ast(
     sources: &[String],
     templates: &[String],
     function_size: &Table,
-    frozen_migrations: &BTreeSet<String>,
+    length_exempt: &BTreeSet<String>,
     base_sha: Option<&str>,
     errors: &mut Vec<String>,
 ) -> AstStats {
@@ -98,8 +108,9 @@ pub(crate) fn validate_ast(
         .iter()
         .map(|exception| (exception.rule.path.clone(), exception.rule.symbol.clone()))
         .collect::<BTreeSet<_>>();
-    let mutable = mutable_function_records(&response.functions, frozen_migrations, &retained);
-    let excluded_frozen_functions = response.functions.len() - mutable.len();
+    let mutable = mutable_function_records(&response.functions, length_exempt, &retained);
+    let length_exempt_functions = response.functions.len() - mutable.len();
+    report_complexity(&mutable);
     let changed = if policy.mode == "changed" {
         changed::changed_line_ranges(root, base_sha, errors)
     } else {
@@ -113,7 +124,40 @@ pub(crate) fn validate_ast(
         boot_port_violations,
         checked_functions,
         function_violations,
-        excluded_frozen_functions,
+        length_exempt_functions,
+    }
+}
+
+fn report_complexity(records: &[FunctionRecord]) {
+    let mut review = Vec::new();
+    for record in records {
+        let c = &record.complexity;
+        let score = c.paths.max(c.cognitive);
+        if score > 15 || c.depth > 4 || c.parameters > 7 {
+            review.push((score > 25 || c.depth > 6, score, record));
+        }
+    }
+    if review.is_empty() {
+        return;
+    }
+    review.sort_by_key(|(strong, score, _)| std::cmp::Reverse((*strong, *score)));
+    eprintln!(
+        "Rust AST 复杂度待复核 {} 处，仅报告前 10 处（估算，不含宏展开）",
+        review.len()
+    );
+    for (strong, _, record) in review.into_iter().take(10) {
+        let c = &record.complexity;
+        let level = if strong { "强警告" } else { "提示" };
+        eprintln!(
+            "{level}：{}:{} {} 圈复杂度 {} 认知复杂度 {} 嵌套 {} 参数 {}",
+            record.path,
+            record.start_line,
+            record.symbol,
+            c.paths,
+            c.cognitive,
+            c.depth,
+            c.parameters
+        );
     }
 }
 
@@ -139,8 +183,8 @@ pub(crate) fn parse_policy(raw: &Table, errors: &mut Vec<String>) -> Option<Func
     let private_max_lines = positive(raw, "private_max_lines", errors)?;
     let orchestration_max_lines = positive(raw, "orchestration_max_lines", errors)?;
     let max_exception_days = positive(raw, "max_exception_days", errors)?;
-    if orchestration_max_lines > private_max_lines || private_max_lines > public_max_lines {
-        errors.push("函数长度上限必须满足 orchestration <= private <= public".into());
+    if orchestration_max_lines > public_max_lines || private_max_lines > public_max_lines {
+        errors.push("函数长度上限必须满足 orchestration、private 均 <= public".into());
     }
     let orchestrations = parse_rules(
         raw.get("orchestrations"),
@@ -403,13 +447,26 @@ pub(crate) fn validate_functions(
             continue;
         }
         checked += 1;
-        let (limit, category) = if orchestration_keys.contains(&key) {
-            (policy.orchestration_max_lines, "编排函数")
+        let (hint, strong, limit, category) = if orchestration_keys.contains(&key) {
+            (80, 120, policy.orchestration_max_lines, "编排函数")
+        } else if record.test {
+            (150, 250, 400, "测试函数")
         } else if record.private {
-            (policy.private_max_lines, "private helper")
+            (80, 120, policy.private_max_lines, "private helper")
         } else {
-            (policy.public_max_lines, "普通函数")
+            (100, 150, policy.public_max_lines, "普通函数")
         };
+        if record.lines >= hint && record.lines <= limit {
+            let level = if record.lines >= strong {
+                "强警告"
+            } else {
+                "提示"
+            };
+            eprintln!(
+                "{level}：{category} {}:{} {}（{}/{limit} 行）",
+                record.path, record.start_line, record.symbol, record.lines
+            );
+        }
         if record.lines > limit {
             errors.push(format!(
                 "{category}超过 {limit} 行：{}:{} {}（{} 行）",

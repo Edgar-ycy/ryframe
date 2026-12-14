@@ -196,6 +196,12 @@ fn check_integration_files(root: &Path, test_root: &Path, limit: usize, errors: 
                         "集成测试文件超过 {limit} 行: {}（{lines} 行）",
                         relative.to_string_lossy().replace('\\', "/")
                     ));
+                } else if lines >= 1000 {
+                    let level = if lines >= 1600 { "强警告" } else { "提示" };
+                    eprintln!(
+                        "{level}：集成测试 {}（{lines}/{limit} 行）",
+                        relative.display()
+                    );
                 }
             }
         }

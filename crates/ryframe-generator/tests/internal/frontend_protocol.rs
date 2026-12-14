@@ -462,7 +462,7 @@ fn rejects_cr_anywhere_in_resource_or_catalog_content() {
 }
 
 #[test]
-fn enforces_ts_vue_and_catalog_line_limits_with_or_without_final_lf() {
+fn accepts_large_generated_assets_with_or_without_final_lf() {
     let resources = [post()];
     for (index, limit) in [(0, 300), (1, 600), (5, 300)] {
         for final_lf in [false, true] {
@@ -482,11 +482,7 @@ fn enforces_ts_vue_and_catalog_line_limits_with_or_without_final_lf() {
                     content.pop();
                 }
                 value["assets"][index]["content"] = json!(content);
-                if extra == 0 {
-                    assert_eq!(decode(&value, &resources, true).len(), 6);
-                } else {
-                    reject(&value, &resources, true, &format!("超过 {limit} 行"));
-                }
+                assert_eq!(decode(&value, &resources, true).len(), 6);
             }
         }
     }

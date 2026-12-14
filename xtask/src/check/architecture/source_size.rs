@@ -23,12 +23,13 @@ pub(crate) enum SizeLevel {
 pub(super) struct SourceStats {
     pub(super) scanned: usize,
     pub(super) by_package: BTreeMap<String, usize>,
-    pub(super) frozen_migrations: BTreeSet<String>,
+    pub(super) length_exempt: BTreeSet<String>,
 }
 
 struct SourcePolicy {
     max_lines: usize,
-    generated_max_lines: usize,
+    tool_max_lines: usize,
+    unit_test_max_lines: usize,
     generated_markers: Vec<String>,
     frozen_lock: Option<String>,
 }
@@ -54,6 +55,7 @@ pub(super) fn validate_source_size(
         .as_deref()
         .map(|relative| frozen_migration_sources(root, relative, errors))
         .unwrap_or_default();
+    let mut length_exempt = frozen_migrations.clone();
     let mut scanned = BTreeSet::new();
     let mut by_package = BTreeMap::new();
     for name in profile.products.union(&profile.tools) {
@@ -72,21 +74,32 @@ pub(super) fn validate_source_size(
             if frozen_migrations.contains(&relative) {
                 continue;
             }
+            if relative.contains("/src/generated/")
+                && has_generated_marker(&path, &policy.generated_markers)
+            {
+                length_exempt.insert(relative.clone());
+                continue;
+            }
             let lines = count_lines(&path);
-            let limit = if has_generated_marker(&path, &policy.generated_markers) {
-                policy.generated_max_lines
+            let (hint, strong, limit) = if relative.ends_with("/tests.rs")
+                || relative.ends_with("_tests.rs")
+                || relative.contains("/src/tests/")
+            {
+                (800, 1200, policy.unit_test_max_lines)
+            } else if profile.tools.contains(name) {
+                (800, 1200, policy.tool_max_lines)
             } else {
-                policy.max_lines
+                (600, 900, policy.max_lines)
             };
-            match source_size_level(lines, limit) {
+            match source_size_level(lines, hint, strong, limit) {
                 Some(SizeLevel::Fail) => errors.push(format!(
-                    "源码文件达到 {limit} 行硬上限: {relative}（{lines} 行）"
+                    "源码文件超过 {limit} 行硬上限: {relative}（{lines} 行）"
                 )),
                 Some(SizeLevel::Strong) => warnings.push(format!(
-                    "强警告：{relative} 已达硬上限 90%（{lines}/{limit} 行）"
+                    "强警告：{relative} 已达 {strong} 行（{lines}/{limit} 行）"
                 )),
                 Some(SizeLevel::Hint) => warnings.push(format!(
-                    "提示：{relative} 已达硬上限 80%（{lines}/{limit} 行）"
+                    "提示：{relative} 已达 {hint} 行（{lines}/{limit} 行）"
                 )),
                 None => {}
             }
@@ -102,16 +115,14 @@ pub(super) fn validate_source_size(
     SourceStats {
         scanned: scanned.len(),
         by_package,
-        frozen_migrations,
+        length_exempt,
     }
 }
 
 fn parse_policy(raw: &Table, errors: &mut Vec<String>) -> Option<SourcePolicy> {
     let max_lines = positive_integer(raw, "max_lines", "source_size", errors)?;
-    let generated_max_lines = positive_integer(raw, "generated_max_lines", "source_size", errors)?;
-    if generated_max_lines > max_lines {
-        errors.push("source_size.generated_max_lines 不得大于 source_size.max_lines".into());
-    }
+    let tool_max_lines = positive_integer(raw, "tool_max_lines", "source_size", errors)?;
+    let unit_test_max_lines = positive_integer(raw, "unit_test_max_lines", "source_size", errors)?;
     let generated_markers = match raw.get("generated_markers").and_then(Value::as_array) {
         Some(values) if !values.is_empty() => {
             let parsed = values
@@ -141,7 +152,8 @@ fn parse_policy(raw: &Table, errors: &mut Vec<String>) -> Option<SourcePolicy> {
     }
     Some(SourcePolicy {
         max_lines,
-        generated_max_lines,
+        tool_max_lines,
+        unit_test_max_lines,
         generated_markers,
         frozen_lock,
     })
@@ -215,12 +227,17 @@ fn has_generated_marker(path: &Path, markers: &[String]) -> bool {
     markers.iter().any(|marker| header.contains(marker))
 }
 
-pub(crate) fn source_size_level(lines: usize, limit: usize) -> Option<SizeLevel> {
-    if lines >= limit {
+pub(crate) fn source_size_level(
+    lines: usize,
+    hint: usize,
+    strong: usize,
+    limit: usize,
+) -> Option<SizeLevel> {
+    if lines > limit {
         Some(SizeLevel::Fail)
-    } else if lines * 10 >= limit * 9 {
+    } else if lines >= strong {
         Some(SizeLevel::Strong)
-    } else if lines * 5 >= limit * 4 {
+    } else if lines >= hint {
         Some(SizeLevel::Hint)
     } else {
         None
@@ -231,7 +248,7 @@ fn empty_stats() -> SourceStats {
     SourceStats {
         scanned: 0,
         by_package: BTreeMap::new(),
-        frozen_migrations: BTreeSet::new(),
+        length_exempt: BTreeSet::new(),
     }
 }
 

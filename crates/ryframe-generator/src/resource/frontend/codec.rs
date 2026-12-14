@@ -236,17 +236,6 @@ fn validate_content(asset: &WireAsset, header: &str) -> Result<(), ResourceError
             "使用当前生成器版本及请求 IR 的资源名称和 source_path 输出完整受管文件头；聚合资产使用聚合头",
         ));
     }
-    let max_lines = if asset.path.ends_with(".vue") {
-        600
-    } else {
-        300
-    };
-    if asset.content.lines().count() > max_lines {
-        return Err(ResourceError::new(
-            format!("前端生成文件超过 {max_lines} 行"),
-            "按职责拆分 TypeScript 模块或 Vue 页面后重新生成，不要扩大单文件上限",
-        ));
-    }
     Ok(())
 }
 

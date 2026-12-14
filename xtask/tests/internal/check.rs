@@ -888,10 +888,8 @@ fn workspace_change_surface_policy_is_valid_and_versioned() {
     let policy = load_change_surface_policy(&super::workspace::root_dir()).unwrap();
     assert!(!policy.central_hotspots.is_empty());
     assert_eq!(policy.warning_budgets.backend_handwritten_product, 7);
-    assert_eq!(policy.soft_source_size.warning_percent, 80);
-    assert_eq!(policy.soft_source_size.attention_percent, 90);
-    assert_eq!(policy.soft_source_size.backend_rust_hard_limit, 600);
-    assert_eq!(policy.soft_source_size.frontend_sfc_hard_limit, 600);
+    assert_eq!(policy.soft_source_size.backend_rust, [600, 900, 1200]);
+    assert_eq!(policy.soft_source_size.frontend_sfc, [600, 900, 1200]);
     assert!(
         policy
             .full_invalidation_reason(RepositoryKind::Backend, "Cargo.toml")
@@ -935,11 +933,11 @@ fn change_surface_warns_only_for_changed_files_over_soft_size_limits() {
     let frontend = root.join("frontend");
     fs::create_dir_all(backend.join("xtask/src")).unwrap();
     fs::create_dir_all(frontend.join("src/views/demo")).unwrap();
-    fs::write(backend.join("xtask/src/large.rs"), "line\n".repeat(480)).unwrap();
-    fs::write(backend.join("xtask/src/small.rs"), "line\n".repeat(479)).unwrap();
+    fs::write(backend.join("xtask/src/large.rs"), "line\n".repeat(800)).unwrap();
+    fs::write(backend.join("xtask/src/small.rs"), "line\n".repeat(799)).unwrap();
     fs::write(
         frontend.join("src/views/demo/useLarge.ts"),
-        "line\n".repeat(270),
+        "line\n".repeat(450),
     )
     .unwrap();
     fs::write(
@@ -965,8 +963,8 @@ fn change_surface_warns_only_for_changed_files_over_soft_size_limits() {
     .unwrap();
     assert_eq!(report.warnings.len(), 2);
     let warnings = report.warnings.join("\n");
-    assert!(warnings.contains("large.rs") && warnings.contains("80%"));
-    assert!(warnings.contains("useLarge.ts") && warnings.contains("90%"));
+    assert!(warnings.contains("large.rs") && warnings.contains("提醒"));
+    assert!(warnings.contains("useLarge.ts") && warnings.contains("高关注"));
     assert!(!warnings.contains("small.rs"));
     assert!(!warnings.contains("ignored.vue"));
     fs::remove_dir_all(root).unwrap();

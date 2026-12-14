@@ -79,7 +79,7 @@ pub(crate) fn run(root: &Path, base_sha: Option<&str>) -> Result<()> {
             &sources,
             &templates,
             &policy.function_size,
-            &source_stats.frozen_migrations,
+            &source_stats.length_exempt,
             base_sha,
             &mut errors,
         );
@@ -111,7 +111,7 @@ pub(crate) fn run(root: &Path, base_sha: Option<&str>) -> Result<()> {
         .join(", ");
     println!("Declared architecture profiles are valid ({summaries}).");
     println!(
-        "Workspace source-size coverage passed (crates={scanned_by_package}, files={scanned}, max_lines={}).",
+        "Workspace source-size coverage passed (crates={scanned_by_package}, files={scanned}, product_max_lines={}).",
         policy
             .source_size
             .get("max_lines")
@@ -128,14 +128,14 @@ pub(crate) fn run(root: &Path, base_sha: Option<&str>) -> Result<()> {
         "Async port interface gate passed (source_files={async_port_sources}, violations={async_port_violations})."
     );
     println!(
-        "Rust function-size AST gate passed (mode={}, functions={}, frozen_functions={}, violations={}).",
+        "Rust function-size AST gate passed (mode={}, functions={}, length_exempt_functions={}, violations={}).",
         policy
             .function_size
             .get("mode")
             .and_then(toml::Value::as_str)
             .unwrap_or(""),
         ast_stats.checked_functions,
-        ast_stats.excluded_frozen_functions,
+        ast_stats.length_exempt_functions,
         ast_stats.function_violations
     );
     println!(

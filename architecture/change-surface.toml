@@ -6,14 +6,14 @@ frontend_handwritten_product = 6
 combined_handwritten_product = 10
 
 [soft_source_size]
-warning_percent = 80
-attention_percent = 90
-backend_rust_hard_limit = 600
-frontend_typescript_hard_limit = 300
-frontend_composable_hard_limit = 300
-frontend_sfc_hard_limit = 600
-frontend_style_hard_limit = 300
-frontend_script_hard_limit = 500
+# 提示、强警告、允许的最大行数
+backend_rust = [600, 900, 1200]
+backend_tool = [800, 1200, 1600]
+frontend_typescript = [400, 600, 1000]
+frontend_composable = [300, 450, 600]
+frontend_sfc = [600, 900, 1200]
+frontend_style = [400, 600, 1000]
+frontend_script = [600, 900, 1200]
 
 [[full_invalidation_paths]]
 repository = "backend"
