@@ -434,6 +434,42 @@ fn assert_only_first_object_is_usable(fixture: &Fixture) {
 }
 
 #[test]
+fn changed_shared_schema_blocks_both_selections_and_full_observation_before_transport() -> Result<()>
+{
+    use crate::recovery::clone::native::export::frozen::GlobalProofs;
+
+    let mut fixture = Fixture::new(2);
+    let schema = fixture.export_root.join("schema-before.json");
+    fs::write(&schema, b"original")?;
+    let hash = digest::file(&schema)?;
+    fixture.proof_files[manifest::path_text(&schema, "共享证明")?] =
+        json!({"bytes":hash.bytes,"sha256":hash.sha256});
+    let mock = Mock::default();
+    let mut port = ObjectPort::new(fixture.inputs(), &mock)?;
+    let rejected = std::sync::atomic::AtomicBool::new(false);
+    let check = || {
+        GlobalProofs::for_object_test(&fixture.export_root, &schema, &fixture.proof_files)
+            .and_then(|global| global.checkpoint())
+            .inspect_err(|_| {
+                rejected.store(true, Ordering::SeqCst);
+            })
+    };
+    check()?;
+    fs::write(&schema, b"modified")?;
+    assert!(check().is_err());
+    assert!(rejected.swap(false, Ordering::SeqCst));
+    for index in 0..2 {
+        assert!(port.observe(&[&fixture.step(index)], &check).is_err());
+        assert!(rejected.swap(false, Ordering::SeqCst));
+    }
+    assert!(port.verify_source(&check, &|| Ok(())).is_err());
+    assert!(rejected.load(Ordering::SeqCst));
+    assert_eq!(mock.requests.load(Ordering::SeqCst), 0);
+    assert!(port.latest.is_empty());
+    Ok(())
+}
+
+#[test]
 fn source_head_rechecks_selected_proofs_before_target_and_all_proofs_at_completion() {
     for changed in [0, 1] {
         let fixture = Fixture::new(2);
@@ -462,6 +498,7 @@ fn source_head_rechecks_selected_proofs_before_target_and_all_proofs_at_completi
             );
         } else {
             let observed = observed.unwrap();
+            assert_eq!(observed.evidence.0[0].source_receipt["remote_writes"], 0);
             port.check_observation(&observed.images, &observed.evidence)
                 .unwrap();
             require_complete_batch_requests(&mock.calls.lock().unwrap(), &[first]);

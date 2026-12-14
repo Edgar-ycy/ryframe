@@ -97,6 +97,26 @@ mod tests {
     use serde_json::json;
     use std::fs;
 
+    impl GlobalProofs {
+        pub(in crate::recovery::clone::native) fn for_object_test(
+            root: &Path,
+            schema: &Path,
+            proofs: &Value,
+        ) -> Result<Self> {
+            let paths = document::object(proofs, "测试证明集合")?
+                .keys()
+                .map(PathBuf::from)
+                .collect();
+            Self::bind(
+                root,
+                BTreeSet::from([schema.to_owned()]),
+                &paths,
+                proofs,
+                vec![],
+            )
+        }
+    }
+
     #[test]
     fn global_copy_proofs_require_complete_keys_without_reading_unselected_objects() {
         let dir = tempfile::tempdir().unwrap();
