@@ -19,6 +19,23 @@ pub(super) fn read_text(path: &Path, label: &str, errors: &mut Vec<String>) -> S
     }
 }
 
+pub(super) fn required_lines(
+    root: &Path,
+    relative: &Path,
+    errors: &mut Vec<String>,
+) -> Option<usize> {
+    match fs::read_to_string(root.join(relative)) {
+        Ok(source) => Some(source.lines().count()),
+        Err(error) => {
+            errors.push(format!(
+                "无法读取规模检查输入 {}：{error}",
+                display_relative(relative)
+            ));
+            None
+        }
+    }
+}
+
 pub(super) fn collect_files(
     root: &Path,
     directory: &Path,
@@ -119,4 +136,32 @@ pub(super) fn command_stdout(
 
 pub(super) fn is_rust_file(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "rs")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn required_size_input_distinguishes_empty_missing_and_invalid_text() {
+        let root = std::env::temp_dir().join(format!("ryframe-size-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let relative = Path::new("sample.rs");
+        let path = root.join(relative);
+        let mut errors = Vec::new();
+        assert_eq!(required_lines(&root, relative, &mut errors), None);
+        fs::write(&path, [0xff]).unwrap();
+        assert_eq!(required_lines(&root, relative, &mut errors), None);
+        fs::write(&path, "").unwrap();
+        assert_eq!(required_lines(&root, relative, &mut errors), Some(0));
+        fs::write(&path, "a\r\n\r\n").unwrap();
+        assert_eq!(required_lines(&root, relative, &mut errors), Some(2));
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(&root).unwrap();
+        assert_eq!(errors.len(), 2);
+        for error in errors {
+            assert!(error.contains("sample.rs"));
+            assert!(!error.contains(&*root.to_string_lossy()));
+        }
+    }
 }
