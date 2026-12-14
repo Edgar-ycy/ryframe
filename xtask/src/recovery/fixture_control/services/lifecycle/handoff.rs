@@ -62,7 +62,7 @@ pub(super) fn run(
                 };
                 new_output(context, output)?;
                 stable(runtime)?;
-                let proof = transfer(runtime, &storage, &markers, stable)?;
+                let proof = transfer(runtime, &storage, &markers, stable, observation::closed)?;
                 let evidence = output.join("rustfs-stopped.json");
                 json_io::write_new(&evidence, &proof)?;
                 result(
@@ -118,6 +118,7 @@ fn transfer(
     services: &Value,
     markers: &Value,
     stable: impl Fn(&mut dyn Runtime) -> Result<()>,
+    closed: impl FnOnce(&Value) -> Result<()>,
 ) -> Result<Value> {
     let redis = || {
         json!({"request":services["requests"]["redis"],
@@ -128,7 +129,7 @@ fn transfer(
     let tree = &services["tree"];
     let terminated = runtime.call("tree-stop", json!({"tree":tree,"crash":false}))?;
     check(terminated == true, "RustFS 移交未取得原运行树的停止结果")?;
-    observation::closed(&services["requests"]["rustfs"])?;
+    closed(&services["requests"]["rustfs"])?;
     let completion = runtime.call("completion", json!({"tree":tree}))?;
     let after = runtime.call("cache-handoff-markers", redis())?;
     check(before == after, "RustFS 移交期间原 Redis 代次或标记变化")?;
@@ -183,26 +184,27 @@ pub(super) fn observe_retired(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
+    use std::cell::RefCell;
 
-    struct Fixture {
-        sockets: Option<[TcpListener; 2]>,
-        calls: Vec<String>,
+    struct Fixture<'a> {
+        stopped: bool,
+        calls: &'a RefCell<Vec<String>>,
         fail_before: bool,
         drift: bool,
     }
 
-    impl Runtime for Fixture {
+    impl Runtime for Fixture<'_> {
         fn call(&mut self, operation: &str, arguments: Value) -> Result<Value> {
-            self.calls.push(operation.to_owned());
+            self.calls.borrow_mut().push(operation.to_owned());
             match operation {
                 "cache-handoff-markers" => {
                     check(
-                        arguments["markers"] == json!({"fixed":true}),
+                        arguments
+                            == json!({"request":{"scope":"same"},"runtime":{"generation":1},"markers":{"fixed":true}}),
                         "标记合同变化",
                     )?;
                     check(!self.fail_before, "测试：标记读取失败")?;
-                    Ok(json!({"run_id": if self.drift && self.sockets.is_none() {
+                    Ok(json!({"run_id": if self.drift && self.stopped {
                         "other"
                     } else {
                         "original"
@@ -213,10 +215,13 @@ mod tests {
                         arguments == json!({"tree":{"original":true},"crash":false}),
                         "停止树变化",
                     )?;
-                    self.sockets.take();
+                    self.stopped = true;
                     Ok(json!(true))
                 }
-                "completion" => Ok(json!({"status":"stopped"})),
+                "completion" => {
+                    assert_eq!(arguments, json!({"tree":{"original":true}}));
+                    Ok(json!({"status":"stopped"}))
+                }
                 _ => panic!("移交调用了额外原语 {operation}"),
             }
         }
@@ -230,31 +235,58 @@ mod tests {
 
     #[test]
     fn handoff_stops_only_rustfs_and_requires_the_same_redis_generation() {
-        for (fail_before, drift) in [(false, false), (true, false), (false, true)] {
-            let sockets = std::array::from_fn(|_| TcpListener::bind("127.0.0.1:0").unwrap());
-            let [api, console] = sockets
-                .each_ref()
-                .map(|socket| format!("http://{}", socket.local_addr().unwrap()));
-            let services = json!({"tree":{"original":true},
-                "requests":{"rustfs":{"api_url":api,"console_url":console,"data_directory":"same"}}});
+        // 真实监听拒绝由 stopped_receipt_requires_complete_members_and_closed_ports 逐端口覆盖。
+        // 此处只验证移交顺序，不在释放临时端口后再竞争绑定。
+        let request = json!({"api_url":"http://127.0.0.1:21001",
+            "console_url":"http://127.0.0.1:21002","data_directory":"same"});
+        let services = json!({"tree":{"original":true},"runtime":{"generation":1},
+            "requests":{"rustfs":request,"redis":{"scope":"same"}}});
+        for (fail_before, drift, occupied) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let calls = RefCell::new(Vec::new());
             let mut fixture = Fixture {
-                sockets: Some(sockets),
-                calls: Vec::new(),
+                stopped: false,
+                calls: &calls,
                 fail_before,
                 drift,
             };
-            let result = transfer(&mut fixture, &services, &json!({"fixed":true}), |_| Ok(()));
+            let result = transfer(
+                &mut fixture,
+                &services,
+                &json!({"fixed":true}),
+                |_| Ok(()),
+                |actual| {
+                    assert_eq!(actual, &request);
+                    calls.borrow_mut().push("ports-closed".to_owned());
+                    check(!occupied, "测试：双端口未全部关闭")
+                },
+            );
+            let calls = calls.borrow();
             if fail_before {
                 assert!(result.is_err());
-                assert_eq!(fixture.calls, ["cache-handoff-markers"]);
-                assert!(fixture.sockets.is_some());
+                assert_eq!(calls.as_slice(), ["cache-handoff-markers"]);
+                assert!(!fixture.stopped);
+                continue;
+            }
+            assert!(fixture.stopped);
+            if occupied {
+                assert_eq!(result.unwrap_err().to_string(), "测试：双端口未全部关闭");
+                assert_eq!(
+                    calls.as_slice(),
+                    ["cache-handoff-markers", "tree-stop", "ports-closed"]
+                );
                 continue;
             }
             assert_eq!(
-                fixture.calls,
+                calls.as_slice(),
                 [
                     "cache-handoff-markers",
                     "tree-stop",
+                    "ports-closed",
                     "completion",
                     "cache-handoff-markers"
                 ]
