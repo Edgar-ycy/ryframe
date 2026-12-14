@@ -54,7 +54,7 @@ pub(crate) fn validate(backend: &Path, value: &Value, predecessor: &Value) -> Re
         return Err("只有正式候选侧 fresh 请求必须绑定原候选关系".into());
     }
     if candidate {
-        common_candidate_binding(backend, &value["candidate_relationship"])?;
+        common_candidate_binding(backend, &value["candidate_relationship"], descriptor)?;
     }
     request::target(backend, &value["target"], selected)?;
     request::tools(&value["tools"], &review)?;
@@ -63,14 +63,36 @@ pub(crate) fn validate(backend: &Path, value: &Value, predecessor: &Value) -> Re
     Ok(json!({"review":review,"selected":selected}))
 }
 
-fn common_candidate_binding(backend: &Path, descriptor: &Value) -> Result<()> {
+fn common_candidate_binding(backend: &Path, descriptor: &Value, review: &Value) -> Result<()> {
     json_io::exact(descriptor, &["path", "bytes", "sha256"], "正式候选关系绑定")?;
     let path = bound(backend, descriptor)?;
     let value = read(backend, &path)?;
-    if !super::super::cache::binding::source::relationship::is_candidate(&value) {
-        return Err("fresh 正式候选请求须绑定正式候选关系".into());
+    validate_candidate_relation(value, review)
+}
+
+// 此处核对请求和关系的静态绑定。签发、准备和初始化仍由 admit_candidate_target 重建完整来源。
+fn validate_candidate_relation(mut value: Value, review: &Value) -> Result<()> {
+    use super::super::cache::binding::source::relationship;
+    if relationship::is_candidate(&value) {
+        return Ok(());
     }
-    Ok(())
+    if !relationship::is_direct(&value)
+        || value["format_version"] != 1
+        || value["review"] != *review
+        || value["source_export"]["kind"] != super::super::export::candidate_direct::IDENTIFICATION
+        || value["remote_writes"] != 0
+        || value["restore_qualified"] != false
+    {
+        return Err("fresh 正式候选请求须绑定同一审阅的正式候选关系".into());
+    }
+    let recorded = value
+        .as_object_mut()
+        .and_then(|body| body.remove("relationship_sha256"))
+        .ok_or("缺少候选直建关系摘要")?;
+    check(
+        recorded == digest::plan_hash(&value)?,
+        "候选直建关系摘要不匹配",
+    )
 }
 
 pub(super) fn binaries(backend: &Path, value: &Value) -> Result<Value> {
@@ -190,4 +212,41 @@ pub(super) fn diagnostic(reason: &str) -> Option<&'static str> {
         _ => return None,
     };
     Some(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_candidate_binding_checks_direct_review_export_and_digest() -> Result<()> {
+        let review = json!({"path":"ready.json","canonical_sha256":"review"});
+        let mut direct = json!({"kind":"ryframe-candidate-direct-relationship","format_version":1,
+            "review":review,"source_export":{"kind":"restore-candidate-direct-source-export"},
+            "remote_writes":0,"restore_qualified":false});
+        direct["relationship_sha256"] = json!(digest::plan_hash(&direct)?);
+        validate_candidate_relation(direct.clone(), &review)?;
+        assert!(validate_candidate_relation(direct.clone(), &json!({"path":"other"})).is_err());
+        for (path, changed) in [
+            ("/kind", json!("devex-clone-seed-review-successor")),
+            ("/source_export/kind", json!("wrong")),
+            ("/remote_writes", json!(1)),
+            ("/restore_qualified", json!(true)),
+        ] {
+            let mut invalid = direct.clone();
+            *invalid.pointer_mut(path).unwrap() = changed;
+            invalid
+                .as_object_mut()
+                .unwrap()
+                .remove("relationship_sha256");
+            invalid["relationship_sha256"] = json!(digest::plan_hash(&invalid)?);
+            assert!(
+                validate_candidate_relation(invalid, &review).is_err(),
+                "{path}"
+            );
+        }
+        direct["relationship_sha256"] = json!("changed");
+        assert!(validate_candidate_relation(direct, &review).is_err());
+        Ok(())
+    }
 }
