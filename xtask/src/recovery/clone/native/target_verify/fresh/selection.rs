@@ -35,6 +35,12 @@ pub(crate) fn transition(
     };
     let manifest = document::read(&run.join("manifest.json"))?;
     let fixture = manifest["kind"] == "reference-fixture-service-run";
+    if fixture
+        && let Some(selected) =
+            super::super::candidate_storage::select(backend, run, request, true)?
+    {
+        return Ok((selected, None));
+    }
     let (runtime, cache) = if fixture {
         let result = query::dispatch(
             backend,
@@ -203,14 +209,24 @@ pub(crate) fn history(backend: &Path, target: &Path, request: &Value) -> Result<
         if matches.len() != 1 {
             return Err("固定请求存储没有唯一夹具谱系锚点".into());
         }
-        for item in values.iter().skip(matches[0]) {
-            push(
-                &mut result,
-                Selected {
-                    value: item["value"].clone(),
-                    runtime: non_null(&item["runtime"]),
-                },
-            );
+        if let Some(selected) =
+            super::super::candidate_storage::select(backend, &run, request, false)?
+        {
+            if values.len() != 1 {
+                return Err("候选接续要求唯一首代存储".into());
+            }
+            result.clear();
+            result.push(selected);
+        } else {
+            for item in values.iter().skip(matches[0]) {
+                push(
+                    &mut result,
+                    Selected {
+                        value: item["value"].clone(),
+                        runtime: non_null(&item["runtime"]),
+                    },
+                );
+            }
         }
     } else {
         if reads::history::is_active() {

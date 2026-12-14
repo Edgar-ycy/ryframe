@@ -81,12 +81,14 @@ impl Registration {
                 .to_owned()
                 .into());
         }
-        let active = if availability["active_generation"]["kind"] == "initial" {
+        let request = common::read_bound(&self.backend, &self.value["request"], "fresh 请求")?;
+        let active = if availability["active_generation"]["kind"] == "initial"
+            && request.get("candidate_relationship").is_none()
+        {
             None
         } else {
             Some(self.storage.as_path())
         };
-        let request = common::read_bound(&self.backend, &self.value["request"], "fresh 请求")?;
         crate::recovery::fixture_control::request::admit_candidate_target(
             &self.backend,
             &request,

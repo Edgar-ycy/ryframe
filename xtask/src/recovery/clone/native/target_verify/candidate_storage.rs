@@ -1,0 +1,173 @@
+//! 正式候选沿用首代请求，仅从已封口的同账本导出选择单独接续的 RustFS。
+use super::super::{
+    cache::binding::source::relationship,
+    export::candidate_direct,
+    lifecycle::{lock::owner_observation, state},
+    resources::common,
+};
+use super::{fresh::selection::Selected, resume_runtime::storage_projection};
+use crate::Result;
+use serde_json::{Value, json};
+use std::path::Path;
+
+pub(in crate::recovery) fn select(
+    backend: &Path,
+    run: &Path,
+    request: &Value,
+    live: bool,
+) -> Result<Option<Selected>> {
+    let Some(descriptor) = request.get("candidate_relationship") else {
+        return Ok(None);
+    };
+    let relation = common::read_bound(backend, descriptor, "候选目标关系")?;
+    if !relationship::is_direct(&relation) {
+        return Ok(None);
+    }
+    let source = &relation["source_export"];
+    let binding = &source["result"];
+    let file = common::bound_file(backend, binding, "候选目标原导出")?;
+    let root = run.join("candidate-source-export");
+    let resumed = root.join("resumed");
+    let published = common::read_bound(backend, binding, "候选已发布导出")?;
+    if file == state::result_path(&root, 1) && published.get("continuation").is_none() {
+        return Ok(None);
+    }
+    if file != state::result_path(&resumed, 1) || owner_observation(&resumed)?.is_some() {
+        return Err("候选后继必须绑定原服务账本中已释放锁的接续结果".into());
+    }
+    // 签发和登记时已重建完整关系，此处复核同一结果、唯一完成阶段及其原始停止证明。
+    let state_binding = common::binding(&resumed.join("state.json"))?;
+    let ledger = state::load(&resumed, true)?;
+    let [entry] = state::attempts(&ledger)? else {
+        return Err("候选接续只能有一次导出".into());
+    };
+    let intent = common::read_bound(backend, &published["intent"], "候选接续导出意图")?;
+    if common::bound_file(backend, &published["intent"], "候选导出意图")?
+        != root.join("resume.intent.json")
+    {
+        return Err("候选接续意图不属于原服务账本".into());
+    }
+    let snapshot = &intent["snapshot"];
+    let lineage = &published["continuation"];
+    let original = &snapshot["storage"];
+    require_origin(request, &relation, &published, entry, &intent)?;
+    let stop = common::read_bound(backend, &snapshot["stop"], "接续原停止结果")?;
+    let admission = common::read_bound(backend, &stop["candidate_admission"], "候选源准入")?;
+    if admission["admission"]["review"] != request["review"] {
+        return Err("候选接续与原停止结果的审阅不一致".into());
+    }
+    let proof = candidate_direct::Continuation::open(backend, &root, &lineage["result"])?;
+    if proof.binding() != lineage {
+        return Err("候选已发布血缘与原事故、存储后继不一致".into());
+    }
+    let mut runtime = proof.target_runtime(backend, run, &snapshot["stop"], original, live)?;
+    runtime["storage"] = storage_projection(&lineage["storage"]);
+    let value = json!({"rustfs":runtime["storage"],"redis":original["redis"]});
+    for bound in [
+        descriptor,
+        binding,
+        &published["intent"],
+        &snapshot["stop"],
+        &state_binding,
+    ] {
+        common::bound_file(backend, bound, "候选存储选择原件")?;
+    }
+    if owner_observation(&resumed)?.is_some() {
+        return Err("接续结果核验期间再次出现控制锁".into());
+    }
+    Ok(Some(Selected {
+        value,
+        runtime: Some(runtime),
+    }))
+}
+
+fn require_origin(
+    request: &Value,
+    relation: &Value,
+    published: &Value,
+    entry: &Value,
+    intent: &Value,
+) -> Result<()> {
+    let snapshot = &intent["snapshot"];
+    let source = &relation["source_export"];
+    let original = &snapshot["storage"];
+    if request["side"] != "candidate"
+        || request["review"] != relation["review"]
+        || published["kind"] != candidate_direct::IDENTIFICATION
+        || entry["stage"] != "export"
+        || entry["mode"] != "candidate-direct-source"
+        || entry["status"] != "passed"
+        || entry["result"] != source["result"]
+        || entry["sources"] != intent["execution_source"]
+        || !published["continuation"].is_object()
+        || published["continuation"] != entry["sources"]["continuation"]
+        || published["source_generation"] != source["source_generation"]
+        || snapshot["stop"] != published["source_generation"]
+        || request["storage"]
+            != json!({"rustfs":storage_projection(&original["rustfs"]),"redis":original["redis"]})
+    {
+        return Err("候选接续未绑定原请求、首代存储和唯一同代成功结果".into());
+    }
+    Ok(())
+}
+
+pub(super) fn prepared_storage(backend: &Path, target: &Path, request: &Value) -> Result<Value> {
+    if let Some(descriptor) = request.get("candidate_relationship") {
+        let relation = common::read_bound(backend, descriptor, "目标准备原关系")?;
+        if relationship::is_direct(&relation) {
+            let root = target.parent().ok_or("准备目标缺少登记目录")?;
+            let registration = super::json_io::read(&root.join("registration.json"))?;
+            if registration["target_directory"] != json!(target)
+                || common::read_bound(backend, &registration["request"], "原准备请求")? != *request
+            {
+                return Err("候选目标准备与原登记不同".into());
+            }
+            let run = Path::new(super::json_io::text(
+                &registration["storage_run"]["path"],
+                "候选存储目录",
+            )?);
+            if let Some(selected) = select(backend, run, request, false)? {
+                return Ok(selected.value);
+            }
+        }
+    }
+    Ok(request["storage"].clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_storage_requires_the_same_request_stop_and_published_successor() -> Result<()> {
+        let original = json!({"rustfs":{"identity":{"pid":7},"sha256":"old","process_receipt":"process","launch_receipt":"launch","tree":"old-tree"},"redis":{"run_id":"same"}});
+        let request = json!({"side":"candidate","review":"review","storage":{"rustfs":storage_projection(&original["rustfs"]),"redis":original["redis"]}});
+        let relation = json!({"review":"review","source_export":{"result":"published","source_generation":"stop"}});
+        let published = json!({"kind":candidate_direct::IDENTIFICATION,"source_generation":"stop","continuation":{"result":"successor"}});
+        let intent = json!({"snapshot":{"storage":original,"stop":"stop"},"execution_source":{"continuation":published["continuation"]}});
+        let entry = json!({"stage":"export","mode":"candidate-direct-source","status":"passed","result":"published","sources":intent["execution_source"]});
+        require_origin(&request, &relation, &published, &entry, &intent)?;
+        let bound = json!([request, relation, published, entry, intent]);
+        for path in [
+            "/0/side",
+            "/0/storage/redis/run_id",
+            "/0/storage/rustfs/identity/pid",
+            "/1/review",
+            "/1/source_export/result",
+            "/2/source_generation",
+            "/2/continuation/result",
+            "/3/status",
+            "/3/stage",
+            "/4/snapshot/stop",
+            "/4/execution_source/continuation/result",
+        ] {
+            let mut drift = bound.clone();
+            *drift.pointer_mut(path).unwrap() = json!("changed");
+            assert!(
+                require_origin(&drift[0], &drift[1], &drift[2], &drift[3], &drift[4]).is_err(),
+                "{path}"
+            );
+        }
+        Ok(())
+    }
+}

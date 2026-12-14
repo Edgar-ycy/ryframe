@@ -433,6 +433,22 @@ fn disjoint(source: &Value, target: &Value) -> Result<()> {
     Ok(())
 }
 
+pub(in crate::recovery) fn verify_fixture_generation(
+    backend: &Path,
+    run: &Path,
+    request: &Value,
+    generation: &Value,
+    live: bool,
+) -> Result<()> {
+    use crate::recovery::fixture_control::request::uses_export_successor;
+
+    target_verify::storage::arm_fixture_projection(backend, run, &request["storage"])?;
+    if !uses_export_successor(backend, run, request, generation, live)? && live {
+        query::observe_arm_generation(backend, run, generation)?;
+    }
+    Ok(())
+}
+
 fn storage(
     backend: &Path,
     registration: &Value,
@@ -441,14 +457,13 @@ fn storage(
     live: bool,
 ) -> Result<(Value, Value)> {
     if let Some(fixture) = fixture_storage::resolve(backend, registration, None, live)? {
-        let _ = target_verify::storage::arm_fixture_projection(
+        verify_fixture_generation(
             backend,
             &fixture.run,
-            &target["storage"],
+            target,
+            &fixture.binding["generation"],
+            live,
         )?;
-        if live {
-            query::observe_arm_generation(backend, &fixture.run, &fixture.binding["generation"])?;
-        }
         fixture.check(backend)?;
         let state = fixture.state_binding().clone();
         return Ok((fixture.binding, state));

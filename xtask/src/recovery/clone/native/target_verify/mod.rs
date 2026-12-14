@@ -13,6 +13,7 @@ pub(crate) mod authority;
 mod binding;
 mod binding_configuration;
 pub(crate) mod binding_request;
+pub(in crate::recovery) mod candidate_storage;
 mod cli;
 mod creation_plan;
 pub(crate) mod database;

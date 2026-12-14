@@ -65,7 +65,8 @@ pub(crate) fn validate_prepare(
         || prepared["fresh_target_initialized"].as_bool() != Some(false)
         || prepared["controlled_generation_only"].as_bool() != Some(true)
         || prepared["external_writers_discovered"].as_bool() != Some(false)
-        || prepared["generation"]["storage"] != request["storage"]
+        || prepared["generation"]["storage"]
+            != super::super::candidate_storage::prepared_storage(backend, target, request)?
     {
         return Err("prepare 声明、请求摘要或初始存储绑定无效".into());
     }

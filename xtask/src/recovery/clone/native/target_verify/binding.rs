@@ -114,7 +114,7 @@ fn dispatch(backend: &Path, operation: &str, args: &Value) -> Result<Value> {
 
 fn fixture_arm_storage(backend: &Path, args: &Value) -> Result<Value> {
     use super::super::lifecycle::manifest::fixture_storage;
-    use crate::recovery::fixture_control::services::lifecycle::query;
+    use crate::recovery::fixture_control::successor::arm_target::verify_fixture_generation;
 
     json_io::exact(
         args,
@@ -138,15 +138,13 @@ fn fixture_arm_storage(backend: &Path, args: &Value) -> Result<Value> {
         let request = read(backend, &bound(backend, &fresh["request"])?)?;
         let result = (|| {
             super::published::request_binding(backend, &request)?;
-            super::storage::arm_fixture_projection(backend, &fixture.run, &request["storage"])?;
-            if active {
-                query::observe_arm_generation(
-                    backend,
-                    &fixture.run,
-                    &fixture.binding["generation"],
-                )?;
-            }
-            Ok(())
+            verify_fixture_generation(
+                backend,
+                &fixture.run,
+                &request,
+                &fixture.binding["generation"],
+                active,
+            )
         })();
         super::execution::combine(
             result,

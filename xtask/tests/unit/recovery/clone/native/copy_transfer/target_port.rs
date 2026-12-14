@@ -231,3 +231,33 @@ fn reference_fence_checks_the_borrowed_authority_even_when_the_read_fails() {
     assert!(error.contains("原观察失败"));
     assert!(error.contains("目标存储账本变化"));
 }
+
+#[test]
+fn independent_candidate_requires_exact_successor_and_original_redis() -> Result<()> {
+    use history::verify_candidate_generation;
+
+    let initial = json!({"kind":"initial"});
+    let expected = Selected {
+        value: json!({"rustfs":{"identity":{"pid":42}},"redis":{"pid":43,"run_id":"original"}}),
+        runtime: Some(json!({"storage":{"identity":{"pid":42}},"generation":{"sha256":"bound"}})),
+    };
+    verify_candidate_generation(&initial, &expected, &expected, None)?;
+    let restart = json!({"kind":"restart"});
+    assert!(verify_candidate_generation(&restart, &expected, &expected, None).is_err());
+    assert!(
+        verify_candidate_generation(&initial, &expected, &expected, Some(&Value::Null)).is_err()
+    );
+    let mut changed = expected.clone();
+    changed.value["rustfs"]["identity"]["pid"] = json!(41);
+    assert!(verify_candidate_generation(&initial, &expected, &changed, None).is_err());
+    let mut changed = expected.clone();
+    changed.value["redis"]["run_id"] = json!("replacement");
+    assert!(verify_candidate_generation(&initial, &expected, &changed, None).is_err());
+    let mut changed = expected.clone();
+    changed.runtime =
+        Some(json!({"storage":{"identity":{"pid":42}},"generation":{"sha256":"other"}}));
+    assert!(verify_candidate_generation(&initial, &expected, &changed, None).is_err());
+    changed.runtime = None;
+    assert!(verify_candidate_generation(&initial, &expected, &changed, None).is_err());
+    Ok(())
+}

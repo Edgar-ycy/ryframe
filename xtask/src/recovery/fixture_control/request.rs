@@ -68,7 +68,7 @@ fn build(backend: &Path, options: &FixtureRequestOptions) -> Result<Value> {
         &request::SystemSourceObserver,
     )?;
     product.check()?;
-    service.observe(backend)?;
+    service.observe(backend, &run, &value)?;
     if request::execution_backend(
         backend,
         value.get("execution_backend"),
@@ -403,7 +403,11 @@ impl Service {
         })
     }
 
-    fn observe(&self, backend: &Path) -> Result<()> {
+    fn observe(&self, backend: &Path, run: &Path, request: &Value) -> Result<()> {
+        let generation = &self.context["history"]["active_generation"];
+        if uses_export_successor(backend, run, request, generation, true)? {
+            return self.guard(backend);
+        }
         self.observe_with(backend, |registered| {
             query::dispatch(backend, "service-observe", &json!({"services":registered}))
         })
@@ -418,6 +422,10 @@ impl Service {
         if observed != json!({"redis":"running","rustfs":"running","termination":null}) {
             return Err("fresh-target 请求签发时 RustFS 或 Redis 未保持存活".into());
         }
+        self.guard(backend)
+    }
+
+    fn guard(&self, backend: &Path) -> Result<()> {
         query::dispatch(
             backend,
             "service-guard",
@@ -431,6 +439,39 @@ impl Service {
             common::bound_file(backend, descriptor, "当前服务运行收据")?;
         }
         Ok(())
+    }
+}
+
+/// 专项接续只改变现场核验对象，原请求及 ARM 仍使用首代登记。
+pub(in crate::recovery) fn uses_export_successor(
+    backend: &Path,
+    run: &Path,
+    request: &Value,
+    generation: &Value,
+    live: bool,
+) -> Result<bool> {
+    use crate::recovery::clone::native::target_verify::candidate_storage;
+    let selected = candidate_storage::select(backend, run, request, live)?;
+    export_generation(request, generation, selected.is_some())
+}
+
+fn export_generation(request: &Value, generation: &Value, selected: bool) -> Result<bool> {
+    if selected && (request["side"] != "candidate" || generation["kind"] != "initial") {
+        return Err("导出接续只允许绑定候选目标的首代夹具".into());
+    }
+    Ok(selected)
+}
+
+#[test]
+fn export_successor_rejects_non_candidate_and_non_initial_bindings() {
+    let candidate = json!({"side":"candidate"});
+    let initial = json!({"kind":"initial"});
+    let later = json!({"kind":"restart"});
+    assert!(export_generation(&candidate, &initial, true).unwrap());
+    assert!(export_generation(&json!({"side":"seed"}), &initial, true).is_err());
+    for generation in [later, Value::Null] {
+        assert!(export_generation(&candidate, &generation, true).is_err());
+        assert!(!export_generation(&candidate, &generation, false).unwrap());
     }
 }
 

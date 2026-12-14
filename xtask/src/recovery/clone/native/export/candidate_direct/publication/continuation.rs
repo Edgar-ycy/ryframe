@@ -95,6 +95,12 @@ impl Continuation {
     pub(in crate::recovery) fn live(&self, backend: &Path) -> Result<Value> {
         self.held.assert_unchanged()?;
         window(self.cutoff, now_order_key())?;
+        self.verify_live(backend)?;
+        self.held.assert_unchanged()?;
+        Ok(self.storage())
+    }
+
+    fn verify_live(&self, backend: &Path) -> Result<()> {
         if query::verify_lineage(
             backend,
             &self.seed,
@@ -106,8 +112,56 @@ impl Continuation {
         {
             return Err("受管接续期间存储血缘变化".into());
         }
+        Ok(())
+    }
+
+    // 备份已按原库存时间封口。目标阶段只核对其血缘及所需的现场身份。
+    pub(in crate::recovery) fn target_runtime(
+        &self,
+        backend: &Path,
+        seed: &Path,
+        stop: &Value,
+        original: &Value,
+        live: bool,
+    ) -> Result<Value> {
+        self.require_stop(seed, stop, original)?;
         self.held.assert_unchanged()?;
-        Ok(self.storage())
+        self.held.finish(self.read_runtime(backend, live))
+    }
+
+    fn read_runtime(&self, backend: &Path, live: bool) -> Result<Value> {
+        let run = Paths::for_seed(&self.seed).root.join("rustfs-successor");
+        let state_path = run.join("state.json");
+        let request_path = run.join("rustfs").join("request.json");
+        let held = ProtectedInputs::open([state_path.clone(), request_path.clone()])?;
+        let runtime = (|| {
+            if live {
+                self.verify_live(backend)?;
+            }
+            if common::bound_file(backend, &self.lineage["state"], "已验后继阶段")? != state_path
+            {
+                return Err("后继阶段记录与已验血缘不一致".into());
+            }
+            let current = document::read(&state_path)?;
+            let [attempt] = state::attempts(&current)? else {
+                return Err("后继需要唯一的原启动记录".into());
+            };
+            if common::bound_file(backend, &attempt["sources"]["request"], "已验后继请求")?
+                != request_path
+            {
+                return Err("后继请求与已验启动来源不一致".into());
+            }
+            let request = document::read(&request_path)?;
+            Ok(json!({
+                "kind":"candidate-export-successor",
+                "storage":self.lineage["storage"],
+                "data_directory":request["data_directory"],
+                "api_url":request["api_url"],
+                "console_url":request["console_url"],
+                "lineage":self.binding(),
+            }))
+        })();
+        held.finish(runtime)
     }
 
     #[cfg(windows)]
@@ -154,5 +208,68 @@ impl Continuation {
             return Err("原事故已确认范围、SQL 或库存变化".into());
         }
         self.held.assert_unchanged()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn target_keeps_successor_request_and_stop_without_reopening_export_window() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let backend = temp.path().to_owned();
+        let seed = backend.join(".local-tests").join("seed");
+        let run = Paths::for_seed(&seed).root.join("rustfs-successor");
+        let output = run.join("rustfs");
+        std::fs::create_dir_all(&output)?;
+        let path = output.join("request.json");
+        let request = json!({"data_directory":{"path":"volume","device":3,"inode":4},
+            "api_url":"http://127.0.0.1:50101","console_url":"http://127.0.0.1:50102"});
+        document::write_new(&path, &request)?;
+        let state = run.join("state.json");
+        document::write_new(
+            &state,
+            &json!({"attempts":[{"sources":{"request":common::binding(&path)?}}]}),
+        )?;
+        let stop = json!({"id":1});
+        let original = json!({"rustfs":"original","redis":"retained"});
+        let proof = Continuation {
+            seed: seed.clone(),
+            snapshot: json!({"stop":stop,"storage":original}),
+            incident: Value::Null,
+            result: Value::Null,
+            lineage: json!({"state":common::binding(&state)?,"storage":"successor"}),
+            held: ProtectedInputs::open([])?,
+            cutoff: (0, 0),
+        };
+        let read = |live| proof.target_runtime(&backend, &seed, &stop, &original, live);
+        assert_eq!(
+            read(false)?,
+            json!({"kind":"candidate-export-successor","storage":"successor",
+            "data_directory":request["data_directory"],"api_url":request["api_url"],
+            "console_url":request["console_url"],"lineage":proof.binding()})
+        );
+        assert!(
+            proof
+                .live(&backend)
+                .unwrap_err()
+                .to_string()
+                .contains("24 小时")
+        );
+        assert!(read(true).is_err());
+        assert!(
+            proof
+                .target_runtime(&backend, &seed, &json!({"id":2}), &original, false)
+                .is_err()
+        );
+        assert!(
+            proof
+                .target_runtime(&backend, &seed, &stop, &proof.storage(), false)
+                .is_err()
+        );
+        std::fs::write(&path, b"{}")?;
+        assert!(read(false).is_err());
+        Ok(())
     }
 }

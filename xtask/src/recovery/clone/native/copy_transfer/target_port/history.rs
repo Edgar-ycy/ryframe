@@ -8,6 +8,7 @@ use super::super::super::{
     lifecycle::manifest,
     resources::common,
     target_verify::{
+        candidate_storage,
         fresh::{self, selection::Selected},
         guard::Generation,
         published,
@@ -218,7 +219,18 @@ pub(super) fn verify_arm_storage(
             if fixture.state_binding() != &bound.state {
                 return Err("独立 ARM 夹具账本与登记时不同".into());
             }
-            verify_fixture_generation(&fixture.binding["generation"], runtime, cache)?;
+            let generation = &fixture.binding["generation"];
+            let registered = common::read_bound(backend, registration, "独立 ARM 原目标登记")?;
+            let request =
+                common::read_bound(backend, &registered["request"], "独立 ARM 原目标请求")?;
+            // 同一窗口已观察现场，此处由原请求独立重建后继，不能采信调用方提供的替换值。
+            if let Some(expected) =
+                candidate_storage::select(backend, &fixture.run, &request, false)?
+            {
+                verify_candidate_generation(generation, &expected, selected, cache)?;
+            } else {
+                verify_fixture_generation(generation, runtime, cache)?;
+            }
         }
         fixture.check(backend)?;
     } else {
@@ -237,6 +249,22 @@ pub(super) fn verify_arm_storage(
             };
             return Err(reason.into());
         }
+    }
+    Ok(())
+}
+
+pub(super) fn verify_candidate_generation(
+    generation: &Value,
+    expected: &Selected,
+    selected: &Selected,
+    cache: Option<&Value>,
+) -> Result<()> {
+    if generation["kind"] != "initial"
+        || selected.value != expected.value
+        || selected.runtime != expected.runtime
+        || cache.is_some()
+    {
+        return Err("独立 ARM 候选存储不符合首代夹具的 RustFS 后继与原 Redis 登记".into());
     }
     Ok(())
 }
