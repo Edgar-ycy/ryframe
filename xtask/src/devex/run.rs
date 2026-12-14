@@ -109,7 +109,27 @@ pub(super) fn execute(
     }
     execution?;
     cleanup?;
-    let summary = summarize(&session.run_dir)?;
+    let summary = if let Some(input) = &session.runtime_input {
+        let summary = super::completed_runtime(
+            &session.run_dir,
+            options.suite,
+            &options.variant,
+            options.cache_state,
+            options.runs,
+        )?;
+        if summary.run_id != session.run_id
+            || summary.source_fingerprints != session.source_fingerprints
+            || summary
+                .runtime
+                .as_ref()
+                .is_none_or(|metrics| metrics.input_sha256 != input.input_sha256)
+        {
+            return Err("运行时回读来源或负载与本次运行不一致".into());
+        }
+        summary
+    } else {
+        summarize(&session.run_dir)?
+    };
     println!(
         "DevEx 完成：{}（P50 {}，P95 {}）",
         session

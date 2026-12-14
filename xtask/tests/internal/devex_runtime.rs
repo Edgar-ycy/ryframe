@@ -334,6 +334,73 @@ fn homepage_failure_is_counted_once_across_metrics_and_session_failures_block_su
 }
 
 #[test]
+fn completed_runtime_checks_each_original_and_the_entire_warmup_sequence() {
+    for cache in [CacheState::Cold, CacheState::Warm] {
+        let run = super::devex_tests::fake_run("runtime-sequence", "sha256:same", &[100.; 6]);
+        let path = run.join("metadata.json");
+        let mut meta: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        meta["suite"] = json!("runtime-homepage");
+        meta["variant"] = json!("default");
+        meta["cache_state"] = json!(cache);
+        meta["runtime"] = json!({"input_sha256":"a".repeat(64),"concurrency":0});
+        fs::write(path, meta.to_string()).unwrap();
+        let path = run.join("samples.jsonl");
+        let mut rows: Vec<serde_json::Value> = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        if cache == CacheState::Warm {
+            let mut warm = rows[0].clone();
+            warm["sequence"] = json!(0);
+            warm["kind"] = json!("warmup");
+            rows.insert(0, warm);
+        }
+        let metric = json!({"http_429":0,"business_limits":0,"completed":1,"failed":0,"elapsed_ms":100,"p50_ms":10,"p95_ms":20,"p99_ms":30,"throughput":10});
+        let suite = DevexSuite::RuntimeHomepage;
+        for row in &mut rows {
+            let sequence = row["sequence"].as_u64().unwrap() as usize;
+            row["cache_state"] = json!(cache);
+            row["runtime"] = json!({"input_sha256":"a".repeat(64),"cache_state":cache,"network_requests":5,"completed_cycles":1,"failed_cycles":0,"session_failures":0,"peak_resident_memory_bytes":100,"cpu_seconds":1,"peak_database_connections":5,"collector_failures":0,"scenarios":{"navigation":metric,"lcp":metric,"content":metric}});
+            let target = super::devex::sample_target(&run, suite, cache, sequence);
+            fs::create_dir_all(&target).unwrap();
+            let label = if sequence == 0 {
+                "warmup".to_string()
+            } else {
+                format!("sample-{sequence:03}")
+            };
+            fs::write(
+                target.join(format!("runtime-{label}.json")),
+                row["runtime"].to_string(),
+            )
+            .unwrap();
+        }
+        let verify = |samples: &[serde_json::Value]| {
+            fs::write(
+                &path,
+                samples
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+            .unwrap();
+            super::devex::completed_runtime(&run, suite, "default", cache, 6)
+        };
+        assert_eq!(verify(&rows).unwrap().samples, 6);
+        assert!(verify(&rows[1..]).is_err());
+        assert!(super::devex::summarize(&run).is_ok());
+        rows.swap(0, 1);
+        assert!(verify(&rows).is_err());
+        rows.swap(0, 1);
+        rows[0]["runtime"]["network_requests"] = json!(7);
+        assert!(verify(&rows).is_err());
+        fs::remove_dir_all(run).unwrap();
+    }
+}
+
+#[test]
 fn partial_queue_measurements_cannot_disappear_from_success_summary() {
     let run = super::devex_tests::fake_run("runtime-partial", "sha256:same", &[100.0, 100.0]);
     let path = run.join("metadata.json");

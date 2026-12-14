@@ -220,6 +220,64 @@ pub(crate) fn summarize(run_dir: &Path) -> Result<RunSummary> {
     summarize_with_evidence(run_dir).map(|(summary, _, _)| summary)
 }
 
+/// 仅单侧运行的正常终点要求完整序列。中断后的诊断汇总仍保留原始部分记录。
+pub(crate) fn completed_runtime(
+    run_dir: &Path,
+    suite: DevexSuite,
+    variant: &str,
+    cache: CacheState,
+    runs: usize,
+) -> Result<RunSummary> {
+    let (summary, records, _) = summarize_with_evidence(run_dir)?;
+    let warm = usize::from(cache == CacheState::Warm);
+    if !suite.is_runtime()
+        || summary.suite != suite
+        || summary.variant != variant
+        || summary.cache_state != cache
+        || summary.pairing.is_some()
+        || summary.requested_runs != runs
+        || summary.passed != runs
+        || !(suite.minimum_runs(variant)..=50).contains(&runs)
+        || records.len() != runs + warm
+    {
+        return Err("单侧运行时样本数、预热数或运行契约不一致".into());
+    }
+    for (index, row) in records.iter().enumerate() {
+        let (sequence, kind, label) = if index < warm {
+            (0, SampleKind::Warmup, "warmup".to_owned())
+        } else {
+            let sequence = index + 1 - warm;
+            (
+                sequence,
+                SampleKind::Measurement,
+                format!("sample-{sequence:03}"),
+            )
+        };
+        if row.sequence != sequence
+            || row.kind != kind
+            || row.status != SampleStatus::Passed
+            || row.exit_code != Some(0)
+            || row.arm.is_some()
+            || row.pair.is_some()
+            || row.order.is_some()
+        {
+            return Err(format!("单侧运行时 {label} 顺序或完成状态不一致").into());
+        }
+        let target = super::support::sample_target(run_dir, suite, cache, sequence);
+        let original = super::runtime::read(
+            &target,
+            &label,
+            suite,
+            true,
+            super::runtime::capacity(variant, false, kind == SampleKind::Measurement),
+        )?;
+        if original != row.runtime {
+            return Err(format!("单侧运行时 {label} 与原始测量证据不一致").into());
+        }
+    }
+    Ok(summary)
+}
+
 type SummaryEvidence = (
     RunSummary,
     Vec<SampleRecord>,

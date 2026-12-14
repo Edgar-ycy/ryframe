@@ -115,6 +115,52 @@ fn response_streams_keep_downloads_bounded_and_binary_media_strict() {
 }
 
 #[test]
+fn capacity_distinguishes_middleware_rejection_from_unverified_http_429() {
+    const JSON: &str = "Content-Type: application/json\r\n";
+    const LIMIT: &str = "Content-Type: text/plain; charset=utf-8\r\nRetry-After: 3\r\nX-Request-Id: 018f5a21-5678-7abc-8def-0123456789ab\r\n";
+    let ok = ("200 OK", JSON, r#"{"code":200}"#);
+    let (address, _, worker) = server(vec![
+        ok,
+        (
+            "200 OK",
+            JSON,
+            r#"{"code":200,"data":{"access_token":"fixture"}}"#,
+        ),
+        ok,
+        (
+            "429 Too Many Requests",
+            LIMIT,
+            "接口请求过于频繁，请稍后再试",
+        ),
+        ("429 Too Many Requests", LIMIT, "private-error-detail"),
+        ok,
+        ("204 No Content", JSON, ""),
+    ]);
+    asynchronous(async {
+        let base = crate::workspace::root_dir().join(".local-tests");
+        fs::create_dir_all(&base).unwrap();
+        let output = tempfile::tempdir_in(base).unwrap();
+        let measured = measure_http_fixture(address, output.path()).await;
+        assert_eq!(
+            (
+                measured.completed_cycles,
+                measured.failed_cycles,
+                measured.session_failures
+            ),
+            (1, 2, 0)
+        );
+        let metric = &measured.scenarios["list"];
+        assert_eq!(metric["http_429"], 2);
+        assert_eq!(metric["business_limits"], 1);
+        let rows = fs::read_to_string(output.path().join("cycles.jsonl")).unwrap();
+        assert!(!rows.contains("private-error-detail"));
+        assert_eq!(rows.matches("middleware_limit").count(), 1);
+        assert_eq!(rows.matches("http_status").count(), 1);
+    });
+    worker.join().unwrap();
+}
+
+#[test]
 fn devex_http_request_evidence_correlates_only_safe_response_metadata() {
     const ID: &str = "018f5a21-5678-7abc-8def-0123456789ab";
     const ERROR_ID: &str = "018f5a21-5678-7abc-9def-0123456789ac";

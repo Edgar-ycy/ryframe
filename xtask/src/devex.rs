@@ -476,6 +476,7 @@ pub(crate) use metadata::{PathNormalizer, filter_environment};
 pub(crate) use paired::abba_pair_order;
 #[allow(unused_imports)]
 pub(crate) use report::comparison_checks;
+pub(crate) use report::completed_runtime;
 #[allow(unused_imports)]
 pub(crate) use report::{
     Distribution, ResourceGateDecisionEvidence, RunSummary, duration_acceptance,
