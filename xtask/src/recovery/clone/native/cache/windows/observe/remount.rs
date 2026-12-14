@@ -147,14 +147,14 @@ impl ProcessRow {
     }
 }
 
-struct Live<'a> {
+struct Live {
     handle: CloseHandleGuard<HPROCESS>,
     pid: u32,
-    expected: &'a Value,
+    expected: Value,
 }
 
-impl<'a> Live<'a> {
-    fn open(expected: &'a Value) -> Result<Self> {
+impl Live {
+    fn open(expected: &Value) -> Result<Self> {
         let pid = number(&expected["pid"])?;
         let handle = HPROCESS::OpenProcess(
             co::PROCESS::QUERY_LIMITED_INFORMATION | co::PROCESS::SYNCHRONIZE,
@@ -165,13 +165,13 @@ impl<'a> Live<'a> {
         Ok(Self {
             handle,
             pid,
-            expected,
+            expected: expected.clone(),
         })
     }
 
     fn alive(&self) -> Result<()> {
         if self.handle.WaitForSingleObject(Some(0))? != co::WAIT::TIMEOUT
-            || identity::windows_lifetime(&self.handle, self.pid)?.0 != started(self.expected)?
+            || identity::windows_lifetime(&self.handle, self.pid)?.0 != started(&self.expected)?
         {
             return Err("Windows Redis 登记进程已退出或创建刻度不符".into());
         }
@@ -186,19 +186,67 @@ impl<'a> Live<'a> {
         let [row] = rows.as_slice() else {
             return Err("Windows Redis 原进程信息不唯一".into());
         };
-        row.check(self.expected, parent, args)
+        row.check(&self.expected, parent, args)
     }
 }
 
-struct Window<'a> {
-    supervisor: Live<'a>,
-    product: Live<'a>,
-    records: [u32; 2],
+struct Window {
+    supervisor: Live,
+    product: Live,
+    events: [Event; 2],
+    boot: Value,
     wmi: WMIConnection,
 }
 
-impl Window<'_> {
-    fn sample(&self, registered: &Registered<'_>) -> Result<([Event; 2], [u64; 2])> {
+// 与事故观察相同，允许内核当前时间和启动计数之间最多一分钟的取样漂移。
+fn same_boot(initial: &Value, current: &Value) -> Result<u64> {
+    let first = verify_host_boot_proof(initial)?;
+    let last = verify_host_boot_proof(current)?;
+    let uptime = |proof: &Value| {
+        proof["uptime_ticks"]
+            .as_u64()
+            .ok_or("Windows Redis 启动证明缺少运行刻度")
+    };
+    if first.abs_diff(last) > super::incident::BOOT_DRIFT_TICKS
+        || uptime(current)? < uptime(initial)?
+    {
+        return Err("Windows Redis 观察期间主机启动刻度变化".into());
+    }
+    Ok(last)
+}
+
+impl Window {
+    fn open(registered: &Registered, before: u32, after: u32) -> Result<Self> {
+        if registered.exited {
+            return Err("Windows Redis 已有原退出收据".into());
+        }
+        let supervisor = Live::open(&registered.runtime["supervisor"])?;
+        let product = Live::open(&registered.runtime["process"])?;
+        supervisor.alive()?;
+        product.alive()?;
+        let wmi = WMIConnection::new().map_err(|_| "Windows Redis 本机 WMI 连接失败")?;
+        let boot = host_boot_proof()?;
+        let events = [Event::read(&wmi, before)?, Event::read(&wmi, after)?];
+        Ok(Self {
+            supervisor,
+            product,
+            events,
+            boot,
+            wmi,
+        })
+    }
+
+    fn recheck_events(&self) -> Result<()> {
+        for expected in &self.events {
+            if Event::read(&self.wmi, expected.record_number)? != *expected {
+                return Err("Windows Redis 原卷事件在观察窗口内变化".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn sample(&self, registered: &Registered) -> Result<[u64; 2]> {
+        registered.check_terminal()?;
         self.supervisor.alive()?;
         self.product.alive()?;
         let launch = &registered.launch;
@@ -222,34 +270,35 @@ impl Window<'_> {
             .handle
             .QueryFullProcessImageName(co::PROCESS_NAME::NATIVE)
             .map_err(|_| "Windows Redis 监督器原生映像查询失败")?;
-        let events = [
-            Event::read(&self.wmi, self.records[0])?,
-            Event::read(&self.wmi, self.records[1])?,
-        ];
         let proof = host_boot_proof()?;
-        let boot = verify_host_boot_proof(&proof)?;
+        let boot = same_boot(&self.boot, &proof)?;
         let observed = proof["observed_ticks"]
             .as_u64()
             .ok_or("Windows Redis 主机时钟不可用")?;
-        if started(&launch.owner)? <= boot || started(self.product.expected)? > observed {
+        if started(&launch.owner)? <= boot || started(&self.product.expected)? > observed {
             return Err("Windows Redis 原启动链不属于本次主机运行窗口".into());
         }
         let times = verify_mount(
-            &events,
+            &self.events,
             executable,
             &native,
-            started(self.supervisor.expected)?,
+            started(&self.supervisor.expected)?,
             boot,
             observed,
         )?;
         self.supervisor
             .check_command(&self.wmi, &launch.owner, &launch.arguments()?)?;
         self.product
-            .check_command(&self.wmi, self.supervisor.expected, &["redis.conf"])?;
-        let product = self.product.expected;
+            .check_command(&self.wmi, &self.supervisor.expected, &["redis.conf"])?;
+        let product = &self.product.expected;
         if identity::windows_snapshot(&self.product.handle, self.product.pid)? != *product {
             return Err("Windows Redis 原产品进程映像或身份变化".into());
         }
+        super::common::bound_file(
+            &launch.backend,
+            &launch.request["configuration"],
+            "原 Redis 配置",
+        )?;
         let tool = document::text(&launch.request["tool"]["path"], "Windows Redis 产品映像")?;
         exact_arguments(product, tool, &["redis.conf"])
             .map_err(|_| "Windows Redis 产品参数核验失败")?;
@@ -264,39 +313,21 @@ impl Window<'_> {
         }
         self.supervisor.alive()?;
         self.product.alive()?;
-        Ok((events, times))
+        Ok(times)
     }
-}
 
-pub(in crate::recovery) fn observe(
-    backend: &Path,
-    request: &Value,
-    runtime: &Value,
-    events: &Value,
-) -> Result<Value> {
-    document::exact(events, &["before", "after"], "Windows Redis 卷事件")?;
-    let before = number(&events["before"])?;
-    let after = number(&events["after"])?;
-    if before >= after {
-        return Err("Windows Redis 卷事件号必须严格递增".into());
-    }
-    let registered = Registered::open(backend, Some(request), runtime)?;
-    let result = (|| {
-        if registered.exited {
-            return Err("Windows Redis 已有原退出收据".into());
-        }
-        let window = Window {
-            supervisor: Live::open(&runtime["supervisor"])?,
-            product: Live::open(&runtime["process"])?,
-            records: [before, after],
-            wmi: WMIConnection::new().map_err(|_| "Windows Redis 本机 WMI 连接失败")?,
-        };
-        let initial = window.sample(&registered)?;
+    fn authenticate(&self, registered: &Registered, full: bool) -> Result<[u64; 2]> {
+        let request = &registered.launch.request;
+        let runtime = &registered.runtime;
+        let initial = self.sample(registered)?;
         let facts =
             facts::bounded_windows(&registered.launch.backend, request, &runtime["process"])
                 .map_err(|_| "Windows Redis 原认证观察失败")?;
-        if window.sample(&registered)? != initial {
-            return Err("Windows Redis 原卷事件在观察窗口内变化".into());
+        if full {
+            self.recheck_events()?;
+        }
+        if self.sample(registered)? != initial {
+            return Err("Windows Redis 原卷事件时间变化".into());
         }
         facts::check(
             request,
@@ -307,12 +338,82 @@ pub(in crate::recovery) fn observe(
         if facts != runtime["facts"] {
             return Err("Windows Redis 认证结果与原登记不同".into());
         }
-        let (_, [before_ticks, after_ticks]) = initial;
-        Ok(
-            json!({"before":before, "after":after,"before_ticks":before_ticks,"after_ticks":after_ticks}),
-        )
-    })();
-    registered.finish(result)
+        Ok(initial)
+    }
+}
+
+/// 在同一线程持有两端进程和只读登记句柄。首尾读取完整卷事件，中间仅复用静态事件。
+pub(in crate::recovery) struct RemountWindow {
+    registered: Registered,
+    window: Window,
+}
+
+impl RemountWindow {
+    pub(in crate::recovery) fn open(
+        backend: &Path,
+        request: &Value,
+        runtime: &Value,
+        events: &Value,
+        expected: &Value,
+    ) -> Result<Self> {
+        let (window, observed) = Self::begin(backend, request, runtime, events)?;
+        require_original(&observed, expected)?;
+        Ok(window)
+    }
+
+    fn begin(
+        backend: &Path,
+        request: &Value,
+        runtime: &Value,
+        events: &Value,
+    ) -> Result<(Self, Value)> {
+        document::exact(events, &["before", "after"], "Windows Redis 卷事件")?;
+        let before = number(&events["before"])?;
+        let after = number(&events["after"])?;
+        if before >= after {
+            return Err("Windows Redis 卷事件号必须严格递增".into());
+        }
+        let registered = Registered::open(backend, Some(request), runtime)?;
+        let result = (|| -> Result<_> {
+            let window = Window::open(&registered, before, after)?;
+            let [before_ticks, after_ticks] = window.authenticate(&registered, true)?;
+            let report = json!({"before":before, "after":after,"before_ticks":before_ticks,"after_ticks":after_ticks});
+            Ok((window, report))
+        })();
+        let (window, report) = registered.finish(result)?;
+        Ok((Self { registered, window }, report))
+    }
+
+    pub(in crate::recovery) fn check(&self) -> Result<()> {
+        self.window.authenticate(&self.registered, false)?;
+        Ok(())
+    }
+
+    pub(in crate::recovery) fn finish(&self) -> Result<()> {
+        self.registered.finish((|| {
+            self.registered.check_evidence()?;
+            self.window.recheck_events()?;
+            self.window.authenticate(&self.registered, true)?;
+            Ok(())
+        })())
+    }
+}
+
+fn require_original(observed: &Value, expected: &Value) -> Result<()> {
+    if observed != expected {
+        return Err("Windows Redis 原卷事件号或时间与事故登记不同".into());
+    }
+    Ok(())
+}
+
+pub(in crate::recovery) fn observe(
+    backend: &Path,
+    request: &Value,
+    runtime: &Value,
+    events: &Value,
+) -> Result<Value> {
+    let (_, report) = RemountWindow::begin(backend, request, runtime, events)?;
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -328,6 +429,37 @@ mod tests {
             insertion_strings: vec!["E:".into(), volume.into(), "0".into()],
             time_generated: format!("202612140000{second:02}.123456+000"),
         }
+    }
+
+    #[test]
+    fn remount_window_binds_all_four_event_fields_and_rejects_boot_rollback() -> Result<()> {
+        let expected = json!({"before":7,"after":9,"before_ticks":100,"after_ticks":200});
+        require_original(&expected, &expected)?;
+        for field in ["before", "after", "before_ticks", "after_ticks", "extra"] {
+            let mut changed = expected.clone();
+            changed[field] = json!(42);
+            assert!(require_original(&expected, &changed).is_err());
+        }
+        let proof = |boot: u64, uptime: u64, time: &str| {
+            json!({
+                "format_version":1,"kind":"host-boot-proof","source":"GetTickCount64",
+                "margin_seconds":300,"observed_ticks":boot+uptime,"uptime_ticks":uptime,
+                "boot_ticks":boot,"boot_time":time
+            })
+        };
+        let initial = 130_000_000_000_000_019_u64 - 36_000_000_000;
+        let time = "2012-12-14T22:06:40.000001+00:00";
+        let first = proof(initial, 100_000, time);
+        assert_eq!(same_boot(&first, &proof(initial, 200_000, time))?, initial);
+        assert!(same_boot(&first, &proof(initial, 90_000, time)).is_err());
+        let shifted = proof(
+            initial + 610_000_000,
+            200_000,
+            "2012-12-14T22:07:41.000001+00:00",
+        );
+        assert!(verify_host_boot_proof(&shifted).is_ok());
+        assert!(same_boot(&first, &shifted).is_err());
+        Ok(())
     }
 
     #[test]

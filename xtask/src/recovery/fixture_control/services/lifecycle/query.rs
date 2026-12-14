@@ -8,6 +8,11 @@ pub(in crate::recovery) use export_lineage::verify_lineage;
 mod export_storage;
 #[cfg(windows)]
 pub(in crate::recovery) use export_storage::{start_export_storage, verify_export_storage};
+#[cfg(windows)]
+#[path = "export_window.rs"]
+mod export_window;
+#[cfg(windows)]
+pub(in crate::recovery) use export_window::ExportWindow;
 
 pub(crate) fn dispatch(backend: &Path, operation: &str, args: &Value) -> Result<Value> {
     match operation {

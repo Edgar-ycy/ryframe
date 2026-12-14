@@ -110,6 +110,27 @@ impl Continuation {
         Ok(self.storage())
     }
 
+    #[cfg(windows)]
+    pub(in crate::recovery) fn backup_window(&self, backend: &Path) -> Result<query::ExportWindow> {
+        self.check_backup_clock()?;
+        let held = query::ExportWindow::open(
+            backend,
+            &self.seed,
+            &self.snapshot,
+            &self.incident,
+            &self.result,
+            &self.lineage,
+        )?;
+        self.check_backup_clock()?;
+        Ok(held)
+    }
+
+    #[cfg(windows)]
+    pub(in crate::recovery) fn check_backup_clock(&self) -> Result<()> {
+        self.held.assert_unchanged()?;
+        window(self.cutoff, now_order_key())
+    }
+
     pub(in crate::recovery) fn storage(&self) -> Value {
         json!({"rustfs":self.lineage["storage"],"redis":self.snapshot["storage"]["redis"]})
     }

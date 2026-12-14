@@ -10,7 +10,7 @@ use crate::recovery::{
 use std::path::Path;
 
 const FAILURE: &str = "failed.json";
-const BOOT_DRIFT_TICKS: u64 = 60 * 10_000_000;
+pub(super) const BOOT_DRIFT_TICKS: u64 = 60 * 10_000_000;
 
 pub(in crate::recovery::clone::native::cache::windows) fn incomplete_cleanup(
     backend: &Path,
@@ -99,7 +99,7 @@ fn strict_present(expected: &Value) -> Result<bool> {
     Ok(true)
 }
 
-fn incident_receipt(registered: &Registered<'_>, kind: &str) -> Result<Value> {
+fn incident_receipt(registered: &Registered, kind: &str) -> Result<Value> {
     let failure = registered
         .incident_failure
         .as_ref()
@@ -171,7 +171,7 @@ fn observe(
     registered.finish(observed)
 }
 
-impl Registered<'_> {
+impl Registered {
     pub(super) fn check_terminal(&self) -> Result<()> {
         let output = &self.launch.output;
         let failure = output.join(FAILURE);

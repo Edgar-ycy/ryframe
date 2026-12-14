@@ -70,9 +70,18 @@ pub(in crate::recovery) fn start_export_storage(
 
 fn verify_live(backend: &Path, request: &Value, storage: &Value) -> Result<()> {
     let tree = common::read_bound(backend, &storage["tree"], "后继监督树")?;
+    verify_running(backend, request, storage, &tree)
+}
+
+pub(super) fn verify_running(
+    backend: &Path,
+    request: &Value,
+    storage: &Value,
+    tree: &Value,
+) -> Result<()> {
     let mut runtime = readonly::NativeRuntime::new(backend);
-    let identities = observation::identities(&mut runtime, &tree)?;
-    observation::no_close_receipts(&tree)?;
+    let identities = observation::identities(&mut runtime, tree)?;
+    observation::no_close_receipts(tree)?;
     check(
         ["supervisor", "monitor", "process"]
             .iter()

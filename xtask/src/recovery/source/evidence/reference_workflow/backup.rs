@@ -112,49 +112,113 @@ fn run_direct(
                 &generation_binding,
                 &published,
             )?;
+            #[cfg(windows)]
+            let started = std::time::Instant::now();
             let storage = stopped.observe_storage()?;
+            #[cfg(windows)]
+            let full_elapsed = started.elapsed();
+            #[cfg(windows)]
+            let retained = stopped
+                .continuation
+                .as_ref()
+                .map(|proof| proof.backup_window(backend).map(|window| (proof, window)))
+                .transpose()?;
             let checkpoint = || {
                 #[cfg(windows)]
                 protected.check_identities()?;
                 #[cfg(not(windows))]
                 protected.checkpoint()?;
+                #[cfg(windows)]
+                if let Some((proof, window)) = &retained {
+                    stopped.checkpoint()?;
+                    proof.check_backup_clock()?;
+                    window.check()?;
+                    proof.check_backup_clock()?;
+                    return stopped.checkpoint();
+                }
                 if stopped.observe_storage_in_window()? != storage {
                     return Err("候选备份读取期间原存储或受管角色发生变化".into());
                 }
                 Ok(())
             };
-            let transport = BackupReads {
-                plan,
-                checkpoint: &checkpoint,
-            };
-            let stage = Stage {
-                backend,
-                reference: plan,
-                work,
-                inventory,
-                plan_path: path(&request["plan"])?,
-                transport: &transport,
-            };
-            let result = stage.copy(&source, || {
-                // Windows 在本次锁内终检原 SQL/对象载荷，后继近端核验复用持有的正文证明。
-                if let Some(held) = &held {
-                    held.check_end()?;
+            #[cfg(windows)]
+            let mut pending = retained.as_ref();
+            let result = (|| {
+                // 在独占 STOP 锁内先对照两种观察，未通过时不能创建备份。
+                #[cfg(windows)]
+                if let Some((proof, _)) = &retained {
+                    let fast_elapsed = compare_window(
+                        &storage,
+                        || {
+                            checkpoint()?;
+                            Ok(proof.storage())
+                        },
+                        || stopped.observe_storage(),
+                    )?;
+                    eprintln!(
+                        "candidate-backup full_ms={} held_ms={}",
+                        full_elapsed.as_millis(),
+                        fast_elapsed.as_millis()
+                    );
                 }
-                let final_origin = read()?;
-                stopped.boundary()?;
-                protected.check()?;
-                inputs::backup::direct::verify_published(
-                    backend,
+                let transport = BackupReads {
                     plan,
+                    checkpoint: &checkpoint,
+                };
+                let stage = Stage {
+                    backend,
+                    reference: plan,
+                    work,
                     inventory,
-                    &generation_binding,
-                    &final_origin,
-                )
-            })?;
+                    plan_path: path(&request["plan"])?,
+                    transport: &transport,
+                };
+                stage.copy(&source, || {
+                    #[cfg(windows)]
+                    if let Some((proof, window)) = pending.take() {
+                        window.finish()?;
+                        proof.check_backup_clock()?;
+                    }
+                    // Windows 在本次锁内终检原 SQL/对象载荷，后继近端核验复用持有的正文证明。
+                    if let Some(held) = &held {
+                        held.check_end()?;
+                    }
+                    let final_origin = read()?;
+                    stopped.boundary()?;
+                    protected.check()?;
+                    inputs::backup::direct::verify_published(
+                        backend,
+                        plan,
+                        inventory,
+                        &generation_binding,
+                        &final_origin,
+                    )
+                })
+            })();
+            #[cfg(windows)]
+            if let Some((_, window)) = pending {
+                return CommandTimeout::preserve(result, window.finish())?.0;
+            }
+            let result = result?;
             protected.check()?;
             Ok(result)
         },
     )
+}
+
+#[cfg(any(windows, test))]
+fn compare_window(
+    storage: &Value,
+    fast: impl FnOnce() -> Result<Value>,
+    full: impl FnOnce() -> Result<Value>,
+) -> Result<std::time::Duration> {
+    let start = std::time::Instant::now();
+    let observed = fast()?;
+    let elapsed = start.elapsed();
+    if observed != *storage || full()? != *storage {
+        return Err("接续备份快速核验与完整现场不一致".into());
+    }
+    Ok(elapsed)
 }
 
 fn direct_payloads(
@@ -420,6 +484,20 @@ mod direct_tests {
     use super::*;
     use native::export::transport::StdoutTarget;
     use std::{cell::Cell, collections::BTreeMap, path::PathBuf, time::Duration};
+
+    #[test]
+    fn direct_backup_window_rejects_drift_before_any_read() -> Result<()> {
+        let original = json!({"redis":1,"rustfs":2});
+        let same = || Ok(original.clone());
+        compare_window(&original, same, same)?;
+        let drift = || Ok(json!({"redis":1,"rustfs":3}));
+        assert!(compare_window(&original, drift, same).is_err());
+        assert!(compare_window(&original, same, drift).is_err());
+        let failed = || Err("观察失响".into());
+        assert!(compare_window(&original, failed, same).is_err());
+        assert!(compare_window(&original, same, failed).is_err());
+        Ok(())
+    }
 
     #[test]
     fn direct_backup_read_boundary_checks_failed_reads_and_rejects_unbound_queries() -> Result<()> {

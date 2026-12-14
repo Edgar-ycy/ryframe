@@ -71,7 +71,7 @@ fn inspect_generation(request: &Value, output: &Path, generation: Generation) ->
     if registered.launch.output != output {
         return Err("Windows Redis 运行收据不属于原观察目录".into());
     }
-    registered.finish(Ok(runtime.clone()))
+    registered.finish(Ok(runtime))
 }
 
 pub(in crate::recovery::clone::native::cache) fn predecessor_request(
@@ -217,9 +217,9 @@ pub(in crate::recovery::clone::native::cache) fn reboot_exit(
     registered.finish(observed)
 }
 
-struct Registered<'a> {
+struct Registered {
     launch: BoundLaunch,
-    runtime: &'a Value,
+    runtime: Value,
     launch_inputs: ProtectedInputs,
     receipt_inputs: ProtectedInputs,
     exited: bool,
@@ -232,15 +232,15 @@ enum Generation {
     Incident { frozen: bool },
 }
 
-impl<'a> Registered<'a> {
-    fn open(backend: &Path, request: Option<&Value>, runtime: &'a Value) -> Result<Self> {
+impl Registered {
+    fn open(backend: &Path, request: Option<&Value>, runtime: &Value) -> Result<Self> {
         Self::open_registered(backend, request, runtime, Generation::Current)
     }
 
     fn open_registered(
         backend: &Path,
         request: Option<&Value>,
-        runtime: &'a Value,
+        runtime: &Value,
         generation: Generation,
     ) -> Result<Self> {
         document::exact(runtime, RUNTIME_FIELDS, "Windows Redis 运行收据")?;
@@ -291,7 +291,7 @@ impl<'a> Registered<'a> {
         };
         let registered = Self {
             launch,
-            runtime,
+            runtime: runtime.clone(),
             launch_inputs,
             receipt_inputs: ProtectedInputs::open(paths)
                 .map_err(observation_error("Windows Redis 收据保护核对失败"))?,
@@ -306,7 +306,7 @@ impl<'a> Registered<'a> {
 
     fn check_evidence(&self) -> Result<()> {
         self.check_terminal()?;
-        let runtime = self.runtime;
+        let runtime = &self.runtime;
         let output = &self.launch.output;
         let supervisor = &runtime["supervisor"];
         let identity = &runtime["process"];
@@ -484,7 +484,7 @@ impl<'a> Registered<'a> {
         authority::require_closed(&url)
     }
 
-    fn finish(&self, result: Result<Value>) -> Result<Value> {
+    fn finish<T>(&self, result: Result<T>) -> Result<T> {
         let after = self.launch.check().and_then(|()| self.check_terminal());
         let result = match (result, after) {
             (Ok(value), Ok(())) => Ok(value),
