@@ -100,7 +100,7 @@ fn full_stack_config_cli_plan_is_readonly_and_publication_binds_job_metadata() {
     options.write = true;
     let execution = full_stack_config::plan(&options).unwrap();
     assert_eq!(preview, execution);
-    full_stack_config::run(&backend, &options, &execution).unwrap();
+    let listener = full_stack_config::run(&backend, &options, &execution).unwrap();
     let output = backend.join(".local-tests/full-stack-config");
     assert_eq!(
         fs::read(output.join("app.toml")).unwrap(),
@@ -127,7 +127,18 @@ fn full_stack_config_cli_plan_is_readonly_and_publication_binds_job_metadata() {
         options.runtime_dir.join("storage").to_str()
     );
     let port = u16::try_from(table["jobs"]["health_port"].as_integer().unwrap()).unwrap();
-    assert!(std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).is_ok());
+    // 直接核对正式发布交还的监听器。释放后重新绑定会与并行测试争用临时端口。
+    let address = listener.local_addr().unwrap();
+    assert_ne!(port, 0);
+    assert_eq!(
+        address,
+        std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port))
+    );
+    assert_eq!(
+        std::net::TcpListener::bind(address).unwrap_err().kind(),
+        std::io::ErrorKind::AddrInUse
+    );
+    drop(listener);
     let control: serde_json::Value = serde_json::from_slice(
         &fs::read(backend.join(".local-tests/full-stack-control.json")).unwrap(),
     )

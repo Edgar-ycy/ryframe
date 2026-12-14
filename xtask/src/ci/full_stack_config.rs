@@ -72,7 +72,7 @@ pub(crate) fn run(
     root: &Path,
     options: &FullStackConfigOptions,
     expected: &TaskPlan,
-) -> Result<()> {
+) -> Result<TcpListener> {
     if plan(options)? != *expected {
         return Err("全栈配置任务图变化；重新核对参数".into());
     }
@@ -100,7 +100,7 @@ fn unchanged(path: &Path, original: &files::Image) -> Result<()> {
     Ok(())
 }
 
-fn execute(root: &Path, options: &FullStackConfigOptions, output: &Path) -> Result<()> {
+fn execute(root: &Path, options: &FullStackConfigOptions, output: &Path) -> Result<TcpListener> {
     files::require_directory(root)?;
     files::require_directory(options.runtime_dir.parent().ok_or("运行目录缺少父级")?)?;
     let common = root.join("config/app.toml");
@@ -154,8 +154,8 @@ fn execute(root: &Path, options: &FullStackConfigOptions, output: &Path) -> Resu
     unchanged(&common, &base)?;
     unchanged(&options.template, &template)?;
     source.check(options)?;
-    drop(listener);
-    Ok(())
+    // 将唯一监听器交还调用方，直到完整发布和后像检查结束才释放端口。
+    Ok(listener)
 }
 
 fn private_directory(path: &Path) -> Result<()> {

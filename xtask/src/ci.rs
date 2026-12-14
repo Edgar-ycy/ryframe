@@ -79,7 +79,7 @@ pub(crate) fn run(command: CiCommand, frontend_dir: &Path) -> Result<()> {
                 crate::check::render_task_plan(&plan);
                 Ok(())
             } else {
-                full_stack_config::run(&root_dir(), &options, &plan)
+                full_stack_config::run(&root_dir(), &options, &plan).map(drop)
             }
         }
         CiCommand::ResourceGateReplay(options) => {
