@@ -304,7 +304,8 @@ class TransferTests(unittest.TestCase):
             engine.resume(step)
             self.assertEqual(self.guard.proof_selections, [expected] * 3)
 
-    def test_sql_and_constructor_use_global_proof_and_unknown_step_never_reaches_guard(self):
+    def test_partial_work_never_finishes_and_confirmed_database_not_replayed(self):
+        self.assertEqual(self.plan["databases"][0]["key"], "shared-control")
         with self.open(), patch("devex_clone_transfer._native", wraps=_native) as native:
             engine = self.engine()
             engine.apply_database(self.plan["databases"][0]["key"])
@@ -317,6 +318,11 @@ class TransferTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "当前完整计划"):
                 engine._check("not-in-plan")
             self.assertEqual(len(self.guard.proof_selections), count)
+        with self.open(create=False):
+            engine = self.engine()
+            with self.assertRaises(ValueError):
+                engine.finish()
+        self.assertEqual(len(self.writes()), 1)
 
     def test_missing_fresh_guard_or_ready_dictionary_never_writes(self):
         with self.open():
@@ -384,16 +390,6 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(len(self.writes()), 1)
         captures = list(self.work.glob("transfer-capture-*/capture.json"))
         self.assertEqual(json.loads(captures[0].read_text(encoding="utf-8"))["metadata"]["ContentLanguage"], "en")
-
-    def test_partial_work_never_finishes_and_confirmed_database_not_replayed(self):
-        with self.open():
-            engine = self.engine()
-            engine.apply_database("shared-control")
-        with self.open(create=False):
-            engine = self.engine()
-            with self.assertRaises(ValueError):
-                engine.finish()
-        self.assertEqual(len(self.writes()), 1)
 
     def test_target_started_or_source_running_denies_write(self):
         original = self.guard.generation
