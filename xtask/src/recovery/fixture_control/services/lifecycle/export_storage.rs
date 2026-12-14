@@ -102,8 +102,8 @@ pub(in crate::recovery) fn verify_export_storage(
         attempt["status"] == "passed"
             && result["kind"] == "candidate-export-rustfs-started"
             && result["manifest"] == state::manifest_binding(run)?
-            && result["controller"] == binding(&state::controller_path(run, 1))?
-            && result["ready"] == binding(&run.join("rustfs/ready.json"))?
+            && result["controller"] == common::binding(&state::controller_path(run, 1))?
+            && result["ready"] == binding(&run.join("rustfs").join("ready.json"))?
             && ready
                 == json!({"storage":result["storage"],"request":result["manifest"],"controller":result["controller"],
                         "attempt":1,"listeners":[request["api_url"],request["console_url"]]}),

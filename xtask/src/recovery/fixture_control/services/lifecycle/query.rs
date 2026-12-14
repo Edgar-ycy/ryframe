@@ -1,5 +1,8 @@
 //! 既有私有协议的服务只读操作，复用唯一 Rust 上下文与投影。
 use super::*;
+#[path = "export_lineage.rs"]
+mod export_lineage;
+pub(in crate::recovery) use export_lineage::verify_lineage;
 #[cfg(windows)]
 #[path = "export_storage.rs"]
 mod export_storage;

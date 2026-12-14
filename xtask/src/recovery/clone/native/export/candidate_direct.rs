@@ -35,7 +35,7 @@ mod guard;
 mod publication;
 
 pub(in crate::recovery) use publication::{
-    IDENTIFICATION, Published, inspect_complete, inspect_failed, read_published,
+    Continuation, IDENTIFICATION, Published, inspect_complete, inspect_failed, read_published,
     read_published_stopped, read_published_with_payloads, restart_rustfs,
 };
 
@@ -46,8 +46,54 @@ const STAGE: &str = "export";
 const ATTEMPT: u64 = 1;
 
 pub(in crate::recovery) fn run(backend: &Path, stop: &Value) -> Result<Value> {
-    with_stopped(backend, stop, |held| {
+    with_stopped(backend, stop, None, |held| {
         capture_stopped(backend, stop, held, &SystemTransport)
+    })
+}
+
+pub(in crate::recovery) fn inspect_resume(
+    backend: &Path,
+    ledger: &Path,
+    successor: &Path,
+) -> Result<Value> {
+    if ledger.file_name().is_none_or(|v| v != ROOT) || owner_observation(ledger)?.is_some() {
+        return Err("只能核对已释放的原导出账本".into());
+    }
+    let saved = common::binding(&common::common_file(backend, successor, "受管后继")?)?;
+    let proof = Continuation::open(backend, ledger, &saved)?;
+    proof.recheck_prefix(backend)?;
+    let start = std::time::Instant::now();
+    proof.live(backend)?;
+    Ok(
+        json!({"kind":"candidate-export-resume-inspected","successor":saved,"live_ms":start.elapsed().as_millis(),"remote_writes":0}),
+    )
+}
+
+pub(in crate::recovery) fn resume(
+    backend: &Path,
+    ledger: &Path,
+    successor: &Path,
+) -> Result<Value> {
+    if !cfg!(windows)
+        || ledger.file_name().is_none_or(|v| v != ROOT)
+        || successor != state::result_path(&ledger.join("rustfs-successor"), ATTEMPT)
+    {
+        return Err("后继导出只接受原 Windows 主机和同账本首条后继结果".into());
+    }
+    let original = Paths::for_seed(ledger.parent().ok_or("原 seed 缺失")?);
+    let saved = common::binding(&common::common_file(backend, successor, "受管后继")?)?;
+    let stop = document::read(&original.launch)?["snapshot"]["stop"].clone();
+    let next = original.next();
+    if next.launch.try_exists()? || next.root.try_exists()? {
+        return Err("已有接续意图或输出，禁止重放".into());
+    }
+    with_stopped(backend, &stop, Some(&saved), |held| {
+        let proof = held.continuation.as_ref().ok_or("缺少后继验证")?;
+        if held.runtime().admission.initialized.storage != original.seed {
+            return Err("后继与原导出不属于同一 seed".into());
+        }
+        proof.recheck_prefix(backend)?;
+        capture_stopped(backend, &stop, held, &SystemTransport)
     })
 }
 
@@ -60,7 +106,13 @@ fn capture_stopped(
     let lease = authority::Lease::read(backend, stop, held)?;
     let scope = Scope::load(backend, &[], &[])?;
     let paths = Paths::for_seed(&lease.seed);
-    let sources = source::current(backend)?;
+    let mut sources = source::current(backend)?;
+    let paths = if let Some(proof) = &held.continuation {
+        sources["continuation"] = proof.binding().clone();
+        paths.next()
+    } else {
+        paths
+    };
     lease.boundary()?;
     let launch = launch(&paths, &lease, &sources)?;
     let lock = RunLock::claim(&paths.root)?;
@@ -140,7 +192,18 @@ fn capture_record(
         (guarded.checkpoint)()?;
         Ok(facts)
     };
-    let export = capture::capture_data(&context, &guarded, &generation, guarded.checkpoint)?;
+    let export = if let Some(proof) = lease.continuation() {
+        capture::capture_data_retained(
+            &context,
+            &guarded,
+            &generation,
+            guarded.checkpoint,
+            &Paths::for_seed(&paths.seed).output(),
+            proof.prefix(),
+        )?
+    } else {
+        capture::capture_data(&context, &guarded, &generation, guarded.checkpoint)?
+    };
     let sealed =
         publication::validated_capture(lease.backend, paths, Some(&export), &lease.snapshot)?;
     lease.boundary()?;
@@ -204,14 +267,24 @@ impl Paths {
             launch: seed.join(LAUNCH),
         }
     }
+    fn next(&self) -> Self {
+        Self {
+            seed: self.seed.clone(),
+            root: self.root.join("resumed"),
+            launch: self.root.join("resume.intent.json"),
+        }
+    }
+    fn resumed(&self) -> bool {
+        self.root == self.seed.join(ROOT).join("resumed")
+    }
     fn output(&self) -> PathBuf {
         self.root.join("e0001")
     }
     fn request(&self) -> PathBuf {
-        self.root.join("source-request.json")
+        self.seed.join(ROOT).join("source-request.json")
     }
     fn producers(&self) -> PathBuf {
-        self.root.join("producers.json")
+        self.seed.join(ROOT).join("producers.json")
     }
     fn seed_state(&self) -> PathBuf {
         self.root.join("seed-state.json")

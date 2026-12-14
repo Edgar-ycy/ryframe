@@ -11,7 +11,8 @@ use crate::{
 use super::super::super::model::{
     CliError, SOURCE_USAGE, SourceCommand, SourceComparisonCaptureOptions, SourceOperation,
     SourceVerifyOptions, SourceVerifyRetryOptions, is_candidate_export_ledger,
-    is_source_runtime_output, is_source_runtime_resume_output, is_source_runtime_retry_output,
+    is_candidate_export_successor, is_source_runtime_output, is_source_runtime_resume_output,
+    is_source_runtime_retry_output,
 };
 
 #[path = "source/candidate.rs"]
@@ -74,8 +75,11 @@ pub(super) fn parse(args: &[String]) -> Result<SourceCommand, CliError> {
     let operation = parse_operation(operation)?;
     let parsed = parse_options(operation, values)?;
     if parsed.help {
-        if operation == SourceOperation::CandidateExportRestartRustfs && values.len() != 1 {
-            return Err(CliError::new("候选 RustFS 接续帮助不接受其他参数"));
+        if (operation == SourceOperation::CandidateExportRestartRustfs
+            || operation.requires_export_successor())
+            && values.len() != 1
+        {
+            return Err(CliError::new("候选导出接续帮助不接受其他参数"));
         }
         return Ok(SourceCommand::Help(Some(operation)));
     }
@@ -133,6 +137,10 @@ fn parse_options(
             .copied()
             .find(|name| *name == option)
             .or_else(|| (predecessor && option == "--predecessor").then_some("--predecessor"))
+            .or_else(|| {
+                (operation.requires_export_successor() && option == "--successor")
+                    .then_some("--successor")
+            })
         else {
             return Err(CliError::new(format!("未知 source 参数：{option}")));
         };
@@ -168,6 +176,8 @@ fn parse_operation(value: &str) -> Result<SourceOperation, CliError> {
         "candidate-export-inspect" => Ok(SourceOperation::CandidateExportInspect),
         "candidate-export-incident" => Ok(SourceOperation::CandidateExportIncident),
         "candidate-export-restart-rustfs" => Ok(SourceOperation::CandidateExportRestartRustfs),
+        "candidate-export-resume" => Ok(SourceOperation::CandidateExportResume),
+        "candidate-export-resume-inspect" => Ok(SourceOperation::CandidateExportResumeInspect),
         "candidate-relationship" => Ok(SourceOperation::CandidateRelationship),
         "candidate-capture" => Ok(SourceOperation::CandidateCapture),
         _ => Err(CliError::new(format!(
@@ -177,6 +187,11 @@ fn parse_operation(value: &str) -> Result<SourceOperation, CliError> {
 }
 
 fn validate_write(operation: SourceOperation, write: bool) -> Result<(), CliError> {
+    if operation == SourceOperation::CandidateExportResume && !write {
+        return Err(CliError::new(
+            "接续候选导出会写入原账本，必须显式传入 --write",
+        ));
+    }
     if operation == SourceOperation::CandidateExportRestartRustfs && !write {
         return Err(CliError::new(
             "候选导出将重启 RustFS 并写入原账本，必须显式传入 --write",
@@ -190,6 +205,7 @@ fn validate_write(operation: SourceOperation, write: bool) -> Result<(), CliErro
         SourceOperation::ComparisonVerify
             | SourceOperation::CandidateExportInspect
             | SourceOperation::CandidateExportIncident
+            | SourceOperation::CandidateExportResumeInspect
     );
     if read_only && write {
         Err(CliError::new(format!(
@@ -249,10 +265,14 @@ fn build_command(
         }
         SourceOperation::CandidateExportInspect
         | SourceOperation::CandidateExportIncident
+        | SourceOperation::CandidateExportResume
+        | SourceOperation::CandidateExportResumeInspect
         | SourceOperation::CandidateExportRestartRustfs => {
             let inspect = operation == SourceOperation::CandidateExportInspect;
             let allowed: &[&str] = if inspect {
                 &["--ledger"]
+            } else if operation.requires_export_successor() {
+                &["--ledger", "--successor"]
             } else {
                 &["--ledger", "--review"]
             };
@@ -265,6 +285,24 @@ fn build_command(
             )?;
             if inspect {
                 return Ok(SourceCommand::CandidateExportInspect { ledger });
+            }
+            if operation.requires_export_successor() {
+                let successor = local_path(
+                    required(values, "--successor")?,
+                    &root_dir(),
+                    LocalTestPathKind::ExistingFile,
+                    "原 RustFS 后继收据",
+                )?;
+                if !is_candidate_export_successor(&ledger, &successor) {
+                    return Err(CliError::new(
+                        "导出接续只接受原 candidate-source-export 账本下的 rustfs-successor/results/0001.json",
+                    ));
+                }
+                return if operation == SourceOperation::CandidateExportResumeInspect {
+                    Ok(SourceCommand::CandidateExportResumeInspect { ledger, successor })
+                } else {
+                    Ok(SourceCommand::CandidateExportResume { ledger, successor })
+                };
             }
             let review_path = |path: &str| {
                 local_path(

@@ -86,67 +86,75 @@ fn run_direct(
     let generation_binding = document::binding(generation);
     let publication_binding = document::binding(publication);
     let plan = &reference.value;
-    with_stopped(backend, &generation_binding, |stopped| {
-        let held = direct_payloads(backend, &publication.value["export"])?;
-        let read = || {
-            native::export::candidate_direct::read_published_stopped(
-                backend,
-                &publication_binding,
-                stopped,
-                held.as_ref(),
-            )
-        };
-        let published = read()?;
-        inputs::backup::direct::require_inputs(&published, generation, raw)?;
-        let source = inputs::backup::direct::verify_published(
-            backend,
-            plan,
-            inventory,
-            &generation_binding,
-            &published,
-        )?;
-        let storage = stopped.observe_storage()?;
-        let checkpoint = || {
-            #[cfg(windows)]
-            protected.check_identities()?;
-            #[cfg(not(windows))]
-            protected.checkpoint()?;
-            if stopped.observe_storage_in_window()? != storage {
-                return Err("候选备份读取期间原存储或受管角色发生变化".into());
-            }
-            Ok(())
-        };
-        let transport = BackupReads {
-            plan,
-            checkpoint: &checkpoint,
-        };
-        let stage = Stage {
-            backend,
-            reference: plan,
-            work,
-            inventory,
-            plan_path: path(&request["plan"])?,
-            transport: &transport,
-        };
-        let result = stage.copy(&source, || {
-            // Windows 在本次锁内终检原 SQL/对象载荷，后继近端核验复用持有的正文证明。
-            if let Some(held) = &held {
-                held.check_end()?;
-            }
-            let final_origin = read()?;
-            stopped.boundary()?;
-            protected.check()?;
-            inputs::backup::direct::verify_published(
+    with_stopped(
+        backend,
+        &generation_binding,
+        publication
+            .value
+            .get("continuation")
+            .map(|value| &value["result"]),
+        |stopped| {
+            let held = direct_payloads(backend, &publication.value["export"])?;
+            let read = || {
+                native::export::candidate_direct::read_published_stopped(
+                    backend,
+                    &publication_binding,
+                    stopped,
+                    held.as_ref(),
+                )
+            };
+            let published = read()?;
+            inputs::backup::direct::require_inputs(&published, generation, raw)?;
+            let source = inputs::backup::direct::verify_published(
                 backend,
                 plan,
                 inventory,
                 &generation_binding,
-                &final_origin,
-            )
-        })?;
-        protected.check()?;
-        Ok(result)
-    })
+                &published,
+            )?;
+            let storage = stopped.observe_storage()?;
+            let checkpoint = || {
+                #[cfg(windows)]
+                protected.check_identities()?;
+                #[cfg(not(windows))]
+                protected.checkpoint()?;
+                if stopped.observe_storage_in_window()? != storage {
+                    return Err("候选备份读取期间原存储或受管角色发生变化".into());
+                }
+                Ok(())
+            };
+            let transport = BackupReads {
+                plan,
+                checkpoint: &checkpoint,
+            };
+            let stage = Stage {
+                backend,
+                reference: plan,
+                work,
+                inventory,
+                plan_path: path(&request["plan"])?,
+                transport: &transport,
+            };
+            let result = stage.copy(&source, || {
+                // Windows 在本次锁内终检原 SQL/对象载荷，后继近端核验复用持有的正文证明。
+                if let Some(held) = &held {
+                    held.check_end()?;
+                }
+                let final_origin = read()?;
+                stopped.boundary()?;
+                protected.check()?;
+                inputs::backup::direct::verify_published(
+                    backend,
+                    plan,
+                    inventory,
+                    &generation_binding,
+                    &final_origin,
+                )
+            })?;
+            protected.check()?;
+            Ok(result)
+        },
+    )
 }
 
 fn direct_payloads(

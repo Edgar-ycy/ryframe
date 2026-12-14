@@ -139,17 +139,6 @@ pub(in crate::recovery) fn restart_rustfs(
     held.finish(result)
 }
 
-fn window(captured: (i64, u32), now: (i64, u32)) -> Result<()> {
-    let limit = (
-        captured.0.checked_add(86400).ok_or("事故窗口溢出")?,
-        captured.1,
-    );
-    if now < captured || now > limit {
-        return Err("当前时间已超出原库存的 24 小时 RPO 窗口".into());
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

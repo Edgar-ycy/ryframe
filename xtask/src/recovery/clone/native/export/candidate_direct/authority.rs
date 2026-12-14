@@ -53,8 +53,9 @@ impl<'a, 'scope> Lease<'a, 'scope> {
         {
             return Err("导出只接受同一原业务封口及其一致的停机双像".into());
         }
-        let storage = held.observe_storage()?;
-        if storage != held.after()["image"]["storage"] {
+        let live = held.observe_storage()?;
+        let storage = held.after()["image"]["storage"].clone();
+        if !matches_storage(held, &live, &storage) {
             return Err("导出时的服务进程代次与 STOP 后像不同".into());
         }
         let review = &verified.admission.initialized.request["review"];
@@ -81,11 +82,15 @@ impl<'a, 'scope> Lease<'a, 'scope> {
         Ok(lease)
     }
 
+    pub(super) fn continuation(&self) -> Option<&super::Continuation> {
+        self.held.continuation.as_ref()
+    }
+
     pub(super) fn checkpoint(&self) -> Result<()> {
         self.guards.checkpoint()?;
         // observe_storage 自带原 STOP 的前后检查，此处不重复前置检查。
         let observed = self.held.observe_storage_in_window()?;
-        if observed != self.snapshot["storage"] {
+        if !matches_storage(self.held, &observed, &self.snapshot["storage"]) {
             return Err("候选导出读取期间原 RustFS 或 Redis 实际代次变化".into());
         }
         self.guards.checkpoint()
@@ -114,7 +119,13 @@ impl<'a, 'scope> Lease<'a, 'scope> {
         let runtime = common::bound_file(backend, &papers["runtime"], "原候选运行收据")?;
         let build = common::read_bound(backend, &papers["build"], "原候选 API/Worker 构建")?;
         let registry = registry(backend, &self.snapshot, &admission.dataset.terminal.value)?;
-        document::publish_new(&paths.producers(), &registry, "候选原生产者清单")?;
+        if paths.resumed() {
+            if document::read(&paths.producers())? != registry {
+                return Err("接续原生产者清单改变".into());
+            }
+        } else {
+            document::publish_new(&paths.producers(), &registry, "候选原生产者清单")?;
+        }
         let request = json!({
             "format_version":1,"kind":input::CANDIDATE_REQUEST,
             "id":self.selected["scope_id"],"source":self.selected,"tools":self.tools,
@@ -130,7 +141,13 @@ impl<'a, 'scope> Lease<'a, 'scope> {
         {
             return Err("候选导出请求未绑定原实际运行目录和执行工作树".into());
         }
-        document::publish_new(&paths.request(), &request, "直建候选源导出请求")?;
+        if paths.resumed() {
+            if document::read(&paths.request())? != request {
+                return Err("接续原请求改变".into());
+            }
+        } else {
+            document::publish_new(&paths.request(), &request, "直建候选源导出请求")?;
+        }
         let object_identity = app_configuration::public_configuration(
             backend,
             &self.selected["s3"]["configuration"],
@@ -148,6 +165,13 @@ impl<'a, 'scope> Lease<'a, 'scope> {
             environment: self.private_environment.clone(),
             execution_backend,
         })
+    }
+}
+
+fn matches_storage(held: &StoppedCandidate<'_>, live: &Value, original: &Value) -> bool {
+    match &held.continuation {
+        Some(proof) => proof.storage() == *live,
+        None => live == original,
     }
 }
 

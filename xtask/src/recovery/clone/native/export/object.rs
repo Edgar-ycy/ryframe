@@ -11,6 +11,8 @@ use super::{
 };
 use crate::Result;
 
+mod retained;
+
 pub(crate) type ObjectIndex = BTreeMap<(String, String), Value>;
 
 pub(crate) struct ObjectCall<'a> {
@@ -60,6 +62,27 @@ pub(crate) fn capture<T: Transport>(
     inventory: &Value,
     max_bytes: u64,
 ) -> Result<(Vec<Value>, ObjectIndex)> {
+    capture_objects(context, transport, inventory, max_bytes, None)
+}
+
+pub(super) fn capture_retained<T: Transport>(
+    context: &Context,
+    transport: &T,
+    inventory: &Value,
+    max_bytes: u64,
+    original_output: &Path,
+) -> Result<(Vec<Value>, ObjectIndex)> {
+    let prefix = retained::Prefix::open(context, inventory, original_output)?;
+    capture_objects(context, transport, inventory, max_bytes, Some(&prefix))
+}
+
+fn capture_objects<T: Transport>(
+    context: &Context,
+    transport: &T,
+    inventory: &Value,
+    max_bytes: u64,
+    prefix: Option<&retained::Prefix>,
+) -> Result<(Vec<Value>, ObjectIndex)> {
     let objects = context.output().join("objects");
     fs::create_dir(&objects).map_err(|error| format!("无法创建对象证据目录：{error}"))?;
     let buckets = inventory
@@ -91,15 +114,28 @@ pub(crate) fn capture<T: Transport>(
             let token = hex::encode(Sha256::digest(format!("{bucket_name}:{key}").as_bytes()));
             let directory = objects.join(&token);
             fs::create_dir(&directory)?;
-            let value = capture_one(
-                context,
-                transport,
-                bucket_name,
-                key,
-                &directory,
-                &expected,
-                max_bytes,
-            )?;
+            let value = if let Some(original) = prefix.and_then(|p| p.original(index.len(), &token))
+            {
+                retained::copy_one(
+                    context,
+                    &original,
+                    &directory,
+                    bucket_name,
+                    key,
+                    &expected,
+                    max_bytes,
+                )?
+            } else {
+                capture_one(
+                    context,
+                    transport,
+                    bucket_name,
+                    key,
+                    &directory,
+                    &expected,
+                    max_bytes,
+                )?
+            };
             let relative = Path::new("objects").join(&token).join("object.bin");
             let capture_relative = Path::new("objects").join(&token).join("capture.json");
             let artifact = json!({
@@ -136,6 +172,9 @@ pub(crate) fn capture<T: Transport>(
             );
         }
         rows.push(json!({"bucket": bucket_name, "entries": captured}));
+    }
+    if let Some(prefix) = prefix {
+        prefix.check(index.len())?;
     }
     Ok((rows, index))
 }

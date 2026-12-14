@@ -6,8 +6,8 @@ use crate::{
     Result,
     cli::{
         SOURCE_USAGE, SourceCandidateCaptureOptions, SourceCommand, SourceComparisonCaptureOptions,
-        is_candidate_export_ledger, is_source_runtime_output, is_source_runtime_resume_output,
-        is_source_runtime_retry_output,
+        is_candidate_export_ledger, is_candidate_export_successor, is_source_runtime_output,
+        is_source_runtime_resume_output, is_source_runtime_retry_output,
     },
     local_test_path::{LocalTestPathKind, validate_absolute_path, validate_local_test_path},
 };
@@ -70,6 +70,12 @@ pub(super) fn run(command: &SourceCommand, root: &Path) -> Result<()> {
         }
         SourceCommand::CandidateExportRestartRustfs { ledger, review } => {
             candidate_export::restart_rustfs(root, ledger, review)?
+        }
+        SourceCommand::CandidateExportResume { ledger, successor } => {
+            candidate_export::resume(root, ledger, successor)?
+        }
+        SourceCommand::CandidateExportResumeInspect { ledger, successor } => {
+            candidate_export::inspect_resume(root, ledger, successor)?
         }
         SourceCommand::CandidateRelationship(options) => {
             crate::recovery::clone::native::cache::binding::source::relationship::publish_direct(
@@ -188,6 +194,15 @@ pub(crate) fn validate_command(command: &SourceCommand, root: &Path) -> Result<(
             ledger,
             review: None,
         } => local(ledger, root, LocalTestPathKind::ExistingDirectory),
+        SourceCommand::CandidateExportResume { ledger, successor }
+        | SourceCommand::CandidateExportResumeInspect { ledger, successor } => {
+            local(ledger, root, LocalTestPathKind::ExistingDirectory)?;
+            local(successor, root, LocalTestPathKind::ExistingFile)?;
+            if !is_candidate_export_successor(ledger, successor) {
+                return Err("导出接续只接受原 candidate-source-export 账本下的 rustfs-successor/results/0001.json".into());
+            }
+            Ok(())
+        }
         SourceCommand::CandidateExportIncident {
             ledger,
             review: Some(review),

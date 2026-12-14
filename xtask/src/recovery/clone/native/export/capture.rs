@@ -18,7 +18,9 @@ use super::{
 use crate::{Result, cli::CloneSide};
 
 pub(super) mod dump;
+mod retained;
 use dump::{PhysicalRules, validate_dump_state};
+use retained::Retained;
 
 pub(crate) fn run(context: &Context) -> Result<Value> {
     if context.source_export().is_some() {
@@ -105,9 +107,37 @@ pub(crate) fn capture_data(
     generation: &dyn Fn() -> Result<Value>,
     check_storage: &dyn Fn() -> Result<()>,
 ) -> Result<Value> {
+    capture_checked(context, transport, generation, check_storage, None)
+}
+
+pub(crate) fn capture_data_retained(
+    context: &Context,
+    transport: &impl Transport,
+    generation: &dyn Fn() -> Result<Value>,
+    check_storage: &dyn Fn() -> Result<()>,
+    original_output: &Path,
+    prefix: &Value,
+) -> Result<Value> {
+    let original = Retained::load(context, original_output, prefix)?;
+    capture_checked(
+        context,
+        transport,
+        generation,
+        check_storage,
+        Some(&original),
+    )
+}
+
+fn capture_checked(
+    context: &Context,
+    transport: &impl Transport,
+    generation: &dyn Fn() -> Result<Value>,
+    check_storage: &dyn Fn() -> Result<()>,
+    original: Option<&Retained<'_>>,
+) -> Result<Value> {
     let request_digest = digest::file(&context.request_path)?;
-    let frame = capture_before(context, transport, generation)?;
-    capture_after(context, transport, &frame, generation)?;
+    let frame = capture_before(context, transport, generation, original)?;
+    capture_after(context, transport, &frame, generation, original)?;
     check_storage()?;
     let output = context.output();
     verify_files(&output, &frame.dumps, &frame.objects)?;
@@ -124,6 +154,7 @@ fn capture_before(
     context: &Context,
     transport: &impl Transport,
     generation: &dyn Fn() -> Result<Value>,
+    original: Option<&Retained<'_>>,
 ) -> Result<CaptureFrame> {
     let output = context.output();
     json_io::write_new(
@@ -145,8 +176,14 @@ fn capture_before(
     let quiesced = crate::utc_timestamp::rfc3339_micros(OffsetDateTime::now_utc());
     let inventory_before =
         inventory::capture(context, transport, &models, "before", &quiesced, false)?;
+    if let Some(original) = original {
+        original.check_phase(context, "before", &inventory_before)?;
+    }
     let before_index = inventory::object_index(&inventory_before)?;
-    let dumps = capture_dumps(context, transport, &models)?;
+    let dumps = match original {
+        Some(saved) => capture_checked_dumps(context, transport, &models, Some(saved))?,
+        None => capture_dumps(context, transport, &models)?,
+    };
     ensure_generation(generation, &before)?;
     let endpoint = json_io::text(&context.object_identity["endpoint"], "源对象端点")?;
     let schedules_before = validate_dump_state(
@@ -159,14 +196,19 @@ fn capture_before(
         PhysicalRules::Capture,
     )?
     .schedules;
-    let (objects, object_index) = object::capture(
-        context,
-        transport,
-        &inventory_before,
-        context.request["max_object_bytes"]
-            .as_u64()
-            .ok_or("源导出缺少对象大小上限")?,
-    )?;
+    let max_bytes = context.request["max_object_bytes"]
+        .as_u64()
+        .ok_or("源导出缺少对象大小上限")?;
+    let (objects, object_index) = match original {
+        Some(original) => object::capture_retained(
+            context,
+            transport,
+            &inventory_before,
+            max_bytes,
+            original.root,
+        )?,
+        None => object::capture(context, transport, &inventory_before, max_bytes)?,
+    };
     let schedules = validate_dump_state(
         context.source(),
         endpoint,
@@ -197,6 +239,15 @@ pub(crate) fn capture_dumps<T: Transport>(
     transport: &T,
     models: &Models,
 ) -> Result<Vec<Value>> {
+    capture_checked_dumps(context, transport, models, None)
+}
+
+fn capture_checked_dumps<T: Transport>(
+    context: &Context,
+    transport: &T,
+    models: &Models,
+    original: Option<&Retained<'_>>,
+) -> Result<Vec<Value>> {
     let directory = context.output().join("databases");
     fs::create_dir(&directory).map_err(|error| {
         format!(
@@ -207,6 +258,10 @@ pub(crate) fn capture_dumps<T: Transport>(
     let mut dumps = Vec::new();
     for database in context.databases()? {
         let (counts, artifact) = database::dump(context, transport, &database, models)?;
+        if let Some(original) = original {
+            let key = json_io::text(&database["key"], "接续转储库名")?;
+            original.check_dump(&context.output(), key, &artifact)?;
+        }
         dumps.push(json!({
             "key": database["key"],
             "tables": counts,
@@ -221,6 +276,7 @@ fn capture_after(
     transport: &impl Transport,
     frame: &CaptureFrame,
     generation: &dyn Fn() -> Result<Value>,
+    original: Option<&Retained<'_>>,
 ) -> Result<()> {
     ensure_generation(generation, &frame.before)?;
     let inventory_after = inventory::capture(
@@ -244,6 +300,9 @@ fn capture_after(
     )?;
     if frame.schema_before != schema_after {
         return Err("源 schema 在导出期间变化".into());
+    }
+    if let Some(original) = original {
+        original.check_phase(context, "after", &inventory_after)?;
     }
     let after = generation()?;
     json_io::write_new(&context.output().join("generation-after.json"), &after)?;

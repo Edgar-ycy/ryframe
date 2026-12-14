@@ -10,8 +10,11 @@ use crate::{
     Result,
     recovery::{
         clone::native::{
-            export::transport::SystemTransport, json as document,
-            lifecycle::lock::owner_observation, resources::common, target_verify::guard::Inputs,
+            export::{candidate_direct::Continuation, transport::SystemTransport},
+            json as document,
+            lifecycle::lock::owner_observation,
+            resources::common,
+            target_verify::guard::Inputs,
         },
         source::evidence::{
             images,
@@ -25,6 +28,7 @@ use crate::{
 pub(in crate::recovery) fn with_stopped<T>(
     backend: &Path,
     descriptor: &Value,
+    successor: Option<&Value>,
     body: impl FnOnce(&StoppedCandidate<'_>) -> Result<T>,
 ) -> Result<T> {
     let stop = common::read_bound(backend, descriptor, "原候选正式 STOP 收据")?;
@@ -33,7 +37,7 @@ pub(in crate::recovery) fn with_stopped<T>(
     let locks = Locks::acquire(&selection)?;
     let result = (|| {
         let frame = Frame::open(&selection, &locks, &SystemTransport)?;
-        let stopped = StoppedCandidate::open(frame, descriptor, &stop)?;
+        let stopped = StoppedCandidate::open(frame, descriptor, &stop, successor)?;
         stopped.boundary()?;
         let result = body(&stopped);
         finish(result, stopped.boundary())
@@ -109,6 +113,7 @@ pub(in crate::recovery) struct StoppedCandidate<'a> {
     descriptor: &'a Value,
     stop: &'a Value,
     stage_state: Value,
+    pub(in crate::recovery) continuation: Option<Continuation>,
     protected: Inputs,
     #[cfg(windows)]
     storage_tools: std::sync::Arc<Inputs>,
@@ -121,6 +126,7 @@ impl<'a> StoppedCandidate<'a> {
         frame: Frame<'a, SystemTransport>,
         descriptor: &'a Value,
         stop: &'a Value,
+        successor: Option<&Value>,
     ) -> Result<Self> {
         let selection = frame.selection;
         require_result(selection, &frame.verified.receipt, stop)?;
@@ -158,7 +164,20 @@ impl<'a> StoppedCandidate<'a> {
             &selection.intent,
             &after["image"]["storage"],
         )?);
+        let continuation = successor
+            .map(|binding| -> Result<Continuation> {
+                let seed = &frame.verified.admission.initialized.storage;
+                let proof = Continuation::open(
+                    selection.backend,
+                    &seed.join("candidate-source-export"),
+                    binding,
+                )?;
+                proof.require_stop(seed, descriptor, &after["image"]["storage"])?;
+                Ok(proof)
+            })
+            .transpose()?;
         Ok(Self {
+            continuation,
             #[cfg(windows)]
             storage_tools,
             frame,
@@ -223,6 +242,11 @@ impl<'a> StoppedCandidate<'a> {
 
     pub(in crate::recovery) fn observe_storage(&self) -> Result<Value> {
         self.checkpoint()?;
+        if let Some(proof) = &self.continuation {
+            let storage = proof.live(self.frame.selection.backend)?;
+            self.checkpoint()?;
+            return Ok(storage);
+        }
         let storage = self.runtime().admission.observe_storage()?;
         if storage != self.after()["image"]["storage"] {
             return Err("候选 STOP 后原存储服务代次变化".into());

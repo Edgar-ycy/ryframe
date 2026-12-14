@@ -21,8 +21,21 @@ use crate::{
     utc_timestamp::{now_order_key, rfc3339_order_key},
 };
 
+#[path = "publication/continuation.rs"]
+mod continuation;
 #[path = "publication/prefix.rs"]
 mod prefix;
+pub(in crate::recovery) use continuation::Continuation;
+fn window(captured: (i64, u32), now: (i64, u32)) -> Result<()> {
+    let limit = (
+        captured.0.checked_add(86400).ok_or("事故窗口溢出")?,
+        captured.1,
+    );
+    if now < captured || now > limit {
+        return Err("当前时间已超出原库存的 24 小时 RPO 窗口".into());
+    }
+    Ok(())
+}
 #[cfg(windows)]
 #[path = "publication/successor.rs"]
 mod successor;
@@ -246,7 +259,7 @@ pub(super) fn result(
     captured: &Captured,
 ) -> Result<Value> {
     let logical = inventory::logical(&captured.verified.inventory)?;
-    Ok(json!({
+    let mut result = json!({
         "format_version":1,"kind":IDENTIFICATION,"intent":launch,"source_generation":snapshot["stop"],
         "source_runtime":snapshot["source_runtime"],"source_request":common::binding(&paths.request())?,
         "quiescence":snapshot["quiescence"],"storage_history":snapshot["storage_history"],
@@ -255,7 +268,16 @@ pub(super) fn result(
             "generation_sha256":digest::plan_hash(&captured.verified.generation)?,
             "proof_files_sha256":captured.verified.proof_files.sha256()?},
         "remote_writes":0,"restore_qualified":false
-    }))
+    });
+    if paths.resumed() {
+        let intent = document::read(&paths.launch)?;
+        let binding = &intent["execution_source"]["continuation"];
+        if !binding.is_object() {
+            return Err("接续缺少后继血缘".into());
+        }
+        result["continuation"] = binding.clone();
+    }
+    Ok(result)
 }
 
 pub(in crate::recovery) fn read_published(backend: &Path, descriptor: &Value) -> Result<Published> {
@@ -300,6 +322,11 @@ fn read_published_from(
     }
     let stored = common::read_bound(backend, descriptor, "唯一候选正式导出")?;
     let snapshot = &intent["snapshot"];
+    if let Some(active) = stopped
+        && active.continuation.as_ref().map(Continuation::binding) != stored.get("continuation")
+    {
+        return Err("后继导出与当前 STOP 持锁血缘不同".into());
+    }
     match stopped {
         Some(active) => authority::check_stopped(backend, &paths, snapshot, active)?,
         None => authority::check_frozen_stop(
@@ -468,7 +495,6 @@ fn observe_incident(
     Ok(json!({"review":binding,"services":observed}))
 }
 
-#[cfg(any(windows, test))]
 fn verify_review(review: &Value, record: &Value, redis: &Value) -> Result<()> {
     let events = &review["events"];
     document::exact(events, &["before", "after"], "原卷与重挂事件")?;
@@ -486,7 +512,6 @@ fn verify_review(review: &Value, record: &Value, redis: &Value) -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(windows, test))]
 fn require_incident_time(record: &Value, cache: &Value) -> Result<()> {
     let ticks = cache["after_ticks"].as_u64().ok_or("重挂事件时间缺失")?;
     let time = (
@@ -569,7 +594,11 @@ fn stop_images(backend: &Path, snapshot: &Value) -> Result<Value> {
 fn paths(backend: &Path, root: &Path) -> Result<Paths> {
     let absolute = common::local_directory(backend, root, "原 seed 唯一导出账本")?;
     let seed = absolute.parent().ok_or("候选原 seed 目录缺失")?;
-    let paths = Paths::for_seed(seed);
+    let paths = if root.file_name().is_some_and(|v| v == "resumed") {
+        Paths::for_seed(seed.parent().ok_or("接续缺少原 seed")?).next()
+    } else {
+        Paths::for_seed(seed)
+    };
     if root != paths.root || absolute != paths.root {
         return Err("候选导出必须读取原 seed 下的固定账本".into());
     }
@@ -605,6 +634,17 @@ fn history(backend: &Path, paths: &Paths) -> Result<(Value, Value, Value)> {
             != paths.seed.join("manifest.json")
     {
         return Err("候选原导出账本未绑定同一固定种子及唯一意图".into());
+    }
+    let lineage = intent["execution_source"].get("continuation");
+    if paths.resumed() {
+        let bound = lineage.ok_or("接续意图缺少 RustFS 绑定")?;
+        let proof = Continuation::open(backend, &paths.seed.join(super::ROOT), &bound["result"])?;
+        proof.require_stop(&paths.seed, &snapshot["stop"], &snapshot["storage"])?;
+        if proof.binding() != bound {
+            return Err("后继导出绑定发生变化".into());
+        }
+    } else if lineage.is_some() {
+        return Err("首次导出不可冒用后继身份".into());
     }
     let stored = state::load(&paths.root, true)?;
     let [entry] = state::attempts(&stored)? else {

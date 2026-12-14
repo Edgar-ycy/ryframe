@@ -403,6 +403,156 @@ fn candidate_export_restart_rustfs_requires_original_ledger_review_and_explicit_
 }
 
 #[test]
+fn candidate_export_resume_requires_one_write_and_same_ledger_first_successor() {
+    let fixture = Fixture::new();
+    let create = |name: &str| {
+        let ledger = fixture.directory.join(name);
+        let results = ledger.join("rustfs-successor/results");
+        fs::create_dir_all(&results).unwrap();
+        (ledger, write(&results, "0001.json"))
+    };
+    let (ledger, successor) = create("candidate-source-export");
+    let (_, other) = create("other/candidate-source-export");
+    let (wrong, wrong_receipt) = create("wrong");
+    let results = successor.parent().unwrap();
+    let second = write(results, "0002.json");
+    let args = |root: &Path, receipt: &Path| {
+        let mut values = strings(&["check", "recovery", "source", "candidate-export-resume"]);
+        values.extend([
+            "--ledger".into(),
+            text(root),
+            "--successor".into(),
+            text(receipt),
+            "--write".into(),
+        ]);
+        values
+    };
+    let valid = args(&ledger, &successor);
+    let RecoveryCommand::Source(command @ SourceCommand::CandidateExportResume { .. }) =
+        parsed_recovery(valid.clone())
+    else {
+        panic!("候选导出接续未解析为独立写入请求");
+    };
+    source::validate_command(&command, &root_dir()).unwrap();
+    assert!(
+        matches!(command, SourceCommand::CandidateExportResume { ledger: root, successor: receipt }
+        if root == ledger && receipt == successor)
+    );
+    for missing in [4..6, 6..8, 8..9] {
+        let mut invalid = valid.clone();
+        invalid.drain(missing);
+        assert!(parse(invalid).is_err());
+    }
+    for extra in [
+        vec!["--write"],
+        vec!["--plan"],
+        vec!["--help"],
+        vec!["--unknown"],
+        vec!["--ledger", &valid[5]],
+        vec!["--successor", &valid[7]],
+        vec!["--review", &valid[7]],
+    ] {
+        let mut invalid = valid.clone();
+        invalid.extend(strings(&extra));
+        assert!(parse(invalid).is_err());
+    }
+    for (root, receipt) in [
+        (&ledger, &other),
+        (&ledger, &second),
+        (&wrong, &wrong_receipt),
+        (&ledger, &ledger),
+        (&successor, &successor),
+        (&ledger, &fixture.files.receipt),
+    ] {
+        assert!(parse(args(root, receipt)).is_err());
+        let forged = SourceCommand::CandidateExportResume {
+            ledger: root.to_owned(),
+            successor: receipt.to_owned(),
+        };
+        assert!(source::validate_command(&forged, &root_dir()).is_err());
+    }
+    for operation in [
+        "candidate-export-restart-rustfs",
+        "candidate-export-incident",
+    ] {
+        let mut invalid = valid.clone();
+        invalid[3] = operation.into();
+        assert!(parse(invalid).is_err());
+    }
+    fs::remove_file(&successor).unwrap();
+    assert!(parse(valid).is_err());
+    assert!(
+        source::validate_command(
+            &SourceCommand::CandidateExportResume { ledger, successor },
+            &root_dir()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn candidate_export_resume_inspect_is_read_only_and_requires_exact_successor() {
+    let fixture = Fixture::new();
+    let ledger = fixture.directory.join("candidate-source-export");
+    let results = ledger.join("rustfs-successor/results");
+    fs::create_dir_all(&results).unwrap();
+    let successor = write(&results, "0001.json");
+    let mut args = strings(&[
+        "check",
+        "recovery",
+        "source",
+        "candidate-export-resume-inspect",
+    ]);
+    args.extend([
+        "--ledger".into(),
+        text(&ledger),
+        "--successor".into(),
+        text(&successor),
+    ]);
+    let RecoveryCommand::Source(command @ SourceCommand::CandidateExportResumeInspect { .. }) =
+        parsed_recovery(args.clone())
+    else {
+        panic!("候选导出接续核验必须使用独立只读入口");
+    };
+    source::validate_command(&command, &root_dir()).unwrap();
+    assert!(
+        matches!(command, SourceCommand::CandidateExportResumeInspect { ledger: root, successor: receipt }
+        if root == ledger && receipt == successor)
+    );
+    for extra in [
+        vec!["--write"],
+        vec!["--plan"],
+        vec!["--help", "--write"],
+        vec!["--review", &args[7]],
+        vec!["--successor", &args[7]],
+        vec!["--ledger", &args[5]],
+    ] {
+        let mut invalid = args.clone();
+        invalid.extend(strings(&extra));
+        assert!(parse(invalid).is_err());
+    }
+    for missing in [4..6, 6..8] {
+        let mut invalid = args.clone();
+        invalid.drain(missing);
+        assert!(parse(invalid).is_err());
+    }
+    let other = fixture
+        .directory
+        .join("other/candidate-source-export/rustfs-successor/results");
+    fs::create_dir_all(&other).unwrap();
+    let foreign = write(&other, "0001.json");
+    args[7] = text(&foreign);
+    assert!(parse(args).is_err());
+    let forged = SourceCommand::CandidateExportResumeInspect {
+        ledger,
+        successor: foreign,
+    };
+    assert!(source::validate_command(&forged, &root_dir()).is_err());
+    assert_eq!(fs::read(&successor).unwrap(), b"{}\n");
+    assert_eq!(fs::read_dir(results).unwrap().count(), 1);
+}
+
+#[test]
 fn candidate_stop_resume_requires_original_receipt_and_explicit_write() {
     let fixture = Fixture::new();
     let verification = fixture.directory.join("verification");
