@@ -127,7 +127,7 @@ seed 的 source-register 由统一 Rust 阶段控制器直接执行。它实际�
 
 ### 独立 B1 参考计划
 
-用 `cargo xtask check recovery inputs reference --independent-b1 --arm-input <independent-run/result.json> --side candidate --id <backup-id> --work-dir <new-b1-reference-work-dir>` 预览独立 B1 参考计划。追加 `--output <new-b1-reference-plan.json> --write` 可发布计划，输出文件和工作目录须使用不同位置。原运行须已收尾，且请求中的复制目录仍须不存在。工具重新核对独立目标和原共享导出，允许来源账本在原记录逐项保持一致的基础上追加已核验的终态阶段。计划绑定独立 ARM 结果及原共享导出，写入范围限于指定的新计划文件。登记结果保持 `restore_qualified=false`，实际复制须先独占声明请求绑定的复制目录。
+用 `cargo xtask check recovery inputs reference --independent-b1 --arm-input <independent-run/result.json> --side candidate --id <backup-id> --work-dir <new-b1-reference-work-dir>` 预览独立 B1 参考计划。`<backup-id>` 必须与 `backup.json` 中的 `result.reference_plan.id` 一致。后续 `inputs product --id` 指定本次恢复记录的独立标识。追加 `--output <new-b1-reference-plan.json> --write` 可发布计划，输出文件和工作目录须使用不同位置。原运行须已收尾，且请求中的复制目录仍须不存在。工具重新核对独立目标和原共享导出，允许来源账本在原记录逐项保持一致的基础上追加已核验的终态阶段。计划绑定独立 ARM 结果及原共享导出，写入范围限于指定的新计划文件。登记结果保持 `restore_qualified=false`，实际复制须先独占声明请求绑定的复制目录。
 
 取得该独立目标的 `verify.json` 后，用 `cargo xtask check recovery inputs product --reference-plan <b1-reference-plan.json> --backup-receipt <same-backup.json> --comparison-sources <comparison-sources.json> --arm-input <independent-run/result.json> --fresh-target-verify <b1-observation/verify.json> --side candidate --id <restore-id> --fault-at <utc-time>` 预览产品计划。追加 `--output <new-b1-product-plan.json> --write` 可发布。工具按原配置重新生成并核对参考计划，要求原独立 ARM、正式备份和双版本来源绑定同一共享导出。产品前端提交取自原比较清单的 B1，物理目标和探针取自独立登记。复制目录继续保持未创建。
 

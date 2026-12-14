@@ -212,11 +212,16 @@ fn incident_capture(backend: &Path, published: &document::Document) -> Result<Op
 }
 
 fn validate_shape(export: &Value, generation: &Value) -> Result<()> {
+    validate_export_identity(export)?;
+    if generation != &export["source_generation"] {
+        return Err("候选备份的原导出或同代停止描述不同".into());
+    }
+    Ok(())
+}
+
+pub(in crate::recovery::inputs) fn validate_export_identity(export: &Value) -> Result<()> {
     let fields = document::exact(export, FIELDS, "正式候选直建 source-export 身份")?;
-    if !is_direct(export)
-        || generation != &fields["source_generation"]
-        || fields["export"]["sha256"] != fields["export_sha256"]
-    {
+    if !is_direct(export) || fields["export"]["sha256"] != fields["export_sha256"] {
         return Err("候选备份的原导出或同代停止描述不同".into());
     }
     for key in ["result", "source_generation", "source_request", "export"] {
