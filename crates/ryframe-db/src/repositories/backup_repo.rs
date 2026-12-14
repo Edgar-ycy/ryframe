@@ -17,14 +17,21 @@ struct RequiredTarget {
     current_target_key: String,
 }
 
-pub async fn required_resources<C: ConnectionTrait>(db: &C) -> AppResult<Vec<String>> {
+pub async fn required_resources<C: ConnectionTrait>(
+    db: &C,
+    configured: &[String],
+) -> AppResult<Vec<String>> {
     let targets = RequiredTarget::find_by_statement(Statement::from_string(DbBackend::MySql,
         "SELECT DISTINCT current_target_key FROM sys_tenant_data_placement ORDER BY current_target_key",
     )).all(db).await.db()?;
-    let mut resources = std::collections::BTreeSet::from([format!(
-        "db:{}",
-        ryframe_config::SHARED_CONTROL_TARGET_KEY
-    )]);
+    Ok(resource_keys(configured, targets))
+}
+
+// 空目标也需要备份。保留已分配但配置缺失的目标，避免配置漂移导致静默漏库。
+fn resource_keys(configured: &[String], targets: Vec<RequiredTarget>) -> Vec<String> {
+    let mut resources =
+        BTreeSet::from([format!("db:{}", ryframe_config::SHARED_CONTROL_TARGET_KEY)]);
+    resources.extend(configured.iter().map(|key| format!("db:{key}")));
     resources.extend(
         targets
             .into_iter()
@@ -35,7 +42,7 @@ pub async fn required_resources<C: ConnectionTrait>(db: &C) -> AppResult<Vec<Str
             .iter()
             .map(|bucket| format!("objects:{bucket}")),
     );
-    Ok(resources.into_iter().collect())
+    resources.into_iter().collect()
 }
 
 #[derive(FromQueryResult)]
@@ -399,4 +406,33 @@ pub(super) async fn validated_backups<C: ConnectionTrait>(
 pub(super) fn is_duplicate_key_error(error: &sea_orm::DbErr) -> bool {
     let message = error.to_string().to_ascii_lowercase();
     message.contains("duplicate entry") || message.contains("1062")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_resources_include_idle_and_unconfigured_placements_once() {
+        let configured =
+            ["shared-control", "shared", "dedicated-a", "dedicated-b"].map(String::from);
+        let placed = ["shared", "dedicated-a", "previous"].map(|key| RequiredTarget {
+            current_target_key: key.into(),
+        });
+        assert_eq!(
+            resource_keys(&configured, placed.into()),
+            [
+                "db:dedicated-a",
+                "db:dedicated-b",
+                "db:previous",
+                "db:shared",
+                "db:shared-control",
+                "objects:avatar",
+                "objects:config-packages",
+                "objects:exports",
+                "objects:imports",
+                "objects:uploads"
+            ]
+        );
+    }
 }

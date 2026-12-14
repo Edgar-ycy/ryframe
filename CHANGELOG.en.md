@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Backup inventory, registration and health checks cover every configured database target, including empty databases without tenants, and still check actual tenant placements.
+
 - On Windows, candidate dataset preparation now waits up to one second within the stage deadline for the original Job to report zero active processes and an empty member list after the producer exits successfully.
 
 - The complete local gate honors the existing build concurrency setting and runs the main and resource workspaces in sequence with one job.

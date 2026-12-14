@@ -71,8 +71,11 @@ impl BackupDatabaseVerifier for DatabaseVerification {
     }
 
     async fn snapshot(&self) -> AppResult<Vec<DatabaseBackup>> {
-        let resources =
-            ryframe_db::repositories::backup_repo::required_resources(self.control.write()).await?;
+        let resources = ryframe_db::repositories::backup_repo::required_resources(
+            self.control.write(),
+            &self.router.targets().target_keys(),
+        )
+        .await?;
         let mut databases = Vec::new();
         let mut identities = BTreeSet::new();
         for key in resources

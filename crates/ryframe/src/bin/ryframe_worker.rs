@@ -251,7 +251,7 @@ fn start_backup_health_collector(
 ) -> tokio::task::JoinHandle<()> {
     process_backup::spawn(
         runtime.database.clone(),
-        startup.config.scope_id.as_str().to_owned(),
+        &startup.config,
         BackupHealthCache::new(process_backup::CACHE_MAX_AGE),
         shutdown_receiver,
     )

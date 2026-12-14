@@ -12,11 +12,12 @@ pub const CACHE_MAX_AGE: Duration = Duration::from_secs(150);
 /// 读取部署汇总备份状态；采集失败独立告警，不把备份故障伪装成 API 未就绪。
 pub fn spawn(
     database: ControlDatabaseCluster,
-    scope_id: String,
+    config: &ryframe_config::AppConfig,
     cache: BackupHealthCache,
     shutdown: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
-    let repository = ryframe_db::application_ports::backup::port(database);
+    let repository = ryframe_db::application_ports::backup::port(database, &config.tenant_data);
+    let scope_id = config.scope_id.as_str().to_owned();
     tokio::spawn(run(repository, scope_id, cache, shutdown))
 }
 

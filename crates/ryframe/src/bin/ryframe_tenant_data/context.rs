@@ -49,7 +49,7 @@ pub async fn build(
         endpoint(config)?,
         config.scope_id.as_str().into(),
     );
-    let repository = ryframe_db::application_ports::backup::port(registry);
+    let repository = ryframe_db::application_ports::backup::port(registry, &source.tenant_data);
     let runtime = backup::runtime_verifier(
         ready_url(&config.app.host, config.app.port),
         ready_url(&config.jobs.health_host, config.jobs.health_port),

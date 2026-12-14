@@ -294,14 +294,9 @@ fn start_backup_health_collector(
     health: ryframe_application::ports::backup::BackupHealthCache,
     shutdown: &watch::Receiver<bool>,
 ) -> Option<tokio::task::JoinHandle<()>> {
-    startup.starts_background_tasks().then(|| {
-        boot::backup::spawn(
-            database,
-            startup.config.scope_id.as_str().to_owned(),
-            health,
-            shutdown.clone(),
-        )
-    })
+    startup
+        .starts_background_tasks()
+        .then(|| boot::backup::spawn(database, &startup.config, health, shutdown.clone()))
 }
 
 fn start_readiness_monitor(

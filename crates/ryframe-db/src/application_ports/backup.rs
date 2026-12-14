@@ -6,12 +6,24 @@ use sea_orm::TransactionTrait;
 use std::sync::Arc;
 use time::OffsetDateTime;
 
-pub fn port(database: ControlDatabaseCluster) -> Arc<dyn BackupRepository> {
-    Arc::new(DatabaseBackups { database })
+pub fn port(
+    database: ControlDatabaseCluster,
+    config: &ryframe_config::TenantDataConfig,
+) -> Arc<dyn BackupRepository> {
+    let configured = config
+        .targets
+        .iter()
+        .map(|target| target.key.clone())
+        .collect();
+    Arc::new(DatabaseBackups {
+        database,
+        configured,
+    })
 }
 
 struct DatabaseBackups {
     database: ControlDatabaseCluster,
+    configured: Vec<String>,
 }
 struct BackupSqlTransaction {
     transaction: DatabasePortTransaction,
@@ -20,7 +32,7 @@ struct BackupSqlTransaction {
 #[async_trait::async_trait]
 impl BackupRepository for DatabaseBackups {
     async fn required_resources(&self) -> AppResult<Vec<String>> {
-        backup_repo::required_resources(self.database.write()).await
+        backup_repo::required_resources(self.database.write(), &self.configured).await
     }
     async fn database_now(&self) -> AppResult<OffsetDateTime> {
         crate::repositories::database_utc_now_time(self.database.write()).await

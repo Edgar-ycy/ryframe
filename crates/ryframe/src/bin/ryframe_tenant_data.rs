@@ -77,6 +77,7 @@ async fn execute(
     if command == args::Command::Status {
         let repository = ryframe_db::application_ports::backup::port(
             ryframe_db::ControlDatabaseCluster::single(database),
+            &config.tenant_data,
         );
         return commands::status(config, repository.as_ref()).await;
     }

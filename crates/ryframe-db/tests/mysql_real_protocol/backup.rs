@@ -28,7 +28,7 @@ async fn backup_transactions_health_and_restore_states_use_real_mysql() {
     run_mysql_test("backup", |database| async move {
         install_test_database_id_generator()?;
         ryframe_db::migration::up(&database, Some(&super::bootstrap_hashes())).await.map_err(|error| error.to_string())?;
-        let repository = application_ports::backup::port(ControlDatabaseCluster::single(database.clone()));
+        let repository = application_ports::backup::port(ControlDatabaseCluster::single(database.clone()), &ryframe_config::TenantDataConfig::default());
         let now = verify_database_clock(repository.as_ref(), &database).await?;
         let now = now.replace_nanosecond(123_456_000).map_err(|error| error.to_string())?;
         let record = record(now);
