@@ -320,18 +320,6 @@ class ExportVerificationTests(unittest.TestCase):
         self.effect = lambda: (self.fixture.output / "schema-before.json").write_text("{}", encoding="utf-8")
         self.failed_observation(loaded, single=True)
 
-    def test_missing_complete_bucket_and_wrong_capture_metadata_are_rejected(self):
-        original = copy.deepcopy(self.export)
-        self.export["objects"].pop()
-        self.save_export()
-        with self.assertRaises(ValueError):
-            self.load()
-        self.export = original
-        next(bucket for bucket in self.export["objects"] if bucket["bucket"] == "uploads")["entries"][0]["metadata"]["ContentType"] = "application/json"
-        self.save_export()
-        with self.assertRaises(ValueError):
-            self.load()
-
     def test_catalog_change_is_rejected_before_observation(self):
         loaded = self.load()
         original = verify.schema_catalog

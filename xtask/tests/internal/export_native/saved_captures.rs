@@ -194,6 +194,7 @@ enum Drift {
     Missing,
     Failure,
     Export,
+    MissingBucket,
 }
 
 fn mutate(path: &Path, before: Option<&[u8]>, drift: Drift, capture: &SavedCapture) {
@@ -220,6 +221,16 @@ fn mutate(path: &Path, before: Option<&[u8]>, drift: Drift, capture: &SavedCaptu
         }
         Drift::Missing => fs::remove_file(path).unwrap(),
         Drift::Failure => write_json(path, &json!({"status":"failed"})),
+        Drift::MissingBucket => {
+            let mut export = capture.export.clone();
+            let buckets = export["objects"].as_array_mut().unwrap();
+            let empty = buckets
+                .iter()
+                .position(|bucket| bucket["entries"] == json!([]))
+                .unwrap();
+            buckets.remove(empty);
+            write_json(path, &export);
+        }
         Drift::Export => {
             let mut export = capture.export.clone();
             only_object_mut(&mut export)["metadata"]["ContentLanguage"] = json!("fr");
@@ -279,8 +290,13 @@ fn native_saved_object_capture_rejects_original_evidence_drift_without_writes() 
             Drift::Export,
             "完整存储元数据或 GET 差异标记与源证据不同",
         ),
+        (
+            "export.json",
+            Drift::MissingBucket,
+            "源对象导出缺失完整五桶",
+        ),
     ] {
-        let path = if matches!(change, Drift::Export) {
+        let path = if matches!(change, Drift::Export | Drift::MissingBucket) {
             export.clone()
         } else {
             directory.join(name)

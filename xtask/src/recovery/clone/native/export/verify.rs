@@ -19,7 +19,7 @@ pub(crate) mod frozen;
 
 pub(crate) fn binding(context: &Context, descriptor: &Value) -> Result<Value> {
     with_export(&context.backend, descriptor, |path, root, value| {
-        validate_export(context, &value, path)?;
+        validate_export(context, &value, path, descriptor)?;
         Ok(json!({
             "export": value,
             "binding": descriptor,
@@ -63,7 +63,12 @@ fn with_export(
     Ok(result)
 }
 
-fn validate_export(context: &Context, value: &Value, path: &Path) -> Result<()> {
+fn validate_export(
+    context: &Context,
+    value: &Value,
+    path: &Path,
+    descriptor: &Value,
+) -> Result<()> {
     let artifact_root = PathBuf::from(
         value
             .get("artifact_root")
@@ -81,7 +86,11 @@ fn validate_export(context: &Context, value: &Value, path: &Path) -> Result<()> 
     validate_evidence(context, root, &artifact_root)?;
     let models = database::models(context)?;
     validate_export_databases(context, root, &artifact_root, &models)?;
-    validate_export_objects(root, &artifact_root)?;
+    crate::recovery::source::evidence::verify_saved_object_captures(
+        &context.backend,
+        descriptor,
+        None,
+    )?;
     validate_generation(context, root, &artifact_root)
 }
 
@@ -384,100 +393,6 @@ fn generation_matches(current: &Value, recorded: &Value) -> bool {
     ]
     .into_iter()
     .all(|field| current.get(field).is_some() && current.get(field) == recorded.get(field))
-}
-
-fn validate_export_objects(
-    root: &serde_json::Map<String, Value>,
-    artifact_root: &Path,
-) -> Result<()> {
-    let buckets = root
-        .get("objects")
-        .and_then(Value::as_array)
-        .ok_or("源导出缺少对象桶")?;
-    let expected = super::super::input::BUCKETS
-        .iter()
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
-    if buckets.len() != expected.len()
-        || buckets
-            .iter()
-            .filter_map(|bucket| bucket.get("bucket").and_then(Value::as_str))
-            .collect::<std::collections::BTreeSet<_>>()
-            != expected
-    {
-        return Err("源导出没有完整覆盖五个对象桶".into());
-    }
-    for bucket in buckets {
-        let bucket = exact(bucket, &["bucket", "entries"], "源对象桶")?;
-        for entry in bucket
-            .get("entries")
-            .and_then(Value::as_array)
-            .ok_or("源对象桶缺少条目")?
-        {
-            validate_object_entry(entry, artifact_root)?;
-        }
-    }
-    Ok(())
-}
-
-fn validate_object_entry(entry: &Value, artifact_root: &Path) -> Result<()> {
-    let entry = exact(
-        entry,
-        &[
-            "key",
-            "artifact",
-            "metadata",
-            "capture",
-            "get_header_consistent",
-        ],
-        "源对象条目",
-    )?;
-    let artifact = exact(
-        entry.get("artifact").unwrap(),
-        &["file", "bytes", "sha256"],
-        "源对象 artifact",
-    )?;
-    let capture = exact(
-        entry.get("capture").unwrap(),
-        &["file", "bytes", "sha256"],
-        "源对象 capture",
-    )?;
-    let body = artifact_root.join(
-        artifact
-            .get("file")
-            .and_then(Value::as_str)
-            .ok_or("源对象缺少文件")?,
-    );
-    let capture_path = artifact_root.join(
-        capture
-            .get("file")
-            .and_then(Value::as_str)
-            .ok_or("源对象 capture 缺少文件")?,
-    );
-    let actual = digest::file(&body)?;
-    if actual.bytes != artifact["bytes"].as_u64().unwrap_or_default()
-        || actual.sha256 != artifact["sha256"].as_str().unwrap_or_default()
-        || capture_path.file_name().and_then(|value| value.to_str()) != Some("capture.json")
-    {
-        return Err("源对象字节或采集收据路径变化".into());
-    }
-    let capture_value = json_io::read(&capture_path)?;
-    if capture_value.get("artifact")
-        != Some(&json!({
-            "file": "object.bin",
-            "bytes": actual.bytes,
-            "sha256": actual.sha256,
-        }))
-    {
-        return Err("源对象 capture 与实体字节不一致".into());
-    }
-    let capture_digest = digest::file(&capture_path)?;
-    if capture_digest.bytes != capture["bytes"].as_u64().unwrap_or_default()
-        || capture_digest.sha256 != capture["sha256"].as_str().unwrap_or_default()
-    {
-        return Err("源对象 capture 摘要变化".into());
-    }
-    Ok(())
 }
 
 #[cfg(test)]
