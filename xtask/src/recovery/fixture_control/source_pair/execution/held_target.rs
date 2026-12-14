@@ -36,7 +36,49 @@ pub(in crate::recovery) struct HeldSourceRoot {
     git: HeldGit,
 }
 
+// 仅在同一个受管写入检查点内复用四根。只传递已保护清单的绑定，
+// 不传递句柄或跨线程授权；任何不同清单均不得借用此观察结果。
+#[cfg(windows)]
+thread_local! {
+    static RESTORE_PUBLICATION: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(windows)]
+pub(super) fn held_publication(binding: &Value) -> Result<bool> {
+    RESTORE_PUBLICATION.with_borrow(|active| match active {
+        None => Ok(false),
+        Some(expected) if expected == binding => Ok(true),
+        Some(_) => Err("独立恢复期间执行源码清单与受保护四根不同".into()),
+    })
+}
+
 impl HeldTargetSource {
+    #[cfg(windows)]
+    pub(in crate::recovery) fn with_restore_checkpoint<T>(
+        &self,
+        observe: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                RESTORE_PUBLICATION.take();
+            }
+        }
+        if RESTORE_PUBLICATION.with_borrow(Option::is_some) {
+            return Err("独立恢复四根观察不可嵌套".into());
+        }
+        self.checkpoint()?;
+        let result = {
+            RESTORE_PUBLICATION.set(Some(self.window.binding().clone()));
+            let _reset = Reset;
+            observe()
+        };
+        let after = self.checkpoint();
+        match result {
+            Ok(value) => after.map(|()| value),
+            Err(error) => Err(window::failure(error, after)),
+        }
+    }
     #[cfg(windows)]
     pub(in crate::recovery) fn open(
         coordinator: &Path,

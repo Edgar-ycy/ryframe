@@ -118,12 +118,18 @@ fn execute(
             if checks.export.is_some()
                 && let Some(history) = &history
             {
+                let protected = || {
+                    history.checkpoint(|| match checks.source {
+                        Some(source) => source.with_restore_checkpoint(|| checkpoint(checks)),
+                        None => checkpoint(checks),
+                    })
+                };
                 if !compared.get() {
                     let start = std::time::Instant::now();
                     let original = checkpoint(checks)?;
                     let full = start.elapsed();
                     let start = std::time::Instant::now();
-                    let observed = history.checkpoint(|| checkpoint(checks))?;
+                    let observed = protected()?;
                     if observed != original {
                         return Err("首次恢复写入前持有证明与完整检查结果不同".into());
                     }
@@ -135,7 +141,7 @@ fn execute(
                     compared.set(true);
                     return Ok(observed);
                 }
-                return history.checkpoint(|| checkpoint(checks));
+                return protected();
             }
             checkpoint(checks)
         };

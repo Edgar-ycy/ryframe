@@ -443,6 +443,26 @@ fn held_target_source_reuses_only_the_bound_four_roots() {
     let full =
         provenance::published(&root, &runtime, &combination, |value| Ok(value.clone())).unwrap();
     let held = HeldTargetSource::open(&fixture.backend, &declared, &binding).unwrap();
+    let observed = held
+        .with_restore_checkpoint(|| {
+            assert!(super::held_target::held_publication(&fixture.binding())?);
+            assert!(held.with_restore_checkpoint(|| Ok(())).is_err());
+            assert!(super::held_target::held_publication(&json!({"path":"other"})).is_err());
+            target_binding(&fixture.backend, &declared)
+        })
+        .unwrap();
+    assert_eq!(observed, (root.clone(), binding.clone()));
+    let unexpected = root.join("unregistered-source.rs");
+    let changed = held.with_restore_checkpoint(|| {
+        fs::write(&unexpected, b"// extra")?;
+        Ok(())
+    });
+    fs::remove_file(unexpected).unwrap();
+    assert!(changed.is_err());
+    assert!(!super::held_target::held_publication(&fixture.binding()).unwrap());
+    let failure = held.with_restore_checkpoint::<()>(|| Err("业务观察失败".into()));
+    assert!(failure.is_err());
+    assert!(!super::held_target::held_publication(&fixture.binding()).unwrap());
     assert_eq!(
         held.verify(&fixture.backend, &declared).unwrap(),
         (root.clone(), binding)

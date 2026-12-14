@@ -144,6 +144,11 @@ impl Window {
     }
 
     fn observe(&self) -> Result<()> {
+        #[cfg(windows)]
+        if super::held_target::held_publication(self.binding())? {
+            // 原件已由同一检查点在两端核对。仍检查本次窗口的清单和夹具身份。
+            return self.check_documents();
+        }
         if !reads::is_active() {
             return self.observe_parallel();
         }
