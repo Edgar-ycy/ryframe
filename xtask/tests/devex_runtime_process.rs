@@ -54,7 +54,7 @@ fn valid_stdin_binding_is_unchanged_by_all_retired_runtime_variables() {
     let input = serde_json::json!({
         "backend":temp.path(), "frontend":temp.path(), "runner_frontend":temp.path(),
         "driver":temp.path(), "output":temp.path().join("result.json"),
-        "suite":"api", "cache":"warm", "concurrency":10,
+        "suite":"api", "cache":"warm", "concurrency":10, "capacity":false,
         "input_sha256":"a".repeat(64), "driver_fingerprint":fingerprint('d'),
         "runner_frontend_fingerprint":fingerprint('e'),
         "source_fingerprints":{"backend":fingerprint('b'),"frontend":fingerprint('f'),"runner_frontend":fingerprint('e')},
