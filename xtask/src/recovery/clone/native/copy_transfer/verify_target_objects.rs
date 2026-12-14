@@ -461,4 +461,4 @@ fn below(path: &Path, root: &Path) -> bool {
 
 #[cfg(test)]
 #[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/verify_target_objects.rs"]
-mod tests;
+pub(super) mod tests;

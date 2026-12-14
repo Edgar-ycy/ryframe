@@ -680,12 +680,43 @@ fn missing_overlapping_or_unproven_noop_images_cannot_complete() {
 }
 
 #[test]
+fn same_key_replacement_during_final_source_check_blocks_publication() {
+    use crate::recovery::clone::native::copy_transfer::verify_target_objects::tests::replace_during_source_check;
+    for metadata_only in [false, true] {
+        let fixture = Fixture::new();
+        let mut declaration = four_database_declaration(1);
+        declaration["pending_target_actions"] = json!([]);
+        declaration["objects"][0]["target_key"] = json!("fixture-target/item-0");
+        let prepared = Prepared::from_test_session(&fixture.copy, declaration).unwrap();
+        let plan = Plan::from_verified(&prepared.plan).unwrap();
+        let mut io = FixtureIo::new(&plan);
+        database_writes(&mut io, &plan.databases[..2]);
+        io.final_check = if metadata_only {
+            || replace_during_source_check(true)
+        } else {
+            || replace_during_source_check(false)
+        };
+        let error = run_published_copy(&fixture, &prepared, &plan, Mode::New, &mut io).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("目标对象收尾未通过（heads），保留原始证据"),
+            "{error}"
+        );
+        assert_eq!(io.complete_checks, 1);
+        assert_eq!(io.writes.last(), Some(&plan.objects[0].id));
+        assert_eq!(completion_count(&fixture.copy.join("ledger")), 0);
+        assert!(!fixture.copy.join("result.json").try_exists().unwrap());
+    }
+}
+
+#[test]
 fn independent_complete_verification_failure_never_publishes_completion() {
     let declaration = four_database_declaration(1);
     let plan = Plan::from_verified(&declaration).unwrap();
     let mut io = FixtureIo::new(&plan);
     database_writes(&mut io, &plan.databases[..2]);
-    io.fail_verify_complete = true;
+    io.final_check = || Err("测试：独立完整核验失败".into());
     let fixture = Fixture::new();
     rejected_session(&fixture, Mode::New, |session, _| {
         let error = run(&plan, session, Mode::New, &mut io).err().unwrap();

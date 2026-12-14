@@ -70,8 +70,6 @@ class FactoryTests(unittest.TestCase):
         self.verified = {"export": self.exported, "generation": {"fixture": "stopped"}, "request": self.source_request, "inventory": inventory}
         self.source_changed = False
         self.prepared_target_changed = False
-        self.mutate_final_object = None
-        self.source_object_passes = 0
         self.environments = {"source": dict(os.environ, CLONE_SIDE="source"), "target": dict(os.environ, CLONE_SIDE="target")}
         temporary = self.local / "target-private-tmp"
         temporary.mkdir()
@@ -133,12 +131,6 @@ class FactoryTests(unittest.TestCase):
     def source_objects(self, *_, environment):
         self.assertEqual(environment["CLONE_SIDE"], "source")
         self.assertEqual(os.environ["CLONE_SIDE"], "source")
-        self.source_object_passes += 1
-        if self.source_object_passes == 2 and self.mutate_final_object:
-            key = ("uploads", "clone-target/system/file.txt")
-            body, metadata = self.case.runner.objects[key]
-            self.case.runner.objects[key] = ((b"changed", metadata) if self.mutate_final_object == "body"
-                                             else (body, {**metadata, "ContentLanguage": "en"}))
         return {"fixture": "all source objects observed"}
 
     def source_object(self, backend, tools, verified, bucket, key, output, *, environment):
@@ -344,19 +336,6 @@ class FactoryTests(unittest.TestCase):
         self.assertNotIn("file-only-auth", raw)
         self.assertNotIn("private SQL body", raw)
         self.assertIn("[REDACTED]", raw)
-
-    def test_same_key_target_body_replacement_during_final_source_check_blocks_completion(self):
-        self.mutate_final_object = "body"
-        with self.assertRaisesRegex(ValueError, "同 key"):
-            self.execute()
-        self.assertFalse((self.output / "result.json").exists())
-        self.assertEqual(self.case.runner.objects["uploads", "clone-target/system/file.txt"][0], b"changed")
-
-    def test_same_key_target_metadata_replacement_during_final_source_check_blocks_completion(self):
-        self.mutate_final_object = "metadata"
-        with self.assertRaisesRegex(ValueError, "同 key"):
-            self.execute()
-        self.assertFalse((self.output / "result.json").exists())
 
     def test_process_command_probe_never_records_unknown_raw_output(self):
         def unknown_process(command, **kwargs):

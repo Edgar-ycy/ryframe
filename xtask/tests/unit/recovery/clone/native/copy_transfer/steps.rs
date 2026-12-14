@@ -43,7 +43,7 @@ struct FixtureIo {
     committed_write_image: Option<Value>,
     resume_target_usable: bool,
     complete_checks: usize,
-    fail_verify_complete: bool,
+    final_check: fn() -> Result<()>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -92,7 +92,7 @@ impl FixtureIo {
             committed_write_image: None,
             resume_target_usable: true,
             complete_checks: 0,
-            fail_verify_complete: false,
+            final_check: || Ok(()),
         }
     }
 
@@ -214,10 +214,7 @@ impl CopyIo for FixtureIo {
     fn verify_complete(&mut self) -> Result<()> {
         self.complete_checks += 1;
         self.database_events.push(DatabaseEvent::VerifyComplete);
-        if self.fail_verify_complete {
-            return Err("测试：独立完整核验失败".into());
-        }
-        Ok(())
+        (self.final_check)()
     }
 }
 

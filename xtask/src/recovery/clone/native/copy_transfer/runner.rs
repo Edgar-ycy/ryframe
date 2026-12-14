@@ -30,6 +30,18 @@ use crate::{Result, cli::CloneSide};
 
 mod io;
 
+/// 两次源库核对夹住完整源对象观察，最后再查目标，避免遗漏观察期间的目标替换。
+pub(super) fn verify_copy_window(
+    source_databases: impl Fn() -> Result<()>,
+    source_objects: impl FnOnce() -> Result<()>,
+    target_objects: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    source_databases()?;
+    source_objects()?;
+    source_databases()?;
+    target_objects()
+}
+
 pub(crate) struct Runner;
 
 impl StageRunner for Runner {

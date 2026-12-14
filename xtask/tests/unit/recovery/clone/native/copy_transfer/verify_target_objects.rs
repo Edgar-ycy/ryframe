@@ -149,6 +149,8 @@ fn record_observation_failure(path: &Path) -> Result<()> {
 enum Fault {
     None,
     RawHead,
+    Body,
+    Language,
     HeadError,
     ExtraKey,
     OwnerBoundary(&'static str),
@@ -273,6 +275,13 @@ impl Transport for Fake {
                     // 解析身份和元数据相同，原响应不同。
                     response["AcceptRanges"] = json!("bytes");
                 }
+                if index == 0 && self.fault == Fault::Body {
+                    response["ETag"] = json!("\"replacement\"");
+                    response["ContentLength"] = json!(7);
+                }
+                if index == 0 && self.fault == Fault::Language {
+                    response["ContentLanguage"] = json!("en");
+                }
                 Ok(response)
             }
             Operation::List {
@@ -312,6 +321,48 @@ impl Transport for Fake {
             _ => panic!("对象收尾只允许 HEAD、完整列表和 owner GET"),
         }
     }
+}
+
+pub(in crate::recovery::clone::native::copy_transfer) fn replace_during_source_check(
+    metadata_only: bool,
+) -> Result<()> {
+    use std::cell::Cell;
+    let fixture = Fixture::new(1);
+    let fault = Cell::new(Fault::None);
+    let checks = Cell::new(0);
+    let result = super::super::runner::verify_copy_window(
+        || {
+            checks.set(checks.get() + 1);
+            Ok(())
+        },
+        || {
+            assert_eq!(checks.get(), 1);
+            fault.set(if metadata_only {
+                Fault::Language
+            } else {
+                Fault::Body
+            });
+            Ok(())
+        },
+        || {
+            assert_eq!(checks.get(), 2);
+            let transport = Fake::new(1, fault.get(), true);
+            let result = verify(fixture.request(), &transport, &|| Ok(()));
+            transport.assert_head_calls(1);
+            result.map(|_| ())
+        },
+    );
+    let head = fixture.result("head-0.json");
+    if metadata_only {
+        assert_eq!(head["ETag"], ETAG);
+        assert_eq!(head["ContentLanguage"], "en");
+    } else {
+        assert_ne!(head["ETag"], ETAG);
+        assert_eq!(head["ContentLength"], 7);
+    }
+    assert!(!fixture.directory.join("verified.json").exists());
+    assert_eq!(fixture.result("failure.json")["stage"], "heads");
+    result
 }
 
 #[test]

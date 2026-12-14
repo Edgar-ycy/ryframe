@@ -184,15 +184,21 @@ impl CopyIo for Live<'_> {
     fn verify_complete(&mut self) -> Result<()> {
         self.checks.complete()?;
         let check = || self.checks.request();
-        self.database.verify_source(&check)?;
-        self.object
-            .verify_source(&check, &|| self.checks.operation.check_source_proofs())?;
-        self.database.verify_source(&check)?;
-        let items = document::array(
-            &self.checks.bound.prepared.plan["objects"],
-            "复制目标完整对象",
+        super::verify_copy_window(
+            || self.database.verify_source(&check),
+            || {
+                self.object
+                    .verify_source(&check, &|| self.checks.operation.check_source_proofs())
+                    .map(|_| ())
+            },
+            || {
+                let items = document::array(
+                    &self.checks.bound.prepared.plan["objects"],
+                    "复制目标完整对象",
+                )?;
+                self.object.verify_target(items, &check).map(|_| ())
+            },
         )?;
-        self.object.verify_target(items, &check)?;
         self.checks
             .operation
             .target
