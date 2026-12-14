@@ -438,23 +438,37 @@ fn candidate_export_resume_requires_one_write_and_same_ledger_first_successor() 
         matches!(command, SourceCommand::CandidateExportResume { ledger: root, successor: receipt }
         if root == ledger && receipt == successor)
     );
-    for missing in [4..6, 6..8, 8..9] {
-        let mut invalid = valid.clone();
-        invalid.drain(missing);
-        assert!(parse(invalid).is_err());
-    }
-    for extra in [
-        vec!["--write"],
-        vec!["--plan"],
-        vec!["--help"],
-        vec!["--unknown"],
-        vec!["--ledger", &valid[5]],
-        vec!["--successor", &valid[7]],
-        vec!["--review", &valid[7]],
-    ] {
-        let mut invalid = valid.clone();
-        invalid.extend(strings(&extra));
-        assert!(parse(invalid).is_err());
+    let mut sealed = valid.clone();
+    sealed[3] = "candidate-export-seal".into();
+    let RecoveryCommand::Source(command @ SourceCommand::CandidateExportSeal { .. }) =
+        parsed_recovery(sealed.clone())
+    else {
+        panic!("接续导出封口不得重新采集");
+    };
+    source::validate_command(&command, &root_dir()).unwrap();
+    assert!(
+        matches!(command, SourceCommand::CandidateExportSeal { ledger: root, successor: receipt }
+        if root == ledger && receipt == successor)
+    );
+    for valid in [&valid, &sealed] {
+        for missing in [4..6, 6..8, 8..9] {
+            let mut invalid = valid.clone();
+            invalid.drain(missing);
+            assert!(parse(invalid).is_err());
+        }
+        for extra in [
+            vec!["--write"],
+            vec!["--plan"],
+            vec!["--help"],
+            vec!["--unknown"],
+            vec!["--ledger", &valid[5]],
+            vec!["--successor", &valid[7]],
+            vec!["--review", &valid[7]],
+        ] {
+            let mut invalid = valid.clone();
+            invalid.extend(strings(&extra));
+            assert!(parse(invalid).is_err());
+        }
     }
     for (root, receipt) in [
         (&ledger, &other),
@@ -465,6 +479,9 @@ fn candidate_export_resume_requires_one_write_and_same_ledger_first_successor() 
         (&ledger, &fixture.files.receipt),
     ] {
         assert!(parse(args(root, receipt)).is_err());
+        let mut invalid = args(root, receipt);
+        invalid[3] = "candidate-export-seal".into();
+        assert!(parse(invalid).is_err());
         let forged = SourceCommand::CandidateExportResume {
             ledger: root.to_owned(),
             successor: receipt.to_owned(),

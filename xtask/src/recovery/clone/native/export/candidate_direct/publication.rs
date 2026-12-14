@@ -25,9 +25,12 @@ use crate::{
 mod continuation;
 #[path = "publication/prefix.rs"]
 mod prefix;
+#[path = "publication/seal.rs"]
+mod seal;
 pub(in crate::recovery) use continuation::Continuation;
 #[cfg(windows)]
 pub(in crate::recovery) use continuation::RestoreHistory;
+pub(in crate::recovery) use seal::{check_seal, seal};
 fn window(captured: (i64, u32), now: (i64, u32)) -> Result<()> {
     let limit = (
         captured.0.checked_add(86400).ok_or("事故窗口溢出")?,
@@ -135,7 +138,8 @@ fn require_order(
     ];
     if times.windows(2).any(|pair| pair[0] > pair[1])
         || times[5] > now_order_key()
-        || inventory["quiesced_at"] != export["quiesced_at"]
+        || rfc3339_order_key(document::text(&inventory["quiesced_at"], "原库存静止时间")?)?
+            != times[3]
     {
         return Err("候选业务封口、实际停止与正式完整库存采集时间不同".into());
     }
@@ -319,7 +323,8 @@ fn read_published_from(
         return Err("候选正式来源导出结果不属于已关闭首条账本阶段".into());
     }
     let (launch, intent, entry) = history(backend, &paths)?;
-    if entry["status"] != "passed" || entry["result"] != *descriptor {
+    let sealed = entry["status"] == "failed";
+    if !sealed && (entry["status"] != "passed" || entry["result"] != *descriptor) {
         return Err("候选正式来源导出没有正向封口的唯一发布结果".into());
     }
     let stored = common::read_bound(backend, descriptor, "唯一候选正式导出")?;
@@ -340,7 +345,10 @@ fn read_published_from(
     }
     let captured =
         validated_capture_with_payloads(backend, &paths, Some(&stored["export"]), snapshot, held)?;
-    let expected = result(&paths, &launch, snapshot, &captured)?;
+    let mut expected = result(&paths, &launch, snapshot, &captured)?;
+    if sealed {
+        expected["seal"] = seal::verify(backend, &paths, &intent, &entry, &stored["seal"])?;
+    }
     if stored != expected
         || history(backend, &paths)? != (launch, intent, entry)
         || owner_observation(root)?.is_some()

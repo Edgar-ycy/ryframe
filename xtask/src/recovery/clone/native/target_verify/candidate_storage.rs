@@ -50,6 +50,9 @@ pub(in crate::recovery) fn select(
     let snapshot = &intent["snapshot"];
     let lineage = &published["continuation"];
     let original = &snapshot["storage"];
+    if published.get("seal").is_some() {
+        candidate_direct::check_seal(backend, &resumed, &published, entry, &intent)?;
+    }
     require_origin(request, &relation, &published, entry, &intent)?;
     let stop = common::read_bound(backend, &snapshot["stop"], "接续原停止结果")?;
     let admission = common::read_bound(backend, &stop["candidate_admission"], "候选源准入")?;
@@ -106,8 +109,16 @@ fn require_origin(
         || published["kind"] != candidate_direct::IDENTIFICATION
         || entry["stage"] != "export"
         || entry["mode"] != "candidate-direct-source"
-        || entry["status"] != "passed"
-        || entry["result"] != source["result"]
+        || !match published.get("seal") {
+            Some(seal) => {
+                entry["status"] == "failed"
+                    && entry.get("result").is_some_and(Value::is_null)
+                    && seal["kind"] == "candidate-export-utc-seal"
+                    && seal["evidence"]["export"] == published["export"]
+                    && seal["evidence"]["inventory"] == published["inventory"]
+            }
+            None => entry["status"] == "passed" && entry["result"] == source["result"],
+        }
         || entry["sources"] != intent["execution_source"]
         || !published["continuation"].is_object()
         || published["continuation"] != entry["sources"]["continuation"]
@@ -157,6 +168,18 @@ mod tests {
         let intent = json!({"snapshot":{"storage":original,"stop":"stop"},"execution_source":{"continuation":published["continuation"]}});
         let entry = json!({"stage":"export","mode":"candidate-direct-source","status":"passed","result":"published","sources":intent["execution_source"]});
         require_origin(&request, &relation, &published, &entry, &intent)?;
+        let mut failed = entry.clone();
+        failed["status"] = json!("failed");
+        failed["result"] = Value::Null;
+        assert!(require_origin(&request, &relation, &published, &failed, &intent).is_err());
+        let mut closed = published.clone();
+        closed["export"] = json!({"sha256":"frozen"});
+        closed["inventory"] = json!({"sha256":"inventory"});
+        closed["seal"] = json!({"kind":"candidate-export-utc-seal","evidence":{"export":closed["export"],"inventory":closed["inventory"]}});
+        require_origin(&request, &relation, &closed, &failed, &intent)?;
+        assert!(require_origin(&request, &relation, &closed, &entry, &intent).is_err());
+        closed["inventory"]["sha256"] = json!("changed");
+        assert!(require_origin(&request, &relation, &closed, &failed, &intent).is_err());
         let bound = json!([request, relation, published, entry, intent]);
         for path in [
             "/0/side",

@@ -108,7 +108,7 @@ impl RestoreHistory {
         }
         let runtime = proof.read_runtime(backend, false)?;
         let failed_controller = document::read(&paths.launch)?["controller"].clone();
-        let inputs = Inputs::open([
+        let mut files = vec![
             paths.launch.clone(),
             paths.seed_state(),
             paths.producers(),
@@ -119,7 +119,13 @@ impl RestoreHistory {
             resumed.root.join("manifest.json"),
             resumed.root.join("state.json"),
             state::controller_path(&resumed.root, ATTEMPT),
-        ])?;
+        ];
+        if result.get("seal").is_some() {
+            files.push(resumed.root.join("failure-0001.json"));
+            files.push(resumed.output().join("export.json"));
+            files.push(resumed.output().join("inventory-before.json"));
+        }
+        let inputs = Inputs::open(files)?;
         let service = query::ExportWindow::open(
             backend,
             seed,

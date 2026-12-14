@@ -177,6 +177,7 @@ fn parse_operation(value: &str) -> Result<SourceOperation, CliError> {
         "candidate-export-incident" => Ok(SourceOperation::CandidateExportIncident),
         "candidate-export-restart-rustfs" => Ok(SourceOperation::CandidateExportRestartRustfs),
         "candidate-export-resume" => Ok(SourceOperation::CandidateExportResume),
+        "candidate-export-seal" => Ok(SourceOperation::CandidateExportSeal),
         "candidate-export-resume-inspect" => Ok(SourceOperation::CandidateExportResumeInspect),
         "candidate-relationship" => Ok(SourceOperation::CandidateRelationship),
         "candidate-capture" => Ok(SourceOperation::CandidateCapture),
@@ -266,6 +267,7 @@ fn build_command(
         SourceOperation::CandidateExportInspect
         | SourceOperation::CandidateExportIncident
         | SourceOperation::CandidateExportResume
+        | SourceOperation::CandidateExportSeal
         | SourceOperation::CandidateExportResumeInspect
         | SourceOperation::CandidateExportRestartRustfs => {
             let inspect = operation == SourceOperation::CandidateExportInspect;
@@ -300,6 +302,8 @@ fn build_command(
                 }
                 return if operation == SourceOperation::CandidateExportResumeInspect {
                     Ok(SourceCommand::CandidateExportResumeInspect { ledger, successor })
+                } else if operation == SourceOperation::CandidateExportSeal {
+                    Ok(SourceCommand::CandidateExportSeal { ledger, successor })
                 } else {
                     Ok(SourceCommand::CandidateExportResume { ledger, successor })
                 };

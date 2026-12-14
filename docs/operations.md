@@ -148,6 +148,8 @@ Windows 在候选导出和独立备份各自的 STOP 锁内持有 Redis、其依
 
 仅当上述事故已核实、四库转储存在、256 项中前 170 项封口且下一项目录未封口时，可在原 Windows 主机执行 `cargo xtask check recovery source candidate-export-restart-rustfs --ledger <ledger> --review <review.json> --write`。命令要求仍在原库存 24 小时窗口内，在原账本的 `rustfs-successor` 中登记一次启动，复用原目录、端口和凭据，保留在线 Redis。已有后继目录或意图时停止并保全现场。成功只证明 RustFS 后继已登记，不能据此认定导出、备份或恢复完成。
 
+接续导出已生成完整的 `export.json`，却因同一 UTC 时刻分别写成 `Z` 和 `+00:00` 未能发布时，先用 `cargo xtask check recovery source candidate-export-inspect --ledger <ledger>/resumed` 复验。仅在原控制器退出且完整核验通过后，运行 `cargo xtask check recovery source candidate-export-seal --ledger <ledger> --successor <ledger>/rustfs-successor/results/0001.json --write`。工具在原停止锁内核对后继、原失败记录、数据和时间窗口，单独发布 `resumed/results/0001.json`。保留失败状态，禁止重采或覆盖，备份使用该独立结果。
+
 后继已登记时，先用 `cargo xtask check recovery source candidate-export-resume-inspect --ledger <ledger> --successor <ledger>/rustfs-successor/results/0001.json` 只读核对原件和现场。控制器收口并核验唯一后继收据后，执行 `cargo xtask check recovery source candidate-export-resume --ledger <ledger> --successor <ledger>/rustfs-successor/results/0001.json --write`。命令核对原 STOP 与两代服务，重新导出并比对四库、核对五桶、复验前 170 项并采集剩余 86 项，只向新 `resumed` 账本及其独占意图写入。保留原失败件与原库存时间。恢复计划同时核对原库存和接续清单的真实采集时间。故障时间不得早于接续采集时间，也不得超过原库存采集时间加 24 小时。已有意图或无法证明连续性时停止。只有完整核验通过的结果可以用于备份。Windows 独立备份在同一 STOP 锁内先对照接续服务的完整核验与快速核验。阶段首尾完整复核原件、服务历史和卷事件，每次真实读取前后核对持有的原件、锁、进程、监听、配置与 Redis 认证。任何变化均停止，不重新启动服务。
 
 正式候选目标沿用原服务账本时，请将同一份 `resumed/results/0001.json` 绑定到候选关系。请求保留首代登记。目标签发、初始化、ARM 和独立恢复按接续结果核验原 STOP、单独启动的 RustFS 后继及仍运行的原 Redis。原审阅、进程树、数据目录、监听或收据不符时停止。不要手改请求中的进程身份或覆盖首代历史。Windows 独立恢复在目标存储锁内持有已核验的接续原件，首次写入前对照完整检查和持有原件的检查。每个写入检查点仍核对文件身份、目录成员、锁、配置和在线服务。阶段首尾完整复核，失败也执行后验。

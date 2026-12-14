@@ -74,6 +74,9 @@ pub(super) fn run(command: &SourceCommand, root: &Path) -> Result<()> {
         SourceCommand::CandidateExportResume { ledger, successor } => {
             candidate_export::resume(root, ledger, successor)?
         }
+        SourceCommand::CandidateExportSeal { ledger, successor } => {
+            candidate_export::seal(root, ledger, successor)?
+        }
         SourceCommand::CandidateExportResumeInspect { ledger, successor } => {
             candidate_export::inspect_resume(root, ledger, successor)?
         }
@@ -195,6 +198,7 @@ pub(crate) fn validate_command(command: &SourceCommand, root: &Path) -> Result<(
             review: None,
         } => local(ledger, root, LocalTestPathKind::ExistingDirectory),
         SourceCommand::CandidateExportResume { ledger, successor }
+        | SourceCommand::CandidateExportSeal { ledger, successor }
         | SourceCommand::CandidateExportResumeInspect { ledger, successor } => {
             local(ledger, root, LocalTestPathKind::ExistingDirectory)?;
             local(successor, root, LocalTestPathKind::ExistingFile)?;
