@@ -570,6 +570,8 @@ jobs:
           needs.plan.outputs.preflight == 'true' && github.event.action != 'edited' }}
     runs-on: windows-latest
     env:
+      # 候选工作区反复构建时省去行级调试信息，保留开发断言和独立产物。
+      CARGO_PROFILE_DEV_DEBUG: "0"
       RUSTC_WRAPPER: sccache
       SCCACHE_DIR: ${{ github.workspace }}/.cache/sccache/windows-smoke
       SCCACHE_CACHE_SIZE: 2G
