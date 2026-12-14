@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import devex_clone_factory as factory
+import devex_clone_storage as storage
 import test_devex_clone_transfer as fixtures
 from devex_clone_ledger import CloneLedger
 from devex_clone_run_state import initialize_state
@@ -158,7 +159,13 @@ class FactoryTests(unittest.TestCase):
 
     def test_complete_transfer_uses_source_and_target_environments_and_retains_pending_state(self):
         original = dict(os.environ)
-        result = self.execute()
+        paths = [Path(item["path"]) for item in (self.export_binding, self.initialized)]
+        history = {path: path.read_bytes() for path in paths}
+        with patch.object(storage, "current_storage_binding", wraps=storage.current_storage_binding) as lookup:
+            result = self.execute()
+        self.assertGreater(lookup.call_count, 2)
+        self.assertTrue(all(item.args == (self.backend, self.run_dir, "source") for item in lookup.call_args_list))
+        self.assertEqual({path: path.read_bytes() for path in paths}, history)
         self.assertEqual(result["status"], "data_steps_verified")
         self.assertEqual(result["written_steps"], 3)
         self.assertTrue(any("__s3-put-if-absent" in args for args, _ in self.case.writes()))
@@ -210,18 +217,6 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual(self.case.ledger.inspect()["status"], "needs_reconciliation")
         self.assertFalse((self.output / "result.json").exists())
         self.assertTrue((self.output / "failure.json").exists())
-
-    def test_source_without_storage_registration_preserves_history_and_copy_contract(self):
-        directory = self.local / "run"
-        paths = [Path(item["path"]) for item in (self.export_binding, self.initialized)]
-        original = {path: path.read_bytes() for path in paths}
-        with patch("devex_clone_storage.current_storage_binding", return_value=None) as storage:
-            result = self.execute(source_storage_run=directory)
-        self.assertEqual(result["status"], "data_steps_verified")
-        self.assertEqual(result["written_steps"], 3)
-        self.assertGreater(storage.call_count, 2)
-        self.assertTrue(all(item.args == (self.backend, directory, "source") for item in storage.call_args_list))
-        self.assertEqual({path: path.read_bytes() for path in paths}, original)
 
     def test_changed_source_generation_after_commit_keeps_unknown_ledger_and_stops(self):
         self.case.runner.after_commit = lambda _: setattr(self, "source_changed", True)
