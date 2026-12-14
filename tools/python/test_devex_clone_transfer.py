@@ -247,18 +247,14 @@ class TransferTests(unittest.TestCase):
             engine.verify_pending(step)
             self.assertEqual(self.guard.proof_selections, [expected, expected])
             self.guard.proof_selections.clear()
+            self.assertEqual(self.runner.calls, [])
             engine.apply_object(item["bucket"], item["target_key"])
             self.assertEqual(self.guard.proof_selections, [expected] * 3)
+            calls = list(self.runner.calls)
             self.guard.proof_selections.clear()
             engine.verify_existing(step)
             self.assertEqual(self.guard.proof_selections, [expected, expected])
-
-    def test_object_write_uses_one_put_and_current_bucket_before_and_after_capture(self):
-        item = self.plan["objects"][0]
-        with self.open():
-            engine = self.engine()
-            engine.apply_object(item["bucket"], item["target_key"])
-        calls = list(self.runner.calls)
+        self.assertEqual(len(self.writes()), 1)
         def operation(command, options):
             if "__s3-put-if-absent" in command:
                 return "put-object"
