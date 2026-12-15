@@ -11,9 +11,8 @@ fn register(path: &Path, receipt: &Value, environment: &mut Value) -> Result<()>
     Ok(())
 }
 
-#[test]
-fn independent_identities_bind_the_original_restore_and_api_receipts() -> Result<()> {
-    let fixture = Fixture::new();
+fn independent_fixture() -> Result<Fixture> {
+    let mut fixture = Fixture::new();
     let backend = crate::workspace::root_dir();
     let mut environment = document::read(&fixture.directory.join("private.json"))?;
     let directory = fixture.directory.join("independent");
@@ -58,6 +57,56 @@ fn independent_identities_bind_the_original_restore_and_api_receipts() -> Result
     let plan = create(&environment, &backend, &private)?;
     assert_eq!(load(&plan, &backend)?, environment);
     assert!(!directory.join("runtime.json").try_exists()?);
+    fixture.context.plan = plan.clone();
+    fixture.plan = plan;
+    Ok(fixture)
+}
+
+#[test]
+fn independent_verify_returns_the_complete_proof_after_ledger_close_under_the_outer_lock()
+-> Result<()> {
+    use crate::data::performance_identities::{
+        execution_tests::execute, run_lock::RunLock, seed_evidence,
+    };
+
+    let mut fixture = independent_fixture()?;
+    let backend = crate::workspace::root_dir();
+    let outer = fixture.directory.join("measurement");
+    fs::create_dir(&outer)?;
+    let lock = RunLock::acquire(&outer, &fixture.plan, &uuid::Uuid::new_v4().to_string())?;
+    let applied = execute(&mut fixture, "apply", &mut |_| Ok(()))?;
+    assert!(applied.get("proof").is_none());
+    let summary = execute(&mut fixture, "verify", &mut |_| Ok(()))?;
+    assert!(!fixture.root().join("lock").try_exists()?);
+    assert!(outer.join("lock").is_file());
+    let proof = seed_evidence::verify(&backend, &fixture.plan, &fixture.root())?;
+    assert_eq!(proof["templates"].as_array().unwrap().len(), 10);
+    assert_eq!(
+        summary,
+        json!({"status":"verified","plan_sha256":fixture.plan["plan_sha256"],
+        "users":200,"tenants":10,"message_audience":10,"proof":proof})
+    );
+    let sessions = fixture.context.data.borrow().sessions;
+    assert_eq!(execute(&mut fixture, "verify", &mut |_| Ok(()))?, summary);
+    fs::write(fixture.directory.join("restore-runtime.json"), b"{}")?;
+    assert!(execute(&mut fixture, "verify", &mut |_| Ok(())).is_err());
+    assert_eq!(fixture.context.data.borrow().sessions, sessions);
+    assert_eq!(fixture.context.data.borrow().writes, 622);
+    assert!(!fixture.root().join("lock").try_exists()?);
+    lock.release()
+}
+
+#[test]
+fn independent_identities_bind_the_original_restore_and_api_receipts() -> Result<()> {
+    let fixture = independent_fixture()?;
+    let backend = crate::workspace::root_dir();
+    let directory = fixture.directory.join("independent");
+    let api = directory.join("api.json");
+    let receipt = fixture.directory.join("restore-runtime.json");
+    let process = document::read(&api)?;
+    let runtime = document::read(&receipt)?;
+    let environment = load(&fixture.plan, &backend)?;
+    let sha = "a".repeat(64);
 
     let check = |value: &Value| -> Result<()> {
         validation::environment(value, true)?;

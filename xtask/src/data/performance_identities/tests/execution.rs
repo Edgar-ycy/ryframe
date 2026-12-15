@@ -4,7 +4,7 @@ use crate::Result;
 use serde_json::json;
 use std::fs;
 
-fn execute(
+pub(super) fn execute(
     fixture: &mut Fixture,
     mode: &str,
     checkpoint: &mut dyn FnMut(&str) -> Result<()>,
@@ -81,6 +81,7 @@ fn native_apply_then_verify_keeps_all_writes_and_exact_ordinary_sessions() {
     }));
     let value = execute(&mut fixture, "verify", &mut |_| Ok(())).unwrap();
     assert_eq!(value["status"], "verified");
+    assert!(value.get("proof").is_none());
     let state = fixture.ledger();
     let receipt = evidence::parse(
         &fs::read(

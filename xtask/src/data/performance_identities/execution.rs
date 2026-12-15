@@ -85,7 +85,18 @@ pub(super) async fn execute(
     let closed = ledger.close();
     match (result, closed) {
         (Err(error), _) | (Ok(_), Err(error)) => Err(error),
-        (Ok(value), Ok(())) => Ok(value),
+        (Ok(mut value), Ok(())) => {
+            // 身份账本已解锁，独立副本仍由外层测量锁保护。首次发布和接续均重读同一组原件。
+            if mode == "verify"
+                && plan["environment"]["runtime"]
+                    .get("restore_receipt")
+                    .is_some()
+            {
+                value["proof"] =
+                    super::seed_evidence::verify(&crate::workspace::root_dir(), plan, root)?;
+            }
+            Ok(value)
+        }
     }
 }
 fn summary(plan: &Value, receipt: &Value) -> Value {
