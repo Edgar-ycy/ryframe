@@ -30,8 +30,8 @@ pub(crate) use successor::*;
 
 pub(crate) const FIXTURE_CONTROL_USAGE: &str = concat!(
     "用法：cargo xtask check recovery fixture <子域> <操作与参数>\n",
-    "  artifact snapshot --runtime-dir <目录> --job-id <正 i64> --receipt <新文件>\n",
-    "  artifact verify-deleted --runtime-dir <目录> --job-id <正 i64> --receipt <文件>\n",
+    "  artifact snapshot --runtime-dir <目录> --job-id <正 i64> --receipt <新文件> [--restore-runtime <恢复收据文件> --target-plan <目标计划文件>]\n",
+    "  artifact verify-deleted --runtime-dir <目录> --job-id <正 i64> --receipt <文件> [--restore-runtime <恢复收据文件> --target-plan <目标计划文件>]\n",
     "  dataset plan --environment <文件> --runtime <目录> --work-dir <新目录> --output <新文件> --side base|candidate --write\n",
     "  dataset prepare --environment <文件> --runtime <目录> --plan <文件> --side base|candidate --write\n",
     "  retention <inspect|plan-history|verify-cleaned> --runtime-dir <目录> --tenant tenant-xxxxxxxx --migration <正 i64>\n",

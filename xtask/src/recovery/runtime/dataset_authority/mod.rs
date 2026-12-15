@@ -130,6 +130,8 @@ fn project(
     }
 }
 
+mod artifact;
+pub(in crate::recovery) use artifact::artifact;
 pub(super) mod b0;
 pub(crate) mod business;
 pub(crate) mod commands;

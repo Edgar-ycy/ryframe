@@ -27,6 +27,7 @@ impl EvidenceObjects for Objects {
 fn fixture() -> (tempfile::TempDir, FixtureArtifactOptions, Database, Objects) {
     let directory = tempfile::tempdir().unwrap();
     let options = FixtureArtifactOptions {
+        restore: None,
         runtime_dir: directory.path().into(),
         receipt: directory.path().join("receipt.json"),
         job_id: 123,
@@ -54,11 +55,57 @@ fn inspect_fixture(
     inspect(
         options,
         snapshot,
-        "artifact-test",
+        &runtime::Binding {
+            scope: "artifact-test".into(),
+            table: toml::Table::new(),
+            receipt: Value::Null,
+        },
         "server-uuid",
         database,
         objects,
     )
+}
+
+#[test]
+fn restored_export_rejects_another_generation_plan_or_database() {
+    let (root, mut options, mut db, objects) = fixture();
+    options.restore = Some((
+        root.path().join("runtime.json"),
+        root.path().join("plan.json"),
+    ));
+    let mut binding = runtime::Binding {
+        scope: "artifact-test".into(),
+        table: toml::Table::new(),
+        receipt: json!({"server_uuid":"server-uuid","database":"owned_test",
+            "runtime_sha256":"a".repeat(64),"target_plan_sha256":"b".repeat(64)}),
+    };
+    let mut check = |snapshot, authority: &runtime::Binding| {
+        inspect(
+            &options,
+            snapshot,
+            authority,
+            "server-uuid",
+            &mut db,
+            &objects,
+        )
+    };
+    let record = check(true, &binding).unwrap();
+    super::super::write_new(&options.receipt, &record).unwrap();
+    objects.0.borrow_mut().remove("result.xlsx");
+    assert_eq!(check(false, &binding).unwrap()["state"], "deleted");
+    for key in [
+        "runtime_sha256",
+        "target_plan_sha256",
+        "database",
+        "server_uuid",
+    ] {
+        let original = binding.receipt[key].take();
+        binding.receipt[key] = json!("c".repeat(64));
+        assert!(check(false, &binding).is_err());
+        binding.receipt[key] = original;
+    }
+    options.restore = None;
+    assert!(inspect_fixture(&options, false, &mut db, &objects).is_err());
 }
 
 #[test]
@@ -154,6 +201,7 @@ fn artifact_paths_ids_and_create_only_receipts_fail_closed() {
     let runtime = directory.path().join(".local-tests/runtime");
     fs::create_dir(&runtime).unwrap();
     let mut options = FixtureArtifactOptions {
+        restore: None,
         runtime_dir: runtime.clone(),
         receipt: runtime.join("receipt.json"),
         job_id: 123,

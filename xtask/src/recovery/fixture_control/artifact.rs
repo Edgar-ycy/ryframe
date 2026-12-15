@@ -22,6 +22,20 @@ mod source;
 #[path = "../../../tests/unit/recovery/fixture_control/artifact/tests.rs"]
 mod tests;
 
+fn authority(root: &Path, options: &FixtureArtifactOptions) -> Result<runtime::Binding> {
+    let Some((runtime, target)) = &options.restore else {
+        return runtime::verify(root, &options.runtime_dir);
+    };
+    let (receipt, table) =
+        crate::recovery::runtime::dataset_authority::artifact(root, runtime, target)?;
+    let scope = super::text_field(&receipt, "scope_id", "恢复运行绑定")?.to_owned();
+    Ok(runtime::Binding {
+        receipt,
+        table,
+        scope,
+    })
+}
+
 pub(super) fn run(command: &FixtureArtifactCommand, root: &Path) -> Result<()> {
     let (options, snapshot) = match command {
         FixtureArtifactCommand::Help => return Ok(()),
@@ -29,7 +43,7 @@ pub(super) fn run(command: &FixtureArtifactCommand, root: &Path) -> Result<()> {
         FixtureArtifactCommand::VerifyDeleted(options) => (options, false),
     };
     validate(options, root, snapshot)?;
-    let binding = runtime::verify(root, &options.runtime_dir)?;
+    let binding = authority(root, options)?;
     let mut database = database::Database::open(&binding.table)?;
     let server = database.identity(&binding.scope)?;
     let objects =
@@ -37,17 +51,19 @@ pub(super) fn run(command: &FixtureArtifactCommand, root: &Path) -> Result<()> {
     let result = inspect(
         options,
         snapshot,
-        &binding.scope,
+        &binding,
         &server,
         &mut database,
         &objects,
     );
     let closed = database.close();
-    let value = result?;
+    let after = authority(root, options);
     closed?;
-    if runtime::verify(root, &options.runtime_dir)?.receipt != binding.receipt {
+    let after = after?;
+    if after.receipt != binding.receipt || after.table != binding.table {
         return Err("物理验收期间运行绑定发生变化；保留收据并停止，不自动重放".into());
     }
+    let value = result?;
     if snapshot {
         super::write_new(&options.receipt, &value)?;
     }
@@ -98,11 +114,18 @@ trait EvidenceObjects {
 fn inspect(
     options: &FixtureArtifactOptions,
     snapshot: bool,
-    scope: &str,
+    binding: &runtime::Binding,
     server: &str,
     database: &mut impl EvidenceDatabase,
     objects: &impl EvidenceObjects,
 ) -> Result<Value> {
+    let scope = binding.scope.as_str();
+    let restore = options.restore.as_ref().map(|_| &binding.receipt);
+    if let Some(bound) = restore
+        && (bound["database"] != database.name() || bound["server_uuid"] != server)
+    {
+        return Err("导出控制库与恢复目标不匹配".into());
+    }
     let owner = format!("ryframe-owner:v1:{scope}:object-storage:exports");
     if objects.bytes(".ryframe-owner")?.as_deref() != Some(owner.as_bytes()) {
         return Err("对象存储 ownership 不匹配".into());
@@ -120,24 +143,34 @@ fn inspect(
         record["scope_id"] = json!(scope);
         record["server_uuid"] = json!(server);
         record["database"] = json!(database.name());
+        if let Some(bound) = restore {
+            for key in ["runtime_sha256", "target_plan_sha256"] {
+                record[key] = bound[key].clone();
+            }
+        }
         return Ok(record);
     }
     let receipt = super::read_json(&options.receipt, "导出物理对象收据", 64 * 1024)?;
-    super::exact_object(
-        &receipt,
-        &[
-            "scope_id",
-            "server_uuid",
-            "database",
-            "job_id",
-            "file_id",
-            "bucket",
-            "key",
-            "sha256",
-            "bytes",
-        ],
-        "导出物理对象收据",
-    )?;
+    let mut fields = vec![
+        "scope_id",
+        "server_uuid",
+        "database",
+        "job_id",
+        "file_id",
+        "bucket",
+        "key",
+        "sha256",
+        "bytes",
+    ];
+    if let Some(bound) = restore {
+        for key in ["runtime_sha256", "target_plan_sha256"] {
+            if receipt[key] != bound[key] {
+                return Err("导出快照与恢复代次或目标计划不符".into());
+            }
+            fields.push(key);
+        }
+    }
+    super::exact_object(&receipt, &fields, "导出物理对象收据")?;
     validate_record(&receipt, options.job_id)?;
     if receipt["scope_id"] != scope
         || receipt["server_uuid"] != server

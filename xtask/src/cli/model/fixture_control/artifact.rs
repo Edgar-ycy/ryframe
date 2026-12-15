@@ -5,6 +5,7 @@ pub(crate) struct FixtureArtifactOptions {
     pub(crate) runtime_dir: PathBuf,
     pub(crate) job_id: i64,
     pub(crate) receipt: PathBuf,
+    pub(crate) restore: Option<(PathBuf, PathBuf)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

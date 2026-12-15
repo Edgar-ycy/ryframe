@@ -160,6 +160,7 @@ fn parses_artifact_operations_and_serializes_job_id_as_text() {
     assert_eq!(options.job_id, i64::MAX);
     assert_eq!(options.runtime_dir, fixture.controlled_dir);
     assert_eq!(options.receipt, receipt);
+    assert!(options.restore.is_none());
 
     fs::write(&receipt, b"{}\n").unwrap();
     let verify = parse_control(command(
@@ -177,8 +178,70 @@ fn parses_artifact_operations_and_serializes_job_id_as_text() {
     .unwrap();
     assert!(matches!(
         verify,
-        FixtureControlCommand::Artifact(FixtureArtifactCommand::VerifyDeleted(_))
+        FixtureControlCommand::Artifact(FixtureArtifactCommand::VerifyDeleted(options)) if options.restore.is_none()
     ));
+}
+
+#[test]
+fn artifact_restore_requires_two_distinct_existing_inputs_for_both_operations() {
+    let fixture = Fixture::new();
+    let alias = fixture.path("same-file.json");
+    fs::hard_link(&fixture.input, &alias).unwrap();
+    let receipt = fixture.path("receipt.json");
+    for operation in ["snapshot", "verify-deleted"] {
+        if operation == "verify-deleted" {
+            fs::write(&receipt, b"{}").unwrap();
+        }
+        let parse_pair = |extra: &[String]| {
+            let mut values = vec![
+                "--runtime-dir".into(),
+                text(&fixture.controlled_dir),
+                "--job-id".into(),
+                "123".into(),
+                "--receipt".into(),
+                text(&receipt),
+            ];
+            values.extend_from_slice(extra);
+            parse_control(command("artifact", Some(operation), values))
+        };
+        let pair = vec![
+            "--restore-runtime".into(),
+            text(&fixture.input),
+            "--target-plan".into(),
+            text(&fixture.input_two),
+        ];
+        let options = match parse_pair(&pair).unwrap() {
+            FixtureControlCommand::Artifact(FixtureArtifactCommand::Snapshot(options))
+                if operation == "snapshot" =>
+            {
+                options
+            }
+            FixtureControlCommand::Artifact(FixtureArtifactCommand::VerifyDeleted(options))
+                if operation == "verify-deleted" =>
+            {
+                options
+            }
+            _ => panic!("未按指定操作解析恢复产物"),
+        };
+        assert_eq!(
+            options.restore,
+            Some((fixture.input.clone(), fixture.input_two.clone()))
+        );
+        for one in pair.as_chunks::<2>().0 {
+            assert!(parse_pair(one).is_err());
+            assert!(parse_pair(&[pair.as_slice(), one].concat()).is_err());
+        }
+        for (index, path) in [
+            (1, fixture.path("missing")),
+            (3, fixture.controlled_dir.clone()),
+            (3, fixture.input.clone()),
+            (3, alias.clone()),
+        ] {
+            let mut invalid = pair.clone();
+            invalid[index] = text(&path);
+            assert!(parse_pair(&invalid).is_err());
+        }
+    }
 }
 
 #[test]

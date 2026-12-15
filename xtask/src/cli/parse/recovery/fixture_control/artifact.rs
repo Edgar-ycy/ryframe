@@ -5,7 +5,13 @@ use crate::{
 
 use super::{ParsedOptions, output_file, positive_i64, reject_write};
 
-const OPTIONS: &[&str] = &["--runtime-dir", "--job-id", "--receipt"];
+const OPTIONS: &[&str] = &[
+    "--runtime-dir",
+    "--job-id",
+    "--receipt",
+    "--restore-runtime",
+    "--target-plan",
+];
 
 pub(super) fn parse(args: &[String]) -> Result<FixtureArtifactCommand, CliError> {
     let Some((operation, values)) = args.split_first() else {
@@ -37,7 +43,31 @@ fn parse_options(args: &[String], snapshot: bool) -> Result<FixtureArtifactOptio
     } else {
         options.path("--receipt", LocalTestPathKind::ExistingFile)?
     };
+    let restore = match (
+        options.optional_path("--restore-runtime", LocalTestPathKind::ExistingFile)?,
+        options.optional_path("--target-plan", LocalTestPathKind::ExistingFile)?,
+    ) {
+        (None, None) => None,
+        (Some(runtime), Some(plan)) => {
+            if same_file::is_same_file(&runtime, &plan).map_err(|error| {
+                CliError::new(format!(
+                    "无法核对 --restore-runtime 与 --target-plan 文件身份：{error}"
+                ))
+            })? {
+                return Err(CliError::new(
+                    "--restore-runtime 与 --target-plan 必须是不同文件",
+                ));
+            }
+            Some((runtime, plan))
+        }
+        _ => {
+            return Err(CliError::new(
+                "--restore-runtime 与 --target-plan 必须同时提供",
+            ));
+        }
+    };
     Ok(FixtureArtifactOptions {
+        restore,
         runtime_dir: options.path("--runtime-dir", LocalTestPathKind::ExistingDirectory)?,
         job_id: positive_i64(options.require("--job-id")?, "--job-id")?,
         receipt,
