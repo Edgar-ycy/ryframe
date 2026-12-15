@@ -39,12 +39,13 @@ pub(super) fn verify_frozen_source_with_payloads(
                 &result["source_export"]["result"],
                 held,
             )?;
-        direct::verify_published(
+        direct::verify_published_with_payloads(
             backend,
             &result["reference_plan"],
             &inventory,
             &result["source_generation"],
             &published,
+            held,
         )?
     } else {
         let published = crate::recovery::source::evidence::comparison::published::verified(

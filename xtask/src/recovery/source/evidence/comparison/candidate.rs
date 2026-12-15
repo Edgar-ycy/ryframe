@@ -37,15 +37,46 @@ pub(in crate::recovery) fn publish_candidate(
     Ok(json!({"output":output,"status":"candidate_sources_captured","restore_success":false}))
 }
 
+fn checked_arm(value: &Value) -> Result<&Value> {
+    let selected = candidate::arm(value)?;
+    let export = &value["source_export"];
+    shape::candidate_export(export)?;
+    shape::arm("b1", selected, export)?;
+    Ok(selected)
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn check_direct_manifest(value: &Value, verified: &Value) -> Result<()> {
+    checked_arm(value)?;
+    if !crate::recovery::inputs::backup::direct::is_direct(verified)
+        || value["source_export"] != *verified
+    {
+        return Err("独立候选未绑定本次已核验的完整直建导出身份".into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+impl super::HeldCandidate {
+    pub(in crate::recovery) fn checkpoint_with_export(
+        &self,
+        backend: &Path,
+        value: &Value,
+        verified: crate::recovery::inputs::independent_b1::VerifiedDirectExport<'_>,
+    ) -> Result<()> {
+        check_direct_manifest(value, verified.identity())?;
+        repository(backend)?;
+        self.checkpoint(value)
+    }
+}
+
 pub(in crate::recovery) fn verify_candidate(
     backend: &Path,
     value: &Value,
     checks: crate::recovery::inputs::RestoreChecks<'_>,
 ) -> Result<Value> {
-    let selected = candidate::arm(value)?;
+    let selected = checked_arm(value)?;
     let export = &value["source_export"];
-    shape::candidate_export(export)?;
-    shape::arm("b1", selected, export)?;
     #[cfg(windows)]
     if let Some(protected) = checks.candidate {
         let backend = repository(backend)?;

@@ -11,7 +11,7 @@ use crate::{
         clone::native::cache::binding::source::relationship::paths_overlap,
         fixture_control::portable_path,
         inputs::{
-            RestoreChecks, backup,
+            RestoreChecks,
             document::{self, Document},
             independent_b1::{Verification, Verified},
             reference::{self, CheckWorkOwner},
@@ -111,6 +111,8 @@ fn direct_export<'a>(
     receipt: &Value,
     sources: &Value,
 ) -> Result<Option<&'a Value>> {
+    use crate::recovery::inputs::backup;
+
     if !backup::direct::is_direct(export) {
         return Ok(None);
     }
@@ -142,8 +144,7 @@ fn project<'a>(
     let value = capture_independent_b1(backend, &evidence, product)?;
     require_readback(frame.target.as_ref(), &value)?;
     frame.check_bindings(&value)?;
-    backup::verify_frozen_source_with_payloads(backend, &evidence.backup, checks.export)?;
-    evidence.verify_sources(checks)?;
+    evidence.verify_backup_and_sources(checks)?;
     frame.verify_fresh_inventory(backend, &evidence.arm.target_request.document.value)?;
     evidence.check()?;
     frame.check()?;

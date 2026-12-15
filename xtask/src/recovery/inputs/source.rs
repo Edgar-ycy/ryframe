@@ -3,6 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::recovery::clone::native::{export::frozen::HeldPayloads, target_verify::guard::Inputs};
 use regex::Regex;
 use serde_json::Value;
 
@@ -36,8 +37,20 @@ pub(crate) const REQUEST_FIELDS: [&str; 12] = [
 const CANDIDATE_REQUEST: &str = "restore-candidate-direct-export-request";
 
 pub(super) fn load_candidate(backend: &Path, descriptor: &Value) -> Result<Document> {
+    load_candidate_with_payloads(backend, descriptor, None)
+}
+
+pub(super) fn load_candidate_with_payloads(
+    backend: &Path,
+    descriptor: &Value,
+    held: Option<(&HeldPayloads, &Value)>,
+) -> Result<Document> {
     let (_, request) = super::document::bound_file(backend, descriptor, "直建候选原导出请求")?;
-    validate_request(backend, &request.value, true)?;
+    let tools = match held {
+        Some((payloads, export)) => payloads.direct_tools(backend, export, &request.value)?,
+        None => None,
+    };
+    validate_request(backend, &request.value, true, tools)?;
     Ok(request)
 }
 
@@ -48,10 +61,15 @@ pub(crate) fn load(backend: &Path, descriptor: &Value) -> Result<Document> {
 }
 
 pub(crate) fn validate(backend: &Path, request: &Value) -> Result<()> {
-    validate_request(backend, request, false)
+    validate_request(backend, request, false, None)
 }
 
-fn validate_request(backend: &Path, request: &Value, candidate: bool) -> Result<()> {
+fn validate_request(
+    backend: &Path,
+    request: &Value,
+    candidate: bool,
+    held_tools: Option<&Inputs>,
+) -> Result<()> {
     let original = request;
     let kind = if candidate {
         CANDIDATE_REQUEST
@@ -81,7 +99,7 @@ fn validate_request(backend: &Path, request: &Value, candidate: bool) -> Result<
         "源导出工具",
     )?;
     for tool in tools.values() {
-        validate_external(tool)?;
+        validate_external(tool, held_tools)?;
     }
     for field in ["backend_build", "runtime", "producers_registry"] {
         super::document::bound_file(backend, request.get(field).unwrap(), "源导出输入")?;
@@ -195,12 +213,30 @@ fn validate_source(backend: &Path, value: &Value) -> Result<()> {
     Ok(())
 }
 
-fn validate_external(tool: &Value) -> Result<()> {
+fn validate_external(tool: &Value, held: Option<&Inputs>) -> Result<()> {
     let tool = exact(tool, &["path", "sha256"], "源外部工具")?;
     let path = Path::new(text(tool.get("path").unwrap(), "源外部工具路径")?);
     validate_external_existing_file(path)?;
-    if file_sha256(path)? != digest(tool.get("sha256").unwrap(), "源工具摘要")? {
+    let actual = match held {
+        #[cfg(windows)]
+        Some(tools) => {
+            use crate::recovery::clone::native::digest::held::HeldDigests;
+            crate::recovery::runtime::dataset_authority::reads::file(path)?;
+            tools
+                .lookup(path)?
+                .ok_or("源工具路径未绑定到已持有的直建导出")?
+                .sha256
+        }
+        #[cfg(not(windows))]
+        Some(_) => return Err("此平台不可复用直建导出工具句柄".into()),
+        None => file_sha256(path)?,
+    };
+    if actual != digest(tool.get("sha256").unwrap(), "源工具摘要")? {
         return Err("源导出外部工具实际文件与绑定不符".into());
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/recovery/inputs/source.rs"]
+mod tests;

@@ -260,6 +260,42 @@ fn manifest(root: &Path) -> Value {
 }
 
 #[test]
+fn held_direct_candidate_requires_complete_verified_export_and_original_arm() {
+    use super::candidate::check_direct_manifest;
+    let temporary = directory();
+    let original = manifest(temporary.path());
+    let mut value = json!({
+        "format_version":1,"kind":"restore-candidate-sources",
+        "source_export":original["source_export"],"candidate":original["arms"]["b1"]
+    });
+    assert!(check_direct_manifest(&value, &value["source_export"]).is_err());
+    let mut export = json!({"kind":"restore-candidate-direct-source-export"});
+    for field in [
+        "result",
+        "source_generation",
+        "source_request",
+        "export",
+        "export_sha256",
+        "generation_sha256",
+        "logical_inventory_sha256",
+    ] {
+        export[field] = original["source_export"][field].clone();
+    }
+    export["identity_sha256"] = json!(digest::plan_hash(&export).unwrap());
+    value["source_export"] = export.clone();
+    value["candidate"]["source_export_identity_sha256"] = export["identity_sha256"].clone();
+    check_direct_manifest(&value, &export).unwrap();
+    let mut changed = export.clone();
+    changed["source_request"]["path"] = json!(temporary.path().join("other.json"));
+    assert!(check_direct_manifest(&value, &changed).is_err());
+    let mut stale = value.clone();
+    stale["candidate"]["source_export_identity_sha256"] = json!("0".repeat(64));
+    assert!(check_direct_manifest(&stale, &export).is_err());
+    value["arms"] = original["arms"].clone();
+    assert!(check_direct_manifest(&value, &export).is_err());
+}
+
+#[test]
 fn strict_manifest_rejects_shared_export_substitution_missing_adapter_and_unknown_fields() {
     let temporary = directory();
     let value = manifest(temporary.path());

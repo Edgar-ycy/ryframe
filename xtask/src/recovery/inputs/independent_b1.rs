@@ -30,6 +30,16 @@ pub(in crate::recovery) struct Verified<'a> {
     initialized: Document,
 }
 
+#[cfg(windows)]
+pub(in crate::recovery) struct VerifiedDirectExport<'a>(&'a Value);
+
+#[cfg(windows)]
+impl<'a> VerifiedDirectExport<'a> {
+    pub(in crate::recovery) fn identity(self) -> &'a Value {
+        self.0
+    }
+}
+
 pub(super) enum Verification<'a, 'check> {
     Unowned(Option<&'check Path>),
     Owned(&'a CheckWorkOwner<'a>),
@@ -118,13 +128,29 @@ impl<'a> Verified<'a> {
         }
     }
 
-    pub(super) fn verify_sources(&self, checks: RestoreChecks<'_>) -> Result<()> {
+    pub(super) fn verify_backup_and_sources(&self, checks: RestoreChecks<'_>) -> Result<()> {
         use crate::recovery::source::evidence::comparison as live;
+        backup::verify_frozen_source_with_payloads(self.backend, &self.backup, checks.export)?;
         match &self.sources {
             RestoreSources::Comparison(document) => {
                 live::verify(self.backend, &document.value, true)?;
             }
             RestoreSources::Candidate(document) => {
+                #[cfg(windows)]
+                if let (Some(held), Some(_), Some(_)) =
+                    (checks.candidate, checks.export, checks.source)
+                    && backup::direct::is_direct(&self.backup.result["source_export"])
+                {
+                    // 上一步已将实际发布身份与备份逐字段比对，只在本次持有窗口内传递。
+                    let export = &self.backup.result["source_export"];
+                    require_same_export(self.arm.source_export(), export)?;
+                    held.checkpoint_with_export(
+                        self.backend,
+                        &document.value,
+                        VerifiedDirectExport(export),
+                    )?;
+                    return document.assert_unchanged();
+                }
                 live::verify_candidate(self.backend, &document.value, checks)?;
             }
         }

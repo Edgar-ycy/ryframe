@@ -9,7 +9,7 @@ use super::super::{
 use crate::{
     Result,
     recovery::{
-        clone::native::export::candidate_direct::Published,
+        clone::native::export::{candidate_direct::Published, frozen::HeldPayloads},
         source::evidence::reference_workflow::proof::backup_source,
     },
     utc_timestamp::UtcOrderKey,
@@ -67,9 +67,24 @@ pub(in crate::recovery) fn verify_published(
     generation: &Value,
     published: &Published,
 ) -> Result<Value> {
+    verify_published_with_payloads(backend, plan, inventory, generation, published, None)
+}
+
+pub(super) fn verify_published_with_payloads(
+    backend: &Path,
+    plan: &Value,
+    inventory: &Value,
+    generation: &Value,
+    published: &Published,
+    held: Option<&HeldPayloads>,
+) -> Result<Value> {
     validate_shape(&published.identity, generation)?;
     check_stop(&published.stop)?;
-    let request = source::load_candidate(backend, &published.identity["source_request"])?;
+    let request = source::load_candidate_with_payloads(
+        backend,
+        &published.identity["source_request"],
+        held.map(|payloads| (payloads, &published.identity["export"])),
+    )?;
     if request.value != published.request {
         return Err("候选备份原来源请求与已冻结导出不同".into());
     }

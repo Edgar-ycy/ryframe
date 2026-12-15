@@ -176,6 +176,36 @@ impl HeldPayloads {
         self.tools.as_ref()
     }
 
+    /// 仅把已完整核验的直建恢复工具借给同一导出、同一原请求。
+    pub(in crate::recovery) fn direct_tools(
+        &self,
+        backend: &Path,
+        descriptor: &Value,
+        request: &Value,
+    ) -> Result<Option<&crate::recovery::clone::native::target_verify::guard::Inputs>> {
+        #[cfg(windows)]
+        {
+            let Some(tools) = self.tools() else {
+                return Ok(None);
+            };
+            if self.frozen.is_none()
+                || request["kind"] != super::input::CANDIDATE_REQUEST
+                || (backend != self.backend
+                    && backend.canonicalize()? != self.backend.canonicalize()?)
+                || descriptor != &self.descriptor
+                || request != &self.request
+            {
+                return Err("原 MySQL 工具与持有的直建导出请求不一致".into());
+            }
+            Ok(Some(tools))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (backend, descriptor, request);
+            match self.impossible {}
+        }
+    }
+
     #[cfg(windows)]
     pub(super) fn frozen(&self) -> Option<&super::FrozenExport> {
         self.frozen.as_ref()
