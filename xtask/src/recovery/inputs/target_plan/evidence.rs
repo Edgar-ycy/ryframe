@@ -65,6 +65,16 @@ impl<'a> Frame<'a> {
     ) -> Result<Self> {
         let mode = sources.map(|_| ());
         require_compatible_sources(reference, mode)?;
+        // 与独立 ARM 的 Recorded::read 一致，先拒绝越界和链接，再固定原件路径。
+        let canonical_arm = if super::super::reference::is_independent_b1(&reference.value) {
+            validate_local_test_path(arm, backend, LocalTestPathKind::ExistingFile)?;
+            Some(crate::recovery::fixture_control::portable_path(
+                &arm.canonicalize()?,
+            ))
+        } else {
+            None
+        };
+        let arm = canonical_arm.as_deref().unwrap_or(arm);
         let evidence = [backup, sources.value(), arm, fresh, product]
             .into_iter()
             .zip(names(mode))
@@ -114,14 +124,21 @@ impl<'a> Frame<'a> {
 
     pub(in crate::recovery) fn check_bindings(&self, value: &Value) -> Result<()> {
         let sources = source_binding(value)?;
-        if self.evidence.len() != names(self.sources).len()
-            || sources.map(|_| ()) != self.sources
-            || descriptors(value, sources.value())
-                .into_iter()
-                .zip(&self.evidence)
-                .any(|(binding, document)| *binding != document::binding(document))
-        {
+        if self.evidence.len() != names(self.sources).len() || sources.map(|_| ()) != self.sources {
             return Err("参考目标计划没有保持显式五项证据的原路径和原始字节".into());
+        }
+        for ((binding, file), field) in descriptors(value, sources.value())
+            .into_iter()
+            .zip(&self.evidence)
+            .zip(names(self.sources))
+        {
+            let expected = document::binding(file);
+            if binding["path"] != expected["path"] {
+                return Err(format!("目标计划证据 {field} 路径不符").into());
+            }
+            if binding != &expected {
+                return Err(format!("目标计划证据 {field} 原始字节或绑定结构不符").into());
+            }
         }
         Ok(())
     }
@@ -192,4 +209,59 @@ pub(in crate::recovery) fn check_fresh_parent(verify: &Path) -> Result<(u64, u64
 pub(in crate::recovery) fn directory_identity(path: &Path) -> Result<(u64, u64)> {
     validate_absolute_path(path, LocalTestPathKind::ExistingDirectory)?;
     device_inode_for(path, &fs::symlink_metadata(path)?)
+}
+
+#[cfg(test)]
+#[test]
+fn independent_explicit_arm_binds_only_the_canonical_original() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let backend = crate::recovery::fixture_control::portable_path(&fixture.path().canonicalize()?);
+    let work = backend.join(".local-tests");
+    fs::create_dir(&work)?;
+    let write = |name: &str, value: Value| -> Result<Document> {
+        let path = work.join(name);
+        fs::write(&path, document::canonical_bytes(&value)?)?;
+        document::read(&path, &backend, "测试原件")
+    };
+    let reference = write(
+        "reference.json",
+        json!({"kind":super::super::reference::INDEPENDENT_B1_KIND}),
+    )?;
+    let backup = write("backup.json", json!({}))?;
+    let source = write("source.json", json!({}))?;
+    let arm = write("result.json", json!({"arm":true}))?;
+    let other = write("other.json", arm.value.clone())?;
+    let fresh = write("verify.json", json!({}))?;
+    let product = write("product.json", json!({}))?;
+    let selected = work.join("result.json");
+    #[cfg(windows)]
+    let selected = {
+        let mixed = std::path::PathBuf::from(format!("{}/result.json", work.display()));
+        assert_ne!(mixed.as_os_str(), selected.as_os_str());
+        mixed
+    };
+    let frame = Frame::explicit(
+        &backend,
+        &reference,
+        [&backup.path, &selected, &fresh.path, &product.path],
+        RestoreSources::Candidate(&source.path),
+    )?;
+    let mut value = json!({
+        "format_version":2,"kind":super::KIND,
+        "backup_receipt":document::binding(&backup),"candidate_sources":document::binding(&source),
+        "arm_input":document::binding(&arm),"fresh_target":{"verify":document::binding(&fresh)},
+        "product_plan_file":document::binding(&product)
+    });
+    frame.check_bindings(&value)?;
+    frame.check()?;
+    value["arm_input"] = document::binding(&other);
+    let error = frame.check_bindings(&value).unwrap_err().to_string();
+    assert_eq!(error, "目标计划证据 arm_input 路径不符");
+    value["arm_input"] = document::binding(&arm);
+    value["arm_input"]["sha256"] = json!("0".repeat(64));
+    assert_eq!(
+        frame.check_bindings(&value).unwrap_err().to_string(),
+        "目标计划证据 arm_input 原始字节或绑定结构不符"
+    );
+    Ok(())
 }
