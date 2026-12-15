@@ -45,7 +45,29 @@ fn run_with(
     let planned = plan::create(&Value::Object(fields))?;
     let captured = plan::inputs(&json!({"backend":root,"plan":planned}))?;
     if Kind::read(&captured["inputs"][1])? == Kind::B1RuntimeMeasurement {
-        check(secrets_dir.is_some(), "B1 测量必须显式指定 --secrets-dir")?;
+        let selected = secrets_dir
+            .as_deref()
+            .ok_or("B1 测量必须显式指定 --secrets-dir")?;
+        let directory = if selected.is_absolute() {
+            selected.to_owned()
+        } else {
+            root.join(selected)
+        };
+        super::secrets::measurement::verify_review(
+            root,
+            &captured["inputs"][3],
+            &captured["inputs"][1],
+            Some(&directory),
+        )?;
+        let boundary = directory.parent().ok_or("测量秘密目录缺失")?;
+        if output.parent() != Some(boundary)
+            || output == directory
+            || output
+                .file_name()
+                .is_some_and(|name| name.as_encoded_bytes().eq_ignore_ascii_case(b"secrets"))
+        {
+            return Err("测量配置输出必须是独立于秘密集的新同级目录".into());
+        }
     }
     output::request(&json!({"backend":root,"plan":planned,"output":output}))?;
     create_output(&output)?;
@@ -165,6 +187,14 @@ fn prepare(
         .iter()
         .find(|item| item["key"] == "shared-control")
         .ok_or("共享控制库缺失")?;
+    if kind == Kind::B1RuntimeMeasurement {
+        super::secrets::measurement::verify_review(
+            root,
+            publication,
+            review,
+            Some(&secrets.directory),
+        )?;
+    }
     let credentials = json!({"backend":root,"database":{"defaults_file":mysql,
         "defaults_sha256":mysql_binding["sha256"],"database":database["database"]}});
     let client = crate::recovery::source::evidence::binding::summary(&credentials)?;
@@ -266,6 +296,15 @@ fn publish(
         source.check()?;
     }
     secrets.check()?;
+    if source.is_none() {
+        let review = &values[1];
+        super::secrets::measurement::verify_review(
+            root,
+            &values[3],
+            review,
+            Some(&secrets.directory),
+        )?;
+    }
     check(
         files::binding(mysql)? == mysql_binding,
         "MySQL 凭据在准备期间变化",

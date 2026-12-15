@@ -1,5 +1,8 @@
 use crate::{
-    cli::{CliError, FixtureReconciledReview, FixtureReviewCommand, FixtureReviewOptions},
+    cli::{
+        CliError, FixtureReconciledReview, FixtureReviewCommand, FixtureReviewOptions,
+        MeasurementDatabase,
+    },
     local_test_path::LocalTestPathKind,
 };
 
@@ -46,16 +49,19 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureReviewCommand, CliError> {
             },
         ));
     }
-    let candidate = args.first().is_some_and(|value| value == "candidate");
-    let (args, operation) = if candidate {
-        (&args[1..], "review candidate")
-    } else {
-        (args, "review renew")
+    let (args, operation, sides) = match args.first().map(String::as_str) {
+        Some("candidate") => (&args[1..], "review candidate", 2),
+        Some("measurement") => (&args[1..], "review measurement", 1),
+        _ => (args, "review renew", 3),
     };
-    if candidate && matches!(args, [help] if matches!(help.as_str(), "--help" | "-h")) {
+    if sides != 3 && matches!(args, [help] if matches!(help.as_str(), "--help" | "-h")) {
         return Ok(FixtureReviewCommand::Help);
     }
-    let options = ParsedOptions::parse(args, OPTIONS)?;
+    let mut allowed = OPTIONS.to_vec();
+    if sides == 1 {
+        allowed.extend(["--mysql-port", "--mysql-server-uuid", "--secrets-dir"]);
+    }
+    let options = ParsedOptions::parse(args, &allowed)?;
     require_write(&options, operation)?;
     let ports = [
         port(&options, "--api-port")?,
@@ -65,7 +71,7 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureReviewCommand, CliError> {
         port(&options, "--rustfs-console-port")?,
         port(&options, "--redis-port")?,
     ];
-    validate_ports(&ports, candidate)?;
+    validate_ports(&ports, sides)?;
     let output = FixtureReviewOptions {
         template: options.path("--template", LocalTestPathKind::ExistingFile)?,
         execution_source: options.path("--execution-source", LocalTestPathKind::ExistingFile)?,
@@ -79,7 +85,28 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureReviewCommand, CliError> {
         redis_port: ports[5],
         output: output_file(options.require("--output")?, "--output")?,
     };
-    Ok(if candidate {
+    Ok(if sides == 1 {
+        let raw = options.require("--mysql-server-uuid")?;
+        let server_uuid = uuid::Uuid::parse_str(raw)
+            .ok()
+            .filter(|id| !id.is_nil() && id.to_string() == raw)
+            .ok_or_else(|| CliError::new("--mysql-server-uuid 必须是带连字符的非零小写 UUID"))?;
+        let raw = options.require("--mysql-port")?;
+        let port = raw
+            .parse::<u16>()
+            .ok()
+            .filter(|value| *value >= 1024 && !ports.contains(value) && value.to_string() == raw)
+            .ok_or_else(|| CliError::new("--mysql-port 必须是独立的 1024 至 65535 端口"))?;
+        let secrets_dir = options.path("--secrets-dir", LocalTestPathKind::ExistingDirectory)?;
+        FixtureReviewCommand::Measurement(
+            output,
+            MeasurementDatabase {
+                port,
+                server_uuid,
+                secrets_dir,
+            },
+        )
+    } else if sides == 2 {
         FixtureReviewCommand::Candidate(output)
     } else {
         FixtureReviewCommand::Renew(output)
@@ -100,18 +127,17 @@ fn port(options: &ParsedOptions, name: &str) -> Result<u16, CliError> {
     }
 }
 
-fn validate_ports(values: &[u16; 6], candidate: bool) -> Result<(), CliError> {
+fn validate_ports(values: &[u16; 6], sides: u16) -> Result<(), CliError> {
     let mut expanded = Vec::with_capacity(12);
     for value in &values[..3] {
-        expanded.extend([*value, *value + 1]);
-        if !candidate {
-            expanded.push(*value + 2);
-        }
+        expanded.extend((0..sides).map(|offset| *value + offset));
     }
     expanded.extend_from_slice(&values[3..]);
     expanded.sort_unstable();
     if expanded.windows(2).any(|pair| pair[0] == pair[1]) {
-        Err(CliError::new(if candidate {
+        Err(CliError::new(if sides == 1 {
+            "测量 API、Worker、前端以及 RustFS、Redis 端口不能重叠"
+        } else if sides == 2 {
             "正式候选 API、Worker、前端以及 RustFS、Redis 端口不能重叠"
         } else {
             "三侧 API、Worker、前端以及 RustFS、Redis 端口不能重叠"

@@ -167,6 +167,220 @@ fn candidate_preflight_keeps_a_real_seed_and_candidate_without_starting_services
     assert!(super::super::plan::create(&args).is_err());
 }
 
+fn generate_measurement_set(
+    sources: &crate::recovery::fixture_control::source_pair::execution::tests::Fixture,
+    check_invalid: bool,
+    secrets: &Path,
+) -> String {
+    use crate::{
+        cli::FixtureEnvironmentCommand,
+        recovery::fixture_control::environment::secrets as generator,
+    };
+    let execution_source = sources.output.join("execution-source.json");
+    let publication = crate::recovery::clone::native::json::read(&execution_source).unwrap();
+    let old = Path::new(
+        publication["original"]["paths"]["backend"]
+            .as_str()
+            .unwrap(),
+    )
+    .join(".local-tests/reference-fixture/secrets");
+    fs::create_dir_all(&old).unwrap();
+    let contents = "[client]\nhost=127.0.0.1\nport=18306\nuser=sample\npassword=private-sentinel\nssl-mode=REQUIRED\n";
+    fs::write(
+        old.join("mysql-client.cnf"),
+        contents
+            .replace("18306", "3306")
+            .replace("sample", "prior")
+            .replace("private-sentinel", "old-pass"),
+    )
+    .unwrap();
+    for name in [
+        "jwt-secret.txt",
+        "reset-admin-password.txt",
+        "rustfs-access-key.txt",
+        "rustfs-secret-key.txt",
+        "redis-password.txt",
+        "metrics-token.txt",
+    ] {
+        fs::write(old.join(name), format!("original-{name}\n")).unwrap();
+    }
+    let private = sources.backend.join(".local-tests/measurement-private");
+    fs::create_dir(&private).unwrap();
+    let mysql_client = private.join("client.cnf");
+    let command = FixtureEnvironmentCommand::MeasurementSecrets {
+        execution_source,
+        mysql_client: mysql_client.clone(),
+        output: secrets.into(),
+    };
+    if check_invalid {
+        for invalid in [
+            contents.replace("18306", "3306"),
+            contents.replace("sample", "prior"),
+            contents.replace("private-sentinel", "old-pass"),
+            contents.replace("REQUIRED", "DISABLED"),
+        ] {
+            fs::write(&mysql_client, invalid).unwrap();
+            let err = generator::run(&sources.backend, &command)
+                .unwrap_err()
+                .to_string();
+            assert!(!err.contains("private-sentinel"));
+            assert!(!secrets.exists());
+        }
+    }
+    fs::write(&mysql_client, contents).unwrap();
+    let result = generator::run(&sources.backend, &command).unwrap();
+    assert_eq!(result["status"], "generated");
+    if !check_invalid {
+        return contents.into();
+    }
+    assert!(generator::run(&sources.backend, &command).is_err());
+    let mut nested = command.clone();
+    if let FixtureEnvironmentCommand::MeasurementSecrets { output, .. } = &mut nested {
+        *output = secrets.join("nested")
+    }
+    assert!(generator::run(&sources.backend, &nested).is_err());
+    assert!(!secrets.join("nested").exists());
+    let mut reused = command.clone();
+    if let FixtureEnvironmentCommand::MeasurementSecrets {
+        mysql_client,
+        output,
+        ..
+    } = &mut reused
+    {
+        *output = secrets.with_file_name("wrong-input");
+        *mysql_client = old.join("independent-client.cnf");
+        fs::write(mysql_client, contents).unwrap();
+    }
+    assert!(generator::run(&sources.backend, &reused).is_err());
+    let manifest =
+        crate::recovery::clone::native::json::read(&secrets.join("secret-set.json")).unwrap();
+    assert_eq!(manifest["files"].as_object().unwrap().len(), 7);
+    assert!(!manifest.to_string().contains("private-sentinel"));
+    let failed = secrets.with_file_name("failed-secrets");
+    let mut rejected = command;
+    if let FixtureEnvironmentCommand::MeasurementSecrets { output, .. } = &mut rejected {
+        *output = failed.clone();
+    }
+    let err = generator::run_with(&sources.backend, &rejected, |_| {
+        Err("private-sentinel".into())
+    })
+    .unwrap_err();
+    assert!(!err.to_string().contains("private-sentinel"));
+    assert!(failed.join("failed.json").exists());
+    assert!(!failed.join("secret-set.json").exists());
+    contents.into()
+}
+
+#[test]
+fn measurement_review_publishes_only_fresh_isolated_candidate_before_preflight() {
+    use crate::cli::{FixtureReviewCommand, FixtureReviewOptions, MeasurementDatabase};
+    use crate::recovery::fixture_control::{review, source_pair::execution};
+    let base = crate::workspace::root_dir().join(".local-tests");
+    fs::create_dir_all(&base).unwrap();
+    let coordinator = tempfile::tempdir_in(base).unwrap();
+    let mut sources = execution::tests::Fixture::new_in(&coordinator.path().join(".local-tests"));
+    let (directory, legacy) = fixtures::published_plan(&sources);
+    // 模拟独立协调根，原 G 和发布 P 的路径仍取自已发布的来源收据。
+    sources.backend = coordinator.path().to_owned();
+    let execution = Path::new(legacy["execution_backend"].as_str().unwrap());
+    let boundary = execution.join(".local-tests/reference-fixture");
+    let secrets = boundary.join("b1-secrets");
+    fs::create_dir_all(&boundary).unwrap();
+    let client = secrets.join("mysql-client.cnf");
+    let contents = generate_measurement_set(&sources, true, &secrets);
+    let original =
+        crate::recovery::clone::native::json::read(&directory.join("review.json")).unwrap();
+    let pending = candidate_review(&original, &Fixture::new().windows_tools());
+    let input = directory.join("source-pending.json");
+    let template = directory.join("source-ready.json");
+    write_new(&input, &pending).unwrap();
+    let ready = renew_with_observer(&sources.backend, &input, &template, |_, _| {
+        Ok(pending["tools"].clone())
+    })
+    .unwrap();
+    let options = FixtureReviewOptions {
+        template,
+        execution_source: sources.output.join("execution-source.json"),
+        future_root: boundary.join("b1-new"),
+        id: "b1-new".into(),
+        api_port: 18300,
+        worker_port: 18301,
+        frontend_port: 18302,
+        rustfs_api_port: 18303,
+        rustfs_console_port: 18304,
+        redis_port: 18305,
+        output: directory.join("measurement-pending.json"),
+    };
+    let database = MeasurementDatabase {
+        port: 18306,
+        server_uuid: "4d7235aa-c71c-4bc3-a397-e635c34c9265".parse().unwrap(),
+        secrets_dir: secrets,
+    };
+    let publish = |o: &FixtureReviewOptions, d: &MeasurementDatabase| {
+        review::run(
+            &FixtureReviewCommand::Measurement(o.clone(), d.clone()),
+            &sources.backend,
+        )
+    };
+    let mut collision = options.clone();
+    collision.api_port = 18210;
+    assert!(publish(&collision, &database).is_err());
+    collision.api_port = 18211;
+    assert!(publish(&collision, &database).is_err());
+    let mut reused = database.clone();
+    reused.port = 3306;
+    assert!(publish(&options, &reused).is_err());
+    reused = database.clone();
+    reused.server_uuid = "a17865e0-d5bb-4fdb-9242-b84585e72871".parse().unwrap();
+    assert!(publish(&options, &reused).is_err());
+    fs::write(&client, "changed").unwrap();
+    assert!(publish(&options, &database).is_err());
+    assert!(!options.output.exists());
+    fs::write(&client, contents).unwrap();
+    let jwt = database.secrets_dir.join("jwt-secret.txt");
+    let original_jwt = fs::read(&jwt).unwrap();
+    fs::write(&jwt, "changed").unwrap();
+    assert!(publish(&options, &database).is_err());
+    let manifest = database.secrets_dir.join("secret-set.json");
+    let bytes = fs::read(&manifest).unwrap();
+    replace_measurement_jwt(&database.secrets_dir, "original-jwt-secret.txt");
+    assert!(publish(&options, &database).is_err());
+    fs::write(&manifest, bytes).unwrap();
+    fs::write(&jwt, original_jwt).unwrap();
+    publish(&options, &database).unwrap();
+    let preserved = fs::read_to_string(&options.output).unwrap();
+    assert!(!preserved.contains("private-sentinel"));
+    assert!(publish(&options, &database).is_err());
+    assert_eq!(fs::read_to_string(&options.output).unwrap(), preserved);
+    let draft: Value = serde_json::from_str(&preserved).unwrap();
+    assert_eq!(draft["ready_for_execution"], false);
+    assert!(draft.get("preflight").is_none());
+    assert_eq!(draft["tools"], ready["tools"]);
+    assert_eq!(draft["execution_source"], original["execution_source"]);
+    let verified = renew_with_observer(
+        &sources.backend,
+        &options.output,
+        &directory.join("measurement-ready.json"),
+        |_, _| Ok(draft["tools"].clone()),
+    )
+    .unwrap();
+    assert_eq!(Kind::read(&verified).unwrap(), Kind::B1RuntimeMeasurement);
+    assert_eq!(verified["scopes"].as_object().unwrap().len(), 1);
+    let rows = verified["scopes"]["candidate"]["databases"]
+        .as_array()
+        .unwrap();
+    assert_eq!(rows.len(), 4);
+    for row in rows {
+        assert_eq!(row["port"], database.port);
+        assert_eq!(
+            row["expected_server_uuid"],
+            database.server_uuid.to_string()
+        );
+        assert_eq!(row["connection_file"], json!(client));
+    }
+    assert!(!options.future_root.exists());
+}
+
 #[test]
 fn candidate_review_rejects_base_resources_overlap_and_mismatched_ownership() {
     let fixture = Fixture::new();
@@ -213,20 +427,50 @@ fn candidate_review_rejects_base_resources_overlap_and_mismatched_ownership() {
     assert!(super::super::super::review::validate_review(&ready).is_err());
 }
 
+fn replace_measurement_jwt(directory: &Path, text: &str) {
+    let path = directory.join("jwt-secret.txt");
+    fs::write(&path, text).unwrap();
+    let receipt = directory.join("secret-set.json");
+    let mut document = crate::recovery::clone::native::json::read(&receipt).unwrap();
+    document["files"]["jwt-secret.txt"] =
+        crate::recovery::fixture_control::file_binding(&path, "测试秘密").unwrap();
+    fs::write(receipt, serde_json::to_vec(&document).unwrap()).unwrap();
+}
+
 #[test]
 fn measurement_preflight_and_environment_plan_use_only_candidate() {
     use crate::{
         cli::{FixtureEnvironmentCommand, FixtureEnvironmentInputs, FixtureSide},
         recovery::fixture_control::{review, services::lifecycle::query, source_pair::execution},
     };
-    let sources = execution::tests::Fixture::new();
+    let base = crate::workspace::root_dir().join(".local-tests");
+    fs::create_dir_all(&base).unwrap();
+    let coordinator = tempfile::tempdir_in(base).unwrap();
+    let mut sources = execution::tests::Fixture::new_in(&coordinator.path().join(".local-tests"));
+    sources.prepare_environment_configuration();
     let (directory, legacy) = fixtures::published_plan(&sources);
+    // 模拟独立协调根，原 G 和发布 P 的路径仍取自已发布的来源收据。
+    sources.backend = coordinator.path().to_owned();
     let execution_root = Path::new(legacy["execution_backend"].as_str().unwrap());
     let reference = execution_root.join(".local-tests/reference-fixture");
     fs::create_dir_all(&reference).unwrap();
     let predecessor =
         crate::recovery::clone::native::json::read(&directory.join("review.json")).unwrap();
-    let pending = measurement_review(&predecessor, &Fixture::new().windows_tools());
+    let mut pending = measurement_review(&predecessor, &Fixture::new().windows_tools());
+    let secrets = reference.join("private-b1");
+    generate_measurement_set(&sources, false, &secrets);
+    pending["measurement_secret_set"] = crate::recovery::fixture_control::file_binding(
+        &secrets.join("secret-set.json"),
+        "测试收据",
+    )
+    .unwrap();
+    for row in pending["scopes"]["candidate"]["databases"]
+        .as_array_mut()
+        .unwrap()
+    {
+        row["connection_file"] = json!(secrets.join("mysql-client.cnf"));
+        row["port"] = json!(18306);
+    }
     let review_input = directory.join("measurement-pending.json");
     let review_ready = directory.join("measurement-ready.json");
     write_new(&review_input, &pending).unwrap();
@@ -251,7 +495,7 @@ fn measurement_preflight_and_environment_plan_use_only_candidate() {
             .is_none()
     );
     let execution_source = sources.output.join("execution-source.json");
-    let maintenance_build = directory.join("maintenance_build.json");
+    let maintenance_build = execution::tests::Fixture::prepare_maintenance(execution_root);
     let mut args = json!({"backend":sources.backend,"review":review_ready,
         "execution_source":execution_source,"maintenance_build":maintenance_build,"side":"candidate"});
     let plan = super::super::plan::create(&args).unwrap();
@@ -273,6 +517,29 @@ fn measurement_preflight_and_environment_plan_use_only_candidate() {
     };
     let error = super::super::prepare::run(&sources.backend, &command).unwrap_err();
     assert!(error.to_string().contains("--secrets-dir"));
+    let mut nested = command.clone();
+    if let FixtureEnvironmentCommand::Prepare {
+        secrets_dir,
+        output,
+        ..
+    } = &mut nested
+    {
+        *secrets_dir = Some(secrets.clone());
+        *output = secrets.join("env");
+    }
+    assert!(super::super::prepare::run(&sources.backend, &nested).is_err());
+    assert!(!secrets.join("env").exists());
+    sources.check_measurement_prepare(execution_root, &secrets, &command);
+    assert!(!future.exists());
+    replace_measurement_jwt(&secrets, "another-fresh-key-for-this-test-0123456789");
+    args["side"] = json!("candidate");
+    assert!(super::super::plan::create(&args).is_err());
+    assert!(super::super::plan::inputs(&json!({"backend":sources.backend,"plan":plan})).is_err());
+    let mut drifted = command;
+    if let FixtureEnvironmentCommand::Prepare { secrets_dir, .. } = &mut drifted {
+        *secrets_dir = Some(secrets);
+    }
+    assert!(super::super::prepare::run(&sources.backend, &drifted).is_err());
     assert!(!output.exists());
 }
 

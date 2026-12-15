@@ -121,7 +121,7 @@ fn reject_failed(directory: &Path) -> Result<()> {
     }
 }
 
-fn matches_bytes(binding: &Value, bytes: &[u8]) -> bool {
+pub(super) fn matches_bytes(binding: &Value, bytes: &[u8]) -> bool {
     binding["bytes"] == json!(bytes.len())
         && binding["sha256"] == hex::encode(Sha256::digest(bytes))
 }
@@ -155,6 +155,11 @@ pub(super) fn publish(
             .write(true)
             .create_new(true)
             .open(directory.join(name))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
         file.write_all(&contents[name])?;
         file.sync_all()?;
         after_sync(&directory.join(name))?;

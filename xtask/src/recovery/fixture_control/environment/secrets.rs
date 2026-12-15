@@ -12,6 +12,8 @@ use std::{fs, path::Path};
 mod facts;
 #[path = "secrets/files.rs"]
 mod files;
+#[path = "secrets/measurement.rs"]
+pub(in crate::recovery::fixture_control) mod measurement;
 
 pub(crate) fn run(root: &Path, command: &FixtureEnvironmentCommand) -> Result<Value> {
     run_with(root, command, |_| Ok(()))
@@ -24,6 +26,17 @@ pub(crate) fn run_with(
     mut after_sync: impl FnMut(&Path) -> Result<()>,
 ) -> Result<Value> {
     match command {
+        FixtureEnvironmentCommand::MeasurementSecrets {
+            execution_source,
+            mysql_client,
+            output,
+        } => measurement::generate(
+            root,
+            execution_source,
+            mysql_client,
+            output,
+            &mut after_sync,
+        )?,
         FixtureEnvironmentCommand::RotateSecrets {
             fixture,
             output,
@@ -51,7 +64,7 @@ pub(crate) fn run_with(
         _ => return Err(Box::new(GuardError("不是原生秘密文件操作"))),
     };
     Ok(
-        json!({"status":if matches!(command, FixtureEnvironmentCommand::RotateSecrets { .. }) {
+        json!({"status":if !matches!(command, FixtureEnvironmentCommand::BootstrapSecrets { .. }) {
         "generated" } else { "imported" },"services_started":false,"remote_writes":0}),
     )
 }

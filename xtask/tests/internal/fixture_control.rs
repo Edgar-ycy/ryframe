@@ -406,6 +406,27 @@ fn parses_every_environment_operation_into_typed_requests() {
     }
 
     let output = fixture.path("new secrets");
+    let mut fields = vec![
+        "--execution-source".into(),
+        text(&fixture.input),
+        "--mysql-client".into(),
+        text(&fixture.input),
+        "--output".into(),
+        text(&output),
+    ];
+    assert!(
+        parse_control(command(
+            "environment",
+            Some("measurement-secrets"),
+            fields.clone()
+        ))
+        .is_err()
+    );
+    fields.push("--write".into());
+    assert!(matches!(
+        parse_control(command("environment", Some("measurement-secrets"), fields)).unwrap(),
+        FixtureControlCommand::Environment(FixtureEnvironmentCommand::MeasurementSecrets { .. })
+    ));
     for (choice, credential, secrets_dir) in [
         (None, FixtureSecretCredential::Administrator, None),
         (
@@ -480,6 +501,47 @@ fn parses_review_operations() {
         parse_control(command("review", Some("candidate"), review.clone())).unwrap(),
         FixtureControlCommand::Review(FixtureReviewCommand::Candidate(_))
     ));
+    let mut measurement = review.clone();
+    measurement.extend(
+        [
+            "--mysql-port",
+            "54521",
+            "--mysql-server-uuid",
+            "c958462e-fd82-450b-9579-75d354082541",
+            "--secrets-dir",
+        ]
+        .map(str::to_owned),
+    );
+    measurement.push(text(&fixture.controlled_dir));
+    let parse_measurement = |values| parse_control(command("review", Some("measurement"), values));
+    assert!(matches!(parse_measurement(measurement.clone()).unwrap(),
+        FixtureControlCommand::Review(FixtureReviewCommand::Measurement(_, db)) if db.port==54521 && db.secrets_dir==fixture.controlled_dir));
+    assert!(parse_control(command("review", Some("candidate"), measurement.clone())).is_err());
+    for flag in [
+        "--mysql-port",
+        "--mysql-server-uuid",
+        "--secrets-dir",
+        "--write",
+    ] {
+        let mut missing = measurement.clone();
+        let index = missing.iter().position(|item| item == flag).unwrap();
+        missing.drain(index..index + if flag == "--write" { 1 } else { 2 });
+        assert!(parse_measurement(missing).is_err());
+    }
+    for (flag, value) in [
+        ("--mysql-port", "18230"),
+        ("--mysql-port", "0"),
+        (
+            "--mysql-server-uuid",
+            "00000000-0000-0000-0000-000000000000",
+        ),
+        ("--mysql-server-uuid", "c958462efd82450b957975d354082541"),
+    ] {
+        let mut invalid = measurement.clone();
+        let index = invalid.iter().position(|item| item == flag).unwrap();
+        invalid[index + 1] = value.into();
+        assert!(parse_measurement(invalid).is_err());
+    }
     let mut contiguous = review;
     let worker_port = contiguous
         .iter()

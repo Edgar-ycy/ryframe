@@ -107,6 +107,14 @@ impl Inputs {
         {
             return Err("预检收尾后的产品审阅仅用于 seed".into());
         }
+        if super::Kind::read(&self.review.value)? == super::Kind::B1RuntimeMeasurement {
+            super::super::secrets::measurement::verify_review(
+                &self.root,
+                self.publication.publication(),
+                &self.review.value,
+                None,
+            )?;
+        }
         calculate(
             &self.review.value,
             self.publication.publication(),

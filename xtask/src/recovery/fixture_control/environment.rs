@@ -9,7 +9,7 @@ use super::{insert_path, path_text};
 #[path = "environment/configuration.rs"]
 mod configuration;
 #[path = "environment/guards.rs"]
-mod guards;
+pub(super) mod guards;
 #[path = "environment/output.rs"]
 mod output;
 #[path = "environment/plan.rs"]

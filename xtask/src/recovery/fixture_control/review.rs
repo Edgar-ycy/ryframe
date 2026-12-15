@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     Result,
-    cli::{FixtureReviewCommand, FixtureReviewOptions},
+    cli::{FixtureReviewCommand, FixtureReviewOptions, MeasurementDatabase},
     local_test_path::{LocalTestPathKind, validate_local_test_path},
     recovery::clone::native::target_verify::input::request_review::{self, Kind},
 };
@@ -35,11 +35,21 @@ pub(super) fn run(command: &FixtureReviewCommand, backend: &Path) -> Result<()> 
     if let FixtureReviewCommand::AfterReconcile(options) = command {
         return print_json(&reconciled::publish(backend, options)?);
     }
+    if let FixtureReviewCommand::Measurement(options, database) = command {
+        return print_json(&publish_review(
+            backend,
+            options,
+            Kind::B1RuntimeMeasurement,
+            Some(database),
+            || {},
+        )?);
+    }
     if let FixtureReviewCommand::Candidate(options) = command {
         return print_json(&publish_review(
             backend,
             options,
             Kind::CandidateRecovery,
+            None,
             || {},
         )?);
     }
@@ -50,6 +60,7 @@ pub(super) fn run(command: &FixtureReviewCommand, backend: &Path) -> Result<()> 
              --frontend-port <端口> --rustfs-api-port <端口> \
              --rustfs-console-port <端口> --redis-port <端口> --output <新文件> --write\n\
              cargo xtask check recovery fixture review candidate <与 review 相同的选项>\n\
+             cargo xtask check recovery fixture review measurement <与 review 相同的选项> --mysql-port <端口> --mysql-server-uuid <UUID> --secrets-dir <独立秘密集目录>\n\
              cargo xtask check recovery fixture review after-reconcile --workspace <原已收尾目录> \
              --execution-source <新发布收据> --future-root <新目录> --output <新文件> --write"
         );
@@ -68,13 +79,14 @@ pub(crate) fn renew_observed(
     options: &FixtureReviewOptions,
     observe: impl FnOnce(),
 ) -> Result<Value> {
-    publish_review(backend, options, Kind::Comparison, observe)
+    publish_review(backend, options, Kind::Comparison, None, observe)
 }
 
 fn publish_review(
     backend: &Path,
     options: &FixtureReviewOptions,
     kind: Kind,
+    measurement: Option<&MeasurementDatabase>,
     observe: impl FnOnce(),
 ) -> Result<Value> {
     let backend = portable_path(
@@ -90,7 +102,12 @@ fn publish_review(
         .collect::<PathBuf>();
     let template = read_controlled_json(&template_file, "审阅模板")?;
     let template_binding = file_binding(&template_file, "审阅模板")?;
-    if kind == Kind::Comparison {
+    if kind == Kind::B1RuntimeMeasurement {
+        if Kind::read(&template)? != Kind::CandidateRecovery {
+            return Err("独立测量必须从已就绪的 Windows 正式候选审阅派生".into());
+        }
+        super::environment::guards::preflight_binding(&template)?;
+    } else if kind == Kind::Comparison {
         require_comparison(&template)?;
     } else if Kind::read(&template)? == Kind::B1RuntimeMeasurement {
         return Err("正式候选审阅需要登记 seed 和 candidate 的模板".into());
@@ -105,7 +122,7 @@ fn publish_review(
         "执行源码",
     )?);
     validate_future_root(&options.future_root, &execution)?;
-    let revised = derive(
+    let mut revised = derive(
         &backend,
         &template,
         &publication,
@@ -114,6 +131,19 @@ fn publish_review(
         options,
         kind,
     )?;
+    let private = measurement
+        .map(|database| {
+            let binding = super::environment::secrets::measurement::verify(
+                &backend,
+                &publication,
+                &publication_binding,
+                &database.secrets_dir,
+                &json!(database.port),
+            )?;
+            configure_measurement(&template, &mut revised, database, &binding)?;
+            Ok::<_, Box<dyn std::error::Error>>(binding)
+        })
+        .transpose()?;
     validate_review(&ready_structural(&revised)?)?;
     observe();
     verify_inputs(
@@ -124,6 +154,20 @@ fn publish_review(
         &publication_binding,
         &publication,
     )?;
+    if let Some(database) = measurement {
+        validate_isolated_root(&backend, &revised, kind)?;
+        if private
+            != Some(super::environment::secrets::measurement::verify(
+                &backend,
+                &publication,
+                &publication_binding,
+                &database.secrets_dir,
+                &json!(database.port),
+            )?)
+        {
+            return Err("测量秘密集或 MySQL 客户端在发布期间发生变化".into());
+        }
+    }
     validate_output(&options.output, &backend)?;
     write_new(&options.output, &revised)?;
     if read_json(&options.output, "审阅续签输出", MAX_RECEIPT_BYTES)? != revised {
@@ -372,6 +416,76 @@ fn validate_scope(value: &Value) -> Result<()> {
     {
         return Err("审阅计划数据库定义无效".into());
     }
+    Ok(())
+}
+
+fn review_ports(review: &Value, sides: &[&str]) -> Result<BTreeSet<u16>> {
+    use crate::recovery::clone::native::resources::common::endpoint;
+    let services = &review["services"];
+    let mut ports = BTreeSet::new();
+    for key in ["api", "console"] {
+        ports.insert(endpoint(text_field(&services["rustfs"], key, "RustFS 端点")?)?.0);
+    }
+    let redis = text_field(&services["redis"], "endpoint", "Redis 端点")?;
+    ports.insert(endpoint(&format!("http://{redis}"))?.0);
+    for &side in sides {
+        let selected = &review["scopes"][side];
+        for key in ["api_url", "worker_ready_url", "frontend_url"] {
+            let address = text_field(selected, key, "运行端点")?;
+            ports.insert(endpoint(address.strip_suffix("/readyz").unwrap_or(address))?.0);
+        }
+        for item in selected["databases"].as_array().ok_or("审阅数据库缺失")? {
+            ports.insert(u16::try_from(
+                item["port"].as_u64().ok_or("审阅 MySQL 端口缺失")?,
+            )?);
+        }
+    }
+    Ok(ports)
+}
+
+fn configure_measurement(
+    template: &Value,
+    revised: &mut Value,
+    database: &MeasurementDatabase,
+    binding: &Value,
+) -> Result<()> {
+    let original_root = Path::new(text_field(template, "future_root", "原候选运行根")?);
+    let current_root = Path::new(text_field(revised, "future_root", "新测量运行根")?);
+    if [current_root, database.secrets_dir.as_path()]
+        .iter()
+        .any(|path| path.starts_with(original_root) || original_root.starts_with(path))
+    {
+        return Err("测量目录与原候选运行根重叠".into());
+    }
+    let selected = &mut revised["scopes"]["candidate"];
+    let client = &binding["client"]["path"];
+    for side in Kind::CandidateRecovery.sides() {
+        let old = &template["scopes"][*side];
+        if old["scope_id"] == selected["scope_id"] {
+            return Err("测量 scope 与原候选资源重叠".into());
+        }
+        for entry in old["databases"].as_array().ok_or("原四库缺失")? {
+            if uuid::Uuid::parse_str(text_field(entry, "expected_server_uuid", "原 MySQL UUID")?)?
+                == database.server_uuid
+                || &entry["connection_file"] == client
+            {
+                return Err("独立测量不得复用原 MySQL 实例或客户端".into());
+            }
+        }
+    }
+    for item in selected["databases"].as_array_mut().ok_or("测量四库缺失")? {
+        item["host"] = json!("127.0.0.1");
+        item["port"] = json!(database.port);
+        item["expected_server_uuid"] = json!(database.server_uuid.to_string());
+        item["connection_file"] = client.clone();
+    }
+    let previous = review_ports(template, Kind::CandidateRecovery.sides())?;
+    let current = review_ports(revised, Kind::B1RuntimeMeasurement.sides())?;
+    if database.server_uuid.is_nil() || current.len() != 7 || !previous.is_disjoint(&current) {
+        return Err("测量数据库或服务必须使用新的独立身份和端口".into());
+    }
+    revised["measurement_secret_set"] = binding["receipt"].clone();
+    revised["kind"] = json!(Kind::MEASUREMENT);
     Ok(())
 }
 

@@ -81,7 +81,7 @@ pub(super) fn reset_password(value: &Value) -> Result<()> {
     check(valid, "admin_password 不满足 reset 管理员密码复杂度策略")
 }
 
-pub(super) fn preflight_binding(review: &Value) -> Result<Value> {
+pub(in crate::recovery::fixture_control) fn preflight_binding(review: &Value) -> Result<Value> {
     let message = "夹具审阅计划缺少当前工具预检收据";
     let kind = Kind::read(review)?;
     if kind != Kind::Comparison {

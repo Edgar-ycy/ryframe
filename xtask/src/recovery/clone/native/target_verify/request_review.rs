@@ -24,7 +24,8 @@ pub(crate) enum Kind {
 
 impl Kind {
     pub(crate) const CANDIDATE: &str = "review-only-candidate-recovery-with-readonly-preflight";
-    const MEASUREMENT: &str = "review-only-b1-runtime-measurement-with-readonly-preflight";
+    pub(crate) const MEASUREMENT: &str =
+        "review-only-b1-runtime-measurement-with-readonly-preflight";
 
     pub(crate) fn read(review: &Value) -> Result<Self> {
         match review["kind"].as_str() {

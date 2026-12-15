@@ -5,7 +5,15 @@ pub(crate) enum FixtureReviewCommand {
     Help,
     Renew(FixtureReviewOptions),
     Candidate(FixtureReviewOptions),
+    Measurement(FixtureReviewOptions, MeasurementDatabase),
     AfterReconcile(FixtureReconciledReview),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MeasurementDatabase {
+    pub(crate) port: u16,
+    pub(crate) server_uuid: uuid::Uuid,
+    pub(crate) secrets_dir: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +45,7 @@ impl FixtureReviewCommand {
             Self::Help => "help",
             Self::Renew(_) => "renew",
             Self::Candidate(_) => "candidate",
+            Self::Measurement(..) => "measurement",
             Self::AfterReconcile(_) => "after-reconcile",
         }
     }
@@ -44,7 +53,7 @@ impl FixtureReviewCommand {
     pub(crate) const fn writes(&self) -> bool {
         matches!(
             self,
-            Self::Renew(_) | Self::Candidate(_) | Self::AfterReconcile(_)
+            Self::Renew(_) | Self::Candidate(_) | Self::Measurement(..) | Self::AfterReconcile(_)
         )
     }
 }

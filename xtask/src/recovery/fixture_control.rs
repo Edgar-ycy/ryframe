@@ -69,7 +69,8 @@ pub(super) fn run(command: &FixtureControlCommand, root: &Path) -> Result<()> {
             FixtureEnvironmentCommand::Prepare { .. } => {
                 print_json(&environment::prepare::run(root, command)?)
             }
-            FixtureEnvironmentCommand::RotateSecrets { .. }
+            FixtureEnvironmentCommand::MeasurementSecrets { .. }
+            | FixtureEnvironmentCommand::RotateSecrets { .. }
             | FixtureEnvironmentCommand::BootstrapSecrets { .. } => {
                 print_json(&environment::secrets::run(root, command)?)
             }

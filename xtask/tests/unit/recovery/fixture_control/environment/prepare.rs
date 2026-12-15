@@ -160,6 +160,75 @@ impl maintenance::Runner for ReceiptRunner {
     }
 }
 
+impl crate::recovery::fixture_control::source_pair::execution::tests::Fixture {
+    pub(in crate::recovery::fixture_control::environment) fn prepare_maintenance(
+        execution: &Path,
+    ) -> PathBuf {
+        let local = execution.join(".local-tests/reference-fixture");
+        fs::create_dir_all(&local).unwrap();
+        fs::write(
+            execution.join(".local-tests/tools.toml"),
+            "[generator]\ntarget_dir = '.local-tests/owned-fake-target'\n",
+        )
+        .unwrap();
+        let build = local.join("maintenance");
+        maintenance::build_with(execution, &build, &ReceiptRunner).unwrap();
+        build.join("build.json")
+    }
+
+    pub(in crate::recovery::fixture_control::environment) fn check_measurement_prepare(
+        &self,
+        execution: &Path,
+        secrets: &Path,
+        command: &FixtureEnvironmentCommand,
+    ) {
+        let mut success = command.clone();
+        let FixtureEnvironmentCommand::Prepare {
+            output,
+            secrets_dir,
+            ..
+        } = &mut success
+        else {
+            unreachable!()
+        };
+        *output = secrets.with_file_name("measurement-complete");
+        *secrets_dir = Some(secrets.to_owned());
+        let output = output.clone();
+        let result = run_with(&self.backend, &success, |root| {
+            assert!(root.join("config/app.test.toml").is_file());
+            assert!(root.join("administrator.toml").is_file());
+            assert!(!root.join("bootstrap.json").exists());
+            Ok(())
+        })
+        .unwrap();
+        let settings = assert_prepared_environment(execution, secrets, &output, &result);
+        assert_eq!(settings["jobs"]["scheduler_enabled"].as_bool(), Some(false));
+        let targets = settings["tenant_data"]["targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 3);
+        for db in std::iter::once(&settings["database"]["primary"]).chain(targets) {
+            assert_eq!(db["host"].as_str(), Some("127.0.0.1"));
+            assert_eq!(db["port"].as_integer(), Some(18306));
+            assert_eq!(db["tls_mode"].as_str(), Some("required"));
+            assert!(
+                db["username"].as_str() == Some("sample")
+                    && db["password"].as_str() == Some("private-sentinel")
+            );
+        }
+        let path = output.join("bootstrap.json");
+        let before = fs::read(&path).unwrap();
+        let receipt = document::read(&path).unwrap();
+        assert_eq!(receipt["plan"]["side"], "candidate");
+        assert_eq!(
+            receipt["secret_files"],
+            document::read(&secrets.join("secret-set.json")).unwrap()["files"]
+        );
+        assert!(!receipt.to_string().contains("private-sentinel"));
+        assert!(run(&self.backend, &success).is_err());
+        assert_eq!(fs::read(path).unwrap(), before);
+        assert!(!output.join("failed.json").exists());
+    }
+}
+
 struct PrepareFixture {
     source: crate::recovery::fixture_control::source_pair::execution::tests::Fixture,
     inputs: crate::cli::FixtureEnvironmentInputs,
@@ -186,14 +255,7 @@ impl PrepareFixture {
         let (root, initial) = super::super::protocol::tests::published_plan(&fixture);
         let execution = PathBuf::from(initial["execution_backend"].as_str().unwrap());
         let local = execution.join(".local-tests/reference-fixture");
-        fs::create_dir_all(&local).unwrap();
-        fs::write(
-            execution.join(".local-tests/tools.toml"),
-            "[generator]\ntarget_dir = '.local-tests/owned-fake-target'\n",
-        )
-        .unwrap();
-        let build = local.join("maintenance");
-        maintenance::build_with(&execution, &build, &ReceiptRunner).unwrap();
+        let maintenance_build=crate::recovery::fixture_control::source_pair::execution::tests::Fixture::prepare_maintenance(&execution);
         let review_path = root.join("review.json");
         let mut review = document::read(&review_path).unwrap();
         for side in ["seed", "base", "candidate"] {
@@ -206,7 +268,7 @@ impl PrepareFixture {
             inputs: crate::cli::FixtureEnvironmentInputs {
                 review: review_path,
                 execution_source: fixture.output.join("execution-source.json"),
-                maintenance_build: build.join("build.json"),
+                maintenance_build,
                 side: crate::cli::FixtureSide::Seed,
             },
             source: fixture,
@@ -270,7 +332,8 @@ fn prepare_executes_full_publication_with_formal_explicit_secrets_and_private_bi
         })
         .unwrap();
         assert!(rendered);
-        let settings = assert_prepared_environment(&fixture, &output, &result);
+        let settings =
+            assert_prepared_environment(&fixture.execution, &fixture.explicit, &output, &result);
         let selected = &review["scopes"][name];
         assert_eq!(settings["scope_id"].as_str(), selected["scope_id"].as_str());
         assert_eq!(
@@ -304,7 +367,8 @@ fn prepare_executes_full_publication_with_formal_explicit_secrets_and_private_bi
 }
 
 fn assert_prepared_environment(
-    fixture: &PrepareFixture,
+    execution: &Path,
+    explicit: &Path,
     output: &Path,
     result: &Value,
 ) -> toml::Table {
@@ -316,10 +380,10 @@ fn assert_prepared_environment(
     let environment = document::read(&output.join("environment.json")).unwrap();
     assert_eq!(environment["environment"]["APP_ENV"], "test");
     assert_eq!(bootstrap["config_dir"], json!(output.join("config")));
-    assert_eq!(bootstrap["execution_backend"], json!(fixture.execution));
+    assert_eq!(bootstrap["execution_backend"], json!(execution));
     assert_eq!(
         bootstrap["configuration_sha256"],
-        render::digest(&fixture.execution, "test", &output.join("config")).unwrap()
+        render::digest(execution, "test", &output.join("config")).unwrap()
     );
     let settings: toml::Table = fs::read_to_string(output.join("config/app.test.toml"))
         .unwrap()
@@ -334,11 +398,11 @@ fn assert_prepared_environment(
     assert_ne!(initial, password);
     assert_eq!(
         initial,
-        fs::read_to_string(fixture.explicit.join("reset-admin-password.txt"))
+        fs::read_to_string(explicit.join("reset-admin-password.txt"))
             .unwrap()
             .trim()
     );
-    let manifest = document::read(&fixture.explicit.join("secret-set.json")).unwrap();
+    let manifest = document::read(&explicit.join("secret-set.json")).unwrap();
     assert_eq!(
         bootstrap["secret_files"]["reset-admin-password.txt"],
         manifest["files"]["reset-admin-password.txt"]
@@ -354,7 +418,7 @@ fn assert_prepared_environment(
     }
     assert_eq!(
         fs::read(output.join("config/app.toml")).unwrap(),
-        fs::read(fixture.execution.join("config/app.toml")).unwrap()
+        fs::read(execution.join("config/app.toml")).unwrap()
     );
     for name in [
         "rustfs-access-key.txt",
@@ -363,7 +427,7 @@ fn assert_prepared_environment(
         "jwt-secret.txt",
         "metrics-token.txt",
     ] {
-        let secret = fs::read_to_string(fixture.explicit.join(name)).unwrap();
+        let secret = fs::read_to_string(explicit.join(name)).unwrap();
         assert!(!bootstrap.to_string().contains(secret.trim()));
         assert!(!result.to_string().contains(secret.trim()));
         assert!(!environment.to_string().contains(secret.trim()));

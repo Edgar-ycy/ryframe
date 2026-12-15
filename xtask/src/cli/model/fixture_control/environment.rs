@@ -29,6 +29,11 @@ pub(crate) enum FixtureEnvironmentCommand {
         review: PathBuf,
         output: FixtureFileOutput,
     },
+    MeasurementSecrets {
+        execution_source: PathBuf,
+        mysql_client: PathBuf,
+        output: PathBuf,
+    },
     RotateSecrets {
         fixture: PathBuf,
         output: PathBuf,
@@ -49,6 +54,7 @@ impl FixtureEnvironmentCommand {
             Self::Plan(_) => "plan",
             Self::Prepare { .. } => "prepare",
             Self::Review { .. } => "review",
+            Self::MeasurementSecrets { .. } => "measurement-secrets",
             Self::RotateSecrets { .. } => "rotate-secrets",
             Self::BootstrapSecrets { .. } => "bootstrap-secrets",
         }

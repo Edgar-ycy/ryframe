@@ -29,6 +29,19 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureEnvironmentCommand, CliErr
         "plan" => parse_plan(values),
         "prepare" => parse_prepare(values),
         "review" => parse_review(values),
+        "measurement-secrets" => {
+            let options = ParsedOptions::parse(
+                values,
+                &["--execution-source", "--mysql-client", "--output"],
+            )?;
+            require_write(&options, "environment measurement-secrets")?;
+            Ok(FixtureEnvironmentCommand::MeasurementSecrets {
+                execution_source: options
+                    .path("--execution-source", LocalTestPathKind::ExistingFile)?,
+                mysql_client: options.path("--mysql-client", LocalTestPathKind::ExistingFile)?,
+                output: new_directory(options.require("--output")?, "--output")?,
+            })
+        }
         "rotate-secrets" => parse_rotate(values),
         "bootstrap-secrets" => parse_bootstrap(values),
         _ => Err(CliError::new(format!(
