@@ -127,8 +127,15 @@ pub(crate) fn evidence_history(
         &initialized,
         &prepared,
         &request,
-        resolved,
         owner,
+        || {
+            inventory_history::verify(
+                backend,
+                target,
+                &inventory_input(&initialized, &request, resolved),
+            )
+            .map(drop)
+        },
     )?;
     if super::tree::protected_snapshot(backend, target, owner)? != before {
         return Err("已发布 seed 初始化内容或当前文件树在核验期间变化".into());
@@ -231,8 +238,15 @@ fn history<T>(
         &initialized,
         &prepared,
         &request,
-        resumed,
         owner,
+        || {
+            let input = inventory_input(&initialized, &request, resumed);
+            #[cfg(windows)]
+            if let Some(tree) = held {
+                return tree.verify_inventory(backend, target, &input);
+            }
+            inventory_history::verify(backend, target, &input).map(drop)
+        },
     )?;
     let observed = observe(initialized, request);
     let checked = (|| {
@@ -259,8 +273,8 @@ fn initialization(
     initialized: &Value,
     prepared: &Value,
     request: &Value,
-    resumed: bool,
     owner: Option<&guard::Generation>,
+    verify_inventory: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     check(
         initialized["status"] == "fresh_target_initialized"
@@ -276,14 +290,7 @@ fn initialization(
             && initialized["scope_id"] == request["target"]["scope_id"],
         "初始化历史候选、请求、代次或未启动声明不一致",
     )?;
-    inventory_history::verify(
-        backend,
-        target,
-        &json!({
-            "initial":initialized["inventory"], "request":request,
-            "resumed":resumed,"inventory_directory":null
-        }),
-    )?;
+    verify_inventory()?;
     check(
         super::evidence_reset::history(
             backend,
@@ -295,6 +302,13 @@ fn initialization(
             == initialized["reset"],
         "初始化历史 reset 完成证据变化",
     )
+}
+
+fn inventory_input(initialized: &Value, request: &Value, resumed: bool) -> Value {
+    json!({
+        "initial":initialized["inventory"], "request":request,
+        "resumed":resumed,"inventory_directory":null
+    })
 }
 
 #[cfg(test)]

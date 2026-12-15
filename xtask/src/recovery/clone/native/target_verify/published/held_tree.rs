@@ -15,6 +15,7 @@ pub(in crate::recovery) struct HeldTree {
     snapshot: Value,
     inputs: BackupInputs,
     prepare: Option<super::HeldPrepareHistory>,
+    inventory: std::cell::OnceCell<super::inventory_history::HeldInventory>,
 }
 
 impl HeldTree {
@@ -44,6 +45,7 @@ impl HeldTree {
             snapshot,
             inputs: BackupInputs::open(target, directories, files)?,
             prepare: None,
+            inventory: std::cell::OnceCell::new(),
         };
         held.check_end(backend)?;
         Ok(held)
@@ -82,12 +84,37 @@ impl HeldTree {
         Ok(&self.snapshot)
     }
 
+    // 调用方在检查前后均核对完整目标树成员，库存必须位于该树内。
+    pub(super) fn verify_inventory(
+        &self,
+        backend: &Path,
+        target: &Path,
+        input: &Value,
+    ) -> Result<()> {
+        if target != self.target {
+            return Err("库存证明不属于持有的初始化树".into());
+        }
+        if self.inventory.get().is_none() {
+            let proof = super::inventory_history::HeldInventory::read(backend, target, input)?;
+            self.inventory.set(proof).map_err(|_| "库存证明重复登记")?;
+        }
+        self.inventory
+            .get()
+            .ok_or("库存证明缺失")?
+            .checkpoint(backend, target, input)
+    }
+
     pub(in crate::recovery) fn check_end(&self, backend: &Path) -> Result<()> {
         let prepare = self
             .prepare
             .as_ref()
             .map_or(Ok(()), |history| history.check_end());
-        super::super::execution::combine(self.check_tree_end(backend), prepare)
+        let inventory = self
+            .inventory
+            .get()
+            .map_or(Ok(()), |proof| proof.check_end());
+        let originals = super::super::execution::combine(prepare, inventory);
+        super::super::execution::combine(self.check_tree_end(backend), originals)
     }
 
     fn check_tree_end(&self, backend: &Path) -> Result<()> {

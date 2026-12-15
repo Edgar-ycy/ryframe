@@ -35,6 +35,71 @@ pub(crate) fn verify(backend: &Path, target: &Path, value: &Value) -> Result<Val
     verify_with(backend, target, value, || {})
 }
 
+// 原库存完整核验成功后，只在整个目标树都已持有的情况下复用结果。
+#[cfg(windows)]
+pub(in crate::recovery::clone::native::target_verify) struct HeldInventory {
+    backend: std::path::PathBuf,
+    target: std::path::PathBuf,
+    directory: std::path::PathBuf,
+    target_id: (u64, u64),
+    directory_id: (u64, u64),
+    input: Value,
+}
+
+#[cfg(windows)]
+impl HeldInventory {
+    pub(in crate::recovery::clone::native::target_verify) fn read(
+        backend: &Path,
+        target: &Path,
+        input: &Value,
+    ) -> Result<Self> {
+        if !input["inventory_directory"].is_null() {
+            return Err(DIAGNOSTICS[0].into());
+        }
+        let file = common::bound_file(backend, &input["initial"]["receipt"], "库存历史收据")?;
+        let directory = file.parent().ok_or(DIAGNOSTICS[0])?;
+        if directory.parent() != Some(target) {
+            return Err(DIAGNOSTICS[0].into());
+        }
+        let held = Self {
+            backend: backend.to_owned(),
+            target: target.to_owned(),
+            directory: directory.to_owned(),
+            target_id: directory_identity(target)?,
+            directory_id: directory_identity(directory)?,
+            input: input.clone(),
+        };
+        held.check_end()?;
+        Ok(held)
+    }
+
+    pub(in crate::recovery::clone::native::target_verify) fn checkpoint(
+        &self,
+        backend: &Path,
+        target: &Path,
+        input: &Value,
+    ) -> Result<()> {
+        if backend != self.backend || target != self.target || input != &self.input {
+            return Err("库存历史未绑定原目标、请求和已核验库存".into());
+        }
+        if directory_identity(target)? != self.target_id
+            || directory_identity(&self.directory)? != self.directory_id
+        {
+            return Err(DIAGNOSTICS[10].into());
+        }
+        unfailed(
+            &self.directory,
+            json_io::boolean(&input["resumed"], "库存续作标志")?,
+        )
+    }
+
+    pub(in crate::recovery::clone::native::target_verify) fn check_end(&self) -> Result<()> {
+        self.checkpoint(&self.backend, &self.target, &self.input)?;
+        verify(&self.backend, &self.target, &self.input)?;
+        self.checkpoint(&self.backend, &self.target, &self.input)
+    }
+}
+
 fn verify_with(
     backend: &Path,
     target: &Path,

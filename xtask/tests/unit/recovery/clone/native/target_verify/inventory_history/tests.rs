@@ -1,4 +1,28 @@
 use super::*;
+
+#[cfg(windows)]
+#[test]
+fn held_inventory_rejects_changed_input_and_new_initialization_lock() {
+    let fixture = Fixture::new();
+    let held = HeldInventory::read(&fixture.backend, &fixture.target, &fixture.payload).unwrap();
+    held.checkpoint(&fixture.backend, &fixture.target, &fixture.payload)
+        .unwrap();
+    let mut changed = fixture.payload.clone();
+    changed["request"]["target"]["scope_id"] = json!("different-scope");
+    assert!(
+        held.checkpoint(&fixture.backend, &fixture.target, &changed)
+            .is_err()
+    );
+    let lock = fixture.inventory.join("initialize.lock");
+    fs::File::create_new(&lock).unwrap();
+    assert!(
+        held.checkpoint(&fixture.backend, &fixture.target, &fixture.payload)
+            .is_err()
+    );
+    assert!(held.check_end().is_err());
+    fs::remove_file(lock).unwrap();
+    held.check_end().unwrap();
+}
 use std::path::PathBuf;
 
 struct Fixture {
