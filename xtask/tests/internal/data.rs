@@ -84,6 +84,7 @@ fn restore_commands_rebuild_every_required_path_without_forwarding_raw_argv() {
             output: "verified.json".into(),
             config_dir: Some("source-config".into()),
             restore_config_dir: "config".into(),
+            target_dir: Some("independent-build-cache".into()),
         })),
         Some(strings(&[
             "--config-dir",
@@ -110,6 +111,7 @@ fn restore_commands_rebuild_every_required_path_without_forwarding_raw_argv() {
         runner_root: "runner".into(),
         config_dir: None,
         restore_config_dir: "config".into(),
+        target_dir: None,
     };
     let expected = strings(&[
         "restore-verify",

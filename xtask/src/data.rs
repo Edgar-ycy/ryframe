@@ -42,11 +42,20 @@ fn cargo_arguments(
     invocation_root: &std::path::Path,
 ) -> Result<Vec<String>> {
     let invocation = invocation(command).ok_or("内部 data 调度收到不适用的命令")?;
+    let selected_target = match command {
+        DataCommand::Restore(RestoreCommand::VerifyData(options)) => options.target_dir.as_deref(),
+        DataCommand::Restore(RestoreCommand::Verify(options)) => options.target_dir.as_deref(),
+        _ => None,
+    };
+    let target = selected_target
+        .map(|path| path.to_str().ok_or("Cargo 构建目录必须为 UTF-8"))
+        .transpose()?
+        .unwrap_or("target/xtask-data");
     let mut cargo_args = [
         "run",
         "--locked",
         "--target-dir",
-        "target/xtask-data",
+        target,
         "-p",
         "ryframe",
         "--no-default-features",
@@ -164,6 +173,7 @@ mod tests {
             runner_root: root.join("runner"),
             config_dir: None,
             restore_config_dir: root.join("isolated-config"),
+            target_dir: None,
         };
         let args = cargo_arguments(
             &DataCommand::Restore(RestoreCommand::Verify(Box::new(options.clone()))),
@@ -171,11 +181,14 @@ mod tests {
         )
         .unwrap();
         let separator = args.iter().position(|value| value == "--").unwrap();
+        assert_eq!(&args[2..4], ["--target-dir", "target/xtask-data"]);
         assert_eq!(args[separator + 1], "--config-dir");
         assert_eq!(args[separator + 2], root.join("config").to_string_lossy());
         assert_eq!(args[separator + 3], "restore-verify");
         let explicit = root.join("private-registry");
         options.config_dir = Some(explicit.clone());
+        let build = root.join("separate cargo cache");
+        options.target_dir = Some(build.clone());
         let args = cargo_arguments(
             &DataCommand::Restore(RestoreCommand::Verify(Box::new(options))),
             &root,
@@ -184,6 +197,12 @@ mod tests {
         assert_eq!(
             args.iter().filter(|value| *value == "--config-dir").count(),
             1
+        );
+        assert_eq!(args[3], build.to_string_lossy());
+        assert!(
+            !args[separator + 1..]
+                .iter()
+                .any(|value| value == "--target-dir")
         );
         assert_eq!(args[separator + 2], explicit.to_string_lossy());
     }

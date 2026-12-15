@@ -67,6 +67,7 @@ pub(crate) struct RestoreDataOptions {
     pub(crate) output: PathBuf,
     pub(crate) config_dir: Option<PathBuf>,
     pub(crate) restore_config_dir: PathBuf,
+    pub(crate) target_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +82,7 @@ pub(crate) struct RestoreVerifyOptions {
     pub(crate) runner_root: PathBuf,
     pub(crate) config_dir: Option<PathBuf>,
     pub(crate) restore_config_dir: PathBuf,
+    pub(crate) target_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

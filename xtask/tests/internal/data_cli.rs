@@ -450,6 +450,7 @@ fn parses_restore_begin_and_verify_into_typed_requests() {
         runner_root: runner.root().to_path_buf(),
         config_dir: None,
         restore_config_dir: config.into(),
+        target_dir: None,
     };
     let mut verify = runner.verify_args(&fixture);
     assert_eq!(
@@ -465,6 +466,12 @@ fn parses_restore_begin_and_verify_into_typed_requests() {
         source_config.to_string_lossy().into_owned(),
     ]);
     expected.config_dir = Some(source_config);
+    let build_target = runner.root().join("existing cargo cache");
+    fs::create_dir(&build_target).unwrap();
+    verify.extend(["--target-dir".into(), "relative/target".into()]);
+    assert!(parse(verify.clone()).is_err());
+    *verify.last_mut().unwrap() = build_target.to_string_lossy().into_owned();
+    expected.target_dir = Some(build_target);
     assert_eq!(
         parse(verify).unwrap().command,
         Command::Data(DataCommand::Restore(RestoreCommand::Verify(Box::new(
@@ -481,6 +488,8 @@ fn parses_restore_verify_data_with_separate_registry_and_target_config() {
     let data_output = fixture.path("output/data.json");
     let registry_config = fixture.path("registry");
     fs::create_dir(&registry_config).unwrap();
+    let build_target = fixture.path("build-cache");
+    fs::create_dir(&build_target).unwrap();
     assert_eq!(
         command(&[
             "data",
@@ -496,6 +505,8 @@ fn parses_restore_verify_data_with_separate_registry_and_target_config() {
             &registry_config,
             "--restore-config-dir",
             &config,
+            "--target-dir",
+            &build_target,
             "--write",
         ]),
         Command::Data(DataCommand::Restore(RestoreCommand::VerifyData(
@@ -505,6 +516,7 @@ fn parses_restore_verify_data_with_separate_registry_and_target_config() {
                 output: data_output.into(),
                 config_dir: Some(registry_config.into()),
                 restore_config_dir: config.into(),
+                target_dir: Some(build_target.into()),
             }
         )))
     );
