@@ -135,18 +135,13 @@ pub(crate) fn require_loopback_peer(identity: &Value, stream: &std::net::TcpStre
 // 每次读取双栈表，不跨观察复用。无对端时保留同端口的所有监听，供调用方判断独占性。
 #[cfg(windows)]
 fn tcp_rows(port: u16, peer: Option<std::net::SocketAddr>) -> Result<Vec<(IpAddr, u32)>> {
-    use netstat2::{AddressFamilyFlags, ProtocolFlags, iterate_sockets_info};
-    let table = iterate_sockets_info(
-        AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6,
-        ProtocolFlags::TCP,
-    )
-    .map_err(|err| format!("读取 Windows TCP 表失败：{err:?}"))?;
+    let table = crate::process::windows_tcp::table()?;
     select_rows(table, port, peer)
 }
 
 #[cfg(windows)]
 fn select_rows(
-    table: impl IntoIterator<Item = std::result::Result<netstat2::SocketInfo, netstat2::error::Error>>,
+    table: impl IntoIterator<Item = crate::process::windows_tcp::TcpEntry>,
     port: u16,
     peer: Option<std::net::SocketAddr>,
 ) -> Result<Vec<(IpAddr, u32)>> {

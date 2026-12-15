@@ -18,14 +18,7 @@ pub(crate) fn require_closed(value: &str) -> Result<()> {
     let address = endpoint(value)?;
     #[cfg(windows)]
     {
-        // 固定本机provider；Listen=2及字段类型由微软MSFT_NetTCPConnection契约定义。
-        let connection = wmi::WMIConnection::with_namespace_path("ROOT\\StandardCimv2")
-            .map_err(|_| "目标监听表无法读取；检查本机CIM服务与读取权限，不得推断端口已关闭")?;
-        let rows = connection
-            .raw_query::<Listener>(
-                "SELECT LocalAddress,LocalPort,State FROM MSFT_NetTCPConnection WHERE State=2",
-            )
-            .map_err(|_| "目标监听表查询失败；检查本机CIM服务与读取权限，不得推断端口已关闭")?;
+        let rows = listeners(crate::process::windows_tcp::table()?)?;
         require_idle(address, &rows)
     }
     #[cfg(not(windows))]
@@ -36,6 +29,30 @@ pub(crate) fn require_closed(value: &str) -> Result<()> {
             _ => Err("目标精确端口仍在监听或无法明确证明连接被拒绝".into()),
         }
     }
+}
+
+#[cfg(windows)]
+fn listeners(
+    table: impl IntoIterator<Item = crate::process::windows_tcp::TcpEntry>,
+) -> Result<Vec<Listener>> {
+    use netstat2::{ProtocolSocketInfo, TcpState};
+    let mut listeners = Vec::new();
+    for entry in table {
+        let entry = entry.map_err(|err| format!("枚举 Windows TCP 表失败：{err:?}"))?;
+        let ProtocolSocketInfo::Tcp(row) = entry.protocol_socket_info else {
+            return Err("Windows TCP 表包含非 TCP 记录".into());
+        };
+        match row.state {
+            TcpState::Listen => listeners.push(Listener {
+                address: row.local_addr.to_string(),
+                port: row.local_port,
+                state: 2,
+            }),
+            TcpState::Unknown => return Err("Windows TCP 表存在未知状态，无法确认端口关闭".into()),
+            _ => {}
+        }
+    }
+    Ok(listeners)
 }
 
 fn endpoint(value: &str) -> Result<SocketAddr> {

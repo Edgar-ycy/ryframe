@@ -1,6 +1,19 @@
 //! 只查询固定端口的原生 TCP 监听记录，不连接或控制其所有者。
 use std::{fmt, net::IpAddr};
 
+pub(crate) type TcpEntry = Result<netstat2::SocketInfo, netstat2::error::Error>;
+
+/// 每次从系统重新读取两种地址族，任一表失败均不可推断端口空闲。
+pub(crate) fn table() -> crate::Result<impl Iterator<Item = TcpEntry>> {
+    use netstat2::{AddressFamilyFlags, ProtocolFlags, iterate_sockets_info};
+    let table = iterate_sockets_info(
+        AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6,
+        ProtocolFlags::TCP,
+    )
+    .map_err(|err| format!("读取 Windows TCP 表失败：{err:?}"))?;
+    Ok(table)
+}
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Listener {
