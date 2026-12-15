@@ -104,7 +104,7 @@ fn execute(
                 target: snapshot.target(),
                 manifest,
             },
-            check_inputs: &|| snapshot.assert_unchanged(),
+            check_inputs: &|| snapshot.checkpoint(),
             target: &target,
             scope: &scope,
         };
@@ -168,6 +168,7 @@ fn execute(
             "runtime":runtime,"images":evidence,
         }))
     })();
+    let result = combine(result, snapshot.assert_unchanged());
     storage.finish(combine(result, scope.assert_unchanged()))
 }
 
@@ -237,7 +238,7 @@ fn run_writes(
                 };
                 let result = window.run(
                     tasks,
-                    &|checks| snapshot.check_runtime(&checkpoint(checks, held)?),
+                    &|checks| snapshot.check_runtime_checkpoint(&checkpoint(checks, held)?),
                     held,
                     evidence,
                     verify_final,

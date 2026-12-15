@@ -191,7 +191,7 @@ pub(super) struct Snapshot {
     pub(super) binding: IndependentTargetBinding,
     pub(super) target_request: crate::recovery::inputs::target::TargetRequest,
     pub(super) build_bridges: Vec<Value>,
-    provenance: Inputs,
+    pub(super) provenance: Inputs,
     #[cfg(windows)]
     pub(super) candidate: Option<Value>,
 }

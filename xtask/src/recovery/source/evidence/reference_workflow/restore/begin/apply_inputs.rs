@@ -105,7 +105,21 @@ impl PendingApply {
             "product_plan":inputs.product_plan.value,
         }))?;
         let images = self.begin.verify_images(backend, &inputs, &self.record)?;
+        #[cfg(windows)]
+        let held = Inputs::open(
+            [
+                inputs.reference,
+                inputs.target,
+                inputs.registration,
+                inputs.backup_receipt,
+                inputs.manifest,
+                &self.record,
+            ]
+            .map(|doc| doc.path.clone()),
+        )?;
         let verified = ApplySnapshot {
+            #[cfg(windows)]
+            held,
             snapshot,
             record: self.record,
             record_guard: self.record_guard,
@@ -135,6 +149,8 @@ pub(in super::super) struct ApplySnapshot {
     record_guard: ProtectedInputs,
     begin: SealedBegin,
     images: HeldBeginImages,
+    #[cfg(windows)]
+    held: Inputs,
 }
 
 impl ApplySnapshot {
@@ -189,6 +205,24 @@ impl ApplySnapshot {
     pub(in super::super) fn assert_unchanged(&self) -> Result<()> {
         self.snapshot.check()?;
         self.check_begin()
+    }
+
+    // 仅在原工作锁和只读句柄的共同生命周期内复用首轮字节校验。
+    pub(in super::super) fn checkpoint(&self) -> Result<()> {
+        #[cfg(windows)]
+        {
+            self.held.check_identities()?;
+            self.snapshot.provenance.check_identities()?;
+            self.begin.checkpoint()?;
+            self.images.held.check_identities()
+        }
+        #[cfg(not(windows))]
+        self.assert_unchanged()
+    }
+
+    pub(in super::super) fn check_runtime_checkpoint(&self, value: &Value) -> Result<()> {
+        inputs::check_runtime(self.registration(), self.target(), value)?;
+        self.checkpoint()
     }
 
     fn check_begin(&self) -> Result<()> {
@@ -367,6 +401,14 @@ impl SealedBegin {
         })
     }
 
+    #[cfg(windows)]
+    fn checkpoint(&self) -> Result<()> {
+        self.directory_guard.check_identities()?;
+        require_no_failures(&self.directory)?;
+        self.files_guard.check_identities()?;
+        self.directory_guard.check_identities()
+    }
+
     pub(in super::super) fn check(&self) -> Result<()> {
         self.directory_guard.check()?;
         require_no_failures(&self.directory)?;
@@ -489,6 +531,15 @@ mod tests {
 
         let original = SealedBegin::read(&backend, directory.clone(), &record)?;
         original.check()?;
+        #[cfg(windows)]
+        {
+            original.checkpoint()?;
+            let failure = directory.join("failure.json");
+            fs::File::create_new(&failure)?;
+            assert!(original.checkpoint().is_err());
+            fs::remove_file(failure)?;
+            original.checkpoint()?;
+        }
         let mut result = original.result.value.clone();
         let mut intent = original.intent.value.clone();
         drop(original);
