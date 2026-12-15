@@ -1,5 +1,6 @@
 //! 仅在独立恢复的同步写入检查点内借用已验的静态接续证明。
 use super::*;
+use crate::recovery::clone::native::cache::handoff::locks::Storage;
 use crate::recovery::clone::native::target_verify::guard::Inputs;
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Instant};
 
@@ -75,10 +76,122 @@ pub(in crate::recovery) struct RestoreHistory {
     failed_controller: Value,
 }
 
+fn export_paths(backend: &Path, file: &Path, result: &Value, source: &Value) -> Result<Paths> {
+    let root = file
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("原导出缺少账本目录")?;
+    let selected = paths(backend, root)?;
+    if file != state::result_path(&selected.root, ATTEMPT)
+        || selected.resumed() != result.get("continuation").is_some()
+        || !result["source_generation"].is_object()
+        || result["source_generation"] != source["source_generation"]
+    {
+        return Err("独立恢复接续未绑定唯一导出和同代停止结果".into());
+    }
+    Ok(selected)
+}
+
+fn separate_service(backend: &Path, work: &Path, target: &Path, seed: &Path) -> Result<bool> {
+    let physical = |path: &Path| -> Result<PathBuf> {
+        Ok(std::fs::canonicalize(common::local_directory(
+            backend,
+            path,
+            "独立恢复目录",
+        )?)?)
+    };
+    let origin = physical(seed)?;
+    for path in [work, target] {
+        let other = physical(path)?;
+        if path == target && seed == target {
+            return Ok(false);
+        }
+        if origin.starts_with(&other)
+            || other.starts_with(&origin)
+            || same_file::is_same_file(seed, path)?
+        {
+            return Err("独立恢复原服务与工作目录或目标服务重叠".into());
+        }
+    }
+    Ok(true)
+}
+
+struct IndependentSource<'a> {
+    source: &'a Path,
+    manifest: &'a Value,
+    state: &'a Value,
+}
+
+fn independent_source<'a>(
+    backend: &Path,
+    work: &Path,
+    target: &Path,
+    proof: &'a Continuation,
+) -> Result<Option<IndependentSource<'a>>> {
+    if !separate_service(backend, work, target, &proof.seed)? {
+        return Ok(None);
+    }
+    let source = IndependentSource {
+        source: &proof.seed,
+        manifest: &proof.snapshot["seed_manifest"],
+        state: &proof.snapshot["storage_state"],
+    };
+    if common::bound_file(backend, source.manifest, "原服务清单")?
+        != source.source.join("manifest.json")
+        || Path::new(document::text(&source.state["path"], "原服务历史状态")?)
+            != source.source.join("state.json")
+    {
+        return Err("独立恢复原服务清单或状态绑定不符".into());
+    }
+    Ok(Some(source))
+}
+
 impl RestoreHistory {
+    pub(in crate::recovery) fn claim_independent_source(
+        backend: &Path,
+        work: &Path,
+        target: &Path,
+        candidate: Option<&Value>,
+    ) -> Result<Option<Storage>> {
+        let Some(source) = candidate
+            .map(|value| &value["source_export"])
+            .filter(|value| value["kind"] == IDENTIFICATION)
+        else {
+            return Ok(None);
+        };
+        let descriptor = &source["result"];
+        let result = common::read_bound(backend, descriptor, "独立恢复原导出")?;
+        let file = common::bound_file(backend, descriptor, "接续结果")?;
+        let resumed = export_paths(backend, &file, &result, source)?;
+        let Some(lineage) = result.get("continuation") else {
+            return Ok(None);
+        };
+        if resumed.seed == target {
+            return Ok(None);
+        }
+        let paths = Paths::for_seed(&resumed.seed);
+        let proof = Continuation::open(backend, &paths.root, &lineage["result"])?;
+        if proof.binding() != lineage || proof.snapshot["stop"] != result["source_generation"] {
+            return Err("独立恢复的源锁与原导出或 STOP 血缘不符".into());
+        }
+        let origin = independent_source(backend, work, target, &proof)?
+            .ok_or("独立恢复来源必须使用互不重叠的服务")?;
+        Storage::acquire_independent_source(
+            backend,
+            work,
+            target,
+            origin.source,
+            origin.manifest,
+            origin.state,
+        )
+        .map(Some)
+    }
+
     pub(in crate::recovery) fn open(
         backend: &Path,
-        seed: &Path,
+        work: &Path,
+        target: &Storage,
+        source_storage: Option<&Storage>,
         candidate: Option<&Value>,
     ) -> Result<Option<Self>> {
         let Some(source) = candidate
@@ -89,17 +202,13 @@ impl RestoreHistory {
         };
         let descriptor = &source["result"];
         let result = common::read_bound(backend, descriptor, "独立恢复原导出")?;
+        let file = common::bound_file(backend, descriptor, "接续结果")?;
+        let resumed = export_paths(backend, &file, &result, source)?;
         let Some(lineage) = result.get("continuation") else {
             return Ok(None);
         };
+        let seed = resumed.seed.as_path();
         let paths = Paths::for_seed(seed);
-        let resumed = paths.next();
-        let file = common::bound_file(backend, descriptor, "接续结果")?;
-        if file != state::result_path(&resumed.root, ATTEMPT)
-            || result["source_generation"] != source["source_generation"]
-        {
-            return Err("独立恢复接续未绑定同一服务下的唯一导出和停止结果".into());
-        }
         let start = Instant::now();
         let successor = &lineage["result"];
         let proof = Continuation::open(backend, &paths.root, successor)?;
@@ -107,6 +216,23 @@ impl RestoreHistory {
             return Err("独立恢复的服务血缘或 STOP 与原导出不符".into());
         }
         let runtime = proof.read_runtime(backend, false)?;
+        target.check()?;
+        if let Some(origin) = independent_source(backend, work, &target.directory, &proof)? {
+            if read_published(backend, descriptor)?.identity != *source {
+                return Err("独立恢复原导出身份与候选登记不同".into());
+            }
+            target.check()?;
+            let Some(held) = source_storage else {
+                // 没有另取原服务锁时只允许原逐次全量核验。
+                return Ok(None);
+            };
+            if held.directory != origin.source {
+                return Err("独立恢复源锁并非原导出服务".into());
+            }
+            held.check()?;
+        } else if source_storage.is_some() {
+            return Err("同一服务的独立恢复不得重复取源锁".into());
+        }
         let failed_controller = document::read(&paths.launch)?["controller"].clone();
         let mut files = vec![
             paths.launch.clone(),
@@ -225,6 +351,46 @@ fn combine<T>(result: Result<T>, check: Result<()>) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restore_history_resolves_only_the_bound_generation_and_disjoint_services() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let backend = temp.path();
+        let base = backend.join(".local-tests");
+        let seed = base.join("seed/service-run");
+        let work = base.join("work");
+        let target = base.join("measurement/service-run");
+        let resumed = Paths::for_seed(&seed).next();
+        let file = state::result_path(&resumed.root, ATTEMPT);
+        for path in [&target, &work, &resumed.root.join("results")] {
+            std::fs::create_dir_all(path)?;
+        }
+        let result = json!({"source_generation":{"sha256":"a".repeat(64)},"continuation":{}});
+        document::write_new(&file, &result)?;
+        let descriptor = common::binding(&file)?;
+        let source = json!({"result":descriptor,"source_generation":result["source_generation"]});
+        let stored = common::read_bound(backend, &source["result"], "原导出")?;
+        assert_eq!(export_paths(backend, &file, &stored, &source)?.seed, seed);
+        assert!(separate_service(backend, &work, &target, &seed)?);
+        assert!(!separate_service(backend, &work, &seed, &seed)?);
+        for bad in [resumed.root.as_path(), seed.parent().unwrap()] {
+            assert!(separate_service(backend, &work, bad, &seed).is_err());
+        }
+        assert!(separate_service(backend, &resumed.root, &target, &seed).is_err());
+        assert!(
+            export_paths(
+                backend,
+                &state::result_path(&resumed.root, 2),
+                &stored,
+                &source
+            )
+            .is_err()
+        );
+        assert!(export_paths(backend, &file, &source, &source).is_err());
+        assert!(export_paths(backend, &file, &stored, &json!({"source_generation":{}})).is_err());
+        assert!(read_published(backend, &descriptor).is_err());
+        Ok(())
+    }
 
     #[test]
     fn restore_history_is_scoped_and_rejects_a_different_tree_ledger_or_receipt() -> Result<()> {

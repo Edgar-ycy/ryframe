@@ -82,12 +82,37 @@ fn execute(
     }))?;
     let scope = Scope::load(stage.backend, snapshot.build_bridges(), &[])?;
     let binding = snapshot.binding();
+    #[cfg(windows)]
+    let source_storage = {
+        use crate::recovery::clone::native::{
+            cache::handoff::locks::registered_target, export::candidate_direct::RestoreHistory,
+        };
+        let target = registered_target(stage.backend, &binding.registration, &binding.generation)?;
+        RestoreHistory::claim_independent_source(
+            stage.backend,
+            stage.work,
+            &target,
+            snapshot.candidate(),
+        )?
+    };
     let storage = Storage::acquire_independent_target(
         stage.backend,
         stage.work,
         &binding.registration,
         &binding.generation,
-    )?;
+    );
+    #[cfg(windows)]
+    let storage = match storage {
+        Ok(value) => value,
+        Err(error) => {
+            return match source_storage {
+                Some(held) => held.finish(Err(error)),
+                None => Err(error),
+            };
+        }
+    };
+    #[cfg(not(windows))]
+    let storage = storage?;
     let result = (|| {
         let target = ReferenceTarget::open_independent(
             stage.backend,
@@ -112,7 +137,9 @@ fn execute(
         let history =
             crate::recovery::clone::native::export::candidate_direct::RestoreHistory::open(
                 stage.backend,
-                &storage.directory,
+                stage.work,
+                &storage,
+                source_storage.as_ref(),
                 snapshot.candidate(),
             )?;
         #[cfg(windows)]
@@ -137,10 +164,14 @@ fn execute(
                         })
                     },
                     || {
-                        history.checkpoint(|| match held.source {
+                        let check_source =
+                            || source_storage.as_ref().map_or(Ok(()), Storage::check);
+                        check_source()?;
+                        let observed = history.checkpoint(|| match held.source {
                             Some(source) => source.with_restore_checkpoint(|| checkpoint(held)),
                             None => checkpoint(held),
-                        })
+                        });
+                        combine(observed, check_source())
                     },
                 );
             }
@@ -169,7 +200,13 @@ fn execute(
         }))
     })();
     let result = combine(result, snapshot.assert_unchanged());
-    storage.finish(combine(result, scope.assert_unchanged()))
+    let result = storage.finish(combine(result, scope.assert_unchanged()));
+    #[cfg(windows)]
+    let result = match source_storage {
+        Some(held) => held.finish(result),
+        None => result,
+    };
+    result
 }
 
 fn run_writes(

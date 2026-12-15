@@ -24,6 +24,7 @@ pub(crate) struct Storage {
     identity: (u64, u64),
     guard: Option<ProcessGuard>,
     lock: Option<RunLock>,
+    source_manifest: Option<Value>,
 }
 
 impl Storage {
@@ -47,6 +48,79 @@ impl Storage {
             return Err("独立 ARM 必须使用互不重叠的目标存储运行".into());
         }
         Self::claim(backend, current, directory)
+    }
+
+    /// 只接收已核验的接续快照。历史状态由导出副本证明，锁内另行固定当前状态。
+    #[cfg(any(windows, test))]
+    pub(in crate::recovery) fn acquire_independent_source(
+        backend: &Path,
+        work: &Path,
+        target: &Path,
+        source: &Path,
+        manifest: &Value,
+        historical_state: &Value,
+    ) -> Result<Self> {
+        use crate::recovery::clone::native::lifecycle::manifest::validate_binding_shape;
+        validate_binding_shape(historical_state, "原存储历史状态")?;
+        if source.file_name().and_then(|name| name.to_str()) != Some("service-run")
+            || Path::new(document::text(
+                &historical_state["path"],
+                "原存储历史状态路径",
+            )?) != source.join("state.json")
+            || common::bound_file(backend, manifest, "原存储运行清单")?
+                != source.join("manifest.json")
+            || document::read(&source.join("manifest.json"))?["kind"]
+                != "reference-fixture-service-run"
+        {
+            return Err("独立恢复源锁必须属于原服务清单和历史状态登记".into());
+        }
+        let roots = || -> Result<_> {
+            let paths = [source, target, work];
+            let mut identities = [(0, 0); 3];
+            for (index, path) in paths.iter().enumerate() {
+                identities[index] = directory_identity(backend, path)?;
+                let physical = fs::canonicalize(path)?;
+                for other in &paths[..index] {
+                    let other = fs::canonicalize(other)?;
+                    if physical.starts_with(&other)
+                        || other.starts_with(&physical)
+                        || identities[..index].contains(&identities[index])
+                    {
+                        return Err("独立恢复源、目标和工作目录必须物理分离".into());
+                    }
+                }
+            }
+            Ok(identities)
+        };
+        let original = roots()?;
+        let state = common::binding(&source.join("state.json"))?;
+        let guard = ProcessGuard::acquire_existing(source)?;
+        if roots()? != original
+            || common::binding(&source.join("manifest.json"))? != *manifest
+            || common::binding(&source.join("state.json"))? != state
+        {
+            return Err("独立恢复源锁取得前目录、清单或当前状态变化".into());
+        }
+        let lock = RunLock::claim(source)?;
+        let storage = Self {
+            backend: backend.to_owned(),
+            directory: source.to_owned(),
+            state,
+            identity: original[0],
+            guard: Some(guard),
+            lock: Some(lock),
+            source_manifest: Some(manifest.clone()),
+        };
+        let checked = storage.check().and_then(|()| {
+            if roots()? != original {
+                return Err("独立恢复源锁取得后目录身份变化".into());
+            }
+            Ok(())
+        });
+        if let Err(error) = checked {
+            return storage.finish(Err(error));
+        }
+        Ok(storage)
     }
 
     fn claim(backend: &Path, current: &Path, directory: PathBuf) -> Result<Self> {
@@ -79,6 +153,7 @@ impl Storage {
             identity,
             guard,
             lock,
+            source_manifest: None,
         };
         let checked = result.check();
         if let Err(error) = checked {
@@ -98,6 +173,12 @@ impl Storage {
         }
         if let Some(lock) = &self.lock {
             lock.verify()?;
+            if let Some(manifest) = &self.source_manifest
+                && (lock.owner["manifest_sha256"] != manifest["sha256"]
+                    || common::binding(&self.directory.join("manifest.json"))? != *manifest)
+            {
+                return Err("独立恢复源锁与原服务清单绑定变化".into());
+            }
         }
         Ok(())
     }
@@ -261,6 +342,59 @@ pub(super) fn combine<T>(result: Result<T>, checked: Result<()>) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn independent_source_keeps_current_state_separate_and_never_adopts_a_lock() -> Result<()> {
+        let backend = crate::workspace::root_dir();
+        let root = backend.join(".local-tests");
+        fs::create_dir_all(&root)?;
+        let tree = tempfile::tempdir_in(root)?;
+        let source = tree.path().join("seed/service-run");
+        let work = tree.path().join("work");
+        let target = tree.path().join("target/service-run");
+        for path in [&source, &work, &target] {
+            fs::create_dir_all(path)?;
+        }
+        let state = source.join("state.json");
+        let file = source.join("manifest.json");
+        document::write_new(&file, &json!({"kind":"reference-fixture-service-run"}))?;
+        document::write_new(&state, &json!({"generation":1}))?;
+        let manifest = common::binding(&file)?;
+        let history = common::binding(&state)?;
+        fs::write(&state, br#"{"generation":2}"#)?;
+        let acquire = |target: &Path, work: &Path, manifest: &Value, history: &Value| {
+            Storage::acquire_independent_source(&backend, work, target, &source, manifest, history)
+        };
+        let lock = source.join("run.lock");
+        assert!(acquire(&target, &work, &manifest, &history).is_err());
+        assert!(!source.join("run-control.guard").try_exists()?);
+        drop(ProcessGuard::acquire(&source)?);
+        assert!(acquire(&source, &work, &manifest, &history).is_err());
+        assert!(acquire(&target, tree.path(), &manifest, &history).is_err());
+        let mut foreign = history.clone();
+        foreign["path"] = json!(target.join("state.json"));
+        assert!(acquire(&target, &work, &manifest, &foreign).is_err());
+        let mut changed = manifest.clone();
+        changed["bytes"] = json!(1);
+        assert!(acquire(&target, &work, &changed, &history).is_err());
+        assert!(!lock.try_exists()?);
+        let original = RunLock::claim(&source)?;
+        assert!(acquire(&target, &work, &manifest, &history).is_err());
+        original.release()?;
+        let held = acquire(&target, &work, &manifest, &history)?;
+        held.check()?;
+        assert!(acquire(&target, &work, &manifest, &history).is_err());
+        assert!(!target.join("run.lock").try_exists()?);
+        fs::write(&state, br#"{"generation":3}"#)?;
+        assert!(held.check().is_err());
+        assert!(held.finish(Ok(())).is_err());
+        assert!(!lock.try_exists()?);
+        let held = acquire(&target, &work, &manifest, &history)?;
+        fs::write(&file, b"{}")?;
+        assert!(held.finish(Ok(())).is_err());
+        assert!(!lock.try_exists()?);
+        Ok(())
+    }
 
     #[test]
     fn seed_runtime_control_uses_a_distinct_path_from_worker_role_control() {
