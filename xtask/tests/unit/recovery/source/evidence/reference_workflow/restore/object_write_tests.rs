@@ -147,7 +147,7 @@ fn records_precondition_change_without_send_and_postcondition_change_as_unknown(
     let checkpoint = || {
         checks.set(checks.get() + 1);
         if checks.get() == 2 {
-            Err(SECRET.into())
+            Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, SECRET).into())
         } else {
             Ok(())
         }
@@ -157,8 +157,15 @@ fn records_precondition_change_without_send_and_postcondition_change_as_unknown(
     })
     .unwrap_err();
     assert!(!error.to_string().contains(SECRET));
+    assert!(
+        error
+            .to_string()
+            .contains("发送前核验失败；现场检查点；访问被拒绝")
+    );
     let (_, diagnostic) = fixture.receipt(true);
     assert_eq!(diagnostic["outcome"], "not_started");
+    assert_eq!(diagnostic["error_type"], "PreconditionsChanged");
+    assert_eq!(diagnostic["automatic_retry_permitted"], false);
     assert_eq!(diagnostic["remote_write_may_have_occurred"], false);
 
     let fixture = Fixture::new();
@@ -176,6 +183,8 @@ fn records_precondition_change_without_send_and_postcondition_change_as_unknown(
     })
     .unwrap_err();
     assert!(!error.to_string().contains(SECRET));
+    assert!(error.to_string().contains("发送后核验失败；现场检查点"));
+    assert!(error.to_string().contains("创建响应待核验"));
     let (_, diagnostic) = fixture.receipt(true);
     assert_eq!(diagnostic["outcome"], "needs_reconciliation");
     assert_eq!(diagnostic["error_type"], "PostWriteBindingChanged");
@@ -206,11 +215,66 @@ fn preserves_conflict_denial_and_unknown_transport_outcomes_without_retry() {
         assert_eq!(diagnostic["automatic_retry_permitted"], false);
     }
     let fixture = Fixture::new();
-    let error = send_once(&fixture.spec(), &|| Ok(()), |_| Err(SECRET.into())).unwrap_err();
+    let error = send_once(&fixture.spec(), &|| Ok(()), |_| {
+        Err(std::io::Error::new(std::io::ErrorKind::TimedOut, SECRET).into())
+    })
+    .unwrap_err();
     assert!(!error.to_string().contains(SECRET));
+    assert!(error.to_string().contains("条件创建返回；操作超时"));
     let (_, diagnostic) = fixture.receipt(true);
     assert_eq!(diagnostic["outcome"], "needs_reconciliation");
     assert_eq!(diagnostic["error_type"], "NativePutFailed");
+}
+
+#[test]
+fn reconciliation_reports_only_known_reasons_and_keeps_receipt_shape() {
+    for (reason, expected) in [
+        ("timeout", "条件创建超时"),
+        ("connect", "对象服务连接失败"),
+        ("transport", "条件创建传输失败"),
+        ("source_changed", "发送期间原始载荷变化"),
+        ("configuration_binding_changed", "发送期间配置绑定变化"),
+        ("success_response_incomplete", "成功响应缺少完整标识"),
+        (SECRET, "条件创建结果未确认"),
+    ] {
+        let fixture = Fixture::new();
+        let error = send_once(&fixture.spec(), &|| Ok(()), |_| {
+            Ok(json!({"status":"needs_reconciliation","reason":reason,
+                "response":{"private":SECRET,"body":"INSERT INTO fixture"},
+                "remote_write_may_have_occurred":true,"automatic_retry_permitted":false}))
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains(expected));
+        assert!(!error.contains(SECRET));
+        assert!(!error.contains("INSERT INTO"));
+        let (path, _) = fixture.receipt(false);
+        let (_, diagnostic) = fixture.receipt(true);
+        assert_eq!(
+            diagnostic,
+            json!({"format_version":1,"request_file":path,
+            "outcome":"needs_reconciliation","returncode":null,"error_type":null,
+            "remote_write_may_have_occurred":true,"automatic_retry_permitted":false})
+        );
+    }
+}
+
+#[test]
+fn invalid_creation_identity_does_not_expose_response_fields() {
+    let fixture = Fixture::new();
+    let error = send_once(&fixture.spec(), &|| Ok(()), |_| {
+        let mut response = created();
+        response["response"]["private"] = json!(SECRET);
+        Ok(response)
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("创建响应身份无效"));
+    assert!(!error.contains(SECRET));
+    let (_, diagnostic) = fixture.receipt(true);
+    assert_eq!(diagnostic["error_type"], "InvalidOutcome");
+    assert_eq!(diagnostic["remote_write_may_have_occurred"], true);
+    assert_eq!(diagnostic["automatic_retry_permitted"], false);
 }
 
 #[test]

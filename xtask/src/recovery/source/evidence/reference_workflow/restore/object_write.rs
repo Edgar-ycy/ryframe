@@ -32,7 +32,12 @@ pub(super) fn send_once(
     checkpoint: &dyn Fn() -> Result<()>,
     send: impl FnOnce(PutRequest) -> Result<Value>,
 ) -> Result<Value> {
-    checkpoint().map_err(|_| "参考恢复对象条件创建前置检查未通过；未启动写请求")?;
+    checkpoint().map_err(|error| {
+        format!(
+            "参考恢复对象条件创建前置检查未通过；未启动写请求；{}",
+            cause(error.as_ref())
+        )
+    })?;
     let work = common::local_directory(spec.backend, spec.work, "参考恢复对象证据目录")?;
     let request = prepare(spec)?;
     let mut snapshots = Vec::new();
@@ -43,7 +48,12 @@ pub(super) fn send_once(
     )?;
     let input_paths =
         std::iter::once(request.source.clone()).chain(snapshots.into_iter().map(|(path, _)| path));
-    let held = Inputs::open(input_paths)?;
+    let held = Inputs::open(input_paths).map_err(|error| {
+        format!(
+            "发送前无法保护对象载荷与配置；未启动写请求；{}",
+            cause(error.as_ref())
+        )
+    })?;
     let actual = digest::file(&request.source)?;
     if actual.bytes != request.expected_bytes || actual.sha256 != request.expected_sha256 {
         return Err("参考恢复原对象载荷在建立保护期间变化".into());
@@ -51,24 +61,57 @@ pub(super) fn send_once(
 
     let intent = intent(spec, &request);
     let attempt = Attempt::new(&work, &intent)?;
-    let Ok(evidence) = Inputs::open([attempt.request.clone(), attempt.diagnostic.clone()]) else {
-        return attempt.finish(Outcome::NotStarted);
+    let evidence = match Inputs::open([attempt.request.clone(), attempt.diagnostic.clone()]) {
+        Ok(inputs) => inputs,
+        Err(error) => {
+            let detail = format!("发送前无法保护意图与诊断；{}", cause(error.as_ref()));
+            return attempt.finish(Outcome::NotStarted, &detail);
+        }
     };
-    let check_inputs = || -> Result<()> {
-        checkpoint()?;
-        held.check()?;
-        evidence.check()?;
-        Configuration::read_app_binding(spec.configuration_root, spec.target_s3)?;
+    let check_inputs = || -> std::result::Result<(), String> {
+        checkpoint().map_err(|e| format!("现场检查点；{}", cause(e.as_ref())))?;
+        held.check()
+            .map_err(|e| format!("载荷与配置保护；{}", cause(e.as_ref())))?;
+        evidence
+            .check()
+            .map_err(|e| format!("意图与诊断保护；{}", cause(e.as_ref())))?;
+        Configuration::read_app_binding(spec.configuration_root, spec.target_s3)
+            .map_err(|e| format!("对象配置绑定；{}", cause(e.as_ref())))?;
         Ok(())
     };
-    let outcome = if check_inputs().is_err() {
-        Outcome::NotStarted
-    } else {
-        let response = send(request);
-        classify(response, check_inputs().is_ok())
+    let (outcome, detail) = match check_inputs() {
+        Err(reason) => (Outcome::NotStarted, format!("发送前核验失败；{reason}")),
+        Ok(()) => {
+            let response = send(request);
+            let after = check_inputs();
+            let (outcome, category) = classify(response);
+            match after {
+                Ok(()) => (outcome, format!("条件创建返回；{category}")),
+                Err(reason) => (
+                    Outcome::Unknown(Some("PostWriteBindingChanged")),
+                    format!("发送后核验失败；{reason}；条件创建返回；{category}"),
+                ),
+            }
+        }
     };
     drop(evidence);
-    attempt.finish(outcome)
+    attempt.finish(outcome, &detail)
+}
+
+// 原始错误可能携带私有参数或响应正文，仅返回固定类别。
+fn cause(error: &(dyn std::error::Error + 'static)) -> &'static str {
+    use std::io::ErrorKind;
+    match error
+        .downcast_ref::<std::io::Error>()
+        .map(std::io::Error::kind)
+    {
+        Some(ErrorKind::NotFound) => "文件不存在",
+        Some(ErrorKind::PermissionDenied) => "访问被拒绝",
+        Some(ErrorKind::TimedOut) => "操作超时",
+        Some(ErrorKind::InvalidData) => "数据无效",
+        Some(_) => "输入输出错误",
+        None => "未分类错误",
+    }
 }
 
 fn prepare(spec: &Create<'_>) -> Result<PutRequest> {
@@ -144,7 +187,7 @@ impl Attempt {
         })
     }
 
-    fn finish(self, outcome: Outcome) -> Result<Value> {
+    fn finish(self, outcome: Outcome, detail: &str) -> Result<Value> {
         let record = outcome.diagnostic(&self.request);
         if digest::file(&self.diagnostic)? != self.pending_digest
             || document::read(&self.diagnostic)? != self.pending
@@ -160,7 +203,7 @@ impl Attempt {
                 "request_file":self.request,"diagnostic_file":self.diagnostic}));
         }
         Err(format!(
-            "对象条件创建未确认：{}；检查 {}；禁止降级或自动重试",
+            "对象条件创建未确认：{}；{detail}；检查 {}；禁止降级或自动重试",
             outcome.fields().0,
             self.diagnostic.display()
         )
@@ -195,12 +238,15 @@ impl Outcome {
     }
 }
 
-fn classify(result: Result<Value>, unchanged: bool) -> Outcome {
-    if !unchanged {
-        return Outcome::Unknown(Some("PostWriteBindingChanged"));
-    }
-    let Ok(value) = result else {
-        return Outcome::Unknown(Some("NativePutFailed"));
+fn classify(result: Result<Value>) -> (Outcome, &'static str) {
+    let value = match result {
+        Ok(value) => value,
+        Err(error) => {
+            return (
+                Outcome::Unknown(Some("NativePutFailed")),
+                cause(error.as_ref()),
+            );
+        }
     };
     if value["automatic_retry_permitted"] != false
         || value.as_object().is_none_or(|fields| {
@@ -217,7 +263,10 @@ fn classify(result: Result<Value>, unchanged: bool) -> Outcome {
             })
         })
     {
-        return Outcome::Unknown(Some("InvalidOutcome"));
+        return (
+            Outcome::Unknown(Some("InvalidOutcome")),
+            "返回字段或重试约束无效",
+        );
     }
     match (
         value["status"].as_str(),
@@ -226,14 +275,29 @@ fn classify(result: Result<Value>, unchanged: bool) -> Outcome {
     ) {
         (Some("created_unverified"), Some(200), Some(true)) => {
             match response_identity(&value["response"]) {
-                Some(response) => Outcome::Created(response),
-                None => Outcome::Unknown(Some("InvalidOutcome")),
+                Some(response) => (Outcome::Created(response), "创建响应待核验"),
+                None => (Outcome::Unknown(Some("InvalidOutcome")), "创建响应身份无效"),
             }
         }
-        (Some("already_exists"), Some(412), Some(false)) => Outcome::AlreadyExists,
-        (Some("denied"), Some(401 | 403), Some(false)) => Outcome::Denied,
-        (Some("needs_reconciliation"), _, Some(true)) => Outcome::Unknown(None),
-        _ => Outcome::Unknown(Some("InvalidOutcome")),
+        (Some("already_exists"), Some(412), Some(false)) => (Outcome::AlreadyExists, "对象已存在"),
+        (Some("denied"), Some(401 | 403), Some(false)) => (Outcome::Denied, "对象服务拒绝请求"),
+        (Some("needs_reconciliation"), status, Some(true)) => {
+            let reason = match value["reason"].as_str() {
+                Some("timeout") => "条件创建超时",
+                Some("connect") => "对象服务连接失败",
+                Some("transport") => "条件创建传输失败",
+                Some("source_changed") => "发送期间原始载荷变化",
+                Some("configuration_binding_changed") => "发送期间配置绑定变化",
+                Some("success_response_incomplete") => "成功响应缺少完整标识",
+                _ if matches!(status, Some(500..=599)) => "对象服务端错误",
+                _ => "条件创建结果未确认",
+            };
+            (Outcome::Unknown(None), reason)
+        }
+        _ => (
+            Outcome::Unknown(Some("InvalidOutcome")),
+            "返回状态与写入标志不匹配",
+        ),
     }
 }
 
