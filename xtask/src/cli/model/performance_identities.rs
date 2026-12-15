@@ -8,6 +8,9 @@ pub(crate) enum PerformanceIdentitiesCommand {
         sha256: String,
         reconcile: bool,
     },
+    MeasurementInputs {
+        request: PathBuf,
+    },
     QuotaPlan {
         request: PathBuf,
     },
@@ -37,6 +40,7 @@ impl PerformanceIdentitiesCommand {
             Self::QuotaExecution {
                 reconcile: false, ..
             } => "quota-apply",
+            Self::MeasurementInputs { .. } => "measurement-inputs",
             Self::QuotaPlan { .. } => "quota-plan",
             Self::QuotaObserve { .. } => "quota-observe",
             Self::Plan { .. } => "plan",

@@ -42,6 +42,8 @@ mod ledger;
 mod measurement_apply;
 #[path = "performance_identities/measurement_capture.rs"]
 mod measurement_capture;
+#[path = "performance_identities/measurement_inputs.rs"]
+mod measurement_inputs;
 #[path = "performance_identities/measurement_plan.rs"]
 pub(crate) mod measurement_plan;
 #[path = "performance_identities/measurement_quota.rs"]
@@ -181,6 +183,11 @@ pub(super) fn run(command: &PerformanceIdentitiesCommand) -> Result<()> {
         println!("{}", serde_json::to_string(&result)?);
         return Ok(());
     }
+    if let PerformanceIdentitiesCommand::MeasurementInputs { request } = command {
+        let result = measurement_inputs::generate(&root, request)?;
+        println!("{}", serde_json::to_string(&result)?);
+        return Ok(());
+    }
     if let PerformanceIdentitiesCommand::QuotaPlan { request } = command {
         let result = measurement_capture::capture(&root, request)?;
         println!("{}", serde_json::to_string(&result)?);
@@ -208,6 +215,7 @@ pub(super) fn run(command: &PerformanceIdentitiesCommand) -> Result<()> {
         PerformanceIdentitiesCommand::Verify { plan, state_dir } => (plan, state_dir),
         PerformanceIdentitiesCommand::Plan { .. }
         | PerformanceIdentitiesCommand::QuotaExecution { .. }
+        | PerformanceIdentitiesCommand::MeasurementInputs { .. }
         | PerformanceIdentitiesCommand::QuotaPlan { .. }
         | PerformanceIdentitiesCommand::QuotaObserve { .. } => unreachable!("计划与只读观察已返回"),
     };
@@ -288,6 +296,7 @@ pub(crate) fn private_invocation_at(
 ) -> Result<PrivateIdentityInvocation> {
     let protocol = match command {
         PerformanceIdentitiesCommand::QuotaExecution { .. }
+        | PerformanceIdentitiesCommand::MeasurementInputs { .. }
         | PerformanceIdentitiesCommand::QuotaPlan { .. }
         | PerformanceIdentitiesCommand::QuotaObserve { .. } => {
             return Err("测量配额命令不接受私有写入协议".into());
