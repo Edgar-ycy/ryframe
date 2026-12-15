@@ -7,7 +7,7 @@ use crate::{
 
 use super::{CliError, PerformanceIdentitiesCommand};
 
-const USAGE: &str = "用法：cargo xtask data performance-identities quota-observe --request <绝对请求文件>\n  cargo xtask data performance-identities measurement-inputs --request <绝对请求文件> --write\n  cargo xtask data performance-identities quota-plan --request <绝对请求文件> --write\n  cargo xtask data performance-identities <quota-apply|quota-reconcile> --request <绝对授权文件> --sha256 <授权文件摘要> --write\n  cargo xtask data performance-identities plan --environment <绝对环境清单> --output <绝对计划> --write\n  cargo xtask data performance-identities <apply|verify> --plan <绝对计划> --state-dir <绝对账本目录> --write";
+const USAGE: &str = "用法：cargo xtask data performance-identities quota-observe --request <绝对请求文件>\n  cargo xtask data performance-identities quota-refine --request <绝对精确派生请求> --write\n  cargo xtask data performance-identities measurement-inputs --request <绝对请求文件> --write\n  cargo xtask data performance-identities quota-plan --request <绝对请求文件> --write\n  cargo xtask data performance-identities <quota-apply|quota-reconcile> --request <绝对授权文件> --sha256 <授权文件摘要> --write\n  cargo xtask data performance-identities plan --environment <绝对环境清单> --output <绝对计划> --write\n  cargo xtask data performance-identities <apply|verify> --plan <绝对计划> --state-dir <绝对账本目录> --write";
 
 pub(super) fn parse_performance_identities(
     args: &[String],
@@ -17,7 +17,12 @@ pub(super) fn parse_performance_identities(
     };
     if matches!(
         operation.as_str(),
-        "measurement-inputs" | "quota-observe" | "quota-plan" | "quota-apply" | "quota-reconcile"
+        "measurement-inputs"
+            | "quota-observe"
+            | "quota-plan"
+            | "quota-refine"
+            | "quota-apply"
+            | "quota-reconcile"
     ) {
         let [flag, value, rest @ ..] = values else {
             return Err(CliError::new(USAGE));
@@ -44,6 +49,9 @@ pub(super) fn parse_performance_identities(
                     sha256: sha.to_ascii_lowercase(),
                     reconcile: operation == "quota-reconcile",
                 })
+            }
+            ("quota-refine", [write]) if write == "--write" => {
+                Ok(PerformanceIdentitiesCommand::QuotaRefine { request })
             }
             ("quota-observe", []) => Ok(PerformanceIdentitiesCommand::QuotaObserve { request }),
             ("measurement-inputs", [write]) if write == "--write" => {

@@ -177,6 +177,14 @@ cargo xtask data performance-identities quota-observe --request <absolute-observ
 观察请求包含 `format_version`（1）、协调根 `driver`、测量身份计划 `identity_plan`、原计划根 `original_root` 和提供导入余量的原计划 `reserve_plan`。两份计划分别绑定各自根下的原件。此命令只读查询 SQL，不登录业务 API。保留成功输出的完整 JSON 原件。逐组确认身份计划的 `system_max_users` 或对应的 `tenant_max_users` 与观察结果的 `proposed_max_users` 一致。若据此调整了身份计划，须为新计划另存观察请求和对应结果，保留旧件。
 
 ```text
+cargo xtask data performance-identities quota-refine --request <absolute-refinement-request.json> --write
+```
+
+仅当首轮上限与观察结果不一致时，在登记身份账本或采集 API 前像之前执行。私有请求只包含 `format_version`（1）、`first_inputs`（首轮 `completed.json` 文件绑定）、`observation`（首轮完整 SQL 观察结果文件绑定）和 `output`（协调根 `.local-tests` 下全新直接子目录的绝对路径）。文件绑定使用 `path`、`bytes` 和 `sha256`。工具复核首轮原件与同代只读 SQL 的完整结果，仅按十一组的 `proposed_max_users` 调整系统及十个租户槽的上限，保留原凭据、节奏、登录预算和导入余量。不会登录业务 API、认领身份账本或调整实际配额。
+
+保留失败目录和首轮原件。成功时先核对新 `completed.json`，再用新目录中的 `observe.json` 执行 `quota-observe` 并另存完整结果。仅在新计划与新观察逐项一致时进入下一步。首轮已精确匹配时直接使用首轮原件。
+
+```text
 cargo xtask data performance-identities quota-plan --request <absolute-plan-request.json> --write
 ```
 

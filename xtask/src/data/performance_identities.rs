@@ -193,6 +193,11 @@ pub(super) fn run(command: &PerformanceIdentitiesCommand) -> Result<()> {
         println!("{}", serde_json::to_string(&result)?);
         return Ok(());
     }
+    if let PerformanceIdentitiesCommand::QuotaRefine { request } = command {
+        let result = measurement_inputs::refine::generate(&root, request)?;
+        println!("{}", serde_json::to_string(&result)?);
+        return Ok(());
+    }
     if let PerformanceIdentitiesCommand::QuotaObserve { request } = command {
         let result = measurement_plan::request(&root, request)?;
         println!("{}", serde_json::to_string(&result)?);
@@ -217,6 +222,7 @@ pub(super) fn run(command: &PerformanceIdentitiesCommand) -> Result<()> {
         | PerformanceIdentitiesCommand::QuotaExecution { .. }
         | PerformanceIdentitiesCommand::MeasurementInputs { .. }
         | PerformanceIdentitiesCommand::QuotaPlan { .. }
+        | PerformanceIdentitiesCommand::QuotaRefine { .. }
         | PerformanceIdentitiesCommand::QuotaObserve { .. } => unreachable!("计划与只读观察已返回"),
     };
     let summary = execute_at(
@@ -298,6 +304,7 @@ pub(crate) fn private_invocation_at(
         PerformanceIdentitiesCommand::QuotaExecution { .. }
         | PerformanceIdentitiesCommand::MeasurementInputs { .. }
         | PerformanceIdentitiesCommand::QuotaPlan { .. }
+        | PerformanceIdentitiesCommand::QuotaRefine { .. }
         | PerformanceIdentitiesCommand::QuotaObserve { .. } => {
             return Err("测量配额命令不接受私有写入协议".into());
         }

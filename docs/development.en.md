@@ -177,6 +177,14 @@ cargo xtask data performance-identities quota-observe --request <absolute-observ
 The observation request contains `format_version` (1), the coordinator root `driver`, the measurement identity plan `identity_plan`, the original plan root `original_root`, and the original plan `reserve_plan` that supplies the import headroom. Bind each plan to its original file under its own root. This command runs read-only SQL queries without signing in to the business API. Retain the complete JSON output from the successful run. For each group, confirm that the identity plan’s `system_max_users` or corresponding `tenant_max_users` equals the observed `proposed_max_users`. If you adjust the identity plan, save a new observation request and corresponding result for that plan and retain the originals.
 
 ```text
+cargo xtask data performance-identities quota-refine --request <absolute-refinement-request.json> --write
+```
+
+Run this only if the initial limits differ from the observation, before claiming the identity ledger or collecting API preimages. The private request contains only `format_version` (1), `first_inputs` (the initial `completed.json` file binding), `observation` (the complete initial SQL observation file binding) and `output` (an absolute path for a new direct child of the coordinator’s `.local-tests`). File bindings use `path`, `bytes` and `sha256`. The tool verifies the original inputs and the complete result of a fresh read-only SQL observation in the same generation. It adjusts only the system and ten tenant slot limits according to each group’s `proposed_max_users`, preserving credentials, pacing, login budget and import headroom. It does not sign in to the business API, claim the identity ledger or change actual quotas.
+
+Retain any failed directory and the original inputs. After success, verify the new `completed.json`, then run `quota-observe` with the new directory’s `observe.json` and save the complete result separately. Continue only if every limit matches the new observation. Use the initial files directly when all limits already match.
+
+```text
 cargo xtask data performance-identities quota-plan --request <absolute-plan-request.json> --write
 ```
 

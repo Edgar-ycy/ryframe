@@ -9,6 +9,8 @@ use crate::{
 use serde_json::{Value, json};
 use std::{fs::OpenOptions, io::Write, path::Path};
 
+#[path = "measurement_inputs/refine.rs"]
+pub(super) mod refine;
 #[path = "measurement_inputs/source.rs"]
 mod source;
 

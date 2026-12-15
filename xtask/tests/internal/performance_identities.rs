@@ -184,6 +184,35 @@ fn measurement_inputs_is_file_only_and_requires_explicit_write() {
 }
 
 #[test]
+fn quota_refine_only_accepts_one_private_request_and_explicit_write() {
+    let fixture = Fixture::new();
+    let request = fixture.file("refine.json");
+    let path = request.to_str().unwrap();
+    let parse = |tail: &[&str]| {
+        let mut args = arguments(&["data", "performance-identities", "quota-refine"]);
+        args.extend(arguments(tail));
+        parse_command(&args)
+    };
+    let expected = PerformanceIdentitiesCommand::QuotaRefine {
+        request: request.clone(),
+    };
+    assert!(private_invocation_at(&expected, &root_dir()).is_err());
+    assert_eq!(
+        parse(&["--request", path, "--write"]).unwrap(),
+        Command::Data(DataCommand::PerformanceIdentities(expected))
+    );
+    for tail in [
+        vec!["--request", path],
+        vec!["--request", "relative", "--write"],
+        vec!["--request", path, "--request", path, "--write"],
+        vec!["--request", path, "--write", "--write"],
+        vec!["--request", path, "--sha256", &"a".repeat(64), "--write"],
+    ] {
+        assert!(parse(&tail).is_err());
+    }
+}
+
+#[test]
 fn quota_plan_requires_a_single_bound_request_and_explicit_write() {
     let fixture = Fixture::new();
     let request = fixture.file("quota-plan.json");
