@@ -208,6 +208,12 @@ jobs:
             v3-rust-${{ runner.os }}-${{ runner.arch }}-rust-gate-
             v3-rust-${{ runner.os }}-${{ runner.arch }}-
 
+      - name: 预取离线业务夹具的跨平台锁定依赖
+        working-directory: backend
+        run: |
+          cargo fetch --locked
+          cargo metadata --locked --offline --format-version 1 > /dev/null
+
       - name: 选择匹配的前端提交
         id: frontend-ref
         working-directory: backend
@@ -340,6 +346,12 @@ jobs:
           restore-keys: |
             v3-rust-${{ runner.os }}-${{ runner.arch }}-resource-gate-
             v3-rust-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: 预取离线业务夹具的跨平台锁定依赖
+        working-directory: backend
+        run: |
+          cargo fetch --locked
+          cargo metadata --locked --offline --format-version 1 > /dev/null
 
       - name: 选择匹配的前端提交
         id: resource-frontend-ref
