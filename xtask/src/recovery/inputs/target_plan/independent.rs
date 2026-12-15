@@ -56,6 +56,11 @@ fn verify_with<'a>(
     verification: Verification<'a, '_>,
     checks: RestoreChecks<'_>,
 ) -> Result<(Verified<'a>, Value)> {
+    #[cfg(windows)]
+    if frame.target.is_some() && matches!(frame.sources, crate::cli::RestoreSources::Candidate(()))
+    {
+        crate::recovery::runtime::dataset_authority::reads::enable_restore_digests()?;
+    }
     frame.check()?;
     #[cfg(windows)]
     if checks.export.is_none()

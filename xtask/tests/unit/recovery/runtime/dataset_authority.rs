@@ -9,6 +9,44 @@ fn fixture() -> tempfile::TempDir {
         .unwrap()
 }
 
+#[cfg(windows)]
+#[test]
+fn restore_digests_require_the_current_window_and_keep_complete_after_checks() -> Result<()> {
+    use crate::recovery::clone::native::digest;
+    let dir = fixture();
+    let large = dir.path().join("large");
+    let small = dir.path().join("small");
+    std::fs::write(&large, vec![7u8; 1024 * 1024])?;
+    std::fs::write(&small, b"small")?;
+    let expected = digest::file(&large)?;
+    {
+        let window = reads::Window::begin()?;
+        assert_eq!(reads::restore_digest(&large)?, None);
+        reads::enable_restore_digests()?;
+        assert_eq!(digest::file(&large)?, expected);
+        assert_eq!(reads::restore_digest(&large)?, Some(expected.clone()));
+        assert_eq!(reads::restore_digest(&small)?, None);
+        assert!(window.recorded_files().contains(&large));
+        assert!(std::fs::write(&large, b"replacement").is_err());
+        assert!(std::fs::remove_file(&large).is_err());
+        let other = large.clone();
+        assert!(
+            std::thread::spawn(move || reads::restore_digest(&other).unwrap().is_none())
+                .join()
+                .unwrap()
+        );
+        std::fs::write(dir.path().join("extra"), b"unexpected")?;
+        assert!(window.finish(Ok(())).is_err());
+    }
+    std::fs::write(&large, vec![8u8; 1024 * 1024])?;
+    assert_ne!(digest::file(&large)?, expected);
+    let window = reads::Window::direct()?;
+    assert_eq!(reads::restore_digest(&large)?, None);
+    reads::enable_restore_digests()?;
+    assert_ne!(digest::file(&large)?, expected);
+    window.finish(Ok(()))
+}
+
 #[test]
 fn browser_authority_projects_bound_files_and_the_selected_target() {
     let directory = fixture();

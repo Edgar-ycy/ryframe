@@ -170,6 +170,20 @@ impl BackupInputs {
 }
 
 impl Inputs {
+    #[cfg(windows)]
+    pub(in crate::recovery) fn hold_file(path: &Path) -> Result<Self> {
+        let mut entry = FrozenEntry::open_identity(path, false, false)?;
+        let digest = digest::file(path)?;
+        if digest.bytes != entry.identity.bytes {
+            return Err("目标保护输入的摘要长度与持有句柄不符".into());
+        }
+        entry.sha256 = Some(digest.sha256);
+        entry.check_identity()?;
+        Ok(Self {
+            entries: vec![entry],
+        })
+    }
+
     pub(in crate::recovery) fn directory(path: &Path) -> Result<Self> {
         Ok(Self {
             entries: vec![FrozenEntry::open(path, true, false)?],
@@ -557,6 +571,10 @@ fn handle_identity(handle: &Handle, directory: bool) -> Result<Identity> {
 fn handle_identity(_handle: &Handle, _directory: bool) -> Result<Identity> {
     Err("当前平台不能核验目标保护输入的内核身份".into())
 }
+
+#[cfg(all(windows, test))]
+#[path = "../../../../../tests/unit/recovery/clone/native/target_verify/guard.rs"]
+mod tests;
 
 #[cfg(windows)]
 impl digest::held::HeldDigests for Inputs {

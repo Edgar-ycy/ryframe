@@ -1,6 +1,9 @@
 //! 本 producer 的读取窗口；原生读取端口只登记实际消费的文件，不猜测 JSON 中的路径。
 use super::super::{REGISTRATION_GUARD, REGISTRATION_LOCK, bind::ownership::Owner};
-use crate::{Result, recovery::monitoring::execution::ProtectedInputs};
+use crate::Result;
+#[path = "reads/input.rs"]
+mod input;
+use input::ReadGuard;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
@@ -23,7 +26,8 @@ pub(crate) fn is_active() -> bool {
 #[derive(Default)]
 struct ReadSet {
     track_directories: bool,
-    files: BTreeMap<PathBuf, ProtectedInputs>,
+    files: BTreeMap<PathBuf, ReadGuard>,
+    reuse: bool,
     directories: BTreeMap<PathBuf, Directory>,
     absent: BTreeSet<PathBuf>,
     sources: BTreeMap<PathBuf, crate::recovery::clone::native::source::Inventory>,
@@ -100,8 +104,8 @@ impl Window {
                     return Err("恢复静态核验期间 Git 来源、索引或完整文件集合漂移".into());
                 }
             }
-            for guard in set.files.values() {
-                guard.assert_unchanged()?;
+            for (path, guard) in &set.files {
+                guard.assert_unchanged(path)?;
             }
             let mut control_paths = Vec::new();
             for (path, expected) in &set.directories {
@@ -175,6 +179,32 @@ fn with_set(action: impl FnOnce(&mut ReadSet) -> Result<()>) -> Result<()> {
     })
 }
 
+#[cfg(windows)]
+pub(in crate::recovery) fn enable_restore_digests() -> Result<()> {
+    with_set(|set| {
+        set.reuse = true;
+        Ok(())
+    })
+}
+
+// 仅查询当前窗口自己取得的保护句柄。打开和终检时集合已取出，仍逐字节计算。
+#[cfg(windows)]
+pub(in crate::recovery) fn restore_digest(
+    path: &Path,
+) -> Result<Option<crate::recovery::clone::native::digest::FileDigest>> {
+    let mut digest = None;
+    with_set(|set| {
+        if set.reuse && path.is_absolute() {
+            record_file(set, path)?;
+            if let Some(input) = set.files.get(path) {
+                digest = input.digest(path)?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(digest)
+}
+
 pub(crate) fn file(path: &Path) -> Result<()> {
     #[cfg(windows)]
     history::file(path)?;
@@ -184,7 +214,7 @@ pub(crate) fn file(path: &Path) -> Result<()> {
 fn record_file(set: &mut ReadSet, path: &Path) -> Result<()> {
     let path = std::path::absolute(path)?;
     if let std::collections::btree_map::Entry::Vacant(entry) = set.files.entry(path.clone()) {
-        entry.insert(ProtectedInputs::open([path.clone()])?);
+        entry.insert(ReadGuard::open(&path, set.reuse)?);
     }
     if let Some(parent) = path.parent() {
         remember_directory(set, parent)?;

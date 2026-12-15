@@ -22,10 +22,16 @@ pub(crate) fn plan_hash(value: &Value) -> Result<String> {
 
 pub(crate) fn file(path: &Path) -> Result<FileDigest> {
     #[cfg(windows)]
-    if !crate::recovery::runtime::dataset_authority::reads::is_active()
-        && let Some(digest) = held::lookup(path)?
     {
-        return Ok(digest);
+        use crate::recovery::runtime::dataset_authority::reads;
+        let cached = if reads::is_active() {
+            reads::restore_digest(path)?
+        } else {
+            held::lookup(path)?
+        };
+        if let Some(digest) = cached {
+            return Ok(digest);
+        }
     }
     let stream = open(path)?;
     let mut reader = BufReader::new(stream);
