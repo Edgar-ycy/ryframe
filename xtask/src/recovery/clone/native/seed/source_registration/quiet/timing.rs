@@ -13,7 +13,11 @@ pub(crate) struct Creation {
 
 pub(crate) fn cim(pid: u32, rows: &[Value]) -> Result<Creation> {
     if pid <= 1 || rows.len() != 1 {
-        return Err("CIM 必须唯一返回明确 PID 的创建身份".into());
+        return Err(format!(
+            "CIM 必须唯一返回明确 PID 的创建身份（PID {pid}，返回 {} 行）",
+            rows.len()
+        )
+        .into());
     }
     document::exact(&rows[0], &["ProcessId", "CreationDate"], "CIM 创建身份")?;
     if rows[0]["ProcessId"].as_u64() != Some(u64::from(pid)) {

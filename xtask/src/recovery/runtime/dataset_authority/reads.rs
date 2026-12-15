@@ -128,7 +128,9 @@ impl Window {
                     actual == *expected
                 };
                 if !unchanged {
-                    return Err("恢复静态核验期间输入目录成员漂移".into());
+                    return Err(
+                        format!("恢复静态核验期间输入目录成员漂移：{}", path.display()).into(),
+                    );
                 }
             }
             for path in &set.absent {

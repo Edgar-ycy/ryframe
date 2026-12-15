@@ -41,7 +41,15 @@ fn query_failure_is_distinct_from_invalid_or_ambiguous_observation() {
         json!([valid, valid]),
         json!([{"ProcessId":43,"CreationDate":"invalid"}]),
     ] {
-        assert!(response(42, &output(json!({"status":"observed","rows":rows}), 0)).is_err());
+        let error = response(42, &output(json!({"status":"observed","rows":rows}), 0))
+            .unwrap_err()
+            .to_string();
+        if let Some(items) = rows.as_array()
+            && items.len() != 1
+        {
+            assert!(error.contains(&format!("PID 42，返回 {} 行", items.len())));
+            assert!(!error.contains("CreationDate"));
+        }
     }
     for value in [
         json!({"status":"observed","rows":[valid],"unknown":true}),
