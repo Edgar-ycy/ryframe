@@ -67,6 +67,32 @@ fn inspect_fixture(
 }
 
 #[test]
+fn artifact_inspects_once_and_retains_inspection_close_and_postcheck_errors() {
+    let mut calls = 0;
+    let mut inspected = 0;
+    let result = inspect_once(
+        |_| {
+            calls += 1;
+            Ok(runtime::Binding {
+                scope: "fixture".into(),
+                table: toml::Table::new(),
+                receipt: json!({"generation":calls}),
+            })
+        },
+        |_| {
+            inspected += 1;
+            combine(Err("读取对象失败".into()), Err("关闭会话失败".into()))
+        },
+    );
+    assert_eq!((calls, inspected), (2, 1));
+    let error = result.unwrap_err().to_string();
+    for text in ["读取对象失败", "关闭会话失败", "运行绑定发生变化"] {
+        assert!(error.contains(text), "{error}");
+    }
+    assert!(inspect_once(|_| Err("前置拒绝".into()), |_| panic!("不能读取对象")).is_err());
+}
+
+#[test]
 fn restored_export_rejects_another_generation_plan_or_database() {
     let (root, mut options, mut db, objects) = fixture();
     options.restore = Some((

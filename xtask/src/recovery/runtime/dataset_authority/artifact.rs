@@ -15,19 +15,49 @@ pub(in crate::recovery) fn artifact(
     backend: &Path,
     runtime_path: &Path,
     target_path: &Path,
+    retained: &mut Option<Window>,
 ) -> Result<(Value, toml::Table)> {
-    let window = Window::begin()?;
-    let mut inputs = Inputs::new(backend);
-    let result = (|| {
-        let verified = VerifiedTarget::read(backend, runtime_path, target_path, &mut inputs)?;
-        let request = &verified.documents.launch.value["request"];
-        let table = api_table(&mut inputs, request)?;
-        let identity = projection(&verified.runtime, &verified.target, &table)?;
-        // 在线核验同一启动代次，重新验证两角色配置与登记快照。
-        verified.verify_live(backend, &window)?;
-        Ok((identity, table))
-    })();
-    window.finish(inputs.finish(result))
+    observe(retained, |window, first| {
+        let mut inputs = Inputs::new(backend);
+        let result = (|| {
+            let verified = VerifiedTarget::read(backend, runtime_path, target_path, &mut inputs)?;
+            let request = &verified.documents.launch.value["request"];
+            let table = api_table(&mut inputs, request)?;
+            let identity = projection(&verified.runtime, &verified.target, &table)?;
+            let keep = cfg!(windows)
+                && first
+                && verified.target.value["format_version"] == 2
+                && crate::recovery::inputs::reference::is_independent_b1(
+                    &super::registration::reference(
+                        &mut inputs,
+                        &verified.documents.launch.value,
+                        &verified.target,
+                    )?
+                    .value,
+                );
+            // 在线核验同一启动代次，重新验证两角色配置与登记快照。
+            verified.verify_live(backend, window)?;
+            Ok(((identity, table), keep))
+        })();
+        inputs.finish(result)
+    })
+}
+
+fn observe<T>(
+    retained: &mut Option<Window>,
+    verify: impl FnOnce(&Window, bool) -> Result<(T, bool)>,
+) -> Result<T> {
+    let first = retained.is_none();
+    let window = match retained.take() {
+        Some(window) => window,
+        None => Window::begin()?,
+    };
+    let (value, keep) = window.finish(verify(&window, first))?;
+    // 保留同次读取窗口内已保护的大文件摘要。短锁已释放，后验仍完整重读目标与现场。
+    if keep {
+        *retained = Some(window);
+    }
+    Ok(value)
 }
 
 fn api_table(inputs: &mut Inputs, request: &Value) -> Result<toml::Table> {

@@ -3,6 +3,7 @@ use crate::{
     Result,
     cli::{FixtureArtifactCommand, FixtureArtifactOptions},
     local_test_path::LocalTestPathKind,
+    recovery::runtime::dataset_authority::reads::Window,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -22,12 +23,16 @@ mod source;
 #[path = "../../../tests/unit/recovery/fixture_control/artifact/tests.rs"]
 mod tests;
 
-fn authority(root: &Path, options: &FixtureArtifactOptions) -> Result<runtime::Binding> {
+fn authority(
+    root: &Path,
+    options: &FixtureArtifactOptions,
+    retained: &mut Option<Window>,
+) -> Result<runtime::Binding> {
     let Some((runtime, target)) = &options.restore else {
         return runtime::verify(root, &options.runtime_dir);
     };
     let (receipt, table) =
-        crate::recovery::runtime::dataset_authority::artifact(root, runtime, target)?;
+        crate::recovery::runtime::dataset_authority::artifact(root, runtime, target, retained)?;
     let scope = super::text_field(&receipt, "scope_id", "恢复运行绑定")?.to_owned();
     Ok(runtime::Binding {
         receipt,
@@ -43,33 +48,56 @@ pub(super) fn run(command: &FixtureArtifactCommand, root: &Path) -> Result<()> {
         FixtureArtifactCommand::VerifyDeleted(options) => (options, false),
     };
     validate(options, root, snapshot)?;
-    let binding = authority(root, options)?;
-    let mut database = database::Database::open(&binding.table)?;
-    let server = database.identity(&binding.scope)?;
-    let objects =
-        objects::Objects::new(root, &options.runtime_dir, &binding.table, &binding.scope)?;
-    let result = inspect(
-        options,
-        snapshot,
-        &binding,
-        &server,
-        &mut database,
-        &objects,
-    );
-    let closed = database.close();
-    let after = authority(root, options);
-    closed?;
-    let after = after?;
-    if after.receipt != binding.receipt || after.table != binding.table {
-        return Err("物理验收期间运行绑定发生变化；保留收据并停止，不自动重放".into());
-    }
-    let value = result?;
+    let value = inspect_once(
+        |held| authority(root, options, held),
+        |binding| {
+            let mut database = database::Database::open(&binding.table)?;
+            let result = (|| {
+                let server = database.identity(&binding.scope)?;
+                let objects = objects::Objects::new(
+                    root,
+                    &options.runtime_dir,
+                    &binding.table,
+                    &binding.scope,
+                )?;
+                inspect(options, snapshot, binding, &server, &mut database, &objects)
+            })();
+            combine(result, database.close())
+        },
+    )?;
     if snapshot {
         super::write_new(&options.receipt, &value)?;
     }
     super::print_json(
         &json!({"state": if snapshot { "present" } else { value["state"].as_str().ok_or("缺少核验状态")? }, "job_id": options.job_id.to_string()}),
     )
+}
+
+fn inspect_once(
+    mut observe: impl FnMut(&mut Option<Window>) -> Result<runtime::Binding>,
+    inspect: impl FnOnce(&runtime::Binding) -> Result<Value>,
+) -> Result<Value> {
+    let mut retained = None;
+    let before = observe(&mut retained)?;
+    let result = inspect(&before);
+    let checked = observe(&mut retained).and_then(|after| {
+        if after.receipt != before.receipt
+            || after.table != before.table
+            || after.scope != before.scope
+        {
+            return Err("物理验收期间运行绑定发生变化；保留收据并停止，不自动重放".into());
+        }
+        Ok(())
+    });
+    combine(result, checked)
+}
+
+fn combine(result: Result<Value>, checked: Result<()>) -> Result<Value> {
+    match (result, checked) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(after)) => Err(format!("{error}；导出物理核验收尾也失败：{after}").into()),
+    }
 }
 
 pub(super) fn validate(

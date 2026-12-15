@@ -2,6 +2,72 @@ use super::environment::tests::Fixture;
 use super::*;
 use std::fs;
 
+#[cfg(windows)]
+#[test]
+fn artifact_retains_large_inputs_between_two_separate_owner_checks() -> Result<()> {
+    use crate::recovery::{
+        fixture_control::portable_path,
+        runtime::{
+            REGISTRATION_LOCK,
+            bind::{
+                control::Operation,
+                ownership::{Owner, control_root},
+            },
+            dataset_authority::reads,
+        },
+    };
+    let root = tempfile::tempdir()?;
+    let backend = portable_path(&root.path().canonicalize()?);
+    fs::create_dir(backend.join(".local-tests"))?;
+    let control = control_root(&backend)?;
+    let file = control.join("payload.bin");
+    fs::write(&file, vec![7_u8; 1024 * 1024])?;
+    let operation = Operation::Verify.describe(&"a".repeat(64), &"b".repeat(64), 1);
+    let mut held = None;
+    let mut visit = |expected| {
+        observe(&mut held, |window, first| {
+            assert_eq!(first, expected);
+            if first {
+                reads::enable_restore_digests()?;
+            } else {
+                assert!(window.recorded_files().contains(&file));
+            }
+            let digest = reads::restore_digest(&file)?.ok_or("大文件未保护")?;
+            reads::directory(&control)?;
+            Owner::with(&control, &operation, |owner| {
+                window.finish_runtime_owner(owner, Ok(()))
+            })?;
+            Ok((digest, first))
+        })
+    };
+    let before = visit(true)?;
+    assert!(!control.join(REGISTRATION_LOCK).try_exists()?);
+    assert!(fs::OpenOptions::new().write(true).open(&file).is_err());
+    assert_eq!(before, visit(false)?);
+    assert!(held.is_none());
+    assert!(!control.join(REGISTRATION_LOCK).try_exists()?);
+    fs::OpenOptions::new().write(true).open(&file)?;
+    Ok(())
+}
+
+#[test]
+fn artifact_window_rejects_new_members_and_preserves_observation_failure() -> Result<()> {
+    use crate::recovery::runtime::dataset_authority::reads;
+    let root = tempfile::tempdir()?;
+    let mut held = None;
+    observe(&mut held, |_, first| {
+        reads::directory(root.path())?;
+        Ok(((), first))
+    })?;
+    fs::write(root.path().join("foreign"), b"unexpected")?;
+    let error = observe::<()>(&mut held, |_, _| Err("后验失败".into()))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("后验失败") && error.contains("目录成员漂移"));
+    assert!(!reads::is_active());
+    Ok(())
+}
+
 fn doc(value: Value) -> Document {
     Document {
         path: "fixture.json".into(),
