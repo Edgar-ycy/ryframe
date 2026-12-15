@@ -1,6 +1,7 @@
 """实际组合入口与真实本地账本的离线回归；远端库存和协议由明确替身提供。"""
 import copy
 from dataclasses import asdict, replace
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import devex_clone_factory as factory
+import devex_clone_source_proof as proof
 import devex_clone_storage as storage
 import test_devex_clone_transfer as fixtures
 from devex_clone_ledger import CloneLedger
@@ -20,7 +22,7 @@ from devex_clone_capture import capture_object
 from devex_clone_transfer import ObjectObservation
 from restore_build import file_digest
 from source_inventory import canonical_digest
-from native_s3_client import configuration as object_configuration
+from native_s3_client import NativeS3InvocationError, configuration as object_configuration
 
 
 class FactoryTests(unittest.TestCase):
@@ -154,6 +156,13 @@ class FactoryTests(unittest.TestCase):
                     source_storage_run=source_storage_run or self.run_dir, target_storage_run=target_storage_run)
 
     def test_complete_transfer_uses_source_and_target_environments_and_retains_pending_state(self):
+        for probe in ("powershell", "source-evidence"):
+            with self.subTest(probe=probe):
+                self.check_private_probe(probe)
+        with self.subTest(operation="complete-transfer"):
+            self.check_complete_transfer()
+
+    def check_complete_transfer(self):
         original = dict(os.environ)
         paths = [Path(item["path"]) for item in (self.export_binding, self.initialized)]
         history = {path: path.read_bytes() for path in paths}
@@ -172,24 +181,40 @@ class FactoryTests(unittest.TestCase):
         self.assertFalse((self.target / "initialize.lock").exists())
         self.assertEqual(json.loads((self.output / "result.json").read_text(encoding="utf-8")), result)
 
-    def test_process_command_probe_never_records_unknown_raw_output(self):
-        def unknown_process(command, **kwargs):
-            raise subprocess.CalledProcessError(7, command, output=b'"unexpected-process --private=unknown-credential"',
-                                                stderr=b"unknown-process-private-diagnostic")
+    def check_private_probe(self, probe):
+        stdout = b'"unexpected-process --private=unknown-credential"'
+        stderr = b"unknown-process-private-diagnostic"
 
+        def unknown_process(command, **kwargs):
+            if probe == "source-evidence":
+                self.assertEqual(command[1:], ["__source-evidence"])
+                self.assertEqual(json.loads(kwargs["input"])["operation"], "copy-source-generation")
+            raise subprocess.CalledProcessError(7, command, output=stdout, stderr=stderr)
+
+        output = self.local / f"probe-{probe}"
         session = factory.CloneSession(self.backend, self.export_binding, self.initialized,
-            self.environments["source"], self.environments["target"], self.output, unknown_process)
+            self.environments["source"], self.environments["target"], output, unknown_process)
         session.exported, session.target_request, session.source_request = self.exported, self.target_request, self.source_request
         session.bind_credentials()
-        with self.assertRaises(subprocess.CalledProcessError):
-            session.command(["D:/WindowsPowerShell/powershell.exe", "-Command", "Get-CimInstance Win32_Process"])
-        raw = next(self.output.glob("command-*.json")).read_text(encoding="utf-8")
+        if probe == "source-evidence":
+            with self.assertRaises(NativeS3InvocationError) as caught:
+                proof.copy_source_generation(self.backend, self.run_dir, session.run)
+            self.assertEqual(caught.exception.returncode, 7)
+            self.assertEqual(caught.exception.error_type, "CalledProcessError")
+        else:
+            with self.assertRaises(subprocess.CalledProcessError):
+                session.command(["D:/WindowsPowerShell/powershell.exe", "-Command", "Get-CimInstance Win32_Process"])
+        receipts = list(output.glob("command-*.json"))
+        self.assertEqual(len(receipts), 1)
+        raw = receipts[0].read_text(encoding="utf-8")
         self.assertNotIn("unknown-credential", raw)
         self.assertNotIn("unknown-process-private-diagnostic", raw)
         record = json.loads(raw)
         self.assertEqual(record["output_policy"], "digest_only")
         self.assertEqual(record["returncode"], 7)
         self.assertEqual(record["error_type"], "CalledProcessError")
+        for field, data in (("stdout", stdout), ("stderr", stderr)):
+            self.assertEqual(record[field], {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
 
 
 if __name__ == "__main__":
