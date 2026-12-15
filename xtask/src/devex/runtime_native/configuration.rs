@@ -25,8 +25,16 @@ pub(crate) fn hash(value: &Value) -> NativeResult<String> {
 pub(crate) fn read_private(path: &Path) -> NativeResult<Vec<u8>> {
     let verify = || {
         artifacts::parents(path)?;
-        crate::devex::job_evidence::mysql::options::permissions::verify(path, false)
-            .map_err(|_| Failure::new("runtime_configuration_permissions"))
+        crate::devex::job_evidence::mysql::options::permissions::verify(path, false).map_err(|_| {
+            // 缺失的输入仍报读取失败。权限不明或拒绝访问均不得继续读取。
+            if std::fs::symlink_metadata(path)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            {
+                Failure::new("artifact_read")
+            } else {
+                Failure::new("runtime_configuration_permissions")
+            }
+        })
     };
     verify()?;
     let bytes = artifacts::read(path, 16 * 1024 * 1024)?;
