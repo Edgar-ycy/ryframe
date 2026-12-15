@@ -1,5 +1,7 @@
 //! 缓存恢复的请求、收据与有界控制调用；不接管外层锁或重放写入。
 pub(crate) mod binding;
+#[cfg(windows)]
+mod candidate;
 mod cleanup_diagnostic;
 mod diagnostic;
 pub(crate) use cleanup_diagnostic::{
@@ -174,6 +176,8 @@ pub(crate) fn execute(backend: &std::path::Path, bytes: &[u8]) -> Result<Value> 
 
 fn execute_control(backend: &std::path::Path, operation: &str, args: &Value) -> Result<Value> {
     match operation {
+        #[cfg(windows)]
+        "candidate-interruption" => candidate::interruption(backend, args),
         "images" => {
             document::exact(args, &["markers"], "缓存标记前后像")?;
             let (before, after) = markers::images(&args["markers"]);
