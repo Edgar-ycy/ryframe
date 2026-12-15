@@ -43,9 +43,8 @@ pub(super) fn run(
     let directory = receipt::directory(&inputs)?;
     let output = output_file(backend, work, &inputs, &directory, &options.output)?;
     verify_output_name(work, &directory, &output)?;
-    validate_local_test_path(&directory, backend, LocalTestPathKind::NewDirectory)?;
     snapshot.check()?;
-    let claim = OwnedWork::claim(backend, inputs.plan)?;
+    let claim = claim_begin_work(backend, inputs.plan, &directory)?;
     let work_binding = claim.binding(backend, inputs.plan)?;
     let directory_created = Cell::new(false);
     let owner = |selected: &Path, reference: &Value| claim.check(selected, reference);
@@ -76,6 +75,13 @@ pub(super) fn run(
         )
     })();
     finish_claimed(&active, result, &|| owner(work, inputs.plan))
+}
+
+fn claim_begin_work(backend: &Path, reference: &Value, evidence: &Path) -> Result<OwnedWork> {
+    // 工作目录由本控制器独占创建。其子目录只能在取得父目录归属和锁后校验。
+    let claim = OwnedWork::claim(backend, reference)?;
+    validate_local_test_path(evidence, backend, LocalTestPathKind::NewDirectory)?;
+    Ok(claim)
 }
 
 pub(super) fn verify_output_name(work: &Path, directory: &Path, output: &Path) -> Result<()> {
@@ -323,6 +329,35 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn independent_begin_claims_missing_parent_before_validating_evidence_directory() -> Result<()>
+    {
+        let fixture = tempfile::tempdir()?;
+        let backend =
+            crate::recovery::fixture_control::portable_path(&fixture.path().canonicalize()?);
+        let local = backend.join(".local-tests");
+        std::fs::create_dir(&local)?;
+        let work = local.join("reference");
+        let reference = serde_json::json!({
+            "id":"independent-begin",
+            "target_side":"candidate",
+            "work_dir":work,
+        });
+        let evidence = receipt::directory_for(&reference, &reference)?;
+        assert!(!work.try_exists()?);
+        let claim = claim_begin_work(&backend, &reference, &evidence)?;
+        claim.check(&work, &reference)?;
+        assert!(!evidence.try_exists()?);
+        assert!(claim_begin_work(&backend, &reference, &evidence).is_err());
+        std::fs::create_dir(&evidence)?;
+        let preserved = evidence.join("original.json");
+        std::fs::write(&preserved, b"original")?;
+        drop(claim);
+        assert!(claim_begin_work(&backend, &reference, &evidence).is_err());
+        assert_eq!(std::fs::read(&preserved)?, b"original");
+        Ok(())
+    }
 
     #[test]
     fn independent_begin_output_rejects_claim_paths_before_work_exists() {
