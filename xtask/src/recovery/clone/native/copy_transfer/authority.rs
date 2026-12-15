@@ -317,21 +317,37 @@ fn resume_runtime_source(
 }
 
 fn source_storage(stage: &Stage<'_>) -> Result<Option<Value>> {
-    let local = registered::current(stage.backend, stage.run, CloneSide::Source)?;
-    if stage.manifest["copy_stage"] != "seed_to_arm" {
+    select_source_storage(
+        stage.backend,
+        stage.run,
+        &stage.manifest,
+        registered::current,
+        comparison::copy_source,
+    )
+}
+
+fn select_source_storage(
+    backend: &Path,
+    run: &Path,
+    manifest: &Value,
+    mut current: impl FnMut(&Path, &Path, CloneSide) -> Result<Option<Value>>,
+    published_source: impl FnOnce(&Path, &Value) -> Result<Value>,
+) -> Result<Option<Value>> {
+    let local = current(backend, run, CloneSide::Source)?;
+    if manifest["copy_stage"] != "seed_to_arm" {
         return Ok(local);
     }
     if local.is_some() {
         return Err("测量臂只能继承已登记 seed 来源存储".into());
     }
-    let published = comparison::copy_source(stage.backend, &stage.manifest)?;
+    let published = published_source(backend, manifest)?;
     let directory = Path::new(document::text(
         &published["directory"],
         "继承 seed 运行目录",
     )?);
-    let inherited = registered::current(stage.backend, directory, CloneSide::Target)?
+    let inherited = current(backend, directory, CloneSide::Target)?
         .ok_or("继承 seed RustFS 没有同代运行证据")?;
-    if published["source_request"] != stage.manifest["source_request"]
+    if published["source_request"] != manifest["source_request"]
         || published["storage"]["storage"] != inherited
     {
         return Err("原 seed 来源请求或实际存储与继承的登记不同".into());
@@ -448,3 +464,7 @@ fn source_files(context: &export::input::Context) -> Result<BTreeSet<PathBuf>> {
     }
     Ok(paths)
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/authority.rs"]
+mod tests;
