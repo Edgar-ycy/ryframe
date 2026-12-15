@@ -34,18 +34,17 @@ class SourceCheckTests(unittest.TestCase):
         self.git("add", ".")
         self.git("-c", "user.name=source-unit", "-c", "user.email=source-unit@example.invalid",
                  "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture")
-        self.head = self.git("rev-parse", "HEAD").decode().strip()
-        self.snapshot = source_inventory.source_snapshot(self.root)
 
     def git(self, *arguments):
         return subprocess.check_output(["git", "-C", str(self.root), *arguments])
 
     def test_no_stage_does_not_add_git_requirements_or_cache_independent_calls(self):
+        expected = source_inventory.source_snapshot(self.root)
         with patch.object(sources, "capture_inventory", side_effect=AssertionError("extra Git")), sources.source_check(self.root):
             self.assertIsNone(sources.checked_source(self.root))
-            with patch.object(devex_clone_tools, "source_snapshot", return_value=self.snapshot) as snapshot:
+            with patch.object(devex_clone_tools, "source_snapshot", return_value=expected) as snapshot:
                 value = devex_clone_tools.source_binding(self.root)
-                self.assertEqual(value["snapshot"], self.snapshot)
+                self.assertEqual(value["snapshot"], expected)
                 snapshot.assert_called_once_with(self.root)
 
     def test_nested_checks_share_one_content_scan_and_consumers_use_current_complete_source(self):
@@ -105,6 +104,7 @@ class SourceCheckTests(unittest.TestCase):
                     renamed.rename(self.tool)
 
     def test_head_and_index_modes_are_checked_without_git_diff(self):
+        head = self.git("rev-parse", "HEAD").decode().strip()
         for field in ("head", "index"):
             with self.subTest(field=field), sources.artifact_sources(self.root, []):
                 if field == "head":
@@ -117,7 +117,7 @@ class SourceCheckTests(unittest.TestCase):
                         pass
                 finally:
                     if field == "head":
-                        self.git("update-ref", "HEAD", self.head)
+                        self.git("update-ref", "HEAD", head)
                     else:
                         self.git("update-index", "--chmod=-x", "tools/python/check.py")
 
@@ -131,15 +131,16 @@ class SourceCheckTests(unittest.TestCase):
                     pass
 
     def test_ignored_evidence_does_not_change_source_and_returned_values_cannot_mutate_cached_proof(self):
+        head = self.git("rev-parse", "HEAD").decode().strip()
         with sources.artifact_sources(self.root, []) as stage:
             stage["snapshot"]["head"] = "f" * 40
             ignored = self.root / ".local-tests"
             ignored.mkdir()
             (ignored / "evidence.json").write_text("{}")
             with sources.source_check(self.root) as checked:
-                self.assertEqual(checked["snapshot"]["head"], self.head)
+                self.assertEqual(checked["snapshot"]["head"], head)
                 checked["snapshot"]["head"] = "f" * 40
-                self.assertEqual(sources.checked_source(self.root)["snapshot"]["head"], self.head)
+                self.assertEqual(sources.checked_source(self.root)["snapshot"]["head"], head)
 
     def test_cross_root_nested_context_and_exception_cleanup_cannot_leak_cached_proof(self):
         with sources.artifact_sources(self.root, []):
