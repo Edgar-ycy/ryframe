@@ -14,7 +14,7 @@ use super::{
 use crate::recovery::{
     clone::native::export::frozen::HeldPayloads,
     inputs::{RestoreChecks, inventory::HeldArtifacts},
-    runtime::restore_guard::registered_stopped_independent_runtime,
+    runtime::restore_guard::with_independent_entry,
 };
 
 #[cfg(any(windows, test))]
@@ -44,17 +44,18 @@ pub(super) fn run(backend: &Path, request: &Value) -> Result<Value> {
         started: &started,
     };
     let mut evidence = Map::new();
-    let result = registered_stopped_independent_runtime(
+    let result = with_independent_entry(
         backend,
         &snapshot.registration().path,
         &document::binding(snapshot.target()),
         &owner,
-        |checkpoint| {
+        |runtime, checkpoint| {
             execute(
                 &stage,
                 request,
                 &snapshot,
                 &claim,
+                runtime,
                 checkpoint,
                 &mut evidence,
             )
@@ -69,11 +70,11 @@ fn execute(
     request: &Value,
     snapshot: &ApplySnapshot,
     claim: &OwnedWork,
+    runtime: &Value,
     checkpoint: &dyn Fn(RestoreChecks<'_>) -> Result<Value>,
     evidence: &mut Map<String, Value>,
 ) -> Result<Value> {
-    let runtime = checkpoint(RestoreChecks::default())?;
-    snapshot.check_runtime(&runtime)?;
+    snapshot.check_runtime(runtime)?;
     stage.check()?;
     let plan = snapshot.plan();
     let manifest = snapshot.manifest();

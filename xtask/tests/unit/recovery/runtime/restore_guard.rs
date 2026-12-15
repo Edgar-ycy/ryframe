@@ -129,7 +129,7 @@ fn checkpoints_hold_the_exact_restore_owner_and_repeat_on_exit() {
             calls.set(calls.get() + 1);
             Ok(())
         },
-        |checkpoint| {
+        |_, checkpoint| {
             let foreign: Result<()> =
                 Owner::with(&fixture.control, "runtime-start:fixture", |_| {
                     panic!("恢复期间不能接管 owner")
@@ -200,7 +200,8 @@ fn independent_stopped_runtime_rechecks_the_same_owner_before_during_and_after()
             checks.set(checks.get() + 1);
             Ok(())
         },
-        |checkpoint| {
+        |entry, checkpoint| {
+            assert_eq!(entry, &fixture.binding);
             assert_eq!(checks.get(), 1);
             assert_eq!(checkpoint(RestoreChecks::default())?, fixture.binding);
             assert_eq!(checks.get(), 2);
@@ -249,7 +250,7 @@ fn independent_restore_uses_held_backup_only_inside_owner_even_on_failure() -> R
             }
             Ok(())
         },
-        |checkpoint| -> Result<()> {
+        |_, checkpoint| -> Result<()> {
             let backup = HeldArtifacts::open(&root, &manifest)?;
             assert_eq!(
                 checkpoint(RestoreChecks {
@@ -275,7 +276,7 @@ fn precheck_and_exit_failure_preserve_original_failure_without_replay() {
         &fixture.control,
         &fixture.binding,
         |_, _| Err("原登记漂移".into()),
-        |_| -> Result<()> { panic!("首次核验失败不能进入正文") },
+        |_, _| -> Result<()> { panic!("首次核验失败不能进入正文") },
     )
     .unwrap_err();
     assert_eq!(first.to_string(), "原登记漂移");
@@ -291,11 +292,12 @@ fn precheck_and_exit_failure_preserve_original_failure_without_replay() {
                 Err("私有探测诊断".into())
             }
         },
-        |_| -> Result<()> { Err("原恢复写失败".into()) },
+        |_, _| -> Result<()> { Err("原恢复写失败".into()) },
     )
     .unwrap_err();
     assert_eq!(calls.get(), 2);
     assert_eq!(failure.source().unwrap().to_string(), "原恢复写失败");
+    assert!(failure.to_string().contains("原恢复写失败"));
     assert!(failure.to_string().contains("零进程状态复核也失败"));
     assert!(!failure.to_string().contains("私有探测诊断"));
     assert!(!fixture.control.join(REGISTRATION_LOCK).exists());
@@ -323,7 +325,9 @@ fn successful_restore_body_cannot_leave_an_unregistered_runtime_file() {
             assert_eq!(observed, registered);
             Ok(())
         },
-        |_| {
+        |entry, _| {
+            assert_eq!(entry, &fixture.binding);
+            assert_eq!(checks.get(), 1);
             assert!(owner_path.is_file());
             let contender: Result<()> =
                 Owner::with(&fixture.control, "runtime-start:fixture", |_| {

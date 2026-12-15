@@ -34,7 +34,7 @@ pub(in crate::recovery) fn registered_stopped_runtime<T>(
         &control,
         &bound.binding,
         |owner, checks| bound.check(&backend, &inputs, Some(owner), checks),
-        body,
+        |_, checkpoint| body(checkpoint),
     )
 }
 
@@ -45,6 +45,23 @@ pub(in crate::recovery) fn registered_stopped_independent_runtime<T>(
     target_binding: &Value,
     check_work_owner: &CheckWorkOwner<'_>,
     body: impl FnOnce(&dyn Fn(RestoreChecks<'_>) -> Result<Value>) -> Result<T>,
+) -> Result<T> {
+    with_independent_entry(
+        backend,
+        registration_path,
+        target_binding,
+        check_work_owner,
+        |_, checkpoint| body(checkpoint),
+    )
+}
+
+/// 仅供同一运行锁内的独立复制正文入场时借用首检绑定。后续观察和写入须逐次重新核验。
+pub(in crate::recovery) fn with_independent_entry<T>(
+    backend: &Path,
+    registration_path: &Path,
+    target_binding: &Value,
+    check_work_owner: &CheckWorkOwner<'_>,
+    body: impl FnOnce(&Value, &dyn Fn(RestoreChecks<'_>) -> Result<Value>) -> Result<T>,
 ) -> Result<T> {
     let backend = registration::backend_root(backend)?;
     let mut inputs = Inputs::new(&backend);
@@ -227,7 +244,7 @@ fn with_checked_owner<T>(
     control: &Path,
     binding: &Value,
     verify: impl Fn(&Owner, RestoreChecks<'_>) -> Result<()>,
-    body: impl FnOnce(&dyn Fn(RestoreChecks<'_>) -> Result<Value>) -> Result<T>,
+    body: impl FnOnce(&Value, &dyn Fn(RestoreChecks<'_>) -> Result<Value>) -> Result<T>,
 ) -> Result<T> {
     let registration = document::digest(&binding["registration"]["sha256"], "运行登记摘要")?;
     let target = document::digest(&binding["target_plan"]["sha256"], "目标计划摘要")?;
@@ -239,8 +256,8 @@ fn with_checked_owner<T>(
                 verify(owner, checks)?;
                 Ok(binding.clone())
             };
-            checkpoint(RestoreChecks::default())?;
-            let result = body(&checkpoint);
+            let entry = checkpoint(RestoreChecks::default())?;
+            let result = body(&entry, &checkpoint);
             let checked = checkpoint(RestoreChecks::default());
             match (result, checked) {
                 (Ok(value), Ok(_)) => Ok(value),
@@ -265,7 +282,7 @@ pub(crate) fn with_fixture_owner<T>(
             owner.check()?;
             verify()
         },
-        |checkpoint| body(&|| checkpoint(RestoreChecks::default())),
+        |_, checkpoint| body(&|| checkpoint(RestoreChecks::default())),
     )
 }
 
