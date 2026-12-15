@@ -570,4 +570,4 @@ pub(crate) fn clone_name(value: &str) -> Result<()> {
 
 #[cfg(test)]
 #[path = "../../../tests/unit/recovery/inputs/published_target.rs"]
-mod published_tests;
+pub(in crate::recovery) mod published_tests;

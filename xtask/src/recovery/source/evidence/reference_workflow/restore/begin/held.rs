@@ -47,7 +47,7 @@ pub(super) fn with_checks<T>(
             let source = source.ok_or("独立开始登记缺少已持有的目标来源")?;
             let candidate = HeldCandidate::open(candidate)?;
             let result = (|| {
-                let projection = Projection::open(backend, target, &snapshot.build_bridges)?
+                let projection = Projection::open(backend, request, &snapshot.build_bridges)?
                     .hold_prepare(&snapshot.binding.initialized, target, storage)?;
                 let held = RestoreChecks {
                     backup: Some(&backup),

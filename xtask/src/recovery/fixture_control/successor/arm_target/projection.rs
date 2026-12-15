@@ -1,5 +1,6 @@
 //! 维护构建只在已持有的同一发布树、协调树及独立恢复锁内复用。
 use super::{Result, Value, held::HeldMaintenance};
+use crate::recovery::inputs::target::TargetRequest;
 use crate::recovery::{
     clone::native::{source, target_verify::published::held_tree::HeldTree},
     fixture_control::source_pair::execution::{HeldSourceRoot, held_backend_snapshot},
@@ -17,7 +18,7 @@ pub(in crate::recovery) struct Projection {
 impl Projection {
     pub(in crate::recovery) fn open(
         backend: &Path,
-        target: &Value,
+        target: &TargetRequest,
         bridges: &[Value],
     ) -> Result<Self> {
         let inventory = source::capture(backend)?;

@@ -113,7 +113,7 @@ fn measurement_inputs(backend: &Path) -> (Value, Value, Value) {
     let local = backend.join(".local-tests");
     fs::create_dir(&local).unwrap();
     let config = backend.join("config");
-    fs::create_dir(&config).unwrap();
+    fs::create_dir_all(&config).unwrap();
     let defaults = local.join("mysql.cnf");
     let mysql = local.join("mysql");
     fs::write(&defaults, b"[client]\n").unwrap();
@@ -197,6 +197,20 @@ fn measurement_directory() -> tempfile::TempDir {
     let local = crate::workspace::root_dir().join(".local-tests");
     fs::create_dir_all(&local).unwrap();
     tempfile::tempdir_in(local).unwrap()
+}
+
+#[cfg(windows)]
+pub(in crate::recovery) fn published_measurement() -> (Fixture, TargetRequest) {
+    let fixture = Fixture::new();
+    let publication = fixture.publication();
+    let published = &publication["published"]["backend"]["path"];
+    let backend = Path::new(published.as_str().unwrap());
+    let (_, measurement, mut request) = measurement_inputs(backend);
+    request["execution_backend"] = json!({"path":published,"execution_source":fixture.binding()});
+    let bound = bind_review(backend, &measurement, &request);
+    let document = write_document(backend, "target.json", &bound);
+    let target = validate_b1_measurement(backend, document, None).unwrap();
+    (fixture, target)
 }
 
 #[test]

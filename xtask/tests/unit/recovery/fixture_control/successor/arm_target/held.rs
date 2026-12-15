@@ -7,8 +7,14 @@ fn only_direct_published_candidates_without_bridges_use_the_held_build() -> Resu
         "side":"candidate","candidate_relationship":{"sha256":"relationship"},
         "execution_backend":{"path":r"D:\published","execution_source":{"sha256":"source"}}
     });
-    assert_eq!(execution_root(&target, &[])?, Path::new(r"D:\published"));
-    assert!(execution_root(&target, &[json!({"path":"bridge"})]).is_err());
+    let candidate = Kind::CandidateRecovery;
+    assert_eq!(
+        execution_root(&target, &[], candidate)?,
+        Path::new(r"D:\published")
+    );
+    assert!(execution_root(&target, &[json!({"path":"bridge"})], candidate).is_err());
+    assert!(execution_root(&target, &[], Kind::Comparison).is_err());
+    assert!(execution_root(&target, &[], Kind::B1RuntimeMeasurement).is_err());
     for pointer in [
         "/side",
         "/candidate_relationship",
@@ -16,12 +22,69 @@ fn only_direct_published_candidates_without_bridges_use_the_held_build() -> Resu
     ] {
         let mut changed = target.clone();
         *changed.pointer_mut(pointer).unwrap() = Value::Null;
-        assert!(execution_root(&changed, &[]).is_err());
+        assert!(execution_root(&changed, &[], candidate).is_err());
     }
     outer_boundary()?;
     let window = reads::Window::direct()?;
     assert!(outer_boundary().is_err());
     window.finish(Ok(()))
+}
+
+#[test]
+fn only_reviewed_measurement_uses_the_published_candidate_without_relationship() -> Result<()> {
+    let target = json!({
+        "side":"candidate",
+        "execution_backend":{"path":r"D:\published","execution_source":{"sha256":"source"}}
+    });
+    let measurement = Kind::B1RuntimeMeasurement;
+    assert_eq!(
+        execution_root(&target, &[], measurement)?,
+        Path::new(r"D:\published")
+    );
+    assert!(execution_root(&target, &[], Kind::Comparison).is_err());
+    assert!(execution_root(&target, &[], Kind::CandidateRecovery).is_err());
+    assert!(execution_root(&target, &[json!({"path":"bridge"})], measurement).is_err());
+    let mut null_relationship = target.clone();
+    null_relationship["candidate_relationship"] = Value::Null;
+    assert!(execution_root(&null_relationship, &[], measurement).is_err());
+    for pointer in ["/side", "/execution_backend/execution_source"] {
+        let mut changed = target.clone();
+        *changed.pointer_mut(pointer).unwrap() = Value::Null;
+        assert!(execution_root(&changed, &[], measurement).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn published_measurement_rechecks_review_request_and_original_arm_selection() -> Result<()> {
+    use crate::recovery::inputs::target::published_tests::published_measurement;
+
+    let (_fixture, mut target) = published_measurement();
+    let backend = target.execution.clone();
+    let review = request_review::read(&backend, &target.document.value["review"])?;
+    let kind = Kind::read(&review)?;
+    assert_eq!(kind, Kind::B1RuntimeMeasurement);
+    assert_eq!(execution_root(&target.document.value, &[], kind)?, backend);
+    let original = verified_request(&backend, &target, kind)?;
+    assert!(verified_request(&backend, &target, Kind::Comparison).is_err());
+    let Err(error) = verified_request(&backend, &target, Kind::CandidateRecovery) else {
+        panic!("功能候选缺少原关系不得通过");
+    };
+    assert!(error.to_string().contains("正式候选关系模式"));
+    target.selected["scope_id"] = json!("changed");
+    assert!(verified_request(&backend, &target, kind).is_err());
+    let path = &original.document.path;
+    let mut bytes = original.document.raw.clone();
+    bytes.push(b'\n');
+    fs::write(path, bytes)?;
+    assert!(verified_request(&backend, &original, kind).is_err());
+    fs::write(path, &original.document.raw)?;
+    let review = Path::new(original.document.value["review"]["path"].as_str().unwrap());
+    let mut bytes = fs::read(review)?;
+    bytes.push(b'\n');
+    fs::write(review, bytes)?;
+    assert!(verified_request(&backend, &original, kind).is_err());
+    Ok(())
 }
 
 #[test]

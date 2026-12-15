@@ -254,7 +254,7 @@ fn run_writes(
                     use crate::recovery::fixture_control::successor::arm_target::projection::Projection;
                     match Projection::open(
                         window.stage.backend,
-                        &snapshot.target_request().document.value,
+                        snapshot.target_request(),
                         snapshot.build_bridges(),
                     ).and_then(|held| held.hold_prepare(
                         &snapshot.binding().initialized,
