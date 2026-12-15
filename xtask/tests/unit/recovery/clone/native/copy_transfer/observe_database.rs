@@ -200,3 +200,131 @@ fn final_target_changes_only_business_tables_and_keeps_initial_identity_and_owne
         .remove("target_shared");
     assert!(initialized_images(&initial_drift, &target, TARGET).is_err());
 }
+
+#[test]
+fn prepare_rejects_mysql_or_export_digest_drift_without_writes_or_success() -> Result<()> {
+    use crate::recovery::clone::native::{
+        bridge::scope::Scope, copy_transfer::runner::with_initial_owner, maintenance,
+        s3::app_configuration,
+    };
+    use crate::target_verify_fixture::{
+        Fixture, SCOPE, bound,
+        database::{FakeTransport, raw},
+        snapshot,
+    };
+
+    let mut fixture = Fixture::new();
+    let build = fixture.local.join("maintenance/build.json");
+    let mut receipt_value = document::read(&build)?;
+    receipt_value["toolchain"] =
+        maintenance::toolchain(&fixture.backend, &maintenance::DefaultRunner)?;
+    document::write_replace(&build, &receipt_value)?;
+    fixture.request["maintenance_build"] = bound(&build);
+    let dir = Path::new(fixture.request["config_dir"].as_str().unwrap());
+    let configuration = app_configuration::configuration_value(&fixture.backend, dir, "test")?;
+    fixture.request["target"]["s3"] = json!({"configuration":configuration});
+    let scope = Scope::load(&fixture.backend, &[], &[])?;
+    let declared = declarations("target");
+    let initialized = json!({
+        "status":"fresh_target_initialized","scope_id":TARGET,
+        "controlled_generation_never_started":true,
+        "inventory":{"receipt":receipt(),"observations":physical(&declared,TARGET,0)}
+    });
+    let control = raw(&fixture, "shared-control");
+    let databases = KEYS.map(|(key, _, _)| raw(&fixture, key)["target"]["database"].clone());
+    let export = json!({
+        "scope_id":SCOPE, "control_schema_fingerprint":control["control_schema_fingerprint"],
+        "tenant_schema_fingerprint":control["tenant_schema_fingerprint"], "databases":databases,
+    });
+    let before = snapshot(&fixture.target);
+    for (name, expected, rounds) in [
+        (
+            "mysql-drift",
+            "复制库存必须明确绑定同一协调工作树、两侧配置和同一 MySQL 工具",
+            0,
+        ),
+        ("row-drift", "源当前行像或编译 schema 与原导出库存不同", 2),
+    ] {
+        let mut target = json!({
+            "target":{"scope_id":TARGET,"databases":declared.values().collect::<Vec<_>>()},
+            "tools":fixture.request["tools"],"maintenance_build":fixture.request["maintenance_build"]
+        });
+        let mut inventory = export.clone();
+        let digest = if rounds == 0 {
+            &mut target["tools"]["mysql"]["sha256"]
+        } else {
+            &mut inventory["databases"][0]["tables"][0]["sha256"]
+        };
+        assert!(digest.is_string());
+        assert_ne!(*digest, json!("f".repeat(64)));
+        *digest = json!("f".repeat(64));
+        let [source, target_side] = [
+            (&fixture.request, CloneSide::Source),
+            (&target, CloneSide::Target),
+        ]
+        .map(|(request, side)| Side {
+            storage: StorageInputs {
+                backend: &fixture.backend,
+                request,
+                environment: &fixture.environment,
+                observation_dir: &fixture.local,
+            },
+            binding: SourceBinding {
+                side,
+                plan: None,
+                selected: &request["target"],
+                tools: &request["tools"],
+                maintenance: &request["maintenance_build"],
+                scope: &scope,
+                configuration: Some(&configuration),
+            },
+        });
+        let window = Window {
+            source,
+            target: target_side,
+            export_inventory: &inventory,
+            initialized: &initialized,
+            frozen_source_observation: None,
+        };
+        let transport = FakeTransport::new(&fixture, false, false);
+        let copy = fixture.local.join(name);
+        let output = copy.join("source-inventory");
+        let mut owner_calls = 0;
+        let mut transfer_calls = 0;
+        let error = with_initial_owner(
+            &fixture.backend,
+            &copy,
+            || window.baseline(&output, &transport, &|| Ok(())),
+            |_| {
+                owner_calls += 1;
+                Ok(())
+            },
+            |_, (), _| {
+                transfer_calls += 1;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), expected);
+        assert_eq!((owner_calls, transfer_calls), (0, 0));
+        assert_eq!(transport.inventories.get(), rounds * 4);
+        assert_eq!(transport.identities.get(), rounds * 8);
+        assert_eq!(transport.ownerships.get(), rounds * 12);
+        if rounds == 0 {
+            assert!(!output.try_exists()?);
+        } else {
+            let captured = document::read(&output.join("inventory.json"))?;
+            assert_eq!(captured["side"], "source");
+            assert_eq!(captured["remote_writes"], 0);
+        }
+        assert_eq!(snapshot(&fixture.target), before);
+        let failure = document::read(&copy.join("failure.json"))?;
+        assert_eq!(failure["phase"], "prepare");
+        assert_eq!(failure["target_ready"], false);
+        assert_eq!(failure["restore_success"], false);
+        for file in ["result.json", "ledger", "session.json"] {
+            assert!(!copy.join(file).try_exists()?);
+        }
+    }
+    Ok(())
+}

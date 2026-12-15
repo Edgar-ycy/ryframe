@@ -202,19 +202,6 @@ class FactoryTests(unittest.TestCase):
         self.assertFalse((self.output / "result.json").exists())
         self.assertTrue((self.output / "failure.json").exists())
 
-    def test_different_mysql_tool_rejected_before_any_write(self):
-        self.target_request["tools"] = copy.deepcopy(self.target_request["tools"])
-        self.target_request["tools"]["mysql"]["sha256"] = "f" * 64
-        with self.assertRaises(ValueError):
-            self.execute()
-        self.assertEqual(self.case.writes(), [])
-
-    def test_unexpected_source_row_digest_prevents_copy(self):
-        self.verified["inventory"]["databases"][0]["tables"][0]["sha256"] = "f" * 64
-        with self.assertRaises(ValueError):
-            self.execute()
-        self.assertEqual(self.case.writes(), [])
-
     def test_command_failure_saves_redacted_diagnostic_without_sql_stdin(self):
         self.case.runner.failure = "commit-response-lost"
         with self.assertRaises(subprocess.TimeoutExpired):

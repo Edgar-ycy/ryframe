@@ -130,13 +130,33 @@ impl Preparation {
 }
 
 fn start(stage: &Stage<'_>, storage: &Storage, inputs: &Preparation) -> Result<Value> {
-    Attempt::start(stage.backend, &stage.copy, |attempt, phase| {
-        let operation = Operation::load(stage, storage, None)?;
-        let data = operation.prepare(inputs, None)?;
+    with_initial_owner(
+        stage.backend,
+        &stage.copy,
+        || {
+            let operation = Operation::load(stage, storage, None)?;
+            let data = operation.prepare(inputs, None)?;
+            Ok((operation, data))
+        },
+        |(operation, _)| operation.claim_owner(),
+        |(operation, data), owner, attempt| operation.transfer(owner, data, attempt),
+    )
+}
+
+/// 首次复制必须在全部准备通过后才能登记目标所有者并开始写入。
+pub(super) fn with_initial_owner<B, O, T>(
+    backend: &Path,
+    copy: &Path,
+    prepare: impl FnOnce() -> Result<B>,
+    claim: impl FnOnce(&B) -> Result<O>,
+    transfer: impl FnOnce(&B, O, &Attempt) -> Result<T>,
+) -> Result<T> {
+    Attempt::start(backend, copy, |attempt, phase| {
+        let prepared = prepare()?;
         *phase = "register-owner";
-        let owner = operation.claim_owner()?;
+        let owner = claim(&prepared)?;
         *phase = "transfer";
-        operation.transfer(owner, &data, attempt)
+        transfer(&prepared, owner, attempt)
     })
 }
 
