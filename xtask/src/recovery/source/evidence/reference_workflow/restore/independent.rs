@@ -130,7 +130,12 @@ fn execute(
                     &observations
                 };
                 return phase.check(
-                    || checkpoint(requested),
+                    || {
+                        checkpoint(RestoreChecks {
+                            projection: None,
+                            ..requested
+                        })
+                    },
                     || {
                         history.checkpoint(|| match held.source {
                             Some(source) => source.with_restore_checkpoint(|| checkpoint(held)),
@@ -142,9 +147,16 @@ fn execute(
             let _ = held;
             checkpoint(requested)
         };
-        let result = run_writes(&window, &tasks, snapshot, &guarded, evidence, || {
-            snapshot.check_final(stage.backend, request, claim)
-        });
+        let result = run_writes(
+            &window,
+            &tasks,
+            snapshot,
+            #[cfg(windows)]
+            history.is_some(),
+            &guarded,
+            evidence,
+            || snapshot.check_final(stage.backend, request, claim),
+        );
         #[cfg(windows)]
         let result = combine(
             result,
@@ -163,6 +175,7 @@ fn run_writes(
     window: &Execution<'_>,
     tasks: &Value,
     snapshot: &ApplySnapshot,
+    #[cfg(windows)] resumed: bool,
     checkpoint: &dyn Fn(RestoreChecks<'_>, RestoreChecks<'_>) -> Result<Value>,
     evidence: &mut Map<String, Value>,
     verify_final: impl FnOnce() -> Result<()>,
@@ -194,7 +207,28 @@ fn run_writes(
                     .candidate()
                     .map(crate::recovery::source::evidence::comparison::HeldCandidate::open)
                     .transpose()?;
+                #[cfg(windows)]
+                let projection = if resumed && source.is_some() && candidate.is_some()
+                    && snapshot.build_bridges().is_empty()
+                {
+                    use crate::recovery::fixture_control::successor::arm_target::projection::Projection;
+                    match Projection::open(
+                        window.stage.backend,
+                        &snapshot.target_request().document.value,
+                        snapshot.build_bridges(),
+                    ) {
+                        Ok(proof) => Some(proof),
+                        Err(error) => return combine(
+                            Err(error),
+                            candidate.as_ref().map_or(Ok(()), |held| held.check_end()),
+                        ),
+                    }
+                } else {
+                    None
+                };
                 let held = RestoreChecks {
+                    #[cfg(windows)]
+                    projection: projection.as_ref(),
                     backup: backup.as_ref(),
                     export: export.as_ref(),
                     #[cfg(windows)]
@@ -207,6 +241,11 @@ fn run_writes(
                     held,
                     evidence,
                     verify_final,
+                );
+                #[cfg(windows)]
+                let result = combine(
+                    result,
+                    projection.as_ref().map_or(Ok(()), |held| held.check_end()),
                 );
                 #[cfg(windows)]
                 let result = combine(

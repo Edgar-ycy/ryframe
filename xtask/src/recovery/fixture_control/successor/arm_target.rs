@@ -1,4 +1,10 @@
 //! 后继 arm 目标必须属于关系对应侧的原初始化工作区及已登记存储。
+#[cfg(windows)]
+#[path = "arm_target/held.rs"]
+mod held;
+#[cfg(windows)]
+#[path = "arm_target/projection.rs"]
+pub(in crate::recovery) mod projection;
 use super::{arm::file_binding, arm_input::direct};
 use crate::{
     Result,
@@ -105,12 +111,18 @@ pub(super) fn observe_direct(
     source: &direct::Source,
     mode: direct::Mode,
     live: bool,
+    #[cfg(windows)] protected: Option<&projection::Projection>,
 ) -> Result<(Target, IndependentB1Review)> {
     let bridges = document::array(source.bridges(), "直建 ARM 原构建桥接")?;
     let (target, review) = observe_target(
         backend,
         workspace,
-        Selection::Direct { source, mode },
+        Selection::Direct {
+            source,
+            mode,
+            #[cfg(windows)]
+            protected,
+        },
         &source.request["source"],
         bridges,
         live,
@@ -136,6 +148,8 @@ enum Selection<'a> {
     Direct {
         source: &'a direct::Source,
         mode: direct::Mode,
+        #[cfg(windows)]
+        protected: Option<&'a projection::Projection>,
     },
 }
 
@@ -214,6 +228,11 @@ fn observe_target(
             if prepared["request"] != registered["request"] {
                 return Err("arm 初始化请求不属于原目标登记".into());
             }
+            #[cfg(windows)]
+            let protected = match &selection {
+                Selection::Direct { protected, .. } => *protected,
+                _ => None,
+            };
             let (side, review) = verify_selection(
                 backend,
                 &target,
@@ -229,6 +248,12 @@ fn observe_target(
                 &target,
                 live,
             )?;
+            #[cfg(windows)]
+            match protected {
+                Some(held) => held.checkpoint(backend, &target, bridges)?,
+                None => verify_maintenance(backend, &target, bridges)?,
+            }
+            #[cfg(not(windows))]
             verify_maintenance(backend, &target, bridges)?;
             common::bound_file(backend, &registered["request"], "arm 原目标请求")?;
             common::bound_file(backend, &environment, "arm 目标环境")?;
@@ -357,7 +382,7 @@ fn verify_selection(
                 collision_projection: relation["collision_projection"]["successor"].clone(),
             })
         }
-        Selection::Direct { source, mode } => {
+        Selection::Direct { source, mode, .. } => {
             Some(source.verify_target(backend, target, registration, environment, mode)?)
         }
     };

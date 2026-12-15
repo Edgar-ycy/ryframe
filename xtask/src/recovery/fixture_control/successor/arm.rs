@@ -186,8 +186,15 @@ fn build_direct(
     source: &direct::Source,
     mode: direct::Mode,
 ) -> Result<Observation> {
-    let (target, review) =
-        arm_target::observe_direct(backend, &options.workspace, source, mode, false)?;
+    let (target, review) = arm_target::observe_direct(
+        backend,
+        &options.workspace,
+        source,
+        mode,
+        false,
+        #[cfg(windows)]
+        None,
+    )?;
     let copy = crate::local_test_path::validate_local_test_path(
         &options.copy_directory,
         backend,

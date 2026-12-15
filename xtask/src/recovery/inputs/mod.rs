@@ -36,6 +36,9 @@ pub(crate) mod target_plan;
 
 #[derive(Clone, Copy, Default)]
 pub(in crate::recovery) struct RestoreChecks<'a> {
+    #[cfg(windows)]
+    pub(in crate::recovery) projection:
+        Option<&'a crate::recovery::fixture_control::successor::arm_target::projection::Projection>,
     pub(in crate::recovery) backup: Option<&'a inventory::HeldArtifacts>,
     pub(in crate::recovery) source: Option<&'a HeldTargetSource>,
     pub(in crate::recovery) export: Option<&'a HeldPayloads>,

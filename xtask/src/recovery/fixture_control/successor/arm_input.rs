@@ -73,7 +73,11 @@ pub(in crate::recovery::fixture_control) fn run(
     let directory = new_directory(backend, &options.run_dir)?;
     let bound = Bound::read(backend, &options.request, None)?;
     source_history::require_ready(&bound)?;
-    let initial = bound.observe(false)?;
+    let initial = bound.observe(
+        false,
+        #[cfg(windows)]
+        None,
+    )?;
     let storage = registered_target(
         backend,
         &initial.target.registration,
@@ -236,7 +240,11 @@ impl<'a> Bound<'a> {
         direct::Mode::from_request(&self.request.value)
     }
 
-    fn observe(&self, live: bool) -> Result<Observation> {
+    fn observe(
+        &self,
+        live: bool,
+        #[cfg(windows)] protected: Option<&arm_target::projection::Projection>,
+    ) -> Result<Observation> {
         self.check()?;
         let request = &self.request.value;
         let bridges = native::array(&request["build_bridges"], "独立 B1 ARM 构建桥接")?;
@@ -247,6 +255,8 @@ impl<'a> Bound<'a> {
                 source,
                 self.direct_mode().ok_or("直建 ARM 缺少精确目标类型")?,
                 live,
+                #[cfg(windows)]
+                protected,
             )?,
             Source::Historical(source) => self.observe_historical(source, bridges, live)?,
         };
@@ -426,7 +436,12 @@ impl Registration {
             let check = || {
                 local()?;
                 storage.check()?;
-                if bound.observe(true)? != *initial {
+                if bound.observe(
+                    true,
+                    #[cfg(windows)]
+                    None,
+                )? != *initial
+                {
                     return Err("独立 B1 ARM 取得目标锁后的观察与原登记不同".into());
                 }
                 local()?;

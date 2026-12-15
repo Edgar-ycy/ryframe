@@ -46,7 +46,11 @@ impl<'a> IndependentB1Receipt<'a> {
         reads::optional(&bound.copy)?;
         validate_history(&recorded, &bound)?;
         let source_history = source_history::verify(&bound, &recorded.intent.value, &recorded.run)?;
-        let observed = bound.observe(false)?;
+        let observed = bound.observe(
+            false,
+            #[cfg(windows)]
+            checks.projection,
+        )?;
         let intent = &recorded.intent.value;
         let expected = bound.intent(
             &recorded.manifest,
