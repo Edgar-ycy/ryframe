@@ -41,12 +41,11 @@ impl Checks<'_> {
     }
 
     fn complete(&self) -> Result<()> {
-        self.request()?;
-        self.operation
-            .source
-            .check_generation(self.operation.stage)?;
-        self.operation.target.check_generation(self.owner)?;
-        self.request()
+        self.operation.source.check_window(
+            self.operation.stage,
+            || self.request(),
+            || self.operation.target.check_generation(self.owner),
+        )
     }
 }
 

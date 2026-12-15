@@ -172,36 +172,6 @@ class FactoryTests(unittest.TestCase):
         self.assertFalse((self.target / "initialize.lock").exists())
         self.assertEqual(json.loads((self.output / "result.json").read_text(encoding="utf-8")), result)
 
-    def test_registered_source_storage_failure_prevents_copy_writes(self):
-        directory = self.local / "run"
-        with patch("devex_clone_storage.current_storage_binding", side_effect=ValueError("source storage stopped")) as storage:
-            with self.assertRaisesRegex(ValueError, "storage stopped"):
-                self.execute(source_storage_run=directory)
-        storage.assert_called_once_with(self.backend, directory, "source")
-        self.mocks[1].assert_not_called()
-        self.assertEqual(self.case.writes(), [])
-        self.assertFalse((self.output / "result.json").exists())
-
-    def test_source_storage_stop_after_commit_leaves_unknown_write_for_reconciliation(self):
-        directory = self.local / "run"
-        stopped = False
-        def stop(_):
-            nonlocal stopped
-            stopped = True
-        def current(backend, run_directory, side):
-            self.assertEqual((backend, run_directory, side), (self.backend, directory, "source"))
-            if stopped:
-                raise ValueError("source storage latest stop")
-            return {"fixture": "registered running storage"}
-        self.case.runner.after_commit = stop
-        with patch("devex_clone_storage.current_storage_binding", side_effect=current):
-            with self.assertRaisesRegex(ValueError, "latest stop"):
-                self.execute(source_storage_run=directory)
-        self.assertEqual(len(self.case.writes()), 1)
-        self.assertEqual(self.case.ledger.inspect()["status"], "needs_reconciliation")
-        self.assertFalse((self.output / "result.json").exists())
-        self.assertTrue((self.output / "failure.json").exists())
-
     def test_command_failure_saves_redacted_diagnostic_without_sql_stdin(self):
         self.case.runner.failure = "commit-response-lost"
         with self.assertRaises(subprocess.TimeoutExpired):

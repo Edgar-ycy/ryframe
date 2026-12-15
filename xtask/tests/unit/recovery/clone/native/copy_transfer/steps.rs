@@ -63,8 +63,72 @@ enum DatabaseFault {
 }
 
 enum SourceFault {
-    GenerationAfterCommit,
+    StorageLost {
+        after_writes: usize,
+        reads: Vec<usize>,
+    },
     ObjectProof(String),
+}
+
+fn source_checkpoint(written: usize, after_writes: usize, reads: &mut Vec<usize>) -> Result<()> {
+    use super::super::authority::{complete_checkpoint, select_source_storage};
+    use crate::cli::CloneSide;
+    use std::cell::RefCell;
+
+    let backend = PathBuf::from("backend");
+    let run = backend.join("seed-run");
+    let storage = Some(json!({"generation":7}));
+    let events = RefCell::new(Vec::new());
+    let record = |event: &'static str| -> Result<()> {
+        events.borrow_mut().push(event);
+        Ok(())
+    };
+    let result = complete_checkpoint(
+        || record("request"),
+        || record("stopped"),
+        &storage,
+        || {
+            select_source_storage(
+                &backend,
+                &run,
+                &json!({"copy_stage":"source_to_seed"}),
+                |root, directory, side| {
+                    assert_eq!(root, backend);
+                    assert_eq!(directory, run);
+                    assert_eq!(side, CloneSide::Source);
+                    record("storage")?;
+                    reads.push(written);
+                    if written < after_writes {
+                        Ok(storage.clone())
+                    } else if written == 0 {
+                        Err("测试：首轮源存储失联".into())
+                    } else {
+                        Err("测试：首个数据库提交后源存储失联".into())
+                    }
+                },
+                |_, _| panic!("首次复制不能解析继承来源"),
+            )
+        },
+        || record("source-after"),
+        || record("target"),
+    );
+    let events = events.into_inner();
+    if written < after_writes {
+        assert_eq!(
+            events,
+            [
+                "request",
+                "stopped",
+                "storage",
+                "source-after",
+                "target",
+                "request"
+            ]
+        );
+    } else {
+        assert_eq!(events, ["request", "stopped", "storage"]);
+    }
+    result
 }
 
 impl FixtureIo {
@@ -121,10 +185,12 @@ impl CopyIo for FixtureIo {
     type Evidence = Map<String, Value>;
 
     fn checkpoint(&mut self, _: Option<&Step<'_>>) -> Result<()> {
-        if matches!(self.source_fault, Some(SourceFault::GenerationAfterCommit))
-            && !self.writes.is_empty()
+        if let Some(SourceFault::StorageLost {
+            after_writes,
+            reads,
+        }) = &mut self.source_fault
         {
-            return Err("测试：首个数据库提交后源代次变化".into());
+            source_checkpoint(self.writes.len(), *after_writes, reads)?;
         }
         if !matches!(self.database_events.last(), Some(DatabaseEvent::Observe(_))) {
             return Ok(());
@@ -240,6 +306,38 @@ impl CopyIo for FixtureIo {
 }
 
 #[test]
+fn source_storage_loss_at_first_checkpoint_prevents_observation_writes_and_publication() {
+    use crate::recovery::clone::native::copy_transfer::record::Prepared;
+    use finish_cases::{
+        completion_count, database_writes, four_database_declaration, run_published_copy,
+    };
+
+    let fixture = Fixture::new();
+    let mut declaration = four_database_declaration(2);
+    declaration["pending_target_actions"] = json!([]);
+    let prepared = Prepared::from_test_session(&fixture.copy, declaration).unwrap();
+    let plan = Plan::from_verified(&prepared.plan).unwrap();
+    let mut io = FixtureIo::new(&plan);
+    database_writes(&mut io, &plan.databases);
+    io.source_fault = Some(SourceFault::StorageLost {
+        after_writes: 0,
+        reads: Vec::new(),
+    });
+    let error = run_published_copy(&fixture, &prepared, &plan, Mode::New, &mut io).unwrap_err();
+    assert_eq!(error.to_string(), "测试：首轮源存储失联");
+    let Some(SourceFault::StorageLost { reads, .. }) = io.source_fault else {
+        panic!("首轮来源核验未保留读取记录");
+    };
+    assert_eq!(reads, [0]);
+    assert!(io.database_events.is_empty());
+    assert!(io.object_batches.is_empty());
+    assert!(io.writes.is_empty());
+    assert_eq!(io.complete_checks, 0);
+    assert_eq!(completion_count(&fixture.copy.join("ledger")), 0);
+    assert!(!fixture.copy.join("result.json").try_exists().unwrap());
+}
+
+#[test]
 fn source_failures_stop_at_the_unconfirmed_commit_or_before_the_first_put() {
     use crate::recovery::clone::native::{copy_ledger::inspect, copy_transfer::record::Prepared};
     use finish_cases::{
@@ -256,8 +354,11 @@ fn source_failures_stop_at_the_unconfirmed_commit_or_before_the_first_put() {
         database_writes(&mut io, &plan.databases);
         let (fault, expected, written) = if after_commit {
             (
-                SourceFault::GenerationAfterCommit,
-                "测试：首个数据库提交后源代次变化",
+                SourceFault::StorageLost {
+                    after_writes: 1,
+                    reads: Vec::new(),
+                },
+                "测试：首个数据库提交后源存储失联",
                 1,
             )
         } else {
@@ -270,6 +371,11 @@ fn source_failures_stop_at_the_unconfirmed_commit_or_before_the_first_put() {
         io.source_fault = Some(fault);
         let error = run_published_copy(&fixture, &prepared, &plan, Mode::New, &mut io).unwrap_err();
         assert_eq!(error.to_string(), expected);
+        if let Some(SourceFault::StorageLost { reads, .. }) = &io.source_fault {
+            let (last, previous) = reads.split_last().unwrap();
+            assert_eq!(*last, 1);
+            assert!(!previous.is_empty() && previous.iter().all(|count| *count == 0));
+        }
         assert_eq!(io.writes, io.database_ids[..written]);
         assert_eq!(io.complete_checks, 0);
         let ledger = fixture.copy.join("ledger");

@@ -268,6 +268,29 @@ impl Source {
     }
 
     pub(super) fn check_generation(&self, stage: &Stage<'_>) -> Result<()> {
+        self.check_window(stage, || Ok(()), || Ok(()))
+    }
+
+    pub(super) fn check_window(
+        &self,
+        stage: &Stage<'_>,
+        request: impl Fn() -> Result<()>,
+        target: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        complete_checkpoint(
+            request,
+            || self.check_stopped(stage),
+            &self.storage,
+            || source_storage(stage),
+            || {
+                stage.check()?;
+                self.check_inputs()
+            },
+            target,
+        )
+    }
+
+    fn check_stopped(&self, stage: &Stage<'_>) -> Result<()> {
         stage.check()?;
         self.check_inputs()?;
         self.global.check_catalog(&self.execution, &self.export)?;
@@ -275,11 +298,10 @@ impl Source {
             &json!({"backend":stage.backend,"run_dir":stage.run}),
             self.runtime_source.as_ref(),
         )?;
-        if generation != self.frozen.generation || source_storage(stage)? != self.storage {
+        if generation != self.frozen.generation {
             return Err("当前源停止证据或已登记的源存储代次不同于原复制来源".into());
         }
-        stage.check()?;
-        self.check_inputs()
+        Ok(())
     }
 
     pub(super) fn complete_source_window(&self) -> Result<()> {
@@ -316,6 +338,24 @@ fn resume_runtime_source(
     Ok(None)
 }
 
+pub(super) fn complete_checkpoint(
+    request: impl Fn() -> Result<()>,
+    stopped: impl FnOnce() -> Result<()>,
+    expected: &Option<Value>,
+    storage: impl FnOnce() -> Result<Option<Value>>,
+    source_after: impl FnOnce() -> Result<()>,
+    target: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    request()?;
+    stopped()?;
+    if storage()? != *expected {
+        return Err("当前源停止证据或已登记的源存储代次不同于原复制来源".into());
+    }
+    source_after()?;
+    target()?;
+    request()
+}
+
 fn source_storage(stage: &Stage<'_>) -> Result<Option<Value>> {
     select_source_storage(
         stage.backend,
@@ -326,7 +366,7 @@ fn source_storage(stage: &Stage<'_>) -> Result<Option<Value>> {
     )
 }
 
-fn select_source_storage(
+pub(super) fn select_source_storage(
     backend: &Path,
     run: &Path,
     manifest: &Value,
