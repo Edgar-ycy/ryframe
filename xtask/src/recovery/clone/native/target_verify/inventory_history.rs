@@ -100,6 +100,158 @@ impl HeldInventory {
     }
 }
 
+#[cfg(windows)]
+pub(in crate::recovery) struct FreshWindow {
+    storage: std::path::PathBuf,
+    owner: guard::BackupInputs,
+    lost: std::cell::Cell<bool>,
+    proof: std::cell::OnceCell<FreshProof>,
+}
+
+#[cfg(windows)]
+impl FreshWindow {
+    // 外层 Storage 已经核实本进程的占有关系。额外固定原锁及 owner，不能跨释放重取。
+    pub(in crate::recovery) fn open(storage: &Path) -> Result<Self> {
+        let lock = storage.join("run.lock");
+        let owner = guard::BackupInputs::open(storage, [lock.clone()], [lock.join("owner.json")])?;
+        let window = Self {
+            storage: storage.to_owned(),
+            owner,
+            lost: std::cell::Cell::new(false),
+            proof: std::cell::OnceCell::new(),
+        };
+        window.check_owner()?;
+        Ok(window)
+    }
+
+    fn check_owner(&self) -> Result<()> {
+        if self.lost.replace(true) {
+            return Err("原库存保护窗口已失去运行锁，不得重取后继续复用".into());
+        }
+        self.owner.checkpoint()?;
+        crate::recovery::clone::native::lifecycle::lock::ProcessGuard::require_existing_named_held(
+            &self.storage,
+            "run-control.guard",
+        )?;
+        self.lost.set(false);
+        Ok(())
+    }
+
+    pub(in crate::recovery) fn verify(
+        &self,
+        backend: &Path,
+        target: &Path,
+        input: &Value,
+        published: &Value,
+    ) -> Result<()> {
+        self.check_owner()?;
+        if self.proof.get().is_none() {
+            let proof = FreshProof::open(backend, target, input, published)?;
+            self.proof.set(proof).map_err(|_| "独立库存原件重复登记")?;
+        }
+        let proof = self.proof.get().ok_or("独立库存原件缺失")?;
+        if proof.backend.as_os_str() != backend.as_os_str()
+            || proof.target.as_os_str() != target.as_os_str()
+            || proof.input != *input
+            || proof.published != *published
+        {
+            return Err("独立库存与已持有的原目录、请求或已发布核验结果不同".into());
+        }
+        proof.checkpoint()?;
+        self.check_owner()
+    }
+
+    pub(in crate::recovery) fn check_end(&self) -> Result<()> {
+        use super::super::execution::combine;
+        let before = self.check_owner();
+        let full = self.proof.get().map_or(Ok(()), FreshProof::full);
+        combine(combine(before, full), self.check_owner())
+    }
+}
+
+#[cfg(windows)]
+struct FreshProof {
+    backend: std::path::PathBuf,
+    target: std::path::PathBuf,
+    published: Value,
+    input: Value,
+    snapshot: Value,
+    originals: guard::BackupInputs,
+}
+
+#[cfg(windows)]
+impl FreshProof {
+    fn open(backend: &Path, target: &Path, input: &Value, published: &Value) -> Result<Self> {
+        let directory = target.join("inventory");
+        if input["resumed"] != false
+            || input["inventory_directory"] != json!(directory)
+            || common::bound_file(backend, published, "已发布目标核验")?
+                != target.join("verify.json")
+            || common::bound_file(backend, &input["initial"]["receipt"], "目标库存收据")?
+                != directory.join("inventory.json")
+        {
+            return Err(DIAGNOSTICS[0].into());
+        }
+        unfailed(target, false)?;
+        unfailed(&directory, false)?;
+        let snapshot = tree::snapshot(backend, target, false)?;
+        let mut directories = Vec::new();
+        let mut files = Vec::new();
+        for (name, entry) in super::super::resume_observations::file_map(&snapshot)? {
+            let path = target.join(name.replace('/', std::path::MAIN_SEPARATOR_STR));
+            if entry["type"] == "directory" {
+                directories.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+        let originals = guard::BackupInputs::open(target, directories, files)?;
+        let proof = Self {
+            backend: backend.to_owned(),
+            target: target.to_owned(),
+            published: published.clone(),
+            input: input.clone(),
+            snapshot,
+            originals,
+        };
+        proof.full()?;
+        Ok(proof)
+    }
+
+    fn checkpoint(&self) -> Result<()> {
+        self.originals.checkpoint()?;
+        unfailed(&self.target, false)?;
+        unfailed(&self.target.join("inventory"), false)?;
+        tree::check_members(&self.target, &self.snapshot)
+    }
+
+    fn full(&self) -> Result<()> {
+        self.checkpoint()?;
+        let published = common::read_bound(&self.backend, &self.published, "已发布目标核验")?;
+        if published["status"] != "fresh_target_reverified"
+            || published["inventory"] != self.input["initial"]
+        {
+            return Err(DIAGNOSTICS[9].into());
+        }
+        verify(&self.backend, &self.target, &self.input)?;
+        // 首尾按原路径实读，避免外层读取窗口的摘要缓存替代字节复核。
+        for (name, entry) in super::super::resume_observations::file_map(&self.snapshot)? {
+            if entry["type"] == "file" {
+                let path = self
+                    .target
+                    .join(name.replace('/', std::path::MAIN_SEPARATOR_STR));
+                let mut reader = digest::HashingIo::new(fs::File::open(path)?);
+                std::io::copy(&mut reader, &mut std::io::sink())?;
+                let (_, actual) = reader.finish();
+                if entry["bytes"] != actual.bytes || entry["sha256"] != actual.sha256 {
+                    return Err(DIAGNOSTICS[5].into());
+                }
+            }
+        }
+        self.checkpoint()
+    }
+}
+
 fn verify_with(
     backend: &Path,
     target: &Path,

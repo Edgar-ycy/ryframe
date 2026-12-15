@@ -132,6 +132,21 @@ fn project<'a>(
     let [backup_file, sources, arm, fresh, product] = frame.evidence.as_slice() else {
         return Err("参考目标计划必须绑定五项原证据".into());
     };
+    #[cfg(windows)]
+    let inventory = if let Some(projection) = checks.projection {
+        if !matches!(&verification, Verification::Owned(_))
+            || frame.target.is_none()
+            || !matches!(frame.sources, crate::cli::RestoreSources::Candidate(()))
+            || checks.backup.is_none()
+            || checks.candidate.is_none()
+            || checks.source.is_none()
+        {
+            return Err("显式库存复用缺少已占有的候选目标、备份或来源保护".into());
+        }
+        Some(projection.fresh_inventory(backend)?)
+    } else {
+        None
+    };
     let evidence = Verified::load_with_work(
         backend,
         frame.reference,
@@ -145,7 +160,15 @@ fn project<'a>(
     require_readback(frame.target.as_ref(), &value)?;
     frame.check_bindings(&value)?;
     evidence.verify_backup_and_sources(checks)?;
-    frame.verify_fresh_inventory(backend, &evidence.arm.target_request.document.value)?;
+    let request = &evidence.arm.target_request.document.value;
+    #[cfg(windows)]
+    if let Some(window) = inventory {
+        frame.verify_held_inventory(backend, request, window)?;
+    } else {
+        frame.verify_fresh_inventory(backend, request)?;
+    }
+    #[cfg(not(windows))]
+    frame.verify_fresh_inventory(backend, request)?;
     evidence.check()?;
     frame.check()?;
     Ok((evidence, value))

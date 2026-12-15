@@ -25,6 +25,118 @@ fn held_inventory_rejects_changed_input_and_new_initialization_lock() {
 }
 use std::path::PathBuf;
 
+#[cfg(windows)]
+fn explicit_fixture() -> Result<(Fixture, Value)> {
+    let mut f = Fixture::new();
+    f.move_inventory(f.target.join("inventory"));
+    f.payload["inventory_directory"] = json!(f.inventory);
+    let verify = f.target.join("verify.json");
+    json_io::write_new(
+        &verify,
+        &json!({
+            "status":"fresh_target_reverified","inventory":f.payload["initial"]
+        }),
+    )?;
+    let published = common::binding(&verify)?;
+    Ok((f, published))
+}
+
+#[cfg(windows)]
+#[test]
+fn held_fresh_inventory_pins_published_files_and_original_lock() -> Result<()> {
+    use crate::recovery::clone::native::lifecycle::lock::{ProcessGuard, RunLock};
+    let (f, published) = explicit_fixture()?;
+    let storage = f._temporary.path().join("service");
+    fs::create_dir(&storage)?;
+    json_io::write_new(&storage.join("manifest.json"), &json!({"version":1}))?;
+    let guard = ProcessGuard::acquire(&storage)?;
+    assert!(FreshWindow::open(&storage).is_err());
+    let lock = RunLock::claim(&storage)?;
+    let window = FreshWindow::open(&storage)?;
+    let check = || window.verify(&f.backend, &f.target, &f.payload, &published);
+    check()?;
+    check()?;
+    window.check_end()?;
+    let (other, other_published) = explicit_fixture()?;
+    assert!(
+        window
+            .verify(
+                &other.backend,
+                &other.target,
+                &other.payload,
+                &other_published
+            )
+            .is_err()
+    );
+    assert!(
+        window
+            .verify(&f.target, &f.target, &f.payload, &published)
+            .is_err()
+    );
+    assert!(
+        window
+            .verify(&f.backend, &f.target, &f.payload, &other_published)
+            .is_err()
+    );
+    let mut changed = f.payload.clone();
+    changed["request"]["target"]["scope_id"] = json!("foreign");
+    assert!(
+        window
+            .verify(&f.backend, &f.target, &changed, &published)
+            .is_err()
+    );
+    for file in [
+        f.target.join("verify.json"),
+        f.inventory.join("binding-before.json"),
+        f.inventory.join("after-target-shared.json"),
+        f.inventory.join("inventory.json"),
+    ] {
+        assert!(fs::write(file, "changed").is_err());
+    }
+    assert!(fs::rename(&f.inventory, f.target.join("other")).is_err());
+    assert!(lock.release().is_err());
+    assert!(RunLock::claim(&storage).is_err());
+    check()?;
+    drop(guard);
+    assert!(check().is_err());
+    let _replacement = ProcessGuard::acquire_existing(&storage)?;
+    assert!(check().is_err());
+    assert!(window.check_end().is_err());
+    drop(window);
+    lock.release()?;
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn held_fresh_inventory_rejects_rebinding_failures_and_added_members() -> Result<()> {
+    let (f, published) = explicit_fixture()?;
+    let open = |value: &Value| FreshProof::open(&f.backend, &f.target, value, &published);
+    let held = open(&f.payload)?;
+    let mut wrong = f.payload.clone();
+    wrong["resumed"] = json!(true);
+    assert!(open(&wrong).is_err());
+    assert!(open(&Fixture::new().payload).is_err());
+    for path in [
+        f.target.join("failure.json"),
+        f.target.join("initialize.lock"),
+        f.inventory.join("failure.json"),
+        f.inventory.join("initialize.lock"),
+        f.inventory.join("unexpected.json"),
+        f.target.join("extra"),
+    ] {
+        fs::File::create_new(&path)?;
+        assert!(held.checkpoint().is_err());
+        assert!(held.full().is_err());
+        fs::remove_file(path)?;
+    }
+    held.full()?;
+    drop(held);
+    fs::write(f.inventory.join("before-target-shared.json"), b"changed")?;
+    assert!(open(&f.payload).is_err());
+    Ok(())
+}
+
 struct Fixture {
     _temporary: tempfile::TempDir,
     backend: PathBuf,

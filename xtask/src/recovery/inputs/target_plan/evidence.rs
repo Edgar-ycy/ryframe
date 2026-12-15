@@ -151,19 +151,35 @@ impl<'a> Frame<'a> {
         backend: &Path,
         request: &Value,
     ) -> Result<()> {
+        let (parent, input) = self.fresh_inventory_input(request)?;
+        inventory_history::verify(backend, parent, &input)?;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub(super) fn verify_held_inventory(
+        &self,
+        backend: &Path,
+        request: &Value,
+        window: &inventory_history::FreshWindow,
+    ) -> Result<()> {
+        let (parent, input) = self.fresh_inventory_input(request)?;
+        let verify = fresh_evidence(&self.evidence)?;
+        window.verify(backend, parent, &input, &document::binding(verify))
+    }
+
+    fn fresh_inventory_input(&self, request: &Value) -> Result<(&Path, Value)> {
         let verify = fresh_evidence(&self.evidence)?;
         let parent = verify.path.parent().ok_or("目标 verify 缺少父目录")?;
-        inventory_history::verify(
-            backend,
+        Ok((
             parent,
-            &json!({
+            json!({
                 "initial":verify.value["inventory"],
                 "request":request,
                 "resumed":false,
                 "inventory_directory":parent.join("inventory"),
             }),
-        )?;
-        Ok(())
+        ))
     }
 }
 

@@ -1,5 +1,6 @@
 //! 维护构建只在已持有的同一发布树、协调树及独立恢复锁内复用。
 use super::{Result, Value, held::HeldMaintenance};
+use crate::recovery::clone::native::target_verify::evidence_protocol::inventory_history::FreshWindow;
 use crate::recovery::inputs::target::TargetRequest;
 use crate::recovery::{
     clone::native::{source, target_verify::published::held_tree::HeldTree},
@@ -13,6 +14,7 @@ pub(in crate::recovery) struct Projection {
     coordinator: HeldSourceRoot,
     build: HeldMaintenance,
     target_tree: std::cell::OnceCell<HeldTree>,
+    fresh: Option<FreshWindow>,
 }
 
 impl Projection {
@@ -33,13 +35,14 @@ impl Projection {
             coordinator,
             build,
             target_tree: std::cell::OnceCell::new(),
+            fresh: None,
         };
         value.verify_root()?;
         Ok(value)
     }
 
     pub(in crate::recovery) fn hold_prepare(
-        self,
+        mut self,
         initialized: &Value,
         request: &Value,
         storage: &crate::recovery::clone::native::cache::handoff::locks::Storage,
@@ -52,11 +55,21 @@ impl Projection {
         }
         let target = original.parent().ok_or("独立恢复缺少初始化目录")?;
         let tree = HeldTree::open_with_prepare(&self.root, target, request, &storage.directory)?;
+        self.fresh = Some(FreshWindow::open(&storage.directory)?);
         storage.check()?;
         self.target_tree
             .set(tree)
             .map_err(|_| "独立恢复初始化树重复登记")?;
         Ok(self)
+    }
+
+    pub(in crate::recovery) fn fresh_inventory(&self, backend: &Path) -> Result<&FreshWindow> {
+        if backend.as_os_str() != self.root.as_os_str() || self.target_tree.get().is_none() {
+            return Err("库存复用要求同一协调根和已持有的初始化树".into());
+        }
+        self.fresh
+            .as_ref()
+            .ok_or_else(|| "独立恢复缺少原目标运行锁保护".into())
     }
 
     pub(super) fn tree(&self, backend: &Path, target: &Path) -> Result<&HeldTree> {
@@ -107,6 +120,11 @@ impl Projection {
             .target_tree
             .get()
             .map_or(Ok(()), |tree| tree.check_end(&self.root));
+        let inventory = self.fresh.as_ref().map_or(Ok(()), FreshWindow::check_end);
+        let tree = match (tree, inventory) {
+            (Err(a), Err(b)) => Err(format!("初始化树终检失败：{a}；显式库存终检失败：{b}").into()),
+            (result, Ok(())) | (Ok(()), result) => result,
+        };
         let checked = match (self.build.check_end(), tree) {
             (Err(a), Err(b)) => Err(format!("维护构建终检失败：{a}；初始化树终检失败：{b}").into()),
             (result, Ok(())) | (Ok(()), result) => result,
