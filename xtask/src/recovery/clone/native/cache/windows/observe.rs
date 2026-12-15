@@ -371,18 +371,36 @@ impl Registered {
     }
 
     fn check_running(&self) -> Result<()> {
+        self.check_processes(false)
+    }
+
+    fn check_processes(&self, paired: bool) -> Result<()> {
         if self.exited {
             return Err("Windows Redis 已有退出收据，不能证明当前存活".into());
         }
-        self.launch
-            .check_supervisor(&self.runtime["supervisor"])
-            .map_err(observation_error("Windows Redis 监督器身份和参数核对失败"))?;
+        let supervisor = &self.runtime["supervisor"];
         let identity = &self.runtime["process"];
         let request = &self.launch.request;
         let executable = document::text(&request["tool"]["path"], "Windows Redis 工具路径")?;
         let port = u16::try_from(request["port"].as_u64().ok_or("Redis 端口无效")?)?;
-        exact_arguments(identity, executable, &["redis.conf"])
-            .map_err(observation_error("Windows Redis 进程身份和参数核对失败"))?;
+        if paired {
+            let [controller, service] = process::paired_arguments(supervisor, identity).map_err(
+                observation_error("Windows Redis 监督器与服务完整参数读取失败"),
+            )?;
+            super::compare_arguments(
+                supervisor,
+                document::text(&self.launch.coordinator["path"], "Windows Redis 监督器映像")?,
+                &self.launch.arguments()?,
+                &controller,
+            )?;
+            super::compare_arguments(identity, executable, &["redis.conf"], &service)?;
+        } else {
+            self.launch
+                .check_supervisor(supervisor)
+                .map_err(observation_error("Windows Redis 监督器身份和参数核对失败"))?;
+            exact_arguments(identity, executable, &["redis.conf"])
+                .map_err(observation_error("Windows Redis 进程身份和参数核对失败"))?;
+        }
         if !process::loopback_listener(identity, port)
             .map_err(observation_error("Windows Redis 回环监听身份核对失败"))?
         {
@@ -392,12 +410,16 @@ impl Registered {
     }
 
     fn observe_running(&self) -> Result<Value> {
-        self.check_running()?;
+        self.observe_with_arguments(false)
+    }
+
+    fn observe_with_arguments(&self, paired: bool) -> Result<Value> {
+        self.check_processes(paired)?;
         let identity = &self.runtime["process"];
         let request = &self.launch.request;
         let observed = facts::bounded_windows(&self.launch.backend, request, identity)
             .map_err(observation_error("Windows Redis 认证事实子进程核对失败"))?;
-        self.check_running()?;
+        self.check_processes(paired)?;
         facts::check(
             request,
             identity,

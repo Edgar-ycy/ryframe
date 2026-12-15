@@ -16,6 +16,31 @@ pub(crate) fn arguments(pid: u32) -> Result<Vec<String>> {
 }
 
 #[cfg(windows)]
+pub(crate) fn paired_arguments(pids: [u32; 2]) -> Result<[Vec<String>; 2]> {
+    paired_arguments_with(pids, |query| {
+        connect()?.raw_query(query).map_err(|_| QUERY_ERROR.into())
+    })
+}
+
+#[cfg(windows)]
+fn paired_arguments_with(
+    [first, second]: [u32; 2],
+    query: impl FnOnce(String) -> Result<Vec<ArgumentRow>>,
+) -> Result<[Vec<String>; 2]> {
+    if first < 2 || second < 2 || first == second {
+        return Err("进程参数联合观察必须指定两个不同的有效 PID".into());
+    }
+    let rows = query(format!("{} OR ProcessId={second}", argument_query(first)))?;
+    let (left, right) = rows.into_iter().partition(|row| row.pid == first);
+    let decode = |pid, rows| -> Result<Vec<String>> {
+        checked_arguments(pid, rows)?
+            .filter(|args| args.first().is_some_and(|program| !program.is_empty()))
+            .ok_or_else(|| "进程参数不可读，不能用空参数放行".into())
+    };
+    Ok([decode(first, left)?, decode(second, right)?])
+}
+
+#[cfg(windows)]
 fn observe_arguments(pid: u32) -> Result<Option<Vec<String>>> {
     let rows = connect()?
         .raw_query(argument_query(pid))
@@ -133,6 +158,113 @@ pub(crate) fn windows_argv(line: &str) -> Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn paired_arguments_use_one_query_and_restore_the_registered_order() {
+        use super::{ArgumentRow, paired_arguments_with};
+
+        let actual = paired_arguments_with([37, 12], |query| {
+            assert_eq!(
+                query,
+                "SELECT ProcessId,CommandLine FROM Win32_Process WHERE ProcessId=37 OR ProcessId=12"
+            );
+            Ok(vec![
+                ArgumentRow {
+                    pid: 12,
+                    command: Some("redis.exe redis.conf".into()),
+                },
+                ArgumentRow {
+                    pid: 37,
+                    command: Some(r#""D:\中文 目录\tool.exe" supervise """#.into()),
+                },
+            ])
+        })
+        .unwrap();
+        assert_eq!(actual[0], [r"D:\中文 目录\tool.exe", "supervise", ""]);
+        assert_eq!(actual[1], ["redis.exe", "redis.conf"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn paired_arguments_reject_invalid_or_ambiguous_rows_without_disclosing_commands() {
+        use super::{ArgumentRow, paired_arguments_with};
+
+        for pids in [[0, 12], [37, 1], [12, 12]] {
+            assert!(paired_arguments_with(pids, |_| panic!("无效 PID 不得查询")).is_err());
+        }
+        let row = |pid| ArgumentRow {
+            pid,
+            command: Some("tool.exe private-argument".into()),
+        };
+        for rows in [
+            vec![],
+            vec![row(37)],
+            vec![row(12), row(12)],
+            vec![row(37), row(37), row(12)],
+            vec![row(37), row(12), row(48)],
+            vec![row(37), row(48)],
+            vec![row(48), row(12)],
+            vec![
+                row(37),
+                ArgumentRow {
+                    pid: 12,
+                    command: None,
+                },
+            ],
+            vec![
+                ArgumentRow {
+                    pid: 37,
+                    command: Some(String::new()),
+                },
+                row(12),
+            ],
+            vec![
+                row(37),
+                ArgumentRow {
+                    pid: 12,
+                    command: Some("private-argument\0".into()),
+                },
+            ],
+        ] {
+            let error = paired_arguments_with([37, 12], |_| Ok(rows)).unwrap_err();
+            assert!(!error.to_string().contains("private-argument"));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn paired_arguments_match_two_live_independent_observations() -> crate::Result<()> {
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("git")
+            .args(["hash-object", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let observed = (|| -> crate::Result<()> {
+            let ids = [std::process::id(), child.id()];
+            let clock = std::time::Instant::now();
+            let expected = [super::arguments(ids[0])?, super::arguments(ids[1])?];
+            let separate = clock.elapsed();
+            let clock = std::time::Instant::now();
+            let paired = super::paired_arguments(ids)?;
+            eprintln!(
+                "separate_ms={} paired_ms={}",
+                separate.as_millis(),
+                clock.elapsed().as_millis()
+            );
+            if expected != paired {
+                return Err("联合观察进程参数与单独观察不符".into());
+            }
+            Ok(())
+        })();
+        drop(child.stdin.take());
+        if !child.wait()?.success() {
+            return Err("进程参数观察夹具未正常退出".into());
+        }
+        observed
+    }
+
     #[test]
     fn windows_arguments_keep_empty_unicode_space_quotes_and_backslashes() {
         use super::windows_argv;

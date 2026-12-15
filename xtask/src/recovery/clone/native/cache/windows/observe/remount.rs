@@ -437,17 +437,21 @@ impl SuccessorWindow {
             return Err("后继运行身份不一致".into());
         }
         let value = Self(Registered::open(backend, Some(&request), &runtime)?);
+        value.0.check_terminal()?;
+        value.0.observe_running()?;
         value.check()?;
         Ok(value)
     }
     pub(in crate::recovery) fn check(&self) -> Result<()> {
         self.0.check_terminal()?;
-        self.0.observe_running()?;
+        self.0.observe_with_arguments(true)?;
         Ok(())
     }
     pub(in crate::recovery) fn finish(&self) -> Result<()> {
-        self.0
-            .finish(self.0.check_evidence().and_then(|()| self.check()))
+        self.0.finish(self.0.check_evidence().and_then(|()| {
+            self.0.check_terminal()?;
+            self.0.observe_running().map(|_| ())
+        }))
     }
 }
 

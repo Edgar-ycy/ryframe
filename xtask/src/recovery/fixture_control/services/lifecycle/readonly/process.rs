@@ -11,6 +11,20 @@ pub(crate) fn arguments(identity: &Value) -> Result<Vec<String>> {
     Ok(result)
 }
 
+#[cfg(windows)]
+pub(in crate::recovery) fn paired_arguments(
+    first: &Value,
+    second: &Value,
+) -> Result<[Vec<String>; 2]> {
+    let pids = [pid(first)?, pid(second)?];
+    require(first)?;
+    require(second)?;
+    let arguments = crate::process::windows_command_line::paired_arguments(pids)?;
+    require(first)?;
+    require(second)?;
+    Ok(arguments)
+}
+
 pub(crate) fn require(identity: &Value) -> Result<()> {
     if common::process_identity(pid(identity)?)?.as_ref() != Some(identity) {
         return Err("登记进程已退出或内核创建身份变化".into());
