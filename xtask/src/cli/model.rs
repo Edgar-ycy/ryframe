@@ -301,6 +301,7 @@ pub(crate) struct RustGateOptions {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ConsumerContractOptions {
     pub(crate) frontend_ref: Option<String>,
+    pub(crate) target_dir: Option<PathBuf>,
     pub(crate) backend_head: Option<String>,
     pub(crate) backend_repository: Option<String>,
     pub(crate) candidate_openapi: Option<PathBuf>,

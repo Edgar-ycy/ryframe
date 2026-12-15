@@ -194,6 +194,7 @@ fn parses_check_task_graph_and_internal_groups() {
     let candidate = std::env::current_dir()
         .unwrap()
         .join("candidate-openapi.json");
+    let target = std::env::current_dir().unwrap().join("consumer target");
     assert_eq!(
         parse_command(&[
             "check",
@@ -207,6 +208,8 @@ fn parses_check_task_graph_and_internal_groups() {
             "owner/backend",
             "--candidate-openapi",
             candidate.to_str().unwrap(),
+            "--target-dir",
+            target.to_str().unwrap(),
         ])
         .unwrap(),
         Command::Check(CheckCommand::Ci(CiCommand::ConsumerContract(
@@ -215,6 +218,7 @@ fn parses_check_task_graph_and_internal_groups() {
                 backend_head: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned()),
                 backend_repository: Some("owner/backend".to_owned()),
                 candidate_openapi: Some(candidate),
+                target_dir: Some(target),
             }
         )))
     );
@@ -233,6 +237,40 @@ fn parses_check_task_graph_and_internal_groups() {
     assert!(
         parse_command(&["check", "recovery", "inputs", "reference", "--side", "base",]).is_err()
     );
+}
+
+#[test]
+fn consumer_contract_target_root_is_independent_of_source_options() {
+    let root = if cfg!(windows) {
+        r"E:\consumer"
+    } else {
+        "/consumer"
+    };
+    let parse =
+        |args: &[&str]| parse_command(&[&["check", "ci", "consumer-contract"], args].concat());
+    assert_eq!(
+        parse(&["--target-dir", root]).unwrap(),
+        Command::Check(CheckCommand::Ci(CiCommand::ConsumerContract(
+            crate::cli::ConsumerContractOptions {
+                target_dir: Some(root.into()),
+                ..Default::default()
+            }
+        )))
+    );
+    for args in [
+        ["--target-dir"].as_slice(),
+        ["--target-dir", "relative"].as_slice(),
+        ["--target-dir", root, "--target-dir", root].as_slice(),
+        [
+            "--target-dir",
+            root,
+            "--backend-repository",
+            "owner/backend",
+        ]
+        .as_slice(),
+    ] {
+        assert!(parse(args).is_err(), "{args:?}");
+    }
 }
 
 #[test]

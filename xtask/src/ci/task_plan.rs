@@ -287,11 +287,12 @@ fn execution_context(
     match command {
         CiCommand::Preflight(options) => context.base_sha = options.base_sha.clone(),
         CiCommand::ResourceGate(options) => context.base_sha = options.base_sha.clone(),
+        CiCommand::ConsumerContract(options) => {
+            context.targets = ci_target_policy_from(options.target_dir.as_deref());
+        }
         CiCommand::RustGate(options) => {
             context.test_jobs = options.test_jobs;
-            if let Some(target) = options.target_dir.as_deref() {
-                context.targets = ci_target_policy_from(Some(target));
-            }
+            context.targets = ci_target_policy_from(options.target_dir.as_deref());
             if job_budget.is_none()
                 && let Some(jobs) = options.jobs
             {

@@ -66,9 +66,20 @@ pub(super) fn parse_ci(args: &[String]) -> Result<CiCommand, CliError> {
                 .map(CiCommand::Security)
         }
         _ => Err(CliError::new(
-            "用法：cargo xtask check ci <plan|preflight|rust-gate|resource-gate|integration|consumer-contract|frontend-source|required|extended-required|security>；正式消费契约使用 consumer-contract [--frontend-ref <SHA>] [--backend-head <SHA> --backend-repository <owner/repo> --candidate-openapi <绝对文件>]；前端来源使用 frontend-source --event-name <事件> [--event <绝对文件>] [--base-sha <SHA>] [--prefer-marker] [--candidate-openapi <绝对文件>] [--release-ref <ref>] [--fallback-main-on-invalid-base]；安全门禁使用 security source、security report <cyclonedx|trivy> 或 security deployment <source|image>；资源门禁回放由 Rust 执行：resource-gate replay --manifest <文件> --work-dir <.local-tests/resource-gate-replay 内目录> --report <同一目录内新文件> [--activation-gate]",
+            "用法：cargo xtask check ci <plan|preflight|rust-gate|resource-gate|integration|consumer-contract|frontend-source|required|extended-required|security>；正式消费契约使用 consumer-contract [--frontend-ref <SHA>] [--target-dir <绝对目录>] [--backend-head <SHA> --backend-repository <owner/repo> --candidate-openapi <绝对文件>]；前端来源使用 frontend-source --event-name <事件> [--event <绝对文件>] [--base-sha <SHA>] [--prefer-marker] [--candidate-openapi <绝对文件>] [--release-ref <ref>] [--fallback-main-on-invalid-base]；安全门禁使用 security source、security report <cyclonedx|trivy> 或 security deployment <source|image>；资源门禁回放由 Rust 执行：resource-gate replay --manifest <文件> --work-dir <.local-tests/resource-gate-replay 内目录> --report <同一目录内新文件> [--activation-gate]",
         )),
     }
+}
+
+fn set_target_dir(slot: &mut Option<PathBuf>, value: Option<&String>) -> Result<(), CliError> {
+    let path = PathBuf::from(required_argument(value, "--target-dir")?);
+    if !path.is_absolute() {
+        return Err(CliError::new("--target-dir 必须是绝对目录"));
+    }
+    if slot.replace(path).is_some() {
+        return Err(CliError::new("--target-dir 不能重复"));
+    }
+    Ok(())
 }
 
 fn parse_rust_gate(args: &[String]) -> Result<RustGateOptions, CliError> {
@@ -113,13 +124,7 @@ fn parse_rust_gate(args: &[String]) -> Result<RustGateOptions, CliError> {
                 index += 2;
             }
             "--target-dir" => {
-                let path = PathBuf::from(required_argument(args.get(index + 1), "--target-dir")?);
-                if !path.is_absolute() {
-                    return Err(CliError::new("--target-dir 必须是绝对目录"));
-                }
-                if options.target_dir.replace(path).is_some() {
-                    return Err(CliError::new("--target-dir 不能重复"));
-                }
+                set_target_dir(&mut options.target_dir, args.get(index + 1))?;
                 index += 2;
             }
             "--plan" => {
@@ -155,6 +160,11 @@ fn parse_consumer_contract(args: &[String]) -> Result<ConsumerContractOptions, C
             "--frontend-ref" => (&mut options.frontend_ref, "--frontend-ref"),
             "--backend-head" => (&mut options.backend_head, "--backend-head"),
             "--backend-repository" => (&mut options.backend_repository, "--backend-repository"),
+            "--target-dir" => {
+                set_target_dir(&mut options.target_dir, args.get(index + 1))?;
+                index += 2;
+                continue;
+            }
             "--candidate-openapi" => {
                 let value = required_argument(args.get(index + 1), "--candidate-openapi")?;
                 if options
