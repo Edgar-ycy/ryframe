@@ -687,6 +687,24 @@ fn output_preserves_failed_measurement_but_never_accepts_changed_configuration()
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    }
+    #[cfg(windows)]
+    let original = {
+        let original = path.with_extension("original");
+        fs::rename(&path, &original).unwrap();
+        fs::write(&path, b"before").unwrap();
+        crate::windows_acl::tests::live::icacls(&path, &["/grant".into(), "*S-1-1-0:R".into()]);
+        let acl = crate::windows_acl::read(&path).unwrap();
+        let value = acl.monitoring_value();
+        assert!(value["entries"].as_array().unwrap().iter().any(|ace| {
+            ace["type"] == 0 && ace["sid"] == "S-1-1-0" && ace["rights"].as_u64().unwrap() & 1 != 0
+        }));
+        assert!(acl.verify_mysql(false).is_err());
+        original
+    };
+    #[cfg(any(unix, windows))]
+    {
+        assert_eq!(fs::read(&path).unwrap(), b"before");
         assert_eq!(
             configuration::read_private(&path).unwrap_err().category,
             "runtime_configuration_permissions"
@@ -703,8 +721,18 @@ fn output_preserves_failed_measurement_but_never_accepts_changed_configuration()
             "runtime_configuration_permissions"
         );
         assert!(!input.output.exists());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     }
+    #[cfg(windows)]
+    {
+        fs::remove_file(&path).unwrap();
+        fs::rename(original, &path).unwrap();
+    }
+    assert_eq!(configuration::read_private(&path).unwrap(), b"before");
     fs::write(&path, b"after").unwrap();
     assert_eq!(
         publish(

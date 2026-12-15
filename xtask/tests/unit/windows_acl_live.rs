@@ -10,7 +10,7 @@ use crate::{
     windows_acl::{self, native},
 };
 
-fn icacls(path: &Path, arguments: &[String]) {
+pub(crate) fn icacls(path: &Path, arguments: &[String]) {
     let mut command = Command::new(native::system_directory().unwrap().join("icacls.exe"));
     command
         .arg(path)

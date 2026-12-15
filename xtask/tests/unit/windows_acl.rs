@@ -124,4 +124,4 @@ fn sid_authority_is_big_endian_and_subauthorities_are_little_endian() {
 
 #[cfg(windows)]
 #[path = "windows_acl_live.rs"]
-mod live;
+pub(crate) mod live;

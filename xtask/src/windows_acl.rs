@@ -72,4 +72,4 @@ impl Descriptor {
 
 #[cfg(test)]
 #[path = "../tests/unit/windows_acl.rs"]
-mod tests;
+pub(crate) mod tests;
