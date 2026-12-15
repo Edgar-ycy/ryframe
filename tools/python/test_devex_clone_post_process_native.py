@@ -92,9 +92,6 @@ class NativeProducerTests(unittest.TestCase):
                 )
                 for kind in (
                     "identity-apply",
-                    "quota-plan",
-                    "quota-apply",
-                    "quota-reconcile",
                     "department-plan",
                     "department-apply",
                     "department-reconcile",
@@ -108,6 +105,26 @@ class NativeProducerTests(unittest.TestCase):
             for kind, command in commands.items():
                 if not kind.startswith("identity-"):
                     self.assertEqual(command[1], "__identity-bridge")
+
+        run = self.root / "run"
+        output = self.root / "output"
+        plan = {"path": str(self.root / "plan.json"), "sha256": "a" * 64}
+        request = {"identity_tool": self.binding, "identity_plan": plan}
+        for mode in ("plan", "apply", "reconcile"):
+            kind = "quota-" + mode
+            with self.subTest(kind=kind):
+                self.assertEqual(
+                    process.KINDS[kind], "xtask/src/data/performance_identities/clone_bridge.rs"
+                )
+                self.assertEqual(process.PHASES[kind], ("seed-runtime", {"quotas-" + mode}))
+                command = process.producer_command(self.root, request, run, 4, kind, output)
+                self.assertEqual(command, [
+                    str(self.tool), "__identity-bridge", "--run-dir", str(run),
+                    "--attempt", "4", "--quota-mode", mode,
+                    "--identity-plan", plan["path"], "--identity-plan-sha256", "a" * 64,
+                ])
+        with self.subTest(kind="arbitrary-http"), self.assertRaises(ValueError):
+            process.producer_command(self.root, request, run, 4, "arbitrary-http", output)
 
 
 if __name__ == "__main__":

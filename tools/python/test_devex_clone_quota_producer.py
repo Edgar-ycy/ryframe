@@ -1,35 +1,13 @@
-"""配额 bridge 的固定参数与原 post 会话初始化兼容职责，不执行 HTTP。"""
+"""配额 bridge 的 post 会话初始化和种子登记约束，不执行 HTTP。"""
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 from devex_clone_post_actions import Bridge
-from devex_clone_post_process import KINDS, PHASES, producer_command
 
 
 class QuotaProducerContractTests(unittest.TestCase):
-    def setUp(self):
-        from rate_limit_tool import tool_binding, verified_tool
-        selected = tool_binding()
-        self.assertIsNotNone(selected, "必须显式绑定本次编译的原生工具")
-        with verified_tool(selected) as executable:
-            self.native = {'path': executable, 'sha256': selected['sha256']}
-
-    def test_quota_kinds_bind_only_seed_modes_identity_plan_and_sha(self):
-        root = Path(__file__).resolve().parents[2]
-        request = {'identity_tool': self.native,
-                   'identity_plan': {'path': str(root / 'plan.json'), 'sha256': 'a' * 64}}
-        for mode in ('plan', 'apply', 'reconcile'):
-            kind = 'quota-' + mode
-            self.assertEqual(KINDS[kind], 'xtask/src/data/performance_identities/clone_bridge.rs')
-            self.assertEqual(PHASES[kind], ('seed-runtime', {'quotas-' + mode}))
-            argv = producer_command(root, request, root / 'run', 4, kind, root / 'output')
-            self.assertEqual(argv[2:], ['--run-dir', str(root / 'run'), '--attempt', '4', '--quota-mode', mode,
-                '--identity-plan', request['identity_plan']['path'], '--identity-plan-sha256', 'a' * 64])
-        with self.assertRaises(ValueError):
-            producer_command(root, request, root / 'run', 4, 'arbitrary-http', root / 'output')
-
     def test_bridge_post_request_is_only_initialization_and_seed_registration_stays_exact(self):
         root = Path.cwd()
         seed = {'identity_plan': {'path': 'fixed'}}
