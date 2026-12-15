@@ -122,12 +122,106 @@ fn projects_complete_images_by_logical_database_key_and_preserves_original_owner
 }
 
 #[test]
+fn omitted_migration_ledgers_keep_target_digests_but_backup_points_and_projections_restore() {
+    let mut fixture = Fixture::new();
+    for (index, (_, kind, _)) in TARGET_DATABASES.into_iter().enumerate() {
+        let image =
+            &mut fixture.initialized["inventory"]["observations"][format!("target_{index}")];
+        let backup = fixture.manifest["databases"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["database"] == format!("source_{index}"))
+            .unwrap();
+        let rows = backup["tables"].as_array_mut().unwrap();
+        rows.retain(|row| row["table"] != "seaql_tenant_data_migrations");
+        let mut add = |name: &str, group: &str| {
+            image["all_tables"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(name));
+            image[group][name] = json!({"rows":1,"sha256":"a".repeat(64)});
+        };
+        add("ryframe_business_migration", "preserved");
+        if kind == "combined" {
+            add("seaql_migrations", "preserved");
+            add("sys_tenant_data_backup_point", "preserved");
+            rows.push(table("sys_tenant_data_backup_point", 3, "b"));
+        }
+        for name in [
+            "biz_data_scope_owner",
+            "biz_data_scope_dept",
+            "biz_data_scope_projection",
+        ] {
+            add(name, "tables");
+            rows.push(table(name, 4, "c"));
+        }
+    }
+    let (before, after) = fixture.project().unwrap();
+    for (name, original) in before["databases"].as_object().unwrap() {
+        let mut expected = original["preserved"].clone();
+        if name == "target_0" {
+            expected["sys_tenant_data_backup_point"] = json!({"rows":3,"sha256":"b".repeat(64)});
+        }
+        assert_eq!(after["databases"][name]["preserved"], expected);
+    }
+    let mut combined = before["databases"]["target_0"].clone();
+    let backup = fixture.manifest["databases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "combined")
+        .unwrap();
+    for name in [
+        "sys_tenant_data_backup_point",
+        "biz_data_scope_owner",
+        "biz_data_scope_dept",
+        "biz_data_scope_projection",
+    ] {
+        let mut missing = backup.clone();
+        missing["tables"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|row| row["table"] != name);
+        assert!(project_tables(&mut combined, &missing).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn rejects_missing_ledger_outside_preserved_or_wrong_kind_and_unknown_backup_tables() {
+    let mut image = database(1, "tenant");
+    let mut backup = json!({"kind":"tenant","tables":[table("sys_post", 1, "b")]});
+    let ledger = "seaql_tenant_data_migrations";
+    let original = image["preserved"]
+        .as_object_mut()
+        .unwrap()
+        .remove(ledger)
+        .unwrap();
+    image["tables"][ledger] = original;
+    assert!(project_tables(&mut image, &backup).is_err());
+
+    let mut image = database(1, "tenant");
+    image["all_tables"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("seaql_migrations"));
+    image["preserved"]["seaql_migrations"] = json!({"rows":1,"sha256":"d".repeat(64)});
+    assert!(project_tables(&mut image, &backup).is_err());
+
+    backup["tables"]
+        .as_array_mut()
+        .unwrap()
+        .push(table("unknown", 1, "e"));
+    assert!(project_tables(&mut database(1, "tenant"), &backup).is_err());
+}
+
+#[test]
 fn rejects_missing_table_wrong_schema_and_mismatched_physical_database() {
     let mut missing = Fixture::new();
     missing.manifest["databases"][0]["tables"]
         .as_array_mut()
         .unwrap()
-        .pop();
+        .retain(|row| row["table"] != "sys_post");
     assert!(
         missing
             .project()

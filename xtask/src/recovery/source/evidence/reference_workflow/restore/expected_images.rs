@@ -141,10 +141,19 @@ fn project_tables(image: &mut Value, database: &Value) -> Result<()> {
             return Err("备份数据库包含重复表".into());
         }
     }
-    if !restored.keys().copied().eq(names
-        .into_iter()
-        .filter(|name| !EXCLUDED_TABLES.contains(name)))
-    {
+    // 仅缺席且由目标保留的对应迁移账本沿用前像，旧备份实际携带的账本仍须投影。
+    let required = names.into_iter().filter(|&name| {
+        if EXCLUDED_TABLES.contains(&name) {
+            return false;
+        }
+        let migration_ledger = match name {
+            "ryframe_business_migration" | "seaql_tenant_data_migrations" => true,
+            "seaql_migrations" => database["kind"] == "combined",
+            _ => false,
+        };
+        !migration_ledger || !preserved.contains_key(name) || restored.contains_key(name)
+    });
+    if !restored.keys().copied().eq(required) {
         return Err("正式备份必须覆盖目标全部非保留表".into());
     }
     for field in ["tables", "preserved"] {
