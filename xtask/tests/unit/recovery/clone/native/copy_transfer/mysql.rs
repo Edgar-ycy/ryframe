@@ -130,6 +130,7 @@ struct Mock<'a> {
     fixture: &'a Fixture,
     observed: RefCell<Vec<CommandSpec>>,
     exit: Option<i32>,
+    timed_out: bool,
 }
 
 impl<'a> Mock<'a> {
@@ -138,6 +139,7 @@ impl<'a> Mock<'a> {
             fixture,
             observed: RefCell::new(Vec::new()),
             exit,
+            timed_out: false,
         }
     }
 }
@@ -152,7 +154,14 @@ impl Transport for Mock<'_> {
         assert_eq!(before["status"], "pending");
         assert!(before["returncode"].is_null());
         self.observed.borrow_mut().push(spec);
-        let code = self.exit.ok_or("模拟错误：fixture-private 和原始 SQL")?;
+        if self.timed_out {
+            return Err(Box::new(CommandTimeout::for_test(
+                "fixture-private INSERT INTO",
+            )));
+        }
+        let code = self
+            .exit
+            .ok_or("模拟普通错误：TimeoutExpired fixture-private 和原始 SQL")?;
         let mut stderr = PRIVATE_VALUES.join(" ").into_bytes();
         stderr.push(b'\n');
         stderr.extend_from_slice(SQL);
@@ -302,13 +311,15 @@ fn artifact_and_target_validation_fail_before_invocation_or_command_receipt() {
 
 #[test]
 fn failures_keep_the_raw_exit_status_or_unknown_without_retrying() {
-    for (exit, failed_checkpoint, error) in [
-        (Some(3), false, "CommandFailed"),
-        (None, false, "CommandError"),
-        (Some(0), true, "CheckpointFailed"),
+    for (exit, timed_out, failed_checkpoint, error) in [
+        (Some(3), false, false, "CommandFailed"),
+        (None, false, false, "CommandError"),
+        (None, true, false, "TimeoutExpired"),
+        (Some(0), false, true, "CheckpointFailed"),
     ] {
         let fixture = Fixture::new();
-        let mock = Mock::new(&fixture, exit);
+        let mut mock = Mock::new(&fixture, exit);
+        mock.timed_out = timed_out;
         let check = || {
             if failed_checkpoint && !mock.observed.borrow().is_empty() {
                 Err("模拟变化：fixture-private".into())
@@ -323,7 +334,7 @@ fn failures_keep_the_raw_exit_status_or_unknown_without_retrying() {
         assert_eq!(receipt["target_key"], "shared-control");
         assert_eq!(receipt["target_database"], "target_control");
         assert_eq!(receipt["artifact"], fixture.item["artifact"]);
-        assert_eq!(receipt["returncode"], json!(exit));
+        assert_eq!(receipt.get("returncode"), Some(&json!(exit)));
         assert_eq!(receipt["status"], "unknown");
         assert_eq!(receipt["error_type"], error);
         assert_eq!(receipt["remote_write_may_have_occurred"], true);

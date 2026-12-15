@@ -172,32 +172,6 @@ class FactoryTests(unittest.TestCase):
         self.assertFalse((self.target / "initialize.lock").exists())
         self.assertEqual(json.loads((self.output / "result.json").read_text(encoding="utf-8")), result)
 
-    def test_command_failure_saves_redacted_diagnostic_without_sql_stdin(self):
-        self.case.runner.failure = "commit-response-lost"
-        with self.assertRaises(subprocess.TimeoutExpired):
-            self.execute()
-        logs = [json.loads(path.read_text(encoding="utf-8")) for path in self.output.glob("command-*.json")]
-        self.assertTrue(any(log["error_type"] == "TimeoutExpired" for log in logs))
-        self.assertTrue(all("input" not in log for log in logs))
-        self.assertFalse((self.output / "result.json").exists())
-
-    def test_failure_log_redacts_actual_credentials_and_omits_sql_body(self):
-        def denied(command, **kwargs):
-            raise subprocess.CalledProcessError(254, command, stderr=b"fixture-secret fixture-access file-only-auth")
-
-        session = factory.CloneSession(self.backend, self.export_binding, self.initialized,
-            self.environments["source"], self.environments["target"], self.output, denied)
-        session.exported, session.target_request, session.source_request = self.exported, self.target_request, self.source_request
-        session.bind_credentials()
-        with session.environment.use("target"), self.assertRaises(subprocess.CalledProcessError):
-            session.command(["fixture"], input=b"private SQL body")
-        raw = next(self.output.glob("command-*.json")).read_text(encoding="utf-8")
-        self.assertNotIn("fixture-secret", raw)
-        self.assertNotIn("fixture-access", raw)
-        self.assertNotIn("file-only-auth", raw)
-        self.assertNotIn("private SQL body", raw)
-        self.assertIn("[REDACTED]", raw)
-
     def test_process_command_probe_never_records_unknown_raw_output(self):
         def unknown_process(command, **kwargs):
             raise subprocess.CalledProcessError(7, command, output=b'"unexpected-process --private=unknown-credential"',

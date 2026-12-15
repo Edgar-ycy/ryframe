@@ -69,6 +69,16 @@ pub(crate) struct CommandTimeout {
 impl CommandTimeout {
     pub(crate) const RECEIPT_KIND: &str = "TimeoutExpired";
 
+    #[cfg(test)]
+    pub(in crate::recovery::clone::native) fn for_test(label: &str) -> Self {
+        Self {
+            label: label.into(),
+            timeout: Duration::from_secs(1),
+            stderr_path: None,
+            stop: Ok(()),
+        }
+    }
+
     pub(crate) fn tree_reclaimed(&self) -> bool {
         cfg!(any(windows, unix)) && self.stop.is_ok()
     }

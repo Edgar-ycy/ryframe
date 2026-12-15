@@ -414,6 +414,18 @@ fn lost_database_commit_is_reconciled_and_not_dispatched_again_on_resume() {
     assert_eq!(failure["phase"], "transfer");
     assert_eq!(failure["status"], "needs_reconciliation");
     assert_eq!(failure["automatic_retry"], false);
+    let pending = inspect(
+        &fixture.backend,
+        &ledger,
+        prepared.record["plan_sha256"].as_str().unwrap(),
+        prepared.record["generation_sha256"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pending["status"], "needs_reconciliation");
+    assert_eq!(pending["steps"].as_object().unwrap().len(), 1);
+    assert_eq!(pending["steps"][first]["phase"], "unknown");
+    assert!(!result_path.try_exists().unwrap());
+    assert_eq!(completion_count(&ledger), 0);
     let check = |mode| {
         check_continuation(
             &fixture.backend,

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::super::{
     catalog, digest,
-    export::transport::{CommandOutput, CommandSpec, StdoutTarget, Transport},
+    export::transport::{CommandOutput, CommandSpec, CommandTimeout, StdoutTarget, Transport},
     input::digest_shape,
     json as document,
     resources::common,
@@ -165,8 +165,12 @@ fn record_exit(
     receipt["remote_write_may_have_occurred"] = json!(attempted);
     receipt["error_type"] = json!(if !attempted {
         Some("CheckpointFailed")
-    } else if outcome.is_err() {
-        Some("CommandError")
+    } else if let Err(error) = outcome {
+        Some(if error.is::<CommandTimeout>() {
+            CommandTimeout::RECEIPT_KIND
+        } else {
+            "CommandError"
+        })
     } else if exit.is_some_and(|status| !status.success()) {
         Some("CommandFailed")
     } else if !passed {
