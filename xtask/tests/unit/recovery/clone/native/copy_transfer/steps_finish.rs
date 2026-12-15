@@ -140,7 +140,15 @@ pub(super) fn run_published_copy(
     mode: Mode,
     io: &mut FixtureIo,
 ) -> Result<(Value, Value)> {
-    run_published_copy_after_steps(fixture, prepared, plan, mode, io, |_| Ok(()))
+    run_published_copy_after_steps(fixture, prepared, plan, mode, io, |_| {
+        Ok(LedgerRelease::Released)
+    })
+}
+
+enum LedgerRelease {
+    Released,
+    #[cfg(windows)]
+    Retained,
 }
 
 fn run_published_copy_after_steps(
@@ -149,12 +157,13 @@ fn run_published_copy_after_steps(
     plan: &Plan<'_>,
     mode: Mode,
     io: &mut FixtureIo,
-    after_steps: impl FnOnce(&Owner) -> Result<()>,
+    after_steps: impl FnOnce(&Owner) -> Result<LedgerRelease>,
 ) -> Result<(Value, Value)> {
     let target_lock = fixture.backend.join(".local-tests/target/initialize.lock");
     let ledger_lock = fixture.copy.join("ledger/clone.lock");
     let attempt = Attempt::new(mode, &fixture.copy);
     let mut published = None;
+    let mut expected = LedgerRelease::Released;
     let transfer = fixture.run_with_publication(
         mode,
         |session, owner| {
@@ -163,7 +172,7 @@ fn run_published_copy_after_steps(
                 assert!(lock.is_dir());
             }
             let outcome = run(plan, session, mode, io)?;
-            after_steps(owner)?;
+            expected = after_steps(owner)?;
             Ok(outcome)
         },
         |(outcome, ledger)| {
@@ -181,7 +190,11 @@ fn run_published_copy_after_steps(
     );
     if transfer.is_err() {
         assert!(!target_lock.try_exists()?);
-        assert!(!ledger_lock.try_exists()?);
+        match expected {
+            LedgerRelease::Released => assert!(!ledger_lock.try_exists()?),
+            #[cfg(windows)]
+            LedgerRelease::Retained => assert!(ledger_lock.join("owner.json").is_file()),
+        }
     }
     let (_, ledger) = attempt.failure(
         &fixture.backend,
@@ -196,6 +209,75 @@ fn run_published_copy_after_steps(
 #[test]
 fn finished_copy_cannot_publish_data_success_after_ledger_receipt_failure() {
     let fixture = Fixture::new();
+    let ledger = fixture.copy.join("ledger");
+    let original_receipt = b"original conflicting receipt\n";
+    let mut conflict = None;
+    failed_publication(&fixture, "receipt_write", |owner| {
+        let path = ledger.join(format!("complete-{}.json", owner.session_id()));
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?
+            .write_all(original_receipt)?;
+        conflict = Some(path);
+        Ok(LedgerRelease::Released)
+    });
+
+    assert_eq!(fs::read(conflict.unwrap()).unwrap(), original_receipt);
+    assert_eq!(completion_count(&ledger), 1);
+    assert!(!ledger.join("clone.lock").try_exists().unwrap());
+}
+
+#[cfg(windows)]
+#[test]
+fn failed_ledger_lock_removal_preserves_owner_and_records_fault_without_completion() {
+    use crate::recovery::clone::native::resources::common;
+    use winsafe::{self as w, co, prelude::*};
+
+    let fixture = Fixture::new();
+    let ledger = fixture.copy.join("ledger");
+    let lock = ledger.join("clone.lock");
+    let owner_path = lock.join("owner.json");
+    let mut directory = None;
+    let mut original = None;
+    let mut completion = None;
+    failed_publication(&fixture, "lock_release", |owner| {
+        assert_eq!(owner.lock_path(Role::Ledger), lock.as_path());
+        original = Some((
+            fs::read(&owner_path)?,
+            common::device_inode_for(&lock, &fs::symlink_metadata(&lock)?)?,
+        ));
+        completion = Some(ledger.join(format!("complete-{}.json", owner.session_id())));
+        let (held, _) = w::HFILE::CreateFile(
+            &common::windows_path(&lock)?,
+            co::GENERIC::READ,
+            Some(co::FILE_SHARE::READ | co::FILE_SHARE::WRITE),
+            None,
+            co::DISPOSITION::OPEN_EXISTING,
+            co::FILE_ATTRIBUTE::NORMAL,
+            Some(co::FILE_FLAG::BACKUP_SEMANTICS | co::FILE_FLAG::OPEN_REPARSE_POINT),
+            None,
+            None,
+        )?;
+        directory = Some(held);
+        Ok(LedgerRelease::Retained)
+    });
+    drop(directory);
+    let (owner_bytes, identity) = original.unwrap();
+    assert_eq!(fs::read(&owner_path).unwrap(), owner_bytes);
+    assert_eq!(
+        common::device_inode_for(&lock, &fs::symlink_metadata(&lock).unwrap()).unwrap(),
+        identity
+    );
+    assert!(!completion.unwrap().try_exists().unwrap());
+    assert_eq!(completion_count(&ledger), 0);
+}
+
+fn failed_publication(
+    fixture: &Fixture,
+    stage: &str,
+    after_steps: impl FnOnce(&Owner) -> Result<LedgerRelease>,
+) {
     let mut declaration = four_database_declaration(1);
     declaration["pending_target_actions"] = json!([]);
     let prepared = Prepared::from_test_session(&fixture.copy, declaration).unwrap();
@@ -208,22 +290,8 @@ fn finished_copy_cannot_publish_data_success_after_ledger_receipt_failure() {
         plan.objects[0].id.clone(),
     ];
     let ledger = fixture.copy.join("ledger");
-    let original_receipt = b"original conflicting receipt\n";
-    let mut conflict = None;
-    run_published_copy_after_steps(&fixture, &prepared, &plan, Mode::New, &mut io, |owner| {
-        let path = ledger.join(format!("complete-{}.json", owner.session_id()));
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?
-            .write_all(original_receipt)?;
-        conflict = Some(path);
-        Ok(())
-    })
-    .unwrap_err();
-
-    assert_eq!(fs::read(conflict.unwrap()).unwrap(), original_receipt);
-    assert_eq!(completion_count(&ledger), 1);
+    run_published_copy_after_steps(fixture, &prepared, &plan, Mode::New, &mut io, after_steps)
+        .unwrap_err();
     assert_eq!(io.writes, expected_writes);
     assert_eq!(io.complete_checks, 1);
     let saved = inspect(
@@ -252,12 +320,11 @@ fn finished_copy_cannot_publish_data_success_after_ledger_receipt_failure() {
         .map(|line| serde_json::from_str::<Value>(line).unwrap());
     assert_eq!(
         events.next().unwrap()["event"],
-        json!({"type":"fault","stage":"receipt_write"})
+        json!({"type":"fault","stage":stage})
     );
     let closed = &events.next().unwrap()["event"];
     assert_eq!(closed["type"], "closed");
     assert_eq!(closed["outcome"], "publishing");
-    assert!(!ledger.join("clone.lock").try_exists().unwrap());
     assert!(
         !fixture
             .backend
