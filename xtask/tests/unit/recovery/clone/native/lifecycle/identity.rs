@@ -186,11 +186,29 @@ fn linux_identity_uses_original_handle_when_exe_disappears_before_reaping() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn linux_identity_accepts_esrch_only_after_original_pidfd_confirms_exit() {
+    let (mut child, input) = held_child();
+    let pid = child.id();
+    let target = Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
+    let observed_child = pidfd_open(target, PidfdFlags::empty()).unwrap();
+    let observed = linux_process_with_image(pid, |_| {
+        assert!(!linux_exited(&observed_child, Duration::ZERO).unwrap());
+        drop(input);
+        assert!(child.wait().unwrap().success());
+        assert!(linux_exited(&observed_child, Duration::ZERO).unwrap());
+        Err(io::Error::from(rustix::io::Errno::SRCH))
+    });
+    assert!(observed.unwrap().is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn linux_identity_preserves_image_errors_while_original_process_is_live() {
     let (mut child, input) = held_child();
     let pid = child.id();
     for errno in [
         rustix::io::Errno::NOENT,
+        rustix::io::Errno::SRCH,
         rustix::io::Errno::ACCESS,
         rustix::io::Errno::IO,
     ] {

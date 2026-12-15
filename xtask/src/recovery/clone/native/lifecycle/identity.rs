@@ -293,8 +293,10 @@ fn linux_process_with_image(
 
 #[cfg(target_os = "linux")]
 fn linux_read_failure(fd: &OwnedFd, error: io::Error) -> Result<Option<Value>> {
-    if error.kind() == io::ErrorKind::NotFound {
-        // 内核可能先撤下 exe，再使同一 pidfd 可读。
+    if error.kind() == io::ErrorKind::NotFound
+        || error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
+    {
+        // 进程退出期间读取 /proc 可能返回 ENOENT 或 ESRCH，仍须由原 pidfd 确认退出。
         match linux_exited(fd, Duration::from_millis(20)) {
             Ok(true) => return Ok(None),
             Ok(false) => {}
