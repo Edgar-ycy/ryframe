@@ -91,6 +91,35 @@ fn quota_observation_accepts_one_request_and_never_a_write_protocol() {
 }
 
 #[test]
+fn quota_plan_requires_a_single_bound_request_and_explicit_write() {
+    let fixture = Fixture::new();
+    let request = fixture.file("quota-plan.json");
+    let path = request.to_str().unwrap();
+    let parse = |tail: &[&str]| {
+        let mut args = arguments(&["data", "performance-identities", "quota-plan"]);
+        args.extend(arguments(tail));
+        parse_command(&args)
+    };
+    let expected = PerformanceIdentitiesCommand::QuotaPlan {
+        request: request.clone(),
+    };
+    assert!(private_invocation_at(&expected, &root_dir()).is_err());
+    assert_eq!(
+        parse(&["--request", path, "--write"]).unwrap(),
+        Command::Data(DataCommand::PerformanceIdentities(expected))
+    );
+    for tail in [
+        vec!["--request", path],
+        vec!["--request", "relative", "--write"],
+        vec!["--request", path, "--write", "--write"],
+        vec!["--request", path, "--request", path, "--write"],
+        vec!["--request", path, "--apply"],
+    ] {
+        assert!(parse(&tail).is_err());
+    }
+}
+
+#[test]
 fn parses_three_explicit_write_operations_with_absolute_local_paths() {
     let fixture = Fixture::new();
     let environment = fixture.file("性能 environment.json");

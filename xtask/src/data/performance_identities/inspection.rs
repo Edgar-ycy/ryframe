@@ -164,6 +164,12 @@ fn inspect_with_admin(
                 ))
                 .map_err(|_| "独立测量副本系统管理员只读查询失败")?;
             match_admin(&users, id, &environment["system_admin"])?;
+            let conflicts = control
+                .query(&pending_identity_sql(schema, array(&plan["groups"])?)?)
+                .map_err(|_| "独立测量身份冲突只读查询失败")?;
+            if conflicts.as_slice() != [json!({"roles":0,"users":0})] {
+                return Err("独立测量身份角色或用户名已出现，拒绝采集新配额计划".into());
+            }
         }
         let mut rows = Vec::new();
         for group in array(&plan["groups"])? {
@@ -215,6 +221,29 @@ fn inspect_with_admin(
         directory,
     ))
 }
+fn pending_identity_sql(schema: &str, groups: &[Value]) -> Result<String> {
+    let literal = |value: &str| format!("CONVERT(X'{}' USING utf8mb4)", hex::encode(value));
+    let mut roles = Vec::new();
+    let mut users = Vec::new();
+    for group in groups {
+        let tenant = literal(text(group, "tenant_id")?);
+        roles.push(format!("({tenant},{})", literal(text(group, "role_code")?)));
+        for user in array(&group["users"])? {
+            users.push(format!("({tenant},{})", literal(text(user, "username")?)));
+        }
+    }
+    if roles.len() != 11 || users.len() != 200 {
+        return Err("独立测量身份必须覆盖 11 组角色及 200 个用户名".into());
+    }
+    Ok(format!(
+        "SELECT JSON_OBJECT(
+        'roles',(SELECT COUNT(*) FROM `{schema}`.sys_role WHERE (tenant_id,code) IN ({})),
+        'users',(SELECT COUNT(*) FROM `{schema}`.sys_user WHERE (tenant_id,username) IN ({})))",
+        roles.join(","),
+        users.join(",")
+    ))
+}
+
 fn match_admin(users: &[Value], id: i64, admin: &Value) -> Result<()> {
     let [row] = users else {
         return Err("测量副本系统管理员缺失或重复".into());
@@ -397,6 +426,29 @@ pub(super) fn quota(row: &Value, group: &Value, environment: &Value, phase: &str
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn measurement_conflicts_require_every_role_and_username() {
+    let mut groups = (0..=10)
+        .map(|i| {
+            json!({"tenant_id":format!("tenant-{i}"),"role_code":"dv-fixture",
+       "users":vec![json!({"username":"fixture-user"});if i==0{100}else{10}]})
+        })
+        .collect::<Vec<_>>();
+    let query = pending_identity_sql("fixture", &groups).unwrap();
+    assert_eq!(
+        query.matches(hex::encode("dv-fixture").as_str()).count(),
+        11
+    );
+    assert_eq!(
+        query.matches(hex::encode("fixture-user").as_str()).count(),
+        200
+    );
+    assert!(!query.contains("del_flag"));
+    groups[5]["users"].as_array_mut().unwrap().pop();
+    assert!(pending_identity_sql("fixture", &groups).is_err());
 }
 
 #[cfg(test)]

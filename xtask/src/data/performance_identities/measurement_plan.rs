@@ -34,7 +34,7 @@ pub(super) fn request(root: &Path, path: &Path) -> Result<Value> {
     Ok(observed)
 }
 
-fn decode(value: &Value) -> Result<(&Path, &Path)> {
+pub(super) fn decode(value: &Value) -> Result<(&Path, &Path)> {
     use crate::local_test_path::{
         LocalTestPathKind, validate_absolute_path, validate_local_test_path,
     };
@@ -107,7 +107,7 @@ fn observe(
     )
 }
 
-fn project(targets: &[Value], rows: &Value) -> Result<Vec<Value>> {
+pub(super) fn project(targets: &[Value], rows: &Value) -> Result<Vec<Value>> {
     let rows = plan::array(rows)?;
     if rows.len() != 11 || targets.len() != rows.len() {
         return Err("配额 SQL 观察必须覆盖全部十一组".into());

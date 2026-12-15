@@ -154,6 +154,24 @@ Full Resource Workspace 门禁在同一次 Cargo 编译中准备 `resource_works
 
 DevEx 在每个样本前后使用当前原生 xtask 可执行文件核对运行来源。维护者运行配置的 `bindings.provenance` 包含 `runtime_receipt`、`target_plan`、`runtime_registration`、`runtime_launch` 和 `environment_document`。前四份收据分别登记精确路径、字节数和 SHA-256。环境说明使用被测后端仓库 `.local-tests/devex` 中的绝对路径，摘要登记在 `contract.environment_sha256`。核验读取原运行代次、进程身份、来源、构建输入和登记端点，不修改运行状态。在维护者配置中，`bindings.metrics_urls.api` 填写已登记 API 就绪端点同源的 `/api/v1/monitor/metrics` 完整 URL，`bindings.metrics_urls.worker` 填写已登记 Worker 就绪端点同源的 `/metrics` 完整 URL。每个阶段仍有 180 秒超时、4 MiB 响应上限，并保存脱敏收据。 任务性能样本的 `.local-tests/devex/runtime.json` 中，`bindings.job_timings` 只包含 `control`、`server_uuid` 和 `mysql_client`，不再配置 Python 采集器。`control` 明确登记隔离回环控制库的 `host`、整数 `port`、`database`、`username`、明文 `password`、`tls_mode`；`mysql_client` 是客户端二进制的绝对路径。控制器自动向内部采集入口传递当前原生产物绑定，在样本目录保存 `native-tool-before.json` 与 `native-tool-after.json`；不要手动指定或临时编译另一个采集器。采集会同时核对服务器 UUID、scope 和 ownership，完成观察复用只读连接并为每轮建立新快照，最终耗时使用全部持久化尝试的排队和执行时间。警告输出不会使有效查询失败；退出、超时、响应不完整或归属变化都不能成为成功样本，诊断保留固定分类并隐藏凭据和原始 SQL 输出。 凭据仅经后端 `.local-tests` 下的会话独占 MySQL option file 传递，启动前核验私有权限，客户端完全退出后删除；首参数固定为 `--defaults-extra-file=<绝对路径>`。子进程清空项目与凭据环境，仅保留必要的操作系统环境；不读取 `MYSQL_PWD`、`password_env` 或 CI 容器环境协议，CI 同样连接显式主机端口。凭据包含 NUL、无法安全编码的字符，或文件权限、写入、清理失败时均拒绝成功。 DevEx HTTP 工作负载结束后在样本目录保存 `http-requests.jsonl`，记录 `scenario`、`worker`、会话内自 1 起的 `sequence`、`operation`、`status`、`duration_ms` 与 `request_id`。时长从节流通过后计到响应读取与解码结束或请求失败。无响应时 `status` 为空值，只有响应头中唯一、规范的小写 UUIDv7 才写入 `request_id`，其余为空值。原工作流汇总继续见 `cycles.jsonl` 和 `session-events.jsonl`。`runtime-jobs` 的每个成功样本都须为每项任务提供排队和执行耗时的 P95，汇总及比较时缺少任一项均拒绝通过。 只有单侧 50 或 100 并发的正式样本允许包含已核实的业务限流。报告按场景分别列出失败周期、HTTP 429 和确认在处理器前被限流的周期。同周期已有写入、身份或采集异常、证据缺失、任一场景无完成周期时仍停止采样。预热、首页、10 并发和配对测量保持零失败要求。 单侧运行正常完成时，暖场须先有一次成功预热，冷场不预热，随后按序核齐请求的全部样本并逐条对照驱动原件。中断后仍可生成部分诊断汇总。
 
+### 独立测量副本的配额前像
+
+仅供框架维护验收使用。设置 `APP_ENV=test`，在同一独立测量副本、同一恢复代次上完成以下两步，再开始准备性能身份。普通开发无需创建验收目录。两份请求均使用当前工具工作树 `.local-tests` 下的绝对文件路径，计划请求和身份私有配置须由当前用户独占。
+
+```text
+cargo xtask data performance-identities quota-observe --request <absolute-observation-request.json>
+```
+
+观察请求包含 `format_version`（1）、协调根 `driver`、测量身份计划 `identity_plan`、原计划根 `original_root` 和提供导入余量的原计划 `reserve_plan`。两份计划分别绑定各自根下的原件。此命令只读查询 SQL，不登录业务 API。保留成功输出的完整 JSON 原件。逐组确认身份计划的 `system_max_users` 或对应的 `tenant_max_users` 与观察结果的 `proposed_max_users` 一致。若据此调整了身份计划，须为新计划另存观察请求和对应结果，保留旧件。
+
+```text
+cargo xtask data performance-identities quota-plan --request <absolute-plan-request.json> --write
+```
+
+计划请求仅含 `format_version`（1）、上一步请求的绑定 `observation_request`、对应完整结果的绑定 `observation` 和协调根下预选的身份账本绝对路径 `identity_state`。所有文件绑定均含 `path`、`bytes` 和 `sha256`。后续身份 `apply` 和 `verify` 的 `--state-dir` 必须与预选路径一致，三者共用按目标范围取得的独占锁。身份已开始、账本不符或已有采集目录时停止。
+
+`--write` 用于登录、关闭会话和保存采集证据。工具核对原系统管理员及权限，读取系统租户和十个普通租户的详情与用量，关闭会话并对照同代 SQL 前像、原导入余量和分配。计划保留全部租户，仅为容量不足的租户列出拟增加的用户上限。确认会话关闭和锁释放后才发布 `sealed.json`。全程零配额 PUT，`write_authorized` 为 `false`，封口不授予配额写入权限。失败时保留请求、意图、会话记录及已生成的候选，先核对现场，禁止覆盖、自动重放或采用未封口候选。
+
 ### 恢复核验耗时
 
 框架维护者可在原有的 `cargo xtask check recovery runtime status` 或 `cargo xtask check recovery restore` 命令上附加 `--timings`。默认关闭。启用后，标准错误输出一条仅含固定阶段名称、调用数和耗时的 JSON 记录，标准输出和正式收据保持原格式。累计时间包含嵌套阶段，独占时间扣除已计入的子阶段。使用墙钟时间核对整个命令的实际耗时，避免把累计值相加作为总耗时。正式演练仍以已登记的起止时间计算 RTO。

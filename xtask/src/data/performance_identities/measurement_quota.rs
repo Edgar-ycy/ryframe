@@ -89,7 +89,6 @@ pub(super) fn required_limit(target: &Value, current: &Value, used: &Value) -> R
 }
 
 /// 调用方从原身份计划的受验绑定取得导入余量，按身份组顺序提供详情和用量。
-#[cfg(test)]
 pub(super) fn actions(
     identity: &Value,
     observations: &[Value],
@@ -230,6 +229,45 @@ mod tests {
         assert!(actions(&changed, &rows, HEADROOM).is_err());
         plan["environment"]["quota"]["tenant_max_users"]["tenant-02"] = json!(975);
         assert!(actions(&plan, &rows, HEADROOM).is_err());
+    }
+
+    #[test]
+    fn api_capture_requires_exact_sql_counts_and_limits() {
+        use super::super::{measurement_capture::exact_actions, measurement_plan::project};
+        let (mut identity, rows) = fixture();
+        identity["environment"]["quota"]["system_max_users"] = json!(101);
+        identity["environment"]["quota"]["tenant_max_users"] = json!(971);
+        let targets = targets(&identity).unwrap();
+        let tenants = targets
+            .iter()
+            .enumerate()
+            .map(|(i, target)| {
+                json!({"slot":target["slot"],
+            "tenant":{"status":"enabled","tenant_id":target["tenant_id"],"users":1,"roles":1,
+            "max_roles":10,"max_users":if i==0 {100}else{20}}})
+            })
+            .collect::<Vec<_>>();
+        let sql = json!({"observations":project(&targets,&json!(tenants)).unwrap(),
+            "reserve":{"import_headroom_per_tenant":HEADROOM}});
+        let observations = json!(rows);
+        assert_eq!(
+            exact_actions(&identity, &sql, &observations).unwrap().len(),
+            11
+        );
+        for key in [
+            "users",
+            "roles",
+            "current_max_users",
+            "max_roles",
+            "proposed_max_users",
+            "slot",
+        ] {
+            let mut invalid = sql.clone();
+            invalid["observations"][6][key] = json!(123);
+            assert!(exact_actions(&identity, &invalid, &observations).is_err());
+        }
+        identity["environment"]["quota"]["tenant_max_users"] = json!(972);
+        assert!(exact_actions(&identity, &sql, &observations).is_err());
     }
 
     #[test]

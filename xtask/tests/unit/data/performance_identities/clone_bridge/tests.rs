@@ -122,6 +122,79 @@ impl IdentitySession for FakeSession {
 mod conversation_tests;
 
 #[test]
+fn measurement_collect_only_reads_and_requires_authorization_and_close() {
+    runtime().block_on(async {
+        let plan = plan();
+        let identity = system_identity(&plan);
+        for case in ["ok", "subject", "permission", "logout", "read"] {
+            let mut auth = authorization(&identity, case != "permission", &[]);
+            auth["code"] = json!(200);
+            if case == "subject" {
+                auth["data"]["user"]["id"] = json!("55");
+            }
+            let before = json!({"code":200,"data":{"tenant_id":"system","max_users":10,
+                "max_roles":10,"max_storage_mb":512,"max_requests_per_min":600}});
+            let observed = Rc::new(RefCell::new(Observed {
+                fail_close: case == "logout",
+                ..Default::default()
+            }));
+            let mut context = FakeContext {
+                scripts: VecDeque::from([script(
+                    identity.clone(),
+                    [
+                        ("get_auth_context", vec![auth]),
+                        ("get_platform_tenants_by_tenant_id", vec![before]),
+                        (
+                            "get_platform_tenants_by_tenant_id_usage",
+                            if case == "read" {
+                                vec![]
+                            } else {
+                                vec![json!({"code":200,"data":{}})]
+                            },
+                        ),
+                    ],
+                    Value::Null,
+                )]),
+                observed: observed.clone(),
+            };
+            let mut closed = false;
+            let result = quota::collect(
+                &mut context,
+                &plan,
+                &identity["subject_id"],
+                &[json!({"tenant_id":"system"})],
+                &mut closed,
+            )
+            .await;
+            assert_eq!(result.is_ok(), case == "ok");
+            assert_eq!(closed, case != "logout");
+            assert_eq!(observed.borrow().closed, 1);
+            let seen = observed.borrow();
+            let operations = seen
+                .requests
+                .iter()
+                .map(|item| item["operation"].as_str().unwrap())
+                .collect::<Vec<_>>();
+            if matches!(case, "subject" | "permission") {
+                assert_eq!(operations, ["get_auth_context"]);
+            } else {
+                assert_eq!(
+                    operations,
+                    [
+                        "get_auth_context",
+                        "get_platform_tenants_by_tenant_id",
+                        "get_platform_tenants_by_tenant_id_usage"
+                    ]
+                );
+            }
+            if let Ok(output) = result {
+                assert!(output["authorization"].get("username").is_none());
+            }
+        }
+    });
+}
+
+#[test]
 fn quota_controller_keeps_full_before_image_rotates_token_and_blocks_replay() {
     runtime().block_on(async {
         let plan = plan();

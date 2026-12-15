@@ -38,6 +38,8 @@ mod execution;
 mod inspection;
 #[path = "performance_identities/ledger.rs"]
 mod ledger;
+#[path = "performance_identities/measurement_capture.rs"]
+mod measurement_capture;
 #[path = "performance_identities/measurement_plan.rs"]
 pub(crate) mod measurement_plan;
 #[path = "performance_identities/measurement_quota.rs"]
@@ -167,6 +169,11 @@ pub(crate) struct PrivateIdentityInvocation {
 
 pub(super) fn run(command: &PerformanceIdentitiesCommand) -> Result<()> {
     let root = root_dir();
+    if let PerformanceIdentitiesCommand::QuotaPlan { request } = command {
+        let result = measurement_capture::capture(&root, request)?;
+        println!("{}", serde_json::to_string(&result)?);
+        return Ok(());
+    }
     if let PerformanceIdentitiesCommand::QuotaObserve { request } = command {
         let result = measurement_plan::request(&root, request)?;
         println!("{}", serde_json::to_string(&result)?);
@@ -188,6 +195,7 @@ pub(super) fn run(command: &PerformanceIdentitiesCommand) -> Result<()> {
         PerformanceIdentitiesCommand::Apply { plan, state_dir } => (plan, state_dir),
         PerformanceIdentitiesCommand::Verify { plan, state_dir } => (plan, state_dir),
         PerformanceIdentitiesCommand::Plan { .. }
+        | PerformanceIdentitiesCommand::QuotaPlan { .. }
         | PerformanceIdentitiesCommand::QuotaObserve { .. } => unreachable!("计划与只读观察已返回"),
     };
     let summary = execute_at(
@@ -234,15 +242,28 @@ fn execute_at(
         .enable_all()
         .build()?;
     checkpoint("before-execute")?;
-    let result = runtime.block_on(execution::execute(
-        &prepared,
-        state_dir,
-        mode,
-        owner,
-        &mut context,
-        checkpoint,
-    ));
-    let value = result?;
+    let mut run = || {
+        runtime.block_on(execution::execute(
+            &prepared,
+            state_dir,
+            mode,
+            owner,
+            &mut context,
+            checkpoint,
+        ))
+    };
+    let value = if prepared["environment"]["runtime"]
+        .get("restore_receipt")
+        .is_some()
+    {
+        measurement_capture::locked(&root, &prepared, state_dir, |directory| {
+            measurement_capture::check_publication(&root, directory)?;
+            run()
+        })?
+        .0
+    } else {
+        run()?
+    };
     checkpoint("after-execute")?;
     Ok(value)
 }
@@ -252,8 +273,9 @@ pub(crate) fn private_invocation_at(
     root: &Path,
 ) -> Result<PrivateIdentityInvocation> {
     let protocol = match command {
-        PerformanceIdentitiesCommand::QuotaObserve { .. } => {
-            return Err("只读配额观察不接受私有写入协议".into());
+        PerformanceIdentitiesCommand::QuotaPlan { .. }
+        | PerformanceIdentitiesCommand::QuotaObserve { .. } => {
+            return Err("测量配额命令不接受私有写入协议".into());
         }
         PerformanceIdentitiesCommand::Plan {
             environment,

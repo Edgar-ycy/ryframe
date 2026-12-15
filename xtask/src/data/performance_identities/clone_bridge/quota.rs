@@ -220,6 +220,63 @@ impl Controller {
     }
 }
 
+/// 只开放固定详情和用量查询，不将可写控制器交给测量计划。
+pub(in crate::data::performance_identities) async fn collect(
+    context: &mut dyn Context,
+    plan: &Value,
+    subject: &Value,
+    targets: &[Value],
+    closed: &mut bool,
+) -> Result<Value> {
+    *closed = false;
+    let mut identity = plan["environment"]["system_admin"].clone();
+    identity
+        .as_object_mut()
+        .ok_or("缺少测量管理员")?
+        .insert("subject_id".into(), subject.clone());
+    validate_identity(plan, &identity)?;
+    let mut session = context.session(&identity).await?;
+    let result = async {
+        session.login().await?;
+        let auth = session
+            .request(&json!({"operation":"get_auth_context"}))
+            .await?;
+        crate::recovery::clone::native::seed::capacity::model::data(&auth)?;
+        let mut authorization = model::authorization(
+            &auth,
+            &identity,
+            &["tenant:list", "tenant:edit", "tenant:usage:list"],
+            true,
+        )?;
+        authorization
+            .as_object_mut()
+            .ok_or("缺少测量授权")?
+            .remove("username");
+        let mut rows = Vec::new();
+        for entry in targets {
+            let path = json!({"tenant_id":entry["tenant_id"]});
+            let tenant = session
+                .request(&json!({"operation":"get_platform_tenants_by_tenant_id","path":path}))
+                .await?;
+            validate_before(&tenant, model::text(entry, "tenant_id")?)?;
+            let usage = session
+                .request(
+                    &json!({"operation":"get_platform_tenants_by_tenant_id_usage","path":path}),
+                )
+                .await?;
+            rows.push(json!({"tenant":tenant,"usage":usage}));
+        }
+        Ok(json!({"authorization":authorization,"rows":rows}))
+    }
+    .await;
+    session
+        .close()
+        .await
+        .map_err(|_| "测量管理员退出或采集窗口关闭未确认")?;
+    *closed = true;
+    result
+}
+
 fn validate_before(response: &Value, tenant: &str) -> Result<()> {
     let data = &response["data"];
     if data["tenant_id"] != tenant
