@@ -118,8 +118,8 @@ fn load_service(backend: &Path, run: &Path, prepared: &Prepared, side: &str) -> 
         return Err("fresh-target 请求必须绑定本审阅计划的唯一服务账本".into());
     }
     let service = Service::load(backend, run, &prepared.review_path)?;
-    if side == "seed" {
-        require_seed_bootstrap(
+    if side == request_review::Kind::read(&prepared.review)?.service_side() {
+        require_service_bootstrap(
             backend,
             &prepared.binding,
             &service.context["sources"]["bootstrap"],
@@ -128,14 +128,14 @@ fn load_service(backend: &Path, run: &Path, prepared: &Prepared, side: &str) -> 
     Ok(service)
 }
 
-fn require_seed_bootstrap(backend: &Path, selected: &Value, recorded: &Value) -> Result<()> {
-    let recorded_path = common::bound_file(backend, recorded, "原 seed 私有环境")?;
-    let selected_path = Path::new(document::text(&selected["path"], "seed 私有环境路径")?);
+fn require_service_bootstrap(backend: &Path, selected: &Value, recorded: &Value) -> Result<()> {
+    let recorded_path = common::bound_file(backend, recorded, "首代服务私有环境")?;
+    let selected_path = Path::new(document::text(&selected["path"], "服务私有环境路径")?);
     if !same_local_test_file(backend, selected_path, &recorded_path)?
         || selected["bytes"] != recorded["bytes"]
         || selected["sha256"] != recorded["sha256"]
     {
-        return Err("seed 请求必须使用启动首代服务的同一私有环境".into());
+        return Err("服务所属侧请求必须使用启动首代服务的同一私有环境".into());
     }
     Ok(())
 }
@@ -353,21 +353,24 @@ impl Service {
     fn load(backend: &Path, run: &Path, review: &Path) -> Result<Self> {
         let manifest = file_binding(&run.join("manifest.json"), "服务清单")?;
         let value = common::read_bound(backend, &manifest, "服务清单")?;
-        let seed = common::bound_file(backend, &value["bootstrap"], "原 seed 私有环境")?;
-        let seed = Prepared::load(backend, &seed, "seed")?;
-        if seed.binding != value["bootstrap"]
-            || file_binding(&seed.review_path, "原服务审阅")? != value["review"]
+        let original = common::read_bound(backend, &value["review"], "原服务审阅")?;
+        let side = request_review::Kind::read(&original)?.service_side();
+        let bootstrap = common::bound_file(backend, &value["bootstrap"], "首代服务私有环境")?;
+        let owner = Prepared::load(backend, &bootstrap, side)?;
+        if owner.binding != value["bootstrap"]
+            || owner.review != original
+            || file_binding(&owner.review_path, "原服务审阅")? != value["review"]
         {
-            return Err("首代服务账本未绑定原 seed 私有环境和审阅".into());
+            return Err("首代服务账本未绑定原私有环境和审阅".into());
         }
         let context = query::dispatch(
             backend,
             "service-context",
-            &json!({"review":review,"environment":seed.path}),
+            &json!({"review":review,"environment":owner.path}),
         )?;
         if Path::new(document::text(&context["run"], "服务账本路径")?) != run
             || context["sources"]["manifest"] != manifest
-            || context["sources"]["bootstrap"] != seed.binding
+            || context["sources"]["bootstrap"] != owner.binding
             || context["history"]["closed"] != false
             || !context["history"]["external_recovery"].is_null()
         {
@@ -396,6 +399,7 @@ impl Service {
                 return Err("fresh-target 当前服务投影不属于已登记的重启代次".into());
             }
         }
+        owner.check()?;
         Ok(Self {
             context,
             registered,

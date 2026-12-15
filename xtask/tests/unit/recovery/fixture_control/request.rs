@@ -26,6 +26,10 @@ struct RequestFixture {
 
 impl RequestFixture {
     fn new() -> Self {
+        Self::with_measurement(false)
+    }
+
+    fn with_measurement(measurement: bool) -> Self {
         let sources = Sources::new();
         let publication = sources.publication();
         let execution = PathBuf::from(
@@ -60,6 +64,27 @@ impl RequestFixture {
                 database["connection_file"] = json!(defaults);
             }
         }
+        let owner = if measurement {
+            let future = PathBuf::from(review["future_root"].as_str().unwrap());
+            let mut candidate = review["scopes"]["candidate"].clone();
+            candidate["runtime_dir"] = json!(future.join("runtime-candidate"));
+            candidate["identity_ledger"] = json!(future.join("identities-candidate"));
+            candidate["objects"]["endpoint"] = review["services"]["rustfs"]["api"].clone();
+            candidate["redis"]["namespace"] = json!("ryframe:{fixture-candidate}:");
+            candidate["redis"]["ownership_key"] =
+                json!("ryframe:{fixture-candidate}:.ryframe-owner");
+            candidate["redis"]["ownership_value"] =
+                json!("ryframe-owner:v1:fixture-candidate:redis");
+            review["kind"] = json!(request_review::Kind::MEASUREMENT);
+            review["scopes"] = json!({"candidate":candidate});
+            review["services"]["rustfs"]["scope_id"] = json!("services-fixture-candidate");
+            review["services"]["rustfs"]["data_dir"] = json!(future.join("rustfs"));
+            review["services"]["redis"] =
+                json!({"endpoint":"127.0.0.1:16390","directory":future.join("redis")});
+            FixtureSide::Candidate
+        } else {
+            FixtureSide::Seed
+        };
         let review_path = local.join("review.json");
         document::write_new(&review_path, &review).unwrap();
         let run = Path::new(review["future_root"].as_str().unwrap()).join("service-run");
@@ -78,12 +103,12 @@ impl RequestFixture {
                 &format!("access_key='{ACCESS}-{name}'\nsecret_key='{SECRET}-{name}'\n"),
             );
         }
-        let seed = fixture.options(FixtureSide::Seed);
+        let service = fixture.options(owner);
         document::write_new(&fixture.run.join("manifest.json"), &json!({
             "format_version":1,"kind":"reference-fixture-service-run",
             "review":file_binding(&fixture.review,"审阅").unwrap(),
-            "bootstrap":file_binding(&seed.environment,"seed 环境").unwrap(),
-            "execution_backend":fixture.execution,"scope_id":"services-fixture-seed","data_directory_was_empty":true
+            "bootstrap":file_binding(&service.environment,"服务环境").unwrap(),
+            "execution_backend":fixture.execution,"scope_id":review["services"]["rustfs"]["scope_id"],"data_directory_was_empty":true
         })).unwrap();
         state::initialize(&fixture.run).unwrap();
         fixture
@@ -144,7 +169,7 @@ impl RequestFixture {
         }
         let (device, inode) =
             common::device_inode_for(&data, &fs::metadata(&data).unwrap()).unwrap();
-        let scope = "services-fixture-seed";
+        let scope = document::read(&self.review).unwrap()["services"]["rustfs"]["scope_id"].clone();
         let executable = &self.rustfs["path"];
         let process = json!({"pid":10001,"started":"1","executable":executable});
         let supervisor = json!({"pid":10002,"started":"1","executable":executable});
@@ -250,6 +275,40 @@ impl RequestFixture {
 fn write_binding(path: &Path, value: &Value) -> Value {
     document::write_new(path, value).unwrap();
     file_binding(path, "夹具文件").unwrap()
+}
+
+#[test]
+fn measurement_requires_the_registered_candidate_bootstrap_and_rejects_seed_or_copy() {
+    let fixture = RequestFixture::with_measurement(true);
+    fixture.register_services();
+    let backend = &fixture.sources.backend;
+    let options = fixture.options(FixtureSide::Candidate);
+    let prepared = Prepared::load(backend, &options.environment, "candidate").unwrap();
+    let service = load_service(backend, &fixture.run, &prepared, "candidate").unwrap();
+    assert_eq!(service.context["sources"]["bootstrap"], prepared.binding);
+    let copied = options.environment.with_file_name("copy.json");
+    fs::copy(&options.environment, &copied).unwrap();
+    let replacement = Prepared::load(backend, &copied, "candidate").unwrap();
+    assert!(
+        load_service(backend, &fixture.run, &replacement, "candidate")
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("同一私有环境")
+    );
+    let path = fixture.run.join("manifest.json");
+    let mut manifest = document::read(&path).unwrap();
+    let seed = fixture.options(FixtureSide::Seed);
+    manifest["bootstrap"] = file_binding(&seed.environment, "错误侧").unwrap();
+    document::write_replace(&path, &manifest).unwrap();
+    assert!(
+        load_service(backend, &fixture.run, &prepared, "candidate")
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("私有环境侧或计划摘要不同")
+    );
+    assert!(!options.output.output.exists());
 }
 
 #[test]
@@ -477,7 +536,7 @@ fn seed_bootstrap_requires_the_same_file_and_registered_bytes() {
     fs::write(&bootstrap, b"{}").unwrap();
     let recorded = common::binding(&bootstrap).unwrap();
     let selected = file_binding(&bootstrap, "fixture").unwrap();
-    require_seed_bootstrap(&backend, &selected, &recorded).unwrap();
+    require_service_bootstrap(&backend, &selected, &recorded).unwrap();
 
     #[cfg(windows)]
     {
@@ -489,21 +548,21 @@ fn seed_bootstrap_requires_the_same_file_and_registered_bytes() {
         );
         let mixed = file_binding(&mixed, "fixture").unwrap();
         assert_ne!(mixed["path"], recorded["path"]);
-        require_seed_bootstrap(&backend, &mixed, &recorded).unwrap();
+        require_service_bootstrap(&backend, &mixed, &recorded).unwrap();
     }
 
     let copy = directory.path().join("copy.json");
     fs::copy(&bootstrap, &copy).unwrap();
     let copy = file_binding(&copy, "fixture").unwrap();
-    assert!(require_seed_bootstrap(&backend, &copy, &recorded).is_err());
+    assert!(require_service_bootstrap(&backend, &copy, &recorded).is_err());
 
     let mut stale = selected;
     stale["sha256"] = json!("0".repeat(64));
-    assert!(require_seed_bootstrap(&backend, &stale, &recorded).is_err());
+    assert!(require_service_bootstrap(&backend, &stale, &recorded).is_err());
 
     fs::write(&bootstrap, b"[]").unwrap();
     let changed = file_binding(&bootstrap, "fixture").unwrap();
-    assert!(require_seed_bootstrap(&backend, &changed, &recorded).is_err());
+    assert!(require_service_bootstrap(&backend, &changed, &recorded).is_err());
 }
 
 #[test]
