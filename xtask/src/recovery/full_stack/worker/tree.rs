@@ -192,6 +192,13 @@ pub(super) fn sealed_closure(tree: &Value, binding: &Value) -> Result<()> {
         return Err("已封口的成员退出原件与 STOP 登记不同".into());
     }
     let proof = operation::read(&file)?;
+    #[cfg(windows)]
+    super::sealed::verify(&file, binding, tree, &proof, || {
+        validate_proof(tree, &proof).map(|_| ())
+    })?;
+    #[cfg(windows)]
+    let members = proof["members"].as_array().ok_or("完整成员证明缺少成员")?;
+    #[cfg(not(windows))]
     let members = validate_proof(tree, &proof)?;
     documents::identity(&tree["monitor"])?;
     if proof_member_alive(tree, &tree["monitor"], true)?

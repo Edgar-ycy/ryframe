@@ -13,6 +13,8 @@ mod process;
 mod receipts;
 pub(crate) mod role;
 mod runtime;
+#[cfg(windows)]
+pub(in crate::recovery) mod sealed;
 pub(crate) mod start;
 mod supervisor;
 pub(in crate::recovery) use supervisor::{read_stop_request, supervise_product};

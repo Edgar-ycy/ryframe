@@ -50,6 +50,18 @@ impl Owner {
     }
 
     fn run<T>(&self, body: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        #[cfg(windows)]
+        let result = if self.receipt["operation"].as_str().is_some_and(|operation| {
+            operation.starts_with("restore:") || operation.starts_with("runtime-status:")
+        }) {
+            crate::recovery::full_stack::worker::sealed::with_history(|| {
+                self.check()?;
+                body(self)
+            })
+        } else {
+            body(self)
+        };
+        #[cfg(not(windows))]
         let result = body(self);
         match (result, self.release()) {
             (Ok(value), Ok(())) => Ok(value),
