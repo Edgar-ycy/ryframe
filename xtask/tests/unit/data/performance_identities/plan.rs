@@ -137,7 +137,7 @@ fn independent_identities_bind_the_original_restore_and_api_receipts() -> Result
         invalid["runtime"]["restore_receipt"][key] = value;
         assert!(check(&invalid).is_err(), "{key}");
     }
-    let mut invalid = environment.clone();
+    let mut invalid = environment;
     let outside = tempfile::tempdir()?;
     register(&outside.path().join("outside.json"), &runtime, &mut invalid)?;
     assert!(check(&invalid).is_err());

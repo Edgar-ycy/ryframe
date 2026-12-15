@@ -28,7 +28,7 @@ fn held_direct_tools_bind_both_paths_and_actual_digests() -> Result<()> {
         let digest = file_sha256(path)?;
         let tool = json!({"path":path,"sha256":digest});
         validate_external(&tool, Some(&tools))?;
-        let mut drift = tool.clone();
+        let mut drift = tool;
         drift["sha256"] = json!("0".repeat(64));
         assert!(validate_external(&drift, Some(&tools)).is_err());
         drift["path"] = json!(replacement);

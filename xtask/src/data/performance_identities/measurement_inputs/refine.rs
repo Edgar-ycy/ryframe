@@ -219,8 +219,7 @@ pub(in crate::data::performance_identities) fn generate(root: &Path, path: &Path
         let path = directory.join("plan.json");
         plan::write(&private.path, &path, root).map_err(|_| "精确计划生成失败")?;
         let identity = document::read(&path, root, "精确计划")?;
-        let outputs =
-            ProtectedInputs::open([start.path.clone(), private.path.clone(), path.clone()])?;
+        let outputs = ProtectedInputs::open([start.path.clone(), private.path.clone(), path])?;
         let loaded = plan::load(&identity.value, root).map_err(|_| "精确计划回读失败")?;
         verify_output(&exact, &loaded)?;
         let mut observe = first.observe.value.clone();
