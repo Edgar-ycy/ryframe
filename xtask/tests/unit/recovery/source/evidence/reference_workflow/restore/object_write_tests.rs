@@ -141,6 +141,65 @@ fn persists_legacy_intent_and_pending_before_one_conditional_create() {
 }
 
 #[test]
+fn independent_writes_check_each_snapshot_once_and_block_before_send() -> Result<()> {
+    use super::super::independent::check_runtime_step;
+    use crate::recovery::inputs::document::{Document, binding};
+
+    let doc = |name: &str| Document {
+        path: name.into(),
+        raw: b"{}".to_vec(),
+        value: json!({}),
+    };
+    let registration = doc("registration.json");
+    let target = doc("target.json");
+    let other = target.clone();
+    let runtime = json!({"registration":binding(&registration),"target_plan":binding(&target)});
+    for (next, per_step) in [(None, 2), (Some(&other), 2), (Some(&target), 1)] {
+        let calls = Cell::new(0);
+        let check = || {
+            calls.set(calls.get() + 1);
+            Ok(())
+        };
+        let fixture = Fixture::new();
+        send_once(
+            &fixture.spec(),
+            &|| {
+                check_runtime_step(&registration, &target, &runtime, next, check)?;
+                check()
+            },
+            |_| {
+                assert_eq!(calls.get(), 2 * per_step);
+                Ok(created())
+            },
+        )?;
+        assert_eq!(calls.get(), 3 * per_step);
+    }
+    for bad_binding in [false, true] {
+        let fixture = Fixture::new();
+        let calls = Cell::new(0);
+        let checkpoint = || {
+            calls.set(calls.get() + 1);
+            let value = if bad_binding && calls.get() == 2 {
+                &Value::Null
+            } else {
+                &runtime
+            };
+            check_runtime_step(&registration, &target, value, Some(&target), || {
+                panic!("重复核验")
+            })?;
+            if !bad_binding && calls.get() == 2 {
+                return Err("快照漂移".into());
+            }
+            Ok(())
+        };
+        assert!(send_once(&fixture.spec(), &checkpoint, |_| panic!("禁止发送")).is_err());
+        assert_eq!(calls.get(), 2);
+        assert_eq!(fixture.receipt(true).1["outcome"], "not_started");
+    }
+    Ok(())
+}
+
+#[test]
 fn records_precondition_change_without_send_and_postcondition_change_as_unknown() {
     let fixture = Fixture::new();
     let checks = Cell::new(0);

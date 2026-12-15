@@ -281,7 +281,19 @@ fn run_writes(
                 };
                 let result = window.run(
                     tasks,
-                    &|checks| snapshot.check_runtime_checkpoint(&checkpoint(checks, held)?),
+                    &|checks| {
+                        let runtime = checkpoint(checks, held)?;
+                        #[cfg(windows)]
+                        let next = checks.export.zip(held.export)
+                            .filter(|(requested, original)| std::ptr::eq(*requested, *original)
+                                && std::ptr::eq(window.inputs.manifest, snapshot.manifest())
+                                && std::ptr::eq(window.inputs.plan, snapshot.plan())
+                                && window.inputs.root == snapshot.root())
+                            .map(|_| window.inputs.target);
+                        #[cfg(not(windows))]
+                        let next = None;
+                        check_runtime_step(snapshot.registration(), snapshot.target(), &runtime, next, || snapshot.checkpoint())
+                    },
                     held,
                     evidence,
                     verify_final,
@@ -307,4 +319,20 @@ fn run_writes(
         result,
         backup.as_ref().map_or(Ok(()), HeldArtifacts::check_end),
     )
+}
+
+// 仅独立写入在此回调成功后紧接 Execution::check。其只读阶段检查之后仍须
+// 核对同一快照和目标存储。采集前后像及其他输入不能借用这个相邻检查点。
+pub(super) fn check_runtime_step(
+    registration: &document::Document,
+    target: &document::Document,
+    runtime: &Value,
+    next: Option<&document::Document>,
+    check_snapshot: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    inputs::check_runtime(registration, target, runtime)?;
+    if next.is_some_and(|selected| std::ptr::eq(selected, target)) {
+        return Ok(());
+    }
+    check_snapshot()
 }

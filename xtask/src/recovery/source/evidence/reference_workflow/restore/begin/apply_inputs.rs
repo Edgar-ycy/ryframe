@@ -220,11 +220,6 @@ impl ApplySnapshot {
         self.assert_unchanged()
     }
 
-    pub(in super::super) fn check_runtime_checkpoint(&self, value: &Value) -> Result<()> {
-        inputs::check_runtime(self.registration(), self.target(), value)?;
-        self.checkpoint()
-    }
-
     fn check_begin(&self) -> Result<()> {
         self.record_guard.assert_unchanged()?;
         self.record.assert_unchanged()?;
