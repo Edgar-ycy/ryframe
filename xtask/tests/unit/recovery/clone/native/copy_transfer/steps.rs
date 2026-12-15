@@ -38,6 +38,7 @@ struct FixtureIo {
     database_events: Vec<DatabaseEvent>,
     database_evidence: Map<String, Value>,
     database_fault: Option<DatabaseFault>,
+    source_fault: Option<SourceFault>,
     omitted_database: Option<String>,
     stop_at: Option<String>,
     committed_write_image: Option<Value>,
@@ -59,6 +60,11 @@ enum DatabaseFault {
     Basis(String),
     Ledger(PathBuf),
     Evidence(String),
+}
+
+enum SourceFault {
+    GenerationAfterCommit,
+    ObjectProof(String),
 }
 
 impl FixtureIo {
@@ -87,6 +93,7 @@ impl FixtureIo {
             database_events: Vec::new(),
             database_evidence: Map::new(),
             database_fault: None,
+            source_fault: None,
             omitted_database: None,
             stop_at: None,
             committed_write_image: None,
@@ -114,6 +121,11 @@ impl CopyIo for FixtureIo {
     type Evidence = Map<String, Value>;
 
     fn checkpoint(&mut self, _: Option<&Step<'_>>) -> Result<()> {
+        if matches!(self.source_fault, Some(SourceFault::GenerationAfterCommit))
+            && !self.writes.is_empty()
+        {
+            return Err("测试：首个数据库提交后源代次变化".into());
+        }
         if !matches!(self.database_events.last(), Some(DatabaseEvent::Observe(_))) {
             return Ok(());
         }
@@ -145,6 +157,9 @@ impl CopyIo for FixtureIo {
     }
 
     fn basis(&mut self, step: &Step<'_>) -> Result<Basis> {
+        if matches!(&self.source_fault, Some(SourceFault::ObjectProof(id)) if id == &step.id) {
+            return Err("测试：当前对象原始证明损坏".into());
+        }
         Ok(Basis {
             before: self.bases[&step.id]["before"].clone(),
             after: self.bases[&step.id]["after"].clone(),
@@ -215,6 +230,64 @@ impl CopyIo for FixtureIo {
         self.complete_checks += 1;
         self.database_events.push(DatabaseEvent::VerifyComplete);
         (self.final_check)()
+    }
+}
+
+#[test]
+fn source_failures_stop_at_the_unconfirmed_commit_or_before_the_first_put() {
+    use crate::recovery::clone::native::{copy_ledger::inspect, copy_transfer::record::Prepared};
+    use finish_cases::{
+        completion_count, database_writes, four_database_declaration, run_published_copy,
+    };
+
+    for after_commit in [true, false] {
+        let fixture = Fixture::new();
+        let mut declaration = four_database_declaration(2);
+        declaration["pending_target_actions"] = json!([]);
+        let prepared = Prepared::from_test_session(&fixture.copy, declaration).unwrap();
+        let plan = Plan::from_verified(&prepared.plan).unwrap();
+        let mut io = FixtureIo::new(&plan);
+        database_writes(&mut io, &plan.databases);
+        let (fault, expected, written) = if after_commit {
+            (
+                SourceFault::GenerationAfterCommit,
+                "测试：首个数据库提交后源代次变化",
+                1,
+            )
+        } else {
+            (
+                SourceFault::ObjectProof(plan.objects[0].id.clone()),
+                "测试：当前对象原始证明损坏",
+                plan.databases.len(),
+            )
+        };
+        io.source_fault = Some(fault);
+        let error = run_published_copy(&fixture, &prepared, &plan, Mode::New, &mut io).unwrap_err();
+        assert_eq!(error.to_string(), expected);
+        assert_eq!(io.writes, io.database_ids[..written]);
+        assert_eq!(io.complete_checks, 0);
+        let ledger = fixture.copy.join("ledger");
+        let saved = inspect(
+            &fixture.backend,
+            &ledger,
+            prepared.record["plan_sha256"].as_str().unwrap(),
+            prepared.record["generation_sha256"].as_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["status"], "needs_reconciliation");
+        assert_eq!(saved["steps"].as_object().unwrap().len(), written);
+        for id in &io.writes {
+            assert_eq!(io.current[id], io.bases[id]["after"]);
+            assert_eq!(
+                saved["steps"][id]["phase"],
+                if after_commit { "unknown" } else { "confirmed" }
+            );
+        }
+        assert_eq!(completion_count(&ledger), 0);
+        assert!(!fixture.copy.join("result.json").try_exists().unwrap());
+        let failure = document::read(&fixture.copy.join("failure.json")).unwrap();
+        assert_eq!(failure["status"], "needs_reconciliation");
+        assert_eq!(failure["automatic_retry"], false);
     }
 }
 

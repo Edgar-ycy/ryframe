@@ -69,8 +69,6 @@ class FactoryTests(unittest.TestCase):
                      "tables": [{"table": name, **data} for name, data in basis.source.tables.items()]}
                     for key, basis in self.case.guard.basis.items()]}
         self.verified = {"export": self.exported, "generation": {"fixture": "stopped"}, "request": self.source_request, "inventory": inventory}
-        self.source_changed = False
-        self.prepared_target_changed = False
         self.environments = {"source": dict(os.environ, CLONE_SIDE="source"), "target": dict(os.environ, CLONE_SIDE="target")}
         temporary = self.local / "target-private-tmp"
         temporary.mkdir()
@@ -96,7 +94,7 @@ class FactoryTests(unittest.TestCase):
     def generation(self, backend, run_dir, _run):
         self.assertEqual(os.environ["CLONE_SIDE"], "source")
         self.assertEqual((backend, run_dir), (self.backend, self.run_dir))
-        return {"fixture": "changed" if self.source_changed else "stopped"}
+        return {"fixture": "stopped"}
 
     def history(self, backend, binding, output, run, *, owned_lock_identity, storage_run=None):
         self.assertEqual(os.environ["CLONE_SIDE"], "target")
@@ -119,8 +117,6 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual(arguments["initialized"], self.initialized)
         self.assertEqual(arguments["app_env"], "test")
         self.assertIs(arguments["write"], True)
-        if self.prepared_target_changed:
-            raise ValueError("actual initial inventory changed")
         return {"initialized": self.initialized}
 
     def inventory(self, backend, side, tools, receipt, output, *, environment, evidence_root):
@@ -176,18 +172,6 @@ class FactoryTests(unittest.TestCase):
         self.assertFalse((self.target / "initialize.lock").exists())
         self.assertEqual(json.loads((self.output / "result.json").read_text(encoding="utf-8")), result)
 
-    def test_current_object_global_adapter_failure_prevents_its_put(self):
-        item = self.case.plan["objects"][0]
-        selected = (item["bucket"], item["source_key"])
-        def reject(_backend, _verified, *, selection):
-            if selection == selected:
-                raise ValueError("当前对象原始证明损坏")
-        self.mocks[1].side_effect = reject
-        with self.assertRaisesRegex(ValueError, "对象原始证明"):
-            self.execute()
-        self.assertEqual(len(self.case.writes()), len(self.exported["databases"]))
-        self.assertFalse(any("__s3-put-if-absent" in args for args, _ in self.case.writes()))
-
     def test_registered_source_storage_failure_prevents_copy_writes(self):
         directory = self.local / "run"
         with patch("devex_clone_storage.current_storage_binding", side_effect=ValueError("source storage stopped")) as storage:
@@ -216,22 +200,6 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual(len(self.case.writes()), 1)
         self.assertEqual(self.case.ledger.inspect()["status"], "needs_reconciliation")
         self.assertFalse((self.output / "result.json").exists())
-        self.assertTrue((self.output / "failure.json").exists())
-
-    def test_changed_source_generation_after_commit_keeps_unknown_ledger_and_stops(self):
-        self.case.runner.after_commit = lambda _: setattr(self, "source_changed", True)
-        with self.assertRaises(ValueError):
-            self.execute()
-        self.assertEqual(len(self.case.writes()), 1)
-        self.assertFalse((self.output / "result.json").exists())
-        self.assertEqual(self.case.ledger.inspect()["status"], "needs_reconciliation")
-        self.assertTrue((self.output / "failure.json").exists())
-
-    def test_changed_target_initial_snapshot_never_writes(self):
-        self.prepared_target_changed = True
-        with self.assertRaises(ValueError):
-            self.execute()
-        self.assertEqual(self.case.writes(), [])
         self.assertTrue((self.output / "failure.json").exists())
 
     def test_different_mysql_tool_rejected_before_any_write(self):

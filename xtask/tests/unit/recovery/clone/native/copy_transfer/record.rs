@@ -164,6 +164,45 @@ fn saved_copy_preflight_holds_the_original_three_files_without_writes() {
 }
 
 #[test]
+fn changed_initial_inventory_fails_preparation_without_publishing_proofs_or_a_ledger() {
+    use super::super::publication::Attempt;
+
+    let fixture = Fixture::new();
+    let local = fixture.root.join(".local-tests");
+    let copy = local.join("copy");
+    let target = local.join("target");
+    fs::create_dir(&target).unwrap();
+    let (manifest, initialized) = initial_manifest(&fixture, &copy, &target);
+    let initial = &manifest["initialized"];
+    let before = snapshot(&fixture.export);
+    let mut stopped = json!({
+        "status":"fresh_target_reverified","initialized":initial,
+        "inventory":initialized["inventory"],"remote_writes":0,
+        "target_ready":false,"clone_verified":false,"restore_qualified":false,
+    });
+    stopped["inventory"]["observations"]["target-db"]["tables"]["sys_post"] =
+        json!({"rows":1,"sha256":"f".repeat(64)});
+    let error = Attempt::start::<()>(&fixture.root, &copy, |_, _| {
+        Proofs::publish(
+            &fixture.root,
+            &fixture.export,
+            &fixture.value["evidence"]["source_stopped"],
+            initial,
+            &initialized,
+            &stopped,
+        )?;
+        panic!("前像偏离时不得进入复制")
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("完整初始化前像"), "{error}");
+    assert_eq!(snapshot(&fixture.export), before);
+    let failure = document::read(&copy.join("failure.json")).unwrap();
+    assert_eq!(failure["phase"], "prepare");
+    assert_eq!(failure["automatic_retry"], false);
+    assert_eq!(fs::read_dir(copy).unwrap().count(), 1);
+}
+
+#[test]
 fn prepares_once_and_hydrates_against_original_copy_proofs() {
     let fixture = Fixture::new();
     let local = fixture.root.join(".local-tests");
