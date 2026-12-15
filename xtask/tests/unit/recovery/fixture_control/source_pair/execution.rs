@@ -467,6 +467,13 @@ fn held_target_source_reuses_only_the_bound_four_roots() {
                     .recorded_files()
                     .contains(&root.join("Cargo.toml"))
             );
+            assert_eq!(
+                held.with_pair(&root, &combination, |value| Ok(value.clone()))?,
+                publication
+            );
+            let mut wrong = combination.clone();
+            wrong["execution_source"]["sha256"] = json!("0".repeat(64));
+            assert!(held.with_pair(&root, &wrong, |_| Ok(())).is_err());
             assert!(held.with_restore_checkpoint(|| Ok(())).is_err());
             assert!(super::held_target::held_publication(&json!({"path":"other"})).is_err());
             target_binding(&fixture.backend, &declared)
@@ -476,8 +483,10 @@ fn held_target_source_reuses_only_the_bound_four_roots() {
     assert!(super::held_backend_snapshot(&root).is_none());
     let unexpected = root.join("unregistered-source.rs");
     let changed = held.with_restore_checkpoint(|| {
-        fs::write(&unexpected, b"// extra")?;
-        Ok(())
+        held.with_pair(&root, &combination, |_| {
+            fs::write(&unexpected, b"// extra")?;
+            Ok(())
+        })
     });
     fs::remove_file(unexpected).unwrap();
     assert!(changed.is_err());

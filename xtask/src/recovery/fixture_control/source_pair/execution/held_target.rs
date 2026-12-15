@@ -179,9 +179,9 @@ impl HeldTargetSource {
             if pair["sources"] != publication["original"]["source_pair"]["sources"] {
                 return Err("执行来源组合的原始来源不匹配".into());
             }
-            self.checkpoint()?;
+            self.pair_checkpoint()?;
             let result = observe(publication);
-            let after = self.checkpoint();
+            let after = self.pair_checkpoint();
             match result {
                 Ok(value) => after.map(|()| value),
                 Err(error) => Err(window::failure(error, after)),
@@ -206,17 +206,38 @@ impl HeldTargetSource {
     }
 
     #[cfg(windows)]
-    fn checkpoint(&self) -> Result<()> {
+    fn pair_checkpoint(&self) -> Result<()> {
+        // 外层同一同步检查点在前后核对四棵树的全部成员和身份，结束前不允许写入。
+        if !held_publication(self.window.binding())? {
+            return self.checkpoint();
+        }
+        if held_backend_snapshot(&self.root).as_ref() != Some(&self.binding["source"]) {
+            return Err("归档来源与当前恢复检查点的发布根或源码快照不一致".into());
+        }
+        self.check_boundary()?;
+        for root in &self.roots {
+            root.git.checkpoint()?;
+        }
+        self.window.check_documents()
+    }
+
+    #[cfg(windows)]
+    fn check_boundary(&self) -> Result<()> {
         if self
             .root
             .parent()
             .ok_or("执行源码根缺少父目录")?
             .join("fixture.json")
-            .exists()
+            .try_exists()?
         {
             return Err("独立执行源码的父目录不能含 fixture.json".into());
         }
-        self.window.check_documents()?;
+        self.window.check_documents()
+    }
+
+    #[cfg(windows)]
+    fn checkpoint(&self) -> Result<()> {
+        self.check_boundary()?;
         // 四个根的句柄只读且各自独立；以现有有界线程能力并行观测。
         crate::source_scan::ordered(&self.roots, true, HeldSourceRoot::checkpoint)?;
         self.window.check_documents()
