@@ -8,6 +8,7 @@ use super::*;
 use crate::{
     Result,
     recovery::clone::native::{
+        copy_owner::Owner,
         copy_transfer::{
             Runner,
             object_port::{ObjectInputs, ObjectPort, Side},
@@ -37,7 +38,7 @@ fn continuation_checks_all_five_owners_once_after_hydration_in_each_mode() {
         (Mode::Resume, "data_steps_verified"),
     ] {
         let directories = owner_directories(&copy.fixture.copy);
-        let probe = OwnerProbe::new(&copy, &objects, false);
+        let probe = OwnerProbe::new(&copy, &objects, mode, false);
         let result = continue_copy(&copy, &objects, &probe, mode, &mut io).unwrap();
         assert_eq!(result["status"], status);
         assert_eq!(io.writes, original_writes);
@@ -78,6 +79,54 @@ fn continuation_checks_all_five_owners_once_after_hydration_in_each_mode() {
 }
 
 #[test]
+fn first_copy_rejects_wrong_imports_owner_before_ledger_or_business_steps() -> Result<()> {
+    let (copy, prepared, proofs, lock, number) = CompletedCopy::prepare_initial();
+    let objects = OwnerInputs::new(&copy);
+    let probe = OwnerProbe::new(&copy, &objects, Mode::New, true);
+    let root = &copy.fixture.copy;
+    let directories = owner_directories(root);
+    assert!(directories.is_empty());
+    assert_eq!(copy.plan["objects"].as_array().unwrap().len(), 1);
+    assert_eq!(copy.plan["objects"][0]["bucket"], "uploads");
+    let mut io = FixtureIo::new(&Plan::from_verified(&prepared.plan)?);
+    let owner = Generation::acquire_copy(Owner::register(
+        &copy.fixture.backend,
+        root,
+        &copy.manifest["source_export"],
+        &copy.manifest["initialized"],
+    )?)?;
+    let result = run_with_object_port(
+        &copy,
+        &objects,
+        &probe,
+        &owner,
+        (&prepared, &proofs),
+        Mode::New,
+        &mut io,
+    );
+    let Err(error) = owner.finish_publishing(result, |_| panic!("归属错误不得发布复制结果"))
+    else {
+        panic!("错误归属未阻止首次复制");
+    };
+    assert_eq!(error.to_string(), "对象桶 owner 不属于已登记 scope");
+    probe.assert_unopened();
+    assert!(!root.join("result.json").try_exists()?);
+    assert!(io.writes.is_empty());
+    assert!(io.database_events.is_empty());
+    assert!(io.object_batches.is_empty());
+    assert_eq!(io.complete_checks, 0);
+    assert_owner_failure(&copy, &probe, &directories);
+    lock.release()?;
+    state::finish(
+        &copy.run,
+        number,
+        None,
+        Some("TargetOwnersObservationError"),
+    )?;
+    Ok(())
+}
+
+#[test]
 fn continuation_rejects_wrong_imports_owner_without_ledger_or_step_changes() {
     let (copy, mut io) = CompletedCopy::with_io();
     let objects = OwnerInputs::new(&copy);
@@ -89,13 +138,21 @@ fn continuation_rejects_wrong_imports_owner_without_ledger_or_step_changes() {
     let business_objects = copy.plan["objects"].as_array().unwrap();
     assert_eq!(business_objects.len(), 1);
     assert_eq!(business_objects[0]["bucket"], "uploads");
-    let probe = OwnerProbe::new(&copy, &objects, true);
+    let probe = OwnerProbe::new(&copy, &objects, Mode::Reconcile, true);
     let error = continue_copy(&copy, &objects, &probe, Mode::Reconcile, &mut io).unwrap_err();
     assert_eq!(error.to_string(), "对象桶 owner 不属于已登记 scope");
     assert_eq!(copy.saved_copy(), before);
     assert_eq!(io.writes, writes);
     assert_eq!(io.database_events.len(), database_events);
     assert_eq!(io.object_batches.len(), object_batches);
+    assert_owner_failure(&copy, &probe, &directories);
+}
+
+fn assert_owner_failure(
+    copy: &CompletedCopy,
+    probe: &OwnerProbe<'_>,
+    directories: &BTreeSet<PathBuf>,
+) {
     assert_eq!(
         probe.requests.lock().unwrap().as_slice(),
         &["avatar", "config-packages", "exports", "imports"]
@@ -108,7 +165,7 @@ fn continuation_rejects_wrong_imports_owner_without_ledger_or_step_changes() {
             .exists()
     );
     assert!(!copy.fixture.copy.join("ledger/clone.lock").exists());
-    let directory = new_owner_directory(&copy.fixture.copy, &directories);
+    let directory = new_owner_directory(&copy.fixture.copy, directories);
     let failure = document::read(&directory.join("failure.json")).unwrap();
     assert_eq!(failure["status"], "target_owners_failed");
     assert_eq!(failure["remote_writes"], 0);
@@ -301,14 +358,13 @@ struct OwnerProbe<'a> {
     source_scope: &'a str,
     target_configuration: Configuration,
     generation: Value,
-    head: Vec<u8>,
-    journal: Vec<u8>,
+    ledger: Option<(Vec<u8>, Vec<u8>)>,
     wrong_imports: bool,
     requests: Mutex<Vec<String>>,
 }
 
 impl<'a> OwnerProbe<'a> {
-    fn new(copy: &'a CompletedCopy, inputs: &OwnerInputs, wrong_imports: bool) -> Self {
+    fn new(copy: &'a CompletedCopy, inputs: &OwnerInputs, mode: Mode, wrong_imports: bool) -> Self {
         let root = &copy.fixture.copy;
         let saved = document::read(&root.join("session.json")).unwrap();
         let target = app_configuration::private_configuration(
@@ -322,22 +378,27 @@ impl<'a> OwnerProbe<'a> {
             source_scope: copy.plan["source_scope"].as_str().unwrap(),
             target_configuration: Configuration::read(&target).unwrap(),
             generation: saved["generation_sha256"].clone(),
-            head: fs::read(root.join("ledger/head.json")).unwrap(),
-            journal: fs::read(root.join("ledger/events.ndjson")).unwrap(),
+            ledger: (mode != Mode::New).then(|| {
+                (
+                    fs::read(root.join("ledger/head.json")).unwrap(),
+                    fs::read(root.join("ledger/events.ndjson")).unwrap(),
+                )
+            }),
             wrong_imports,
             requests: Mutex::new(Vec::new()),
         }
     }
 
     fn assert_unopened(&self) {
+        let Some((head, journal)) = &self.ledger else {
+            assert!(!self.root.join("ledger").try_exists().unwrap());
+            return;
+        };
         assert!(!self.root.join("ledger/clone.lock").exists());
+        assert_eq!(&fs::read(self.root.join("ledger/head.json")).unwrap(), head);
         assert_eq!(
-            fs::read(self.root.join("ledger/head.json")).unwrap(),
-            self.head
-        );
-        assert_eq!(
-            fs::read(self.root.join("ledger/events.ndjson")).unwrap(),
-            self.journal
+            &fs::read(self.root.join("ledger/events.ndjson")).unwrap(),
+            journal
         );
     }
 

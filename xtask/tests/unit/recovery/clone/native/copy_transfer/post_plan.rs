@@ -30,6 +30,22 @@ impl CompletedCopy {
     }
 
     fn with_io() -> (Self, FixtureIo) {
+        let (copy, prepared, proofs, lock, number) = Self::prepare_initial();
+        let plan = Plan::from_verified(&prepared.plan).unwrap();
+        let mut io = FixtureIo::new(&plan);
+        database_writes(&mut io, &plan.databases);
+        // 数据库和对象动作只走原有隔离替身，计划、复制收据和账本实际落盘。
+        let (result, ledger) =
+            run_published_copy(&copy.fixture, &prepared, &plan, Mode::New, &mut io).unwrap();
+        assert_eq!(ledger["status"], "ledger_evidence_complete");
+        assert_eq!(io.writes.len(), 3);
+        proofs.checkpoint().unwrap();
+        lock.release().unwrap();
+        state::finish(&copy.run, number, Some(&result), None).unwrap();
+        (copy, io)
+    }
+
+    fn prepare_initial() -> (Self, super::Prepared, super::Proofs, RunLock, u64) {
         let source = OfflineFixture::new();
         let initialized = json!({
             "inventory":{"observations":{"shared-control":{"kind":"database","tables":{},"preserved":{}}}}
@@ -53,17 +69,6 @@ impl CompletedCopy {
                 declaration: &declaration,
             })
             .unwrap();
-        let plan = Plan::from_verified(&prepared.plan).unwrap();
-        let mut io = FixtureIo::new(&plan);
-        database_writes(&mut io, &plan.databases);
-        // 数据库和对象动作只走原有隔离替身，计划、复制收据和账本实际落盘。
-        let (result, ledger) =
-            run_published_copy(&fixture, &prepared, &plan, Mode::New, &mut io).unwrap();
-        assert_eq!(ledger["status"], "ledger_evidence_complete");
-        assert_eq!(io.writes.len(), 3);
-        proofs.checkpoint().unwrap();
-        lock.release().unwrap();
-        state::finish(&run, number, Some(&result), None).unwrap();
         let outer_result = state::result_path(&run, number);
         (
             Self {
@@ -74,7 +79,10 @@ impl CompletedCopy {
                 plan: prepared.plan.clone(),
                 outer_result,
             },
-            io,
+            prepared,
+            proofs,
+            lock,
+            number,
         )
     }
 
