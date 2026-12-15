@@ -220,19 +220,23 @@ fn observe_target(
     let registered = read_registration(backend, &workspace, &registration)?;
     let environment = registered["environment"].clone();
     verify_environment(backend, &environment)?;
-    let observed = target_verify::published::observe_unlocked_history(
+    #[cfg(windows)]
+    let protected = match &selection {
+        Selection::Direct { protected, .. } => *protected,
+        _ => None,
+    };
+    let observed = target_verify::published::observe_arm_history(
         backend,
         &initialized_path,
+        #[cfg(windows)]
+        protected
+            .map(|proof| proof.tree(backend, &workspace.join("target")))
+            .transpose()?,
         |_, target| {
             let prepared = document::read(&workspace.join("target/prepare.json"))?;
             if prepared["request"] != registered["request"] {
                 return Err("arm 初始化请求不属于原目标登记".into());
             }
-            #[cfg(windows)]
-            let protected = match &selection {
-                Selection::Direct { protected, .. } => *protected,
-                _ => None,
-            };
             let (side, review) = verify_selection(
                 backend,
                 &target,

@@ -1,7 +1,7 @@
 //! 维护构建只在已持有的同一发布树、协调树及独立恢复锁内复用。
 use super::{Result, Value, held::HeldMaintenance};
 use crate::recovery::{
-    clone::native::source,
+    clone::native::{source, target_verify::published::held_tree::HeldTree},
     fixture_control::source_pair::execution::{HeldSourceRoot, held_backend_snapshot},
 };
 use std::path::{Path, PathBuf};
@@ -11,6 +11,7 @@ pub(in crate::recovery) struct Projection {
     inventory: source::Inventory,
     coordinator: HeldSourceRoot,
     build: HeldMaintenance,
+    target_tree: std::cell::OnceCell<HeldTree>,
 }
 
 impl Projection {
@@ -30,9 +31,24 @@ impl Projection {
             inventory,
             coordinator,
             build,
+            target_tree: std::cell::OnceCell::new(),
         };
         value.verify_root()?;
         Ok(value)
+    }
+
+    pub(super) fn tree(&self, backend: &Path, target: &Path) -> Result<&HeldTree> {
+        if backend.as_os_str() != self.root.as_os_str() {
+            return Err("初始化树与持有的协调根不一致".into());
+        }
+        if self.target_tree.get().is_none() {
+            self.target_tree
+                .set(HeldTree::open(backend, target)?)
+                .map_err(|_| "独立恢复初始化树重复登记")?;
+        }
+        self.target_tree
+            .get()
+            .ok_or_else(|| "独立恢复初始化树缺失".into())
     }
 
     fn verify_root(&self) -> Result<()> {
@@ -65,7 +81,14 @@ impl Projection {
     }
 
     pub(in crate::recovery) fn check_end(&self) -> Result<()> {
-        let checked = self.build.check_end();
+        let tree = self
+            .target_tree
+            .get()
+            .map_or(Ok(()), |tree| tree.check_end(&self.root));
+        let checked = match (self.build.check_end(), tree) {
+            (Err(a), Err(b)) => Err(format!("维护构建终检失败：{a}；初始化树终检失败：{b}").into()),
+            (result, Ok(())) | (Ok(()), result) => result,
+        };
         match (checked, self.verify_root()) {
             (Err(a), Err(b)) => {
                 Err(format!("恢复维护构建终检失败：{a}；协调源码终检失败：{b}").into())

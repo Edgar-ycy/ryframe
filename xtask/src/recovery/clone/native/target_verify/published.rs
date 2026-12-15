@@ -15,6 +15,8 @@ use crate::{
 };
 
 mod failure;
+#[cfg(windows)]
+pub(in crate::recovery) mod held_tree;
 pub(super) mod tree;
 
 pub(crate) fn request_binding(backend: &Path, request: &Value) -> Result<Value> {
@@ -45,6 +47,8 @@ pub(crate) fn owned_history(
         filename,
         Some(owner),
         HistorySource::Original(None),
+        #[cfg(windows)]
+        None,
         |initialized, request| Ok((initialized, request)),
     )
 }
@@ -90,6 +94,7 @@ pub(in crate::recovery::clone::native) fn owned_prepare_with_held_originals(
         filename,
         Some(owner),
         source,
+        None,
         |initialized, request| Ok((initialized, request)),
     )
 }
@@ -155,8 +160,30 @@ pub(in crate::recovery) fn observe_unlocked_history<T>(
         filename,
         None,
         HistorySource::Original(None),
+        #[cfg(windows)]
+        None,
         observe,
     )
+}
+
+pub(in crate::recovery) fn observe_arm_history<T>(
+    backend: &Path,
+    filename: &Path,
+    #[cfg(windows)] held: Option<&held_tree::HeldTree>,
+    observe: impl FnOnce(Value, Value) -> Result<T>,
+) -> Result<T> {
+    #[cfg(windows)]
+    if let Some(tree) = held {
+        return history(
+            backend,
+            filename,
+            None,
+            HistorySource::Original(None),
+            Some(tree),
+            observe,
+        );
+    }
+    observe_unlocked_history(backend, filename, observe)
 }
 
 fn history<T>(
@@ -164,6 +191,7 @@ fn history<T>(
     filename: &Path,
     owner: Option<&guard::Generation>,
     source: HistorySource<'_>,
+    #[cfg(windows)] held: Option<&held_tree::HeldTree>,
     observe: impl FnOnce(Value, Value) -> Result<T>,
 ) -> Result<T> {
     let target = filename.parent().ok_or("初始化历史缺少目标目录")?;
@@ -176,8 +204,22 @@ fn history<T>(
     let (filename, registration) = tree::registered(backend, filename)?;
     let target = filename.parent().ok_or("登记初始化历史缺少目标目录")?;
     protection(target, owner)?;
-    let before = tree::initialized_snapshot(backend, target, owner, source)?;
-    let inputs = guard::Inputs::open(super::tree::files(target, &before.files)?)?;
+    let snapshot = || {
+        tree::initialized_snapshot(
+            backend,
+            target,
+            owner,
+            source,
+            #[cfg(windows)]
+            held,
+        )
+    };
+    let before = snapshot()?;
+    let open = || guard::Inputs::open(super::tree::files(target, &before.files)?);
+    #[cfg(windows)]
+    let inputs = if held.is_some() { None } else { Some(open()?) };
+    #[cfg(not(windows))]
+    let inputs = open()?;
     let resumed = failure::resolved(backend, target, owner)?;
     let initialized = read(backend, &filename)?;
     let prepared = read(backend, &target.join("prepare.json"))?;
@@ -194,13 +236,17 @@ fn history<T>(
     )?;
     let observed = observe(initialized, request);
     let checked = (|| {
+        #[cfg(windows)]
+        if let Some(inputs) = inputs {
+            inputs.check()?;
+        } else {
+            held.ok_or("缺少独立恢复目标原件")?.checkpoint(target)?;
+        }
+        #[cfg(not(windows))]
         inputs.check()?;
         registration.check()?;
         protection(target, owner)?;
-        check(
-            tree::initialized_snapshot(backend, target, owner, source)? == before,
-            "初始化历史读取期间文件树或绑定变化",
-        )?;
+        check(snapshot()? == before, "初始化历史读取期间文件树或绑定变化")?;
         protection(target, owner)?;
         Ok(())
     })();
@@ -254,6 +300,30 @@ fn initialization(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn held_arm_history_preserves_projection_and_detects_new_members_on_exit() {
+        let fixture = crate::published_target_fixture::complete();
+        let filename = fixture.target.join("initialized.json");
+        let original = unlocked_history(&fixture.backend, &filename).unwrap();
+        let held = held_tree::HeldTree::open(&fixture.backend, &fixture.target).unwrap();
+        let observed =
+            observe_arm_history(&fixture.backend, &filename, Some(&held), |init, request| {
+                Ok((init, request))
+            })
+            .unwrap();
+        assert_eq!(observed, original);
+        held.check_end(&fixture.backend).unwrap();
+        let added = fixture.target.join("late-directory");
+        let result = observe_arm_history(&fixture.backend, &filename, Some(&held), |_, _| {
+            fs::create_dir(&added)?;
+            Ok(())
+        });
+        assert!(added.is_dir());
+        assert!(result.is_err());
+        assert!(held.check_end(&fixture.backend).is_err());
+    }
 
     #[test]
     fn published_history_rejects_directory_added_during_observation() {

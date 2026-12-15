@@ -44,6 +44,8 @@ pub(in super::super) fn initialized(
         target,
         owner,
         resume_baseline::HistorySource::Original(None),
+        #[cfg(windows)]
+        None,
     )?
     .binding)
 }
@@ -53,6 +55,7 @@ pub(super) fn initialized_snapshot(
     target: &Path,
     owner: Option<&super::guard::Generation>,
     source: resume_baseline::HistorySource<'_>,
+    #[cfg(windows)] held: Option<&super::held_tree::HeldTree>,
 ) -> Result<InitializedSnapshot> {
     let workspace = target.parent().ok_or("初始化目标缺少登记目录")?;
     let initialized_path = workspace.join("initialized-files.json");
@@ -93,7 +96,15 @@ pub(super) fn initialized_snapshot(
         source,
     )?;
     super::super::resume_observations::file_map(&value["files"])?;
-    let files = super::super::tree::protected_snapshot(backend, target, owner)?;
+    let scan = || super::super::tree::protected_snapshot(backend, target, owner);
+    #[cfg(windows)]
+    let files = match held {
+        Some(tree) if owner.is_none() => tree.checkpoint(target)?.clone(),
+        Some(_) => return Err("已持有的初始化树不可用于活动写入代次".into()),
+        None => scan()?,
+    };
+    #[cfg(not(windows))]
+    let files = scan()?;
     check(
         value["files"] == files
             && binding(backend, &initialized_path)? == initialized
