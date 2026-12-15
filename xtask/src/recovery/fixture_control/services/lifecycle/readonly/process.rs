@@ -99,11 +99,13 @@ pub(crate) fn loopback_listener(identity: &Value, port: u16) -> Result<bool> {
         return Err("登记回环监听端口无效".into());
     }
     require(identity)?;
-    let rows = windows_listeners(port);
+    let rows = tcp_rows(port, None);
     require(identity)?;
     match rows?.as_slice() {
         [] => Ok(false),
-        [row] if row.owner == pid && row.address == "127.0.0.1" => Ok(true),
+        [(address, owner)] if *owner == pid && *address == IpAddr::V4(Ipv4Addr::LOCALHOST) => {
+            Ok(true)
+        }
         _ => Err("监听记录必须是唯一登记进程的 127.0.0.1 端点".into()),
     }
 }
@@ -111,23 +113,6 @@ pub(crate) fn loopback_listener(identity: &Value, port: u16) -> Result<bool> {
 #[cfg(windows)]
 pub(crate) fn require_loopback_peer(identity: &Value, stream: &std::net::TcpStream) -> Result<()> {
     use std::net::{Ipv4Addr, SocketAddr};
-
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Row {
-        #[serde(rename = "LocalAddress")]
-        local_address: String,
-        #[serde(rename = "LocalPort")]
-        local_port: u16,
-        #[serde(rename = "RemoteAddress")]
-        remote_address: String,
-        #[serde(rename = "RemotePort")]
-        remote_port: u16,
-        #[serde(rename = "OwningProcess")]
-        owner: u32,
-        #[serde(rename = "State")]
-        state: u8,
-    }
 
     let pid = pid(identity)?;
     require(identity)?;
@@ -139,60 +124,64 @@ pub(crate) fn require_loopback_peer(identity: &Value, stream: &std::net::TcpStre
     if *client.ip() != Ipv4Addr::LOCALHOST || *server.ip() != Ipv4Addr::LOCALHOST {
         return Err("已连接套接字必须使用精确的 127.0.0.1 回环".into());
     }
-    let server_port = server.port();
-    let client_port = client.port();
-    // 查询当前客户端套接字的反向四元组，取得服务端的已建立连接。
-    let connection = wmi::WMIConnection::with_namespace_path("ROOT\\StandardCimv2")
-        .map_err(|_| "连接归属 CIM 连接失败；检查本机读取权限，保留现场")?;
-    let rows: Result<Vec<Row>> = connection
-        .raw_query(format!(
-            "SELECT LocalAddress,LocalPort,RemoteAddress,RemotePort,OwningProcess,State \
-             FROM MSFT_NetTCPConnection WHERE LocalAddress='127.0.0.1' AND LocalPort={server_port} \
-             AND RemoteAddress='127.0.0.1' AND RemotePort={client_port} AND State=5"
-        ))
-        .map_err(|_| "连接归属 CIM 查询失败；检查本机读取权限，保留现场".into());
+    let rows = tcp_rows(server.port(), Some(client.into()));
     require(identity)?;
-    if !matches!(rows?.as_slice(), [row]
-        if row.local_address == "127.0.0.1"
-            && row.local_port == server_port
-            && row.remote_address == "127.0.0.1"
-            && row.remote_port == client_port
-            && row.owner == pid
-            && row.state == 5)
-    {
+    if rows?.as_slice() != [(IpAddr::V4(Ipv4Addr::LOCALHOST), pid)] {
         return Err("已建立连接的反向四元组未唯一归属于登记进程".into());
     }
     Ok(())
 }
 
+// 每次读取双栈表，不跨观察复用。无对端时保留同端口的所有监听，供调用方判断独占性。
 #[cfg(windows)]
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WindowsListener {
-    #[serde(rename = "LocalAddress")]
-    address: String,
-    #[serde(rename = "LocalPort")]
-    port: u16,
-    #[serde(rename = "OwningProcess")]
-    owner: u32,
-    #[serde(rename = "State")]
-    state: u8,
+fn tcp_rows(port: u16, peer: Option<std::net::SocketAddr>) -> Result<Vec<(IpAddr, u32)>> {
+    use netstat2::{AddressFamilyFlags, ProtocolFlags, iterate_sockets_info};
+    let table = iterate_sockets_info(
+        AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6,
+        ProtocolFlags::TCP,
+    )
+    .map_err(|err| format!("读取 Windows TCP 表失败：{err:?}"))?;
+    select_rows(table, port, peer)
 }
 
 #[cfg(windows)]
-fn windows_listeners(port: u16) -> Result<Vec<WindowsListener>> {
-    let connection = wmi::WMIConnection::with_namespace_path("ROOT\\StandardCimv2")
-        .map_err(|_| "监听 CIM 连接失败；检查本机读取权限，保留现场")?;
-    let rows: Vec<WindowsListener> = connection.raw_query(format!(
-        "SELECT LocalAddress,LocalPort,OwningProcess,State FROM MSFT_NetTCPConnection WHERE LocalPort={port} AND State=2"))
-        .map_err(|_| "监听 CIM 查询失败；检查本机读取权限，保留现场")?;
-    for row in &rows {
-        if row.port != port || row.state != 2 || row.address.parse::<std::net::IpAddr>().is_err() {
-            return Err("监听 CIM 返回不符合固定查询的记录".into());
+fn select_rows(
+    table: impl IntoIterator<Item = std::result::Result<netstat2::SocketInfo, netstat2::error::Error>>,
+    port: u16,
+    peer: Option<std::net::SocketAddr>,
+) -> Result<Vec<(IpAddr, u32)>> {
+    use netstat2::{ProtocolSocketInfo, TcpState};
+    let mut matches = Vec::new();
+    for entry in table {
+        let entry = entry.map_err(|err| format!("枚举 Windows TCP 表失败：{err:?}"))?;
+        let ProtocolSocketInfo::Tcp(row) = entry.protocol_socket_info else {
+            return Err("Windows TCP 表包含非 TCP 记录".into());
+        };
+        if row.local_port != port {
+            continue;
+        }
+        let relevant = match (row.state, peer) {
+            (TcpState::Listen, None) => true,
+            (TcpState::Established, Some(client)) => {
+                row.local_addr == IpAddr::V4(Ipv4Addr::LOCALHOST)
+                    && std::net::SocketAddr::new(row.remote_addr, row.remote_port) == client
+            }
+            (TcpState::Unknown, _) => return Err("登记端口存在未知 TCP 状态".into()),
+            _ => false,
+        };
+        if relevant {
+            let [owner] = entry.associated_pids.as_slice() else {
+                return Err("Windows TCP 记录的进程归属不唯一".into());
+            };
+            matches.push((row.local_addr, *owner));
         }
     }
-    Ok(rows)
+    Ok(matches)
 }
+
+#[cfg(all(test, windows))]
+#[path = "../../../../../../tests/unit/recovery/fixture_control/services/lifecycle/tcp.rs"]
+mod tcp_tests;
 
 #[cfg(windows)]
 fn platform_listener(
@@ -202,11 +191,9 @@ fn platform_listener(
     _mode: ListenerMode,
 ) -> Result<ListenerObservation> {
     let mut observation = ListenerObservation::default();
-    for row in windows_listeners(port)? {
-        if row.address.parse::<IpAddr>().is_ok_and(|actual| {
-            actual == address || (actual.is_unspecified() && actual.is_ipv4() == address.is_ipv4())
-        }) {
-            observation.record(row.owner == pid);
+    for (actual, owner) in tcp_rows(port, None)? {
+        if actual == address || (actual.is_unspecified() && actual.is_ipv4() == address.is_ipv4()) {
+            observation.record(owner == pid);
         }
     }
     Ok(observation)
