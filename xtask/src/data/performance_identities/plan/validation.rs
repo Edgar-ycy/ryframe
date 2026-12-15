@@ -43,19 +43,28 @@ pub(super) fn environment(value: &Value, private: bool) -> Result<()> {
         &["path", "sha256"],
         "环境说明",
     )?;
-    json::exact(
-        &value["runtime"],
-        &["directory", "receipt_sha256", "api_process_sha256"],
-        "运行来源",
-    )?;
-    for hash in [
-        &value["environment_document"]["sha256"],
-        &value["runtime"]["receipt_sha256"],
-        &value["runtime"]["api_process_sha256"],
-    ] {
-        if !sha256(hash) {
+    let runtime = &value["runtime"];
+    if let Some(receipt) = runtime.get("restore_receipt") {
+        json::exact(
+            runtime,
+            &["directory", "restore_receipt", "api_process_sha256"],
+            "独立测量运行来源",
+        )?;
+        absolute(text(runtime, "directory")?)?;
+        crate::recovery::inputs::document::binding_shape(receipt, "独立测量恢复运行收据")?;
+    } else {
+        json::exact(
+            runtime,
+            &["directory", "receipt_sha256", "api_process_sha256"],
+            "运行来源",
+        )?;
+        if !sha256(&runtime["receipt_sha256"]) {
             return Err("身份来源必须绑定真实 SHA-256".into());
         }
+    }
+    if !sha256(&value["environment_document"]["sha256"]) || !sha256(&runtime["api_process_sha256"])
+    {
+        return Err("身份来源必须绑定真实 SHA-256".into());
     }
     database(&value["database"], private)?;
     credential(&value["system_admin"], "system", private)?;

@@ -140,12 +140,78 @@ fn check_source(fixture: &Fixture, runtime: &Value) {
     source["dataset"] = common::binding(&sample).unwrap();
     let digest = source["dataset"]["sha256"].clone();
     config["contract"]["dataset_sha256"] = digest;
-    super::verify(&config).unwrap();
+    let driver = crate::workspace::root_dir();
+    let check = |value: &Value| -> crate::Result<()> {
+        let (plan, dataset) = super::sources(&driver, &value["bindings"]["identity_source"])?;
+        super::verify_source(&driver, value, &plan, &dataset)
+    };
+    check(&config).unwrap();
+    assert!(super::verify(&driver, &config).is_err());
+    let mut changed = config.clone();
+    changed["bindings"]["identity_source"]["backend"] = json!(fixture.directory);
+    assert!(check(&changed).is_err());
     let mut changed = config.clone();
     changed["contract"]["dataset_sha256"] = json!("a".repeat(64));
-    assert!(super::verify(&changed).is_err());
+    assert!(check(&changed).is_err());
     fs::write(&sample, b"{}").unwrap();
-    assert!(super::verify(&config).is_err());
+    assert!(check(&config).is_err());
+}
+
+#[test]
+fn measurement_plan_requires_independent_scope_actual_api_and_bound_restore_generation() {
+    let fixture = Fixture::new();
+    let driver = crate::workspace::root_dir();
+    let sample = dataset();
+    let path = fixture.directory.join("restore.json");
+    let runtime = json!({"format_version":3,"kind":"restore-runtime",
+        "restore":{"scope_id":"measurement"},"endpoints":{"api":"http://127.0.0.1:18999/readyz"}});
+    document::write_new(&path, &runtime).unwrap();
+    let receipt = common::binding(&path).unwrap();
+    let bindings = json!({"scope_id":"measurement","api_url":"http://127.0.0.1:18999",
+        "provenance":{"runtime_receipt":receipt}});
+    let plan = json!({"environment":{"scope_id":"measurement","api_url":"http://127.0.0.1:18999/",
+        "runtime":{"restore_receipt":receipt}}});
+    let check = |b: &Value, p: &Value| super::target(&driver, b, p, &sample);
+    assert_eq!(check(&bindings, &plan).unwrap(), "fixture");
+    for (pointer, replacement) in [
+        ("/environment/scope_id", json!("fixture")),
+        ("/environment/scope_id", json!("other")),
+        ("/environment/api_url", json!("http://127.0.0.1:19000")),
+        ("/environment/runtime/restore_receipt", Value::Null),
+        ("/environment/runtime/restore_receipt/bytes", json!(1)),
+        (
+            "/environment/runtime/restore_receipt/sha256",
+            json!("a".repeat(64)),
+        ),
+        (
+            "/environment/runtime/restore_receipt/path",
+            json!(fixture.directory.join("other.json")),
+        ),
+    ] {
+        let mut other = plan.clone();
+        *other.pointer_mut(pointer).unwrap() = replacement;
+        assert!(check(&bindings, &other).is_err(), "{pointer}");
+    }
+    let mut same = sample.clone();
+    same["source_scope_id"] = json!("measurement");
+    assert!(super::target(&driver, &bindings, &plan, &same).is_err());
+    for (pointer, replacement) in [
+        ("/format_version", json!(1)),
+        ("/kind", json!("other")),
+        ("/restore/scope_id", json!("other")),
+        ("/endpoints/api", json!("http://127.0.0.1:19000/readyz")),
+    ] {
+        let mut changed = runtime.clone();
+        *changed.pointer_mut(pointer).unwrap() = replacement;
+        fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert!(check(&bindings, &plan).is_err());
+        let updated = common::binding(&path).unwrap();
+        let mut b = bindings.clone();
+        let mut p = plan.clone();
+        b["provenance"]["runtime_receipt"] = updated.clone();
+        p["environment"]["runtime"]["restore_receipt"] = updated;
+        assert!(check(&b, &p).is_err(), "{pointer}");
+    }
 }
 
 #[test]

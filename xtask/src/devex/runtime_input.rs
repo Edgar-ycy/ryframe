@@ -37,7 +37,7 @@ pub(crate) fn validate(
     app_env: &str,
 ) -> Result<()> {
     validate_model(root, config, suite, count, app_env)?;
-    super::runtime_identities::verify(config)
+    super::runtime_identities::verify(&crate::workspace::root_dir(), config)
 }
 
 pub(crate) fn validate_model(

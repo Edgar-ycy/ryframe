@@ -229,7 +229,8 @@ cargo xtask check perf run --suite runtime-jobs --variant 10 --runs 6 --cache wa
 - `settings` 显式给出 `environment_sha256`、`cycles`、`timeout_ms`、`visitor_interval_ms` 和 `pacing`。固定节奏包含 `authority_sha256`、`request_interval_ms`、`operation_intervals_ms`、`sample_prepare_wait_ms`，须符合实际限流配置和 OpenAPI。
 - `bindings` 登记 `scope_id`、`api_url`、`frontend_url`、`metrics_urls`、`database_metrics_urls`、`pacing.login_budget_state`、`provenance` 和 `identity_source`。指标地址分别使用 API、Worker 映射和数据库地址数组。
 - `provenance.environment_document` 填写执行后端受管目录 `.local-tests/devex/` 下环境文件的绝对路径。`provenance` 还需绑定四份原件 `runtime_receipt`、`target_plan`、`runtime_registration` 和 `runtime_launch`。
-- `identity_source` 登记源树 `backend`、身份账本目录 `identity_state` 及 `plan`、`dataset` 文件绑定。`proof` 使用已验的完整对象，包含 `ledger`、`publication_intent`、`verified` 和 `templates`。文件绑定包含 `path`、`bytes` 和 `sha256`。
+- `identity_source.backend` 使用协调根。`dataset` 绑定正式备份追溯到的原始数据集，`plan` 和 `identity_state` 绑定独立测量副本的身份计划和账本目录。`dataset.source_scope_id` 必须不同于 `bindings.scope_id`，`plan.environment.scope_id` 必须等于 `bindings.scope_id`。`plan.environment.backend_dir` 指向协调根，`frontend_dir` 与运行收据的 `paths.frontend_root` 一致。
+- 只在该副本上准备 11 个角色、200 个用户及十份按租户下载的原模板。身份计划的 `environment.runtime` 填写当代 `directory`、`api_process_sha256` 和目录外的 v3 `restore_receipt` 文件绑定。该绑定必须与 `provenance.runtime_receipt` 一致。`api_process_sha256` 取自 `directory/api.json` 的原始字节，两份收据均不得有额外硬链接。`plan.environment.environment_document` 用 `path` 和 `sha256` 绑定身份环境说明。使用不带尾斜杠的 API 和前端根地址。核验全部 622 条操作后再准备测量配置。`proof` 使用已验的完整对象，包含 `ledger`、`publication_intent`、`verified` 和 `templates`。文件绑定包含 `path`、`bytes` 和 `sha256`。
 
 工具复核运行现场与独立目标计划，按源身份和租户原模板生成配置，从目标登记取得控制库连接、指标令牌和 API 配置目录。禁止手填凭据、身份池或源码指纹。按执行树独占发布到工具管理的 `.local-tests/devex/runtime.json`，拒绝覆盖。该文件含凭据，禁止提交、共享或打印。准备命令不启动服务或采样。
 

@@ -48,7 +48,7 @@ pub(crate) fn read(bytes: &[u8], input: &Input) -> NativeResult<Value> {
         return Err(Failure::new("runtime_input_binding"));
     }
     selection_config(&config)?;
-    super::super::runtime_identities::verify(&config)
+    super::super::runtime_identities::verify(&input.driver, &config)
         .map_err(|_| Failure::new("runtime_identity_source"))?;
     super::super::runtime_prepare::command::verify_independent(
         &input.driver,

@@ -116,6 +116,9 @@ pub(super) fn inspect(
     let backend = Path::new(text(&plan["environment"], "backend_dir")?);
     let private = plan::load(plan, backend)?;
     let environment = &private;
+    if api.is_some() && environment["runtime"].get("restore_receipt").is_some() {
+        return Err("独立测量身份不能使用种子 API 后继".into());
+    }
     let proof = match api {
         Some(api) => api.observe(environment)?,
         None => runtime_proof(environment)?,
@@ -178,6 +181,9 @@ pub(super) fn inspect(
 }
 fn runtime_proof(environment: &Value) -> Result<Value> {
     let backend = Path::new(text(environment, "backend_dir")?);
+    if environment["runtime"].get("restore_receipt").is_some() {
+        return crate::recovery::runtime::performance::identity_proof(backend, environment);
+    }
     let request = json!({
         "backend": backend,
         "directory": environment["runtime"]["directory"],

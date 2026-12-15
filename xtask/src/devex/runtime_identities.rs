@@ -64,33 +64,84 @@ fn bind(source: &Value, passwords: &Value) -> Result<Value> {
     Ok(bindings)
 }
 
-/// 所有正式运行时场景都由套件入口核验，不能靠改名、删字段或选择首页免检。
-pub(super) fn verify(config: &Value) -> Result<()> {
-    let source = &config["bindings"]["identity_source"];
+/// 身份在测量副本上准备，原数据集仍来自正式备份。两份原件均由协调根登记。
+pub(super) fn sources(driver: &Path, source: &Value) -> Result<(Value, Value)> {
     crate::recovery::clone::native::json::exact(
         source,
         &["backend", "plan", "identity_state", "proof", "dataset"],
         "运行时身份来源",
     )
     .map_err(|_| "运行时身份来源字段不完整或包含未知字段")?;
-    let path = |key: &str| {
-        source[key]
-            .as_str()
-            .map(Path::new)
-            .filter(|path| path.is_absolute())
-            .ok_or("运行时身份来源缺少绝对路径")
-    };
-    let backend = path("backend")?;
-    let root = path("identity_state")?;
-    let plan = common::read_bound(backend, &source["plan"], "运行时身份计划")
+    if !driver.is_absolute() || source["backend"].as_str().map(Path::new) != Some(driver) {
+        return Err("运行时身份来源与协调根不符".into());
+    }
+    let plan = common::read_bound(driver, &source["plan"], "运行时身份计划")
         .map_err(|_| "运行时身份计划缺失或与登记摘要不符")?;
-    let dataset = common::read_bound(backend, &source["dataset"], "运行时数据集")
+    let dataset = common::read_bound(driver, &source["dataset"], "运行时数据集")
         .map_err(|_| "运行时数据集缺失或与登记摘要不符")?;
+    Ok((plan, dataset))
+}
+
+pub(super) fn target<'a>(
+    driver: &Path,
+    bindings: &Value,
+    plan: &Value,
+    dataset: &'a Value,
+) -> Result<&'a str> {
+    use crate::recovery::inputs::{canonical_endpoint, document};
+    let scope = dataset["source_scope_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("数据集缺少来源范围")?;
+    let selected = bindings["scope_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("测量副本缺少独立范围")?;
+    let environment = &plan["environment"];
+    let receipt = &bindings["provenance"]["runtime_receipt"];
+    let api = canonical_endpoint(&bindings["api_url"], "", "测量副本 API")?;
+    if scope == selected
+        || environment["scope_id"] != selected
+        || environment["api_url"]
+            .as_str()
+            .map(|url| url.strip_suffix('/').unwrap_or(url))
+            != Some(api.as_str())
+        || environment["runtime"]["restore_receipt"] != *receipt
+    {
+        return Err("身份计划未绑定独立测量副本、API 或运行收据".into());
+    }
+    let (_, runtime) = document::bound_file(driver, receipt, "测量副本运行收据")?;
+    if runtime.value["format_version"] != 3
+        || runtime.value["kind"] != "restore-runtime"
+        || runtime.value["restore"]["scope_id"] != selected
+        || runtime.value["endpoints"]["api"] != format!("{api}/readyz")
+    {
+        return Err("测量副本运行代次与身份计划不符".into());
+    }
+    runtime.assert_unchanged()?;
+    Ok(scope)
+}
+
+/// 所有正式运行时场景都由套件入口核验，不能靠改名、删字段或选择首页免检。
+pub(super) fn verify(driver: &Path, config: &Value) -> Result<()> {
+    let bindings = &config["bindings"];
+    let (plan, dataset) = sources(driver, &bindings["identity_source"])?;
+    target(driver, bindings, &plan, &dataset)?;
+    verify_source(driver, config, &plan, &dataset)
+}
+
+fn verify_source(backend: &Path, config: &Value, plan: &Value, dataset: &Value) -> Result<()> {
+    let source = &config["bindings"]["identity_source"];
+    let root = source["identity_state"]
+        .as_str()
+        .map(Path::new)
+        .filter(|path| path.is_absolute())
+        .ok_or("运行时身份来源缺少绝对路径")?;
     if config["contract"]["dataset_sha256"] != source["dataset"]["sha256"] {
         return Err("运行时数据集与测量契约不符".into());
     }
-    let identities = load(backend, &plan, root)?;
-    let prefix = dataset_prefix(&dataset, &identities["bindings"])?;
+    let identities = load(backend, plan, root)?;
+    let prefix = dataset_prefix(dataset, &identities["bindings"])?;
     verify_projection(config, &identities, prefix)?;
     for key in ["plan", "dataset"] {
         common::bound_file(backend, &source[key], "运行时身份来源")

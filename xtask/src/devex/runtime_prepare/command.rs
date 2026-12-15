@@ -5,9 +5,7 @@ use crate::{
         runtime_identities, runtime_input, runtime_native::provenance, runtime_selection,
     },
     recovery::{
-        clone::native::{json::exact, resources::common},
-        fixture_control::successor::measurement,
-        inputs::document,
+        clone::native::json::exact, fixture_control::successor::measurement, inputs::document,
         monitoring::execution::ProtectedInputs,
     },
 };
@@ -31,14 +29,10 @@ pub(in crate::devex) fn prepare(driver: &Path, frontend: &Path, path: &Path) -> 
             metadata::collect_runtime_source_fingerprints(&backend, frontend, Some(frontend))?,
         )?;
         let source = &bindings["identity_source"];
-        let seed = absolute(&source["backend"])?;
-        let plan = common::read_bound(seed, &source["plan"], "身份计划")
-            .map_err(|_| "身份计划绑定无效")?;
-        let dataset = common::read_bound(seed, &source["dataset"], "身份数据集")
-            .map_err(|_| "数据集绑定无效")?;
+        let (plan, dataset) = runtime_identities::sources(driver, source)?;
         let private = derive(driver, &backend, &bindings, &plan, &dataset)?;
         let identities =
-            runtime_identities::load(seed, &plan, absolute(&source["identity_state"])?)?;
+            runtime_identities::load(driver, &plan, absolute(&source["identity_state"])?)?;
         let prefix = runtime_identities::dataset_prefix(&dataset, &identities["bindings"])?;
         for key in DERIVED {
             bindings[key] = private[key].clone();
@@ -126,13 +120,7 @@ fn derive(
     plan: &Value,
     dataset: &Value,
 ) -> Result<Value> {
-    let scope = dataset["source_scope_id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .ok_or("数据集缺少来源范围")?;
-    if plan["environment"]["scope_id"] != scope {
-        return Err("身份计划与数据集来源范围不符".into());
-    }
+    let scope = runtime_identities::target(driver, bindings, plan, dataset)?;
     measurement::derive(driver, backend, bindings, scope)
         .map_err(|_| "无法核验独立测量目标与原始运行登记".into())
 }
@@ -144,9 +132,7 @@ pub(in crate::devex) fn verify_independent(
 ) -> Result<()> {
     let b = &config["bindings"];
     let source = &b["identity_source"];
-    let seed = absolute(&source["backend"])?;
-    let plan = common::read_bound(seed, &source["plan"], "身份计划")?;
-    let dataset = common::read_bound(seed, &source["dataset"], "数据集")?;
+    let (plan, dataset) = runtime_identities::sources(driver, source)?;
     let expected = derive(driver, backend, b, &plan, &dataset)?;
     if DERIVED.iter().any(|key| expected[*key] != b[*key]) {
         return Err("测量私有绑定漂移".into());

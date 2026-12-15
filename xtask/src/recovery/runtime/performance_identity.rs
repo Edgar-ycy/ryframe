@@ -1,0 +1,124 @@
+//! 身份准备只允许独立测量目标，原恢复目标和源端均不得写入。
+use super::{Inputs, Result, Value, check, document, json, path, schema};
+use crate::recovery::clone::native::target_verify::input::request_review::{self, Kind};
+use std::path::Path;
+
+pub(crate) fn validate_identity_receipt(runtime: &Value, environment: &Value) -> Result<()> {
+    schema::runtime(runtime)?;
+    let selected = &environment["runtime"];
+    let directory = path(&selected["directory"])?;
+    let api = &runtime["processes"]["api"];
+    let url =
+        crate::recovery::inputs::canonical_endpoint(&environment["api_url"], "", "测量 API 地址")?;
+    check(
+        runtime["restore"]["scope_id"] == environment["scope_id"]
+            && runtime["paths"]["frontend_root"] == environment["frontend_dir"]
+            && runtime["paths"]["runtime_dir"] == selected["directory"]
+            && runtime["source"]["backend_adapter_contract"].is_null()
+            && runtime["endpoints"]["api"] == format!("{url}/readyz")
+            && runtime["endpoints"]["frontend"] == environment["frontend_url"]
+            && api["receipt_path"] == json!(directory.join("api.json"))
+            && api["receipt_sha256"] == selected["api_process_sha256"],
+        "身份准备的代次、来源、端点或 API 角色与恢复收据不一致",
+    )
+}
+
+fn check_target(
+    environment: &Value,
+    review: &Value,
+    request: &Value,
+    reference: &Value,
+) -> Result<()> {
+    let scope = environment["scope_id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or("未指定测量范围")?;
+    let selected = &review["scopes"]["candidate"];
+    let plan = &reference["reference_plan"];
+    check(
+        Kind::read(review)? == Kind::B1RuntimeMeasurement
+            && request["side"] == "candidate"
+            && request["target"]["scope_id"] == scope
+            && plan["target"]["scope_id"] == scope
+            && plan["source"]["scope_id"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty() && s != scope)
+            && selected["scope_id"] == scope
+            && selected["api_url"] == environment["api_url"]
+            && selected["frontend_url"] == environment["frontend_url"],
+        "仅允许在独立测量副本准备身份，审阅、端点和副本范围必须一致",
+    )
+}
+
+pub(crate) fn identity_proof(driver: &Path, environment: &Value) -> Result<Value> {
+    if std::env::var("APP_ENV").as_deref() != Ok("test") {
+        return Err("测量身份核验只允许 APP_ENV=test".into());
+    }
+    let mut inputs = Inputs::new(driver);
+    let result = (|| {
+        let descriptor = &environment["runtime"]["restore_receipt"];
+        let runtime = inputs.bound(descriptor)?;
+        let value = &runtime.value;
+        validate_identity_receipt(value, environment)?;
+        let launch = inputs.read(&path(&value["paths"]["launch"])?)?;
+        check(
+            launch.sha256() == value["digests"]["launch"],
+            "身份准备启动收据摘要不符",
+        )?;
+        let binding = &launch.value["request"]["registration"];
+        let registration = inputs.bound(&binding["registration"])?;
+        let target = inputs.bound(&binding["target_plan"])?;
+        let reference = inputs.bound(&registration.value["reference_plan"])?;
+        let fresh = inputs.bound(&target.value["fresh_target"]["registration"])?;
+        let request = inputs.bound(&fresh.value["request"])?;
+        let review = request_review::read(driver, &request.value["review"])?;
+        check_target(environment, &review, &request.value, &reference.value)?;
+        let private = inputs.bound(&registration.value["runtime_environment"])?;
+        check(
+            private.value["scope_id"] == environment["scope_id"]
+                && launch.value["request"]["environment"]["document"]
+                    == registration.value["runtime_environment"]
+                && target.value["target_side"] == "candidate"
+                && registration.value["target_plan"] == binding["target_plan"],
+            "身份准备未绑定原测量环境和目标登记",
+        )?;
+        let directory = path(&private.value["api_config_dir"])?;
+        let receipts = json!({"runtime_receipt":descriptor,"runtime_launch":document::binding(&launch),
+            "runtime_registration":binding["registration"],"target_plan":binding["target_plan"]});
+        super::observe(
+            driver,
+            &path(&value["paths"]["backend_execution_root"])?,
+            &path(&value["paths"]["frontend_root"])?,
+            &receipts,
+        )?;
+        Ok(
+            json!({"runtime":{"api_config_dir":directory},"api_process":value["processes"]["api"]["identity"]}),
+        )
+    })();
+    inputs.finish(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn identity_writes_require_a_separate_reviewed_measurement_target() {
+        let env = json!({"scope_id":"copy","api_url":"http://127.0.0.1:34501","frontend_url":"http://127.0.0.1:34503"});
+        let mut review = json!({"kind":Kind::MEASUREMENT,"scopes":{"candidate":env}});
+        let request = json!({"side":"candidate","target":{"scope_id":"copy"}});
+        let mut reference =
+            json!({"reference_plan":{"source":{"scope_id":"seed"},"target":{"scope_id":"copy"}}});
+        check_target(&env, &review, &request, &reference).unwrap();
+        for key in ["api_url", "frontend_url", "scope_id"] {
+            let mut other = env.clone();
+            other[key] = json!("other");
+            assert!(check_target(&other, &review, &request, &reference).is_err());
+        }
+        reference["reference_plan"]["source"]["scope_id"] = json!("copy");
+        assert!(check_target(&env, &review, &request, &reference).is_err());
+        reference["reference_plan"]["source"]["scope_id"] = json!("seed");
+        review["kind"] = json!(Kind::CANDIDATE);
+        review["format_version"] = json!(1);
+        assert!(check_target(&env, &review, &request, &reference).is_err());
+    }
+}

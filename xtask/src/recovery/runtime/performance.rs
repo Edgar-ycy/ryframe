@@ -18,6 +18,10 @@ use crate::{
     },
 };
 
+#[path = "performance_identity.rs"]
+mod identity;
+pub(crate) use identity::{identity_proof, validate_identity_receipt};
+
 pub(crate) fn observe(
     driver: &Path,
     backend: &Path,

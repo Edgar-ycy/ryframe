@@ -13,6 +13,10 @@ use crate::{
 #[path = "plan/validation.rs"]
 mod validation;
 
+#[cfg(test)]
+#[path = "../../../tests/unit/data/performance_identities/plan.rs"]
+mod tests;
+
 pub(crate) fn create(environment: &Value, backend: &Path, source: &Path) -> Result<Value> {
     validation::environment(environment, true)?;
     if Path::new(text(environment, "backend_dir")?) != backend {
@@ -181,14 +185,18 @@ fn validate_sources(environment: &Value, backend: &Path) -> Result<()> {
     let runtime = &environment["runtime"];
     let directory = Path::new(text(runtime, "directory")?);
     validate_local_test_path(directory, backend, LocalTestPathKind::ExistingDirectory)?;
-    for (filename, key) in [
-        ("runtime.json", "receipt_sha256"),
-        ("api.json", "api_process_sha256"),
-    ] {
-        let path = directory.join(filename);
-        validate_local_test_path(&path, backend, LocalTestPathKind::ExistingFile)?;
-        if digest::file(&path)?.sha256 != text(runtime, key)? {
-            return Err("运行收据 SHA-256 与身份清单不符".into());
+    if let Some(binding) = runtime.get("restore_receipt") {
+        validate_restore(environment, backend, directory, binding)?;
+    } else {
+        for (filename, key) in [
+            ("runtime.json", "receipt_sha256"),
+            ("api.json", "api_process_sha256"),
+        ] {
+            let path = directory.join(filename);
+            validate_local_test_path(&path, backend, LocalTestPathKind::ExistingFile)?;
+            if digest::file(&path)?.sha256 != text(runtime, key)? {
+                return Err("运行收据 SHA-256 与身份清单不符".into());
+            }
         }
     }
     let budget = Path::new(text(
@@ -198,6 +206,54 @@ fn validate_sources(environment: &Value, backend: &Path) -> Result<()> {
     validate_local_test_path(budget, backend, LocalTestPathKind::OutputFile)
         .or_else(|_| validate_local_test_path(budget, backend, LocalTestPathKind::ExistingFile))?;
     Ok(())
+}
+
+fn validate_restore(
+    environment: &Value,
+    backend: &Path,
+    directory: &Path,
+    binding: &Value,
+) -> Result<()> {
+    use crate::recovery::{
+        clone::native::resources::common, inputs::document as evidence,
+        runtime::performance::validate_identity_receipt,
+    };
+
+    let (_, receipt) = evidence::bound_file(backend, binding, "独立测量恢复运行收据")?;
+    if receipt
+        .path
+        .canonicalize()?
+        .starts_with(directory.canonicalize()?)
+    {
+        return Err("独立测量必须绑定运行目录外的原始恢复收据".into());
+    }
+    validate_identity_receipt(&receipt.value, environment)?;
+    let api = evidence::read(
+        &directory.join("api.json"),
+        backend,
+        "独立测量 API 进程收据",
+    )?;
+    for path in [&receipt.path, &api.path] {
+        if common::link_count_for(path, &std::fs::symlink_metadata(path)?)? != 1 {
+            return Err("独立测量运行或进程收据存在额外硬链接".into());
+        }
+    }
+    document::exact(
+        &api.value,
+        &["format_version", "role", "scope_id", "identity"],
+        "独立测量 API 进程收据",
+    )?;
+    if api.sha256() != text(&environment["runtime"], "api_process_sha256")?
+        || api.value["format_version"] != 1
+        || api.value["role"] != "api"
+        || api.value["scope_id"] != environment["scope_id"]
+        || common::validate_process_identity(&api.value["identity"])?
+            != receipt.value["processes"]["api"]["identity"]
+    {
+        return Err("独立测量 API 进程收据摘要、角色、范围或创建身份不一致".into());
+    }
+    api.assert_unchanged()?;
+    receipt.assert_unchanged()
 }
 
 fn group(
