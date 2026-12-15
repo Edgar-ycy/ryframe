@@ -422,8 +422,13 @@ mod tests {
     #[test]
     fn live_recovery_rechecks_known_members_and_an_occupied_port_only_in_live_path() {
         let mut fixture = Fixture::new();
-        let api = TcpListener::bind("127.0.0.1:0").unwrap();
-        let console = TcpListener::bind("127.0.0.1:0").unwrap();
+        // 释放监听后还要复查端口，避开并行测试通过端口 0 分配的默认临时范围。
+        let start = 20_000 + (std::process::id() % 9_000) as u16;
+        let addresses: Vec<_> = (start..start + 64)
+            .map(|port| std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+            .collect();
+        let api = TcpListener::bind(addresses.as_slice()).unwrap();
+        let console = TcpListener::bind(addresses.as_slice()).unwrap();
         let request = &mut fixture.services["requests"]["rustfs"];
         request["api_url"] = json!(format!("http://{}", api.local_addr().unwrap()));
         request["console_url"] = json!(format!("http://{}", console.local_addr().unwrap()));
@@ -438,7 +443,14 @@ mod tests {
                 .to_string()
                 .contains("端口")
         );
-        drop((api, console));
+        drop(api);
+        assert!(
+            observe(&mut process)
+                .unwrap_err()
+                .to_string()
+                .contains(&format!("端口 {}", console.local_addr().unwrap().port()))
+        );
+        drop(console);
         process.seen.clear();
         assert_eq!(observe(&mut process).unwrap(), fixture.history().unwrap());
         assert_eq!(process.seen, [1001, 1002, 1003, 1004].repeat(2));
