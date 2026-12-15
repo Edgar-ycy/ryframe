@@ -71,7 +71,7 @@ fn skip_names(skipped: &[&str]) -> Result<BTreeSet<OsString>> {
 
 struct Directory {
     entry: FrozenEntry,
-    members: BTreeMap<OsString, Member>,
+    members: BTreeMap<OsString, (usize, Member)>,
 }
 
 enum Member {
@@ -126,7 +126,8 @@ impl Directory {
             } else {
                 Member::OtherFile(path_handle_identity(&path, false)?.into())
             };
-            if members.insert(name, member).is_some() {
+            let index = members.len();
+            if members.insert(name, (index, member)).is_some() {
                 return Err("来源目录枚举包含重复成员".into());
             }
         }
@@ -136,22 +137,31 @@ impl Directory {
 
     fn check(&self) -> Result<()> {
         self.entry.check_identity_with(path_handle_identity)?;
-        let mut names = BTreeSet::new();
-        for current in read_directory(&self.entry.path)? {
+        self.check_members(read_directory(&self.entry.path)?)?;
+        self.entry.check_identity_with(path_handle_identity)
+    }
+
+    fn check_members(
+        &self,
+        entries: impl IntoIterator<Item = std::io::Result<fs::DirEntry>>,
+    ) -> Result<()> {
+        // 编号只在登记时分配。每次枚举独立查重，不依赖文件系统返回顺序。
+        let mut seen = vec![false; self.members.len()];
+        for current in entries {
             let current = current?;
-            let name = current.file_name();
-            let Some(member) = self.members.get(&name) else {
+            let Some((index, member)) = self.members.get(&current.file_name()) else {
                 return Err("受保护来源目录出现新成员".into());
             };
-            if !names.insert(name) {
+            if seen[*index] {
                 return Err("受保护来源目录枚举包含重复成员".into());
             }
+            seen[*index] = true;
             member.check(&current)?;
         }
-        if names.len() != self.members.len() {
+        if seen.contains(&false) {
             return Err("受保护来源目录缺少原成员".into());
         }
-        self.entry.check_identity_with(path_handle_identity)
+        Ok(())
     }
 }
 
@@ -285,6 +295,40 @@ mod tests {
         fs::remove_file(&inactive).unwrap();
         fs::create_dir(inactive).unwrap();
         assert!(held.checkpoint().is_err());
+    }
+
+    #[test]
+    fn held_source_rejects_duplicate_even_when_member_count_matches() {
+        let (temporary, file) = fixture();
+        let root = temporary.path();
+        fs::write(root.join("other"), b"original").unwrap();
+        let held = HeldSourceTree::open(root, [file], &[]).unwrap();
+        let entry = |name: &str| {
+            read_directory(root)
+                .unwrap()
+                .map(|item| item.unwrap())
+                .find(|item| item.file_name() == name)
+                .unwrap()
+        };
+        let check = |names: &[&str]| {
+            held.root
+                .check_members(names.iter().map(|name| Ok(entry(name))))
+        };
+        check(&["other", "src"]).unwrap();
+        assert!(
+            check(&["other", "other"])
+                .unwrap_err()
+                .to_string()
+                .contains("重复成员")
+        );
+        assert!(
+            check(&["src"])
+                .unwrap_err()
+                .to_string()
+                .contains("缺少原成员")
+        );
+        check(&["src", "other"]).unwrap();
+        held.checkpoint().unwrap();
     }
 
     #[test]
