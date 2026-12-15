@@ -27,22 +27,24 @@ impl Writes<'_> {
         checkpoint: &dyn Fn() -> Result<()>,
     ) -> Result<()> {
         for task in native::json::array(tasks, "参考恢复授权任务")? {
-            checkpoint()?;
-            let artifact =
-                model::bound_artifact(self.backup_root, self.manifest, &task["relative"])?;
             match task["kind"].as_str() {
-                Some("database") => mysql::reference::write(
-                    &self.storage,
-                    &mysql::reference::Write {
-                        backup_root: self.backup_root,
-                        work: self.work,
-                        task,
-                        artifact: &artifact,
-                        mysql: &self.plan["tools"]["mysql"],
-                    },
-                    transport,
-                    checkpoint,
-                )?,
+                Some("database") => {
+                    checkpoint()?;
+                    let artifact =
+                        model::bound_artifact(self.backup_root, self.manifest, &task["relative"])?;
+                    mysql::reference::write(
+                        &self.storage,
+                        &mysql::reference::Write {
+                            backup_root: self.backup_root,
+                            work: self.work,
+                            task,
+                            artifact: &artifact,
+                            mysql: &self.plan["tools"]["mysql"],
+                        },
+                        transport,
+                        checkpoint,
+                    )?;
+                }
                 Some("object") => {
                     object_write::send_once(
                         &object_write::Create {
@@ -51,7 +53,7 @@ impl Writes<'_> {
                             work: self.work,
                             artifact_root: self.backup_root,
                             task,
-                            artifact: &artifact,
+                            manifest: self.manifest,
                             target_s3: &self.plan["target"]["s3"],
                             scope: text(&self.plan["target"]["scope_id"])?,
                         },

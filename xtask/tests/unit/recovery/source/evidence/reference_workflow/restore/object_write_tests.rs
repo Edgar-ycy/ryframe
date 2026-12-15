@@ -12,6 +12,7 @@ struct Fixture {
     work: PathBuf,
     task: Value,
     artifact: Value,
+    manifest: Value,
     s3: Value,
 }
 
@@ -50,6 +51,7 @@ impl Fixture {
             backend,
             backup,
             work,
+            manifest: json!({"artifacts":[{"relative_path":task["relative"],"bytes":artifact["bytes"],"sha256":artifact["sha256"]}]}),
             task,
             artifact,
             s3,
@@ -63,7 +65,7 @@ impl Fixture {
             work: &self.work,
             artifact_root: &self.backup,
             task: &self.task,
-            artifact: &self.artifact,
+            manifest: &self.manifest,
             target_s3: &self.s3,
             scope: "target-scope",
         }
@@ -100,7 +102,17 @@ fn created() -> Value {
 fn persists_legacy_intent_and_pending_before_one_conditional_create() {
     let fixture = Fixture::new();
     let sends = Cell::new(0);
-    let result = send_once(&fixture.spec(), &|| Ok(()), |request| {
+    let checks = Cell::new(0);
+    let checkpoint = || {
+        checks.set(checks.get() + 1);
+        assert_eq!(sends.get(), usize::from(checks.get() == 3));
+        if checks.get() == 1 {
+            assert!(fs::read_dir(&fixture.work)?.next().is_none());
+        }
+        Ok(())
+    };
+    let result = send_once(&fixture.spec(), &checkpoint, |request| {
+        assert_eq!(checks.get(), 2);
         sends.set(sends.get() + 1);
         assert_eq!(request.bucket, "uploads");
         assert_eq!(request.key, "target-scope/tenant/item");
@@ -119,6 +131,7 @@ fn persists_legacy_intent_and_pending_before_one_conditional_create() {
         Ok(created())
     }).unwrap();
     assert_eq!(sends.get(), 1);
+    assert_eq!(checks.get(), 3);
     let (path, diagnostic) = fixture.receipt(true);
     assert_eq!(result["status"], "created_unverified");
     assert_eq!(result["response"], created()["response"]);
@@ -206,14 +219,17 @@ fn rejects_changed_payload_and_unrelated_artifact_before_creating_receipts() {
     let original = fixture.backup.join("objects/uploads/item.bin");
     let other = fixture.backup.join("objects/uploads/other.bin");
     fs::copy(&original, &other).unwrap();
-    let original_artifact =
-        std::mem::replace(&mut fixture.artifact, common::binding(&other).unwrap());
+    let original_relative = fixture.task["relative"].take();
+    fixture.task["relative"] = json!("objects/uploads/other.bin");
     assert!(send_once(&fixture.spec(), &|| Ok(()), |_| panic!("禁止错绑发送")).is_err());
     assert!(fs::read_dir(&fixture.work).unwrap().next().is_none());
-    fixture.artifact = original_artifact;
-    fs::write(&original, b"changed original").unwrap();
+    fixture.task["relative"] = original_relative;
+    let change_before_read = || {
+        fs::write(&original, b"changed original")?;
+        Ok(())
+    };
     assert!(
-        send_once(&fixture.spec(), &|| Ok(()), |_| panic!(
+        send_once(&fixture.spec(), &change_before_read, |_| panic!(
             "禁止载荷漂移后发送"
         ))
         .is_err()

@@ -22,7 +22,7 @@ pub(super) struct Create<'a> {
     pub(super) work: &'a Path,
     pub(super) artifact_root: &'a Path,
     pub(super) task: &'a Value,
-    pub(super) artifact: &'a Value,
+    pub(super) manifest: &'a Value,
     pub(super) target_s3: &'a Value,
     pub(super) scope: &'a str,
 }
@@ -87,15 +87,14 @@ fn prepare(spec: &Create<'_>) -> Result<PutRequest> {
         return Err("参考恢复对象桶未登记".into());
     }
     s3::protocol::validate_key(spec.scope, key, false)?;
+    // 在首轮现场核验之后才解析清单并读取原件，写意图前仍校验持有的载荷。
+    let binding =
+        super::model::bound_artifact(spec.artifact_root, spec.manifest, &spec.task["relative"])?;
     let root = common::local_directory(spec.backend, spec.artifact_root, "原备份根目录")?;
     let relative = document::text(&spec.task["relative"], "原备份对象相对路径")?;
     let source = digest::safe_file(&root, relative)?;
     let source = common::common_file(spec.backend, &source, "原备份对象载荷")?;
-    let artifact = document::exact(
-        spec.artifact,
-        &["path", "bytes", "sha256"],
-        "原备份对象绑定",
-    )?;
+    let artifact = document::exact(&binding, &["path", "bytes", "sha256"], "原备份对象绑定")?;
     if source != Path::new(document::text(&artifact["path"], "原备份对象路径")?) {
         return Err("参考恢复对象任务与原备份文件路径不同".into());
     }
