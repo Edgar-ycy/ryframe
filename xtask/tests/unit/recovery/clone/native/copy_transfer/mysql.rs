@@ -264,16 +264,17 @@ fn artifact_and_target_validation_fail_before_invocation_or_command_receipt() {
             .is_err()
     );
     fixture.item = original;
-    fixture.item["tables"]["ryframe_resource_ownership"] = json!(0);
-    assert!(
-        fixture
-            .write(&Mock::new(&fixture, Some(0)), &|| Ok(()))
-            .is_err()
-    );
-    fixture.item["tables"]
-        .as_object_mut()
-        .unwrap()
-        .remove("ryframe_resource_ownership");
+    for excluded in ["ryframe_resource_ownership", "seaql_tenant_data_migrations"] {
+        fixture.item["tables"][excluded] = json!(0);
+        let mock = Mock::new(&fixture, Some(0));
+        let error = fixture.write(&mock, &|| Ok(())).unwrap_err();
+        assert_eq!(error.to_string(), "复制 SQL 表或行数没有取得计划授权");
+        assert!(mock.observed.borrow().is_empty());
+        fixture.item["tables"]
+            .as_object_mut()
+            .unwrap()
+            .remove(excluded);
+    }
     fixture.item["target_database"] = json!("other_target");
     assert!(
         fixture

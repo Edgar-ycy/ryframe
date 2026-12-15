@@ -253,7 +253,95 @@ fn conditional_http_without_independent_observation_leaves_one_unknown_copy_inte
             "原复制会话未正常关闭或有未知写入，必须先显式核对"
         );
         assert_eq!(read(), original);
+        if status == 409 {
+            resume_after_verified_absence(&fixture, &copy, generation).unwrap();
+            assert_eq!(fixture.diagnostic(), diagnostic);
+        }
     }
+}
+
+fn resume_after_verified_absence(
+    fixture: &Fixture,
+    copy: &LedgerFixture,
+    generation: &str,
+) -> Result<()> {
+    let directory = copy.copy.join("object-resume");
+    let spec = Create {
+        generation,
+        directory: &directory,
+        ..fixture.spec()
+    };
+    let artifact = fixture.artifact();
+    let (before, after) = images::object_pair(generation, fixture.spec().object)?;
+    let observation = copy.copy.join("target-absent.json");
+    document::write_new(
+        &observation,
+        &json!({
+            "format_version":1, "status":"object_absent", "capture":null, "remote_writes":0,
+            "resource":{"kind":"object","scope_id":spec.object.scope,"endpoint":spec.object.endpoint,
+                "bucket":fixture.item["bucket"],"key":fixture.item["target_key"]}
+        }),
+    )?;
+    let descriptor = common::binding(&observation)?;
+    let observe = || {
+        images::object_observed(
+            generation,
+            fixture.spec().object,
+            images::ObjectObservation::Absent {
+                receipt: &document::read(&observation)?,
+                descriptor: &descriptor,
+                raw_sha256: &digest::file(&observation)?.sha256,
+            },
+        )
+    };
+    let reconciled = copy.run(Mode::Reconcile, |session, _| {
+        let observed = observe()?;
+        assert_eq!(observed, before);
+        assert_eq!(
+            session.reconcile(spec.step, &observed)?,
+            "reconciled_before"
+        );
+        Ok(())
+    })?;
+    assert_eq!(reconciled["steps"][spec.step]["attempt"], 1);
+    assert!(!directory.exists());
+    let sends = Cell::new(0);
+    let resumed = copy.run(Mode::Resume, |session, _| {
+        session.resume(spec.step, &observe()?)?;
+        session.write_once(
+            spec.step,
+            &before,
+            &after,
+            &artifact.digest.sha256,
+            |check| {
+                send_once(&spec, &artifact, check, |request| {
+                    sends.set(sends.get() + 1);
+                    assert_eq!(request.bucket, "uploads");
+                    assert_eq!(request.key, "target-scope/item");
+                    assert_eq!(request.expected_sha256, artifact.digest.sha256);
+                    Ok(created())
+                })
+            },
+        )?;
+        assert!(
+            session
+                .write_once::<()>(
+                    spec.step,
+                    &before,
+                    &after,
+                    &artifact.digest.sha256,
+                    |_| panic!("同一续跑会话不得再次 PUT")
+                )
+                .is_err()
+        );
+        // 未采集独立后像，不能凭条件 PUT 回执确认成功。
+        Ok(())
+    })?;
+    assert_eq!(sends.get(), 1);
+    assert_eq!(resumed["steps"][spec.step]["attempt"], 2);
+    assert_eq!(resumed["steps"][spec.step]["phase"], "unknown");
+    assert!(!copy.copy.join("result.json").exists());
+    Ok(())
 }
 
 fn assert_conditional_request(request: &[u8]) {

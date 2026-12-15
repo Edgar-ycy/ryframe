@@ -157,6 +157,15 @@ fn database_rejects_drifted_owner_row_count_schema_artifact_and_incomplete_table
                 "sys_post",
                 "ryframe_resource_ownership",
                 "seaql_tenant_data_migrations",
+                "unknown_table"
+            ]),
+        ),
+        (
+            "all_tables",
+            json!([
+                "sys_post",
+                "ryframe_resource_ownership",
+                "seaql_tenant_data_migrations",
                 "sys_post"
             ]),
         ),

@@ -358,6 +358,52 @@ fn basis_checks_original_small_proofs_and_selected_artifact() {
 }
 
 #[test]
+fn source_proof_drift_after_ledger_intent_blocks_put_and_keeps_unknown() -> Result<()> {
+    use crate::recovery::clone::native::copy_ledger::{
+        self,
+        session::{Mode, tests::Fixture as LedgerFixture},
+    };
+    let fixture = Fixture::new(1);
+    let copy = LedgerFixture::in_root(fixture.root.path(), &json!({"target":true}));
+    let mock = Mock::default();
+    let port = ObjectPort::new(fixture.inputs(), &mock)?;
+    let step = fixture.step(0);
+    let basis = port.basis(&step)?;
+    let error = copy
+        .run(Mode::New, |session, _| {
+            session.intent(&step.id, &basis.before, &basis.after, step.artifact)?;
+            fs::write(
+                fixture
+                    .export_root
+                    .join("objects/item-0/head-before.diagnostic.json"),
+                b"other\n",
+            )?;
+            port.write(&step, session, &basis, &|| {
+                panic!("源证明已失效，不得进入条件 PUT")
+            })
+        })
+        .unwrap_err();
+    assert_eq!(error.to_string(), "本对象原始小型证据发生变化");
+    assert!(fs::read_dir(&fixture.work)?.next().is_none());
+    assert!(mock.calls.lock().unwrap().is_empty());
+    let saved = copy_ledger::inspect(
+        &copy.backend,
+        &copy.copy.join("ledger"),
+        &fixture.plan,
+        &fixture.generation,
+    )?;
+    assert_eq!(saved["status"], "needs_reconciliation");
+    let pending = &saved["steps"][&step.id];
+    assert_eq!(pending["phase"], "unknown");
+    assert_eq!(pending["attempt"], 1);
+    assert_eq!(pending["artifact_sha256"], step.artifact);
+    assert_eq!(pending["before"], basis.before);
+    assert_eq!(pending["after"], basis.after);
+    assert!(!copy.copy.join("result.json").exists());
+    Ok(())
+}
+
+#[test]
 fn selected_object_reads_all_its_proofs_and_no_other_object_files() -> Result<()> {
     use crate::recovery::runtime::dataset_authority::reads::Window;
 
