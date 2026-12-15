@@ -37,6 +37,27 @@ impl Projection {
         Ok(value)
     }
 
+    pub(in crate::recovery) fn hold_prepare(
+        self,
+        initialized: &Value,
+        request: &Value,
+        storage: &crate::recovery::clone::native::cache::handoff::locks::Storage,
+    ) -> Result<Self> {
+        use crate::recovery::clone::native::resources::common;
+        storage.check()?;
+        let original = common::bound_file(&self.root, initialized, "原独立目标初始化")?;
+        if original.file_name().and_then(|name| name.to_str()) != Some("initialized.json") {
+            return Err("独立恢复必须持有固定初始化文件的父目录".into());
+        }
+        let target = original.parent().ok_or("独立恢复缺少初始化目录")?;
+        let tree = HeldTree::open_with_prepare(&self.root, target, request, &storage.directory)?;
+        storage.check()?;
+        self.target_tree
+            .set(tree)
+            .map_err(|_| "独立恢复初始化树重复登记")?;
+        Ok(self)
+    }
+
     pub(super) fn tree(&self, backend: &Path, target: &Path) -> Result<&HeldTree> {
         if backend.as_os_str() != self.root.as_os_str() {
             return Err("初始化树与持有的协调根不一致".into());

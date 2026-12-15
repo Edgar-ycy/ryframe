@@ -25,6 +25,8 @@ pub(crate) fn is_active() -> bool {
 
 #[derive(Default)]
 struct ReadSet {
+    #[cfg(windows)]
+    prepare_history: Vec<std::sync::Arc<history::Fence>>,
     track_directories: bool,
     files: BTreeMap<PathBuf, ReadGuard>,
     reuse: bool,
@@ -84,7 +86,7 @@ impl Window {
     }
 
     pub(in crate::recovery) fn finish<T>(&self, result: Result<T>) -> Result<T> {
-        finish(result, self.check_inputs(None))
+        Self::finish_checked(result, self.check_inputs(None))
     }
 
     pub(in crate::recovery::runtime) fn finish_runtime_owner<T>(
@@ -93,6 +95,12 @@ impl Window {
         result: Result<T>,
     ) -> Result<T> {
         let checked = owner.check().and_then(|()| self.check_inputs(Some(owner)));
+        Self::finish_checked(result, checked)
+    }
+
+    fn finish_checked<T>(result: Result<T>, checked: Result<()>) -> Result<T> {
+        #[cfg(windows)]
+        let checked = finish(checked, check_prepare_history());
         finish(result, checked)
     }
 
@@ -167,6 +175,40 @@ impl Drop for Window {
         });
         WINDOW_ACTIVE.set(false);
     }
+}
+
+// 只接收同线程在窗口外采集的保护。不能使用 with_set 的可选登记语义。
+#[cfg(windows)]
+pub(in crate::recovery) fn register_prepare_history(
+    fence: &std::sync::Arc<history::Fence>,
+) -> Result<()> {
+    use std::sync::Arc;
+    fence.check_for_window()?;
+    ACTIVE.with(|slot| {
+        let mut slot = slot.try_borrow_mut()?;
+        let set = slot.as_mut().ok_or("prepare 历史登记时读取集合不可用")?;
+        if !set
+            .prepare_history
+            .iter()
+            .any(|item| Arc::ptr_eq(item, fence))
+        {
+            set.prepare_history.push(Arc::clone(fence));
+        }
+        Ok(())
+    })
+}
+
+#[cfg(windows)]
+fn check_prepare_history() -> Result<()> {
+    ACTIVE.with(|slot| {
+        let slot = slot.try_borrow()?;
+        let set = slot.as_ref().ok_or("prepare 历史终检时读取集合不可用")?;
+        let mut result = Ok(());
+        for fence in &set.prepare_history {
+            result = finish(result, fence.check_for_window());
+        }
+        result
+    })
 }
 
 // 取出集合后再打开保护句柄，避免保护器自身计算摘要时再次登记。

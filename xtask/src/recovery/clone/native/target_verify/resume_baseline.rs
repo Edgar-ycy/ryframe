@@ -28,7 +28,7 @@ pub(in crate::recovery::clone::native) struct HeldPrepareHistory {
     storage: PathBuf,
     request: Value,
     candidates: Vec<selection::Selected>,
-    fence: crate::recovery::runtime::dataset_authority::reads::history::Fence,
+    fence: std::sync::Arc<crate::recovery::runtime::dataset_authority::reads::history::Fence>,
 }
 
 #[cfg(windows)]
@@ -55,7 +55,7 @@ impl HeldPrepareHistory {
             storage: storage.to_path_buf(),
             request: request.clone(),
             candidates,
-            fence,
+            fence: std::sync::Arc::new(fence),
         }))
     }
 
@@ -73,7 +73,15 @@ impl HeldPrepareHistory {
                 && self.storage == storage,
             "prepare 持有的存储历史不属于当前后端、目标、固定请求或存储目录",
         )?;
+        use crate::recovery::runtime::dataset_authority::reads;
+        if reads::is_active() {
+            return reads::register_prepare_history(&self.fence);
+        }
         self.fence.checkpoint()
+    }
+
+    pub(in crate::recovery::clone::native) fn storage(&self) -> &Path {
+        &self.storage
     }
 
     pub(in crate::recovery::clone::native) fn check_end(&self) -> Result<()> {

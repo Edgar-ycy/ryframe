@@ -14,6 +14,7 @@ pub(in crate::recovery) struct HeldTree {
     target: PathBuf,
     snapshot: Value,
     inputs: BackupInputs,
+    prepare: Option<super::HeldPrepareHistory>,
 }
 
 impl HeldTree {
@@ -42,9 +43,33 @@ impl HeldTree {
             target: target.to_owned(),
             snapshot,
             inputs: BackupInputs::open(target, directories, files)?,
+            prepare: None,
         };
         held.check_end(backend)?;
         Ok(held)
+    }
+
+    pub(in crate::recovery) fn open_with_prepare(
+        backend: &Path,
+        target: &Path,
+        request: &Value,
+        storage: &Path,
+    ) -> Result<Self> {
+        let mut held = Self::open(backend, target)?;
+        held.prepare = super::HeldPrepareHistory::open(backend, target, request, storage)?;
+        held.checkpoint(target)?;
+        Ok(held)
+    }
+
+    pub(super) fn history_source(&self) -> super::HistorySource<'_> {
+        self.prepare
+            .as_ref()
+            .map_or(super::HistorySource::Original(None), |history| {
+                super::HistorySource::Held {
+                    storage: history.storage(),
+                    history,
+                }
+            })
     }
 
     pub(in crate::recovery) fn checkpoint(&self, target: &Path) -> Result<&Value> {
@@ -58,6 +83,14 @@ impl HeldTree {
     }
 
     pub(in crate::recovery) fn check_end(&self, backend: &Path) -> Result<()> {
+        let prepare = self
+            .prepare
+            .as_ref()
+            .map_or(Ok(()), |history| history.check_end());
+        super::super::execution::combine(self.check_tree_end(backend), prepare)
+    }
+
+    fn check_tree_end(&self, backend: &Path) -> Result<()> {
         self.inputs.checkpoint()?;
         super::unlocked(&self.target)?;
         if tree::snapshot(backend, &self.target, false)? != self.snapshot {

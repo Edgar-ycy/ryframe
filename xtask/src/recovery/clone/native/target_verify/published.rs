@@ -178,7 +178,7 @@ pub(in crate::recovery) fn observe_arm_history<T>(
             backend,
             filename,
             None,
-            HistorySource::Original(None),
+            tree.history_source(),
             Some(tree),
             observe,
         );

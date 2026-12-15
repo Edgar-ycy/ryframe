@@ -38,6 +38,7 @@ struct Node {
 }
 
 pub(in crate::recovery) struct Fence {
+    thread: std::thread::ThreadId,
     inputs: InputsRead,
     current_dir: PathBuf,
     workspace: PathBuf,
@@ -63,6 +64,7 @@ impl Fence {
             .with(|slot| slot.borrow_mut().take())
             .ok_or("prepare 存储历史丢失同次读取证据")?;
         let fence = Self {
+            thread: std::thread::current().id(),
             inputs,
             current_dir,
             workspace,
@@ -71,17 +73,25 @@ impl Fence {
     }
 
     pub(in crate::recovery) fn check(&self) -> Result<()> {
-        self.check_with(Inputs::check)
+        self.check_with(Inputs::check, false)
     }
 
     pub(in crate::recovery) fn checkpoint(&self) -> Result<()> {
-        self.check_with(Inputs::check_identities)
+        self.check_with(Inputs::check_identities, false)
     }
 
-    fn check_with(&self, check_input: fn(&Inputs) -> Result<()>) -> Result<()> {
-        if super::super::is_active()
+    pub(in super::super) fn check_for_window(&self) -> Result<()> {
+        self.check_with(Inputs::check_identities, true)
+    }
+
+    fn check_with(&self, check_input: fn(&Inputs) -> Result<()>, window: bool) -> Result<()> {
+        if (window && self.thread != std::thread::current().id())
+            || super::super::is_active() != window
             || is_active()
-            || std::env::current_dir()? != self.current_dir
+        {
+            return Err("prepare 存储历史的线程或读取窗口不匹配".into());
+        }
+        if std::env::current_dir()? != self.current_dir
             || crate::workspace::root_dir() != self.workspace
         {
             return Err("prepare 存储历史的协调工作目录发生变化".into());
@@ -314,6 +324,51 @@ mod tests {
         fs::remove_file(&log)?;
         fs::create_dir(&log)?;
         assert!(fence.check().unwrap_err().to_string().contains("目录成员"));
+        Ok(())
+    }
+
+    #[test]
+    fn window_retains_prepare_history_and_combines_both_failures() -> Result<()> {
+        use crate::recovery::runtime::dataset_authority::reads;
+        use std::sync::Arc;
+
+        let temporary = fixture()?;
+        let missing = temporary.path().join("history.json");
+        let original = temporary.path().join("original.json");
+        let absent = temporary.path().join("absent.json");
+        fs::write(&original, b"{}")?;
+        let (_, fence) = Fence::capture(|| reads::optional(&missing))?;
+        let fence = Arc::new(fence);
+        fence.check()?;
+        assert!(reads::register_prepare_history(&fence).is_err());
+        let clean = reads::Window::direct()?;
+        reads::register_prepare_history(&fence)?;
+        clean.finish(Ok(()))?;
+        drop(clean);
+        let window = reads::Window::direct()?;
+        reads::file(&original)?;
+        reads::optional(&absent)?;
+        assert!(fence.checkpoint().is_err());
+        reads::with_set(|_| {
+            assert!(reads::register_prepare_history(&fence).is_err());
+            Ok(())
+        })?;
+        reads::register_prepare_history(&fence)?;
+        reads::register_prepare_history(&fence)?;
+        assert_eq!(Arc::strong_count(&fence), 2);
+        assert!(window.recorded_files().contains(&original));
+        fs::write(&missing, b"{}")?;
+        assert!(reads::register_prepare_history(&fence).is_err());
+        fs::write(&absent, b"{}")?;
+        let message = window
+            .finish::<()>(Err("正文错误".into()))
+            .unwrap_err()
+            .to_string();
+        for part in ["正文错误", "原缺省配置", "可选路径"] {
+            assert!(message.contains(part), "{message}");
+        }
+        drop(window);
+        assert_eq!(Arc::strong_count(&fence), 1);
         Ok(())
     }
 

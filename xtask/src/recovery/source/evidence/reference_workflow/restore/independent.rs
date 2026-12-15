@@ -152,7 +152,7 @@ fn execute(
             &tasks,
             snapshot,
             #[cfg(windows)]
-            history.is_some(),
+            history.as_ref().map(|_| &storage),
             &guarded,
             evidence,
             || snapshot.check_final(stage.backend, request, claim),
@@ -176,7 +176,7 @@ fn run_writes(
     window: &Execution<'_>,
     tasks: &Value,
     snapshot: &ApplySnapshot,
-    #[cfg(windows)] resumed: bool,
+    #[cfg(windows)] resumed: Option<&Storage>,
     checkpoint: &dyn Fn(RestoreChecks<'_>, RestoreChecks<'_>) -> Result<Value>,
     evidence: &mut Map<String, Value>,
     verify_final: impl FnOnce() -> Result<()>,
@@ -209,7 +209,8 @@ fn run_writes(
                     .map(crate::recovery::source::evidence::comparison::HeldCandidate::open)
                     .transpose()?;
                 #[cfg(windows)]
-                let projection = if resumed && source.is_some() && candidate.is_some()
+                let projection = if let Some(storage) = resumed
+                    && source.is_some() && candidate.is_some()
                     && snapshot.build_bridges().is_empty()
                 {
                     use crate::recovery::fixture_control::successor::arm_target::projection::Projection;
@@ -217,7 +218,11 @@ fn run_writes(
                         window.stage.backend,
                         &snapshot.target_request().document.value,
                         snapshot.build_bridges(),
-                    ) {
+                    ).and_then(|held| held.hold_prepare(
+                        &snapshot.binding().initialized,
+                        &snapshot.target_request().document.value,
+                        storage,
+                    )) {
                         Ok(proof) => Some(proof),
                         Err(error) => return combine(
                             Err(error),
