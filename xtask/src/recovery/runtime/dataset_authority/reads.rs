@@ -1,6 +1,7 @@
 //! 本 producer 的读取窗口；原生读取端口只登记实际消费的文件，不猜测 JSON 中的路径。
 use super::super::{REGISTRATION_GUARD, REGISTRATION_LOCK, bind::ownership::Owner};
 use crate::Result;
+use crate::recovery::timing::{Phase, measure};
 #[path = "reads/input.rs"]
 mod input;
 use input::ReadGuard;
@@ -108,7 +109,10 @@ impl Window {
         let control = owner.map(Owner::control_directory).transpose()?;
         with_set(|set| {
             for (root, expected) in &set.sources {
-                if crate::recovery::clone::native::source::capture(root)? != *expected {
+                let current = measure(Phase::SourceCapture, || {
+                    crate::recovery::clone::native::source::capture(root)
+                })?;
+                if current != *expected {
                     return Err("恢复静态核验期间 Git 来源、索引或完整文件集合漂移".into());
                 }
             }

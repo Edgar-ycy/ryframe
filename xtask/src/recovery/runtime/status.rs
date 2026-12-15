@@ -25,6 +25,7 @@ use crate::{
     recovery::{
         clone::native::{json as strict, target_verify::authority::require_closed},
         inputs::{document, reference},
+        timing::{Phase, measure},
     },
 };
 
@@ -58,7 +59,9 @@ pub(super) fn run(root: &Path, options: &RuntimeControlInputs) -> Result<Value> 
             }
             current.observe(&backend, &mut inputs)
         })();
-        window.finish_runtime_owner(owner, inputs.finish(result))
+        measure(Phase::StatusClose, || {
+            window.finish_runtime_owner(owner, inputs.finish(result))
+        })
     })
 }
 
