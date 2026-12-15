@@ -359,3 +359,65 @@ fn rejects_changed_payload_and_unrelated_artifact_before_creating_receipts() {
     );
     assert!(fs::read_dir(&fixture.work).unwrap().next().is_none());
 }
+
+#[test]
+fn independent_write_export_never_reopens_or_falls_back_on_drift() -> Result<()> {
+    use super::super::independent::with_write_export;
+
+    let original = json!({"path":"original/export.json","bytes":32,"sha256":"a".repeat(64)});
+    let ends = Cell::new(0);
+    let finish = |held: &Value| {
+        assert!(std::ptr::eq(held, &original));
+        ends.set(ends.get() + 1);
+        Ok(())
+    };
+    with_write_export(
+        Some(&original),
+        true,
+        || panic!("不得重复打开"),
+        |held| {
+            assert!(std::ptr::eq(held, &original));
+            Ok(())
+        },
+        finish,
+        |held| {
+            assert!(std::ptr::eq(held, &original));
+            Ok(())
+        },
+    )?;
+    for direct in [true, false] {
+        let failure = with_write_export(
+            Some(&original),
+            direct,
+            || panic!("错配不得重开"),
+            |_| {
+                assert!(direct);
+                Err("原件漂移".into())
+            },
+            finish,
+            |_| panic!("不得写入"),
+        )
+        .unwrap_err();
+        assert!(
+            failure
+                .to_string()
+                .contains(if direct { "原件漂移" } else { "非直建" })
+        );
+    }
+    assert_eq!(ends.get(), 3);
+    let error = with_write_export(
+        None,
+        true,
+        || Ok(original.clone()),
+        |_| panic!("未借用"),
+        |held| {
+            assert_eq!(held, &original);
+            Err("终检失败".into())
+        },
+        |_| Err("写入未知".into()),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("写入未知"));
+    assert!(error.to_string().contains("后验也失败"));
+    Ok(())
+}

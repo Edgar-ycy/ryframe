@@ -8,6 +8,7 @@ use super::{
     dataset_authority::{inputs::Inputs, reads::Window, registration::read_binding},
     registration,
 };
+use crate::recovery::clone::native::export::frozen::HeldPayloads;
 use crate::{
     Result,
     local_test_path::{LocalTestPathKind, validate_local_test_path},
@@ -51,7 +52,7 @@ pub(in crate::recovery) fn registered_stopped_independent_runtime<T>(
         registration_path,
         target_binding,
         check_work_owner,
-        |_, checkpoint| body(checkpoint),
+        |_, checkpoint, _| body(checkpoint),
     )
 }
 
@@ -61,12 +62,16 @@ pub(in crate::recovery) fn with_independent_entry<T>(
     registration_path: &Path,
     target_binding: &Value,
     check_work_owner: &CheckWorkOwner<'_>,
-    body: impl FnOnce(&Value, &dyn Fn(RestoreChecks<'_>) -> Result<Value>) -> Result<T>,
+    body: impl FnOnce(
+        &Value,
+        &dyn Fn(RestoreChecks<'_>) -> Result<Value>,
+        Option<&HeldPayloads>,
+    ) -> Result<T>,
 ) -> Result<T> {
     let backend = registration::backend_root(backend)?;
     let mut inputs = Inputs::new(&backend);
     let bound = Bound::read(&backend, registration_path, target_binding, &mut inputs)?;
-    let run = |export: Option<&crate::recovery::clone::native::export::frozen::HeldPayloads>| {
+    let run = |export: Option<&HeldPayloads>| {
         bound.check_independent(
             &backend,
             &inputs,
@@ -89,7 +94,7 @@ pub(in crate::recovery) fn with_independent_entry<T>(
                 };
                 bound.check_independent(&backend, &inputs, Some(owner), check_work_owner, checks)
             },
-            body,
+            |entry, checkpoint| body(entry, checkpoint, export),
         )
     };
     #[cfg(windows)]

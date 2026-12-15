@@ -49,11 +49,14 @@ pub(super) fn run(backend: &Path, request: &Value) -> Result<Value> {
         &snapshot.registration().path,
         &document::binding(snapshot.target()),
         &owner,
-        |runtime, checkpoint| {
+        |runtime, checkpoint, export| {
             execute(
                 &stage,
                 request,
-                &snapshot,
+                &WriteInputs {
+                    snapshot: &snapshot,
+                    export,
+                },
                 &claim,
                 runtime,
                 checkpoint,
@@ -65,15 +68,21 @@ pub(super) fn run(backend: &Path, request: &Value) -> Result<Value> {
     finish(&started, result, evidence)
 }
 
+struct WriteInputs<'a> {
+    snapshot: &'a ApplySnapshot,
+    export: Option<&'a HeldPayloads>,
+}
+
 fn execute(
     stage: &Stage<'_>,
     request: &Value,
-    snapshot: &ApplySnapshot,
+    inputs: &WriteInputs<'_>,
     claim: &OwnedWork,
     runtime: &Value,
     checkpoint: &dyn Fn(RestoreChecks<'_>) -> Result<Value>,
     evidence: &mut Map<String, Value>,
 ) -> Result<Value> {
+    let snapshot = inputs.snapshot;
     snapshot.check_runtime(runtime)?;
     stage.check()?;
     let plan = snapshot.plan();
@@ -182,7 +191,7 @@ fn execute(
         let result = run_writes(
             &window,
             &tasks,
-            snapshot,
+            inputs,
             #[cfg(windows)]
             history.as_ref().map(|_| &storage),
             &guarded,
@@ -210,10 +219,31 @@ fn execute(
     result
 }
 
+#[cfg(any(windows, test))]
+pub(super) fn with_write_export<T>(
+    borrowed: Option<&T>,
+    direct: bool,
+    open: impl FnOnce() -> Result<T>,
+    verify: impl FnOnce(&T) -> Result<()>,
+    finish: impl FnOnce(&T) -> Result<()>,
+    write: impl FnOnce(&T) -> Result<()>,
+) -> Result<()> {
+    if let Some(held) = borrowed {
+        let checked = if direct {
+            verify(held)
+        } else {
+            Err("非直建目标不能借用运行登记持有的导出原件".into())
+        };
+        return combine(checked.and_then(|()| write(held)), finish(held));
+    }
+    let held = open()?;
+    combine(write(&held), finish(&held))
+}
+
 fn run_writes(
     window: &Execution<'_>,
     tasks: &Value,
-    snapshot: &ApplySnapshot,
+    inputs: &WriteInputs<'_>,
     #[cfg(windows)] resumed: Option<&Storage>,
     checkpoint: &dyn Fn(RestoreChecks<'_>, RestoreChecks<'_>) -> Result<Value>,
     evidence: &mut Map<String, Value>,
@@ -226,95 +256,123 @@ fn run_writes(
     )?);
     #[cfg(not(windows))]
     let backup: Option<HeldArtifacts> = None;
+    let snapshot = inputs.snapshot;
+    let write = |export: Option<&HeldPayloads>| {
+        // 来源打开失败也要对已持有的导出和备份执行完整后验。
+        super::with_source(window.stage.backend, snapshot.target_request(), |source| {
+            #[cfg(windows)]
+            let candidate = snapshot
+                .candidate()
+                .map(crate::recovery::source::evidence::comparison::HeldCandidate::open)
+                .transpose()?;
+            #[cfg(windows)]
+            let projection = if let Some(storage) = resumed
+                && source.is_some()
+                && candidate.is_some()
+                && snapshot.build_bridges().is_empty()
+            {
+                use crate::recovery::fixture_control::successor::arm_target::projection::Projection;
+                match Projection::open(
+                    window.stage.backend,
+                    snapshot.target_request(),
+                    snapshot.build_bridges(),
+                )
+                .and_then(|held| {
+                    held.hold_prepare(
+                        &snapshot.binding().initialized,
+                        &snapshot.target_request().document.value,
+                        storage,
+                    )
+                }) {
+                    Ok(proof) => Some(proof),
+                    Err(error) => {
+                        return combine(
+                            Err(error),
+                            candidate.as_ref().map_or(Ok(()), |held| held.check_end()),
+                        );
+                    }
+                }
+            } else {
+                None
+            };
+            let held = RestoreChecks {
+                #[cfg(windows)]
+                projection: projection.as_ref(),
+                backup: backup.as_ref(),
+                export,
+                #[cfg(windows)]
+                candidate: candidate.as_ref(),
+                source,
+            };
+            let result = window.run(
+                tasks,
+                &|checks| {
+                    let runtime = checkpoint(checks, held)?;
+                    #[cfg(windows)]
+                    let next = checks
+                        .export
+                        .zip(held.export)
+                        .filter(|(requested, original)| {
+                            std::ptr::eq(*requested, *original)
+                                && std::ptr::eq(window.inputs.manifest, snapshot.manifest())
+                                && std::ptr::eq(window.inputs.plan, snapshot.plan())
+                                && window.inputs.root == snapshot.root()
+                        })
+                        .map(|_| window.inputs.target);
+                    #[cfg(not(windows))]
+                    let next = None;
+                    check_runtime_step(
+                        snapshot.registration(),
+                        snapshot.target(),
+                        &runtime,
+                        next,
+                        || snapshot.checkpoint(),
+                    )
+                },
+                held,
+                evidence,
+                verify_final,
+            );
+            #[cfg(windows)]
+            let result = combine(
+                result,
+                projection.as_ref().map_or(Ok(()), |held| held.check_end()),
+            );
+            #[cfg(windows)]
+            let result = combine(
+                result,
+                candidate.as_ref().map_or(Ok(()), |held| held.check_end()),
+            );
+            result
+        })
+    };
+    // 存储锁内仍独立终检，运行锁释放后的原件终检由外层负责。
     #[cfg(windows)]
-    let export = {
+    let result = {
         let direct = snapshot.candidate().is_some_and(|value| {
             value["source_export"]["kind"]
                 == crate::recovery::clone::native::export::candidate_direct::IDENTIFICATION
         });
-        HeldPayloads::for_restore(window.stage.backend, snapshot.source_export(), direct).map(Some)
+        let backend = window.stage.backend;
+        let descriptor = snapshot.source_export();
+        with_write_export(
+            inputs.export,
+            direct,
+            || HeldPayloads::for_restore(backend, descriptor, direct),
+            |held| {
+                crate::recovery::clone::native::export::frozen::verify_with_payloads(
+                    backend,
+                    descriptor,
+                    Some(held),
+                )
+                .map(drop)
+            },
+            HeldPayloads::check_end,
+            |held| write(Some(held)),
+        )
     };
     #[cfg(not(windows))]
-    let export: Result<Option<HeldPayloads>> = Ok(None);
-    // 打开导出原件失败时仍须核验已持有的备份原件。
-    let result = export.and_then(|export| {
-        // 来源打开失败也要对已持有的导出和备份执行完整后验。
-        let result =
-            super::with_source(window.stage.backend, snapshot.target_request(), |source| {
-                #[cfg(windows)]
-                let candidate = snapshot
-                    .candidate()
-                    .map(crate::recovery::source::evidence::comparison::HeldCandidate::open)
-                    .transpose()?;
-                #[cfg(windows)]
-                let projection = if let Some(storage) = resumed
-                    && source.is_some() && candidate.is_some()
-                    && snapshot.build_bridges().is_empty()
-                {
-                    use crate::recovery::fixture_control::successor::arm_target::projection::Projection;
-                    match Projection::open(
-                        window.stage.backend,
-                        snapshot.target_request(),
-                        snapshot.build_bridges(),
-                    ).and_then(|held| held.hold_prepare(
-                        &snapshot.binding().initialized,
-                        &snapshot.target_request().document.value,
-                        storage,
-                    )) {
-                        Ok(proof) => Some(proof),
-                        Err(error) => return combine(
-                            Err(error),
-                            candidate.as_ref().map_or(Ok(()), |held| held.check_end()),
-                        ),
-                    }
-                } else {
-                    None
-                };
-                let held = RestoreChecks {
-                    #[cfg(windows)]
-                    projection: projection.as_ref(),
-                    backup: backup.as_ref(),
-                    export: export.as_ref(),
-                    #[cfg(windows)]
-                    candidate: candidate.as_ref(),
-                    source,
-                };
-                let result = window.run(
-                    tasks,
-                    &|checks| {
-                        let runtime = checkpoint(checks, held)?;
-                        #[cfg(windows)]
-                        let next = checks.export.zip(held.export)
-                            .filter(|(requested, original)| std::ptr::eq(*requested, *original)
-                                && std::ptr::eq(window.inputs.manifest, snapshot.manifest())
-                                && std::ptr::eq(window.inputs.plan, snapshot.plan())
-                                && window.inputs.root == snapshot.root())
-                            .map(|_| window.inputs.target);
-                        #[cfg(not(windows))]
-                        let next = None;
-                        check_runtime_step(snapshot.registration(), snapshot.target(), &runtime, next, || snapshot.checkpoint())
-                    },
-                    held,
-                    evidence,
-                    verify_final,
-                );
-                #[cfg(windows)]
-                let result = combine(
-                    result,
-                    projection.as_ref().map_or(Ok(()), |held| held.check_end()),
-                );
-                #[cfg(windows)]
-                let result = combine(
-                    result,
-                    candidate.as_ref().map_or(Ok(()), |held| held.check_end()),
-                );
-                result
-            });
-        combine(
-            result,
-            export.as_ref().map_or(Ok(()), HeldPayloads::check_end),
-        )
-    });
+    let result = write(inputs.export);
     combine(
         result,
         backup.as_ref().map_or(Ok(()), HeldArtifacts::check_end),
