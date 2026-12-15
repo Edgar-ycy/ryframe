@@ -144,6 +144,32 @@ fn checkpoints_hold_the_exact_restore_owner_and_repeat_on_exit() {
     assert!(!owner_path.exists());
 }
 
+#[cfg(windows)]
+#[test]
+fn independent_restore_requires_export_readback_even_after_failure() {
+    for failed in [false, true] {
+        let calls = Cell::new(0);
+        let error = super::checked_interval(
+            || {
+                if failed {
+                    Err("正文失败".into())
+                } else {
+                    Ok(())
+                }
+            },
+            || {
+                calls.set(calls.get() + 1);
+                Err("终检失败".into())
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(calls.get(), 1);
+        assert!(error.contains("终检失败"));
+        assert_eq!(error.contains("正文失败"), failed);
+    }
+}
+
 #[test]
 fn independent_stopped_runtime_rechecks_the_same_owner_before_during_and_after() -> Result<()> {
     let fixture = Fixture::new();

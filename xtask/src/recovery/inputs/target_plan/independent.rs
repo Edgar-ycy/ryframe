@@ -57,20 +57,10 @@ fn verify_with<'a>(
     checks: RestoreChecks<'_>,
 ) -> Result<(Verified<'a>, Value)> {
     frame.check()?;
-    // 写入期间继续借用外层原件。其他窗口只在本次已发布目标重验内持有。
     #[cfg(windows)]
-    if frame.target.is_some()
-        && checks.export.is_none()
-        && matches!(frame.sources, crate::cli::RestoreSources::Candidate(()))
-        && let [receipt, sources, _, _, _] = frame.evidence.as_slice()
-        && let Some(descriptor) = direct_export(
-            &frame.reference.value["source_export"],
-            &receipt.value["result"]["source_export"],
-            &sources.value["source_export"],
-        )?
+    if checks.export.is_none()
+        && let Some(held) = hold_export(backend, frame)?
     {
-        use crate::recovery::clone::native::export::frozen::HeldPayloads;
-        let held = HeldPayloads::for_restore(backend, descriptor, true)?;
         let result = project(
             backend,
             frame,
@@ -87,6 +77,27 @@ fn verify_with<'a>(
         };
     }
     project(backend, frame, verification, checks)
+}
+
+/// 必须由本次目标复核或原工作目录锁持有，退出时调用完整终检。
+#[cfg(windows)]
+pub(in crate::recovery) fn hold_export(
+    backend: &Path,
+    frame: &Frame<'_>,
+) -> Result<Option<crate::recovery::clone::native::export::frozen::HeldPayloads>> {
+    if frame.target.is_some()
+        && matches!(frame.sources, crate::cli::RestoreSources::Candidate(()))
+        && let [receipt, sources, _, _, _] = frame.evidence.as_slice()
+        && let Some(descriptor) = direct_export(
+            &frame.reference.value["source_export"],
+            &receipt.value["result"]["source_export"],
+            &sources.value["source_export"],
+        )?
+    {
+        use crate::recovery::clone::native::export::frozen::HeldPayloads;
+        return HeldPayloads::for_restore(backend, descriptor, true).map(Some);
+    }
+    Ok(None)
 }
 
 #[cfg(windows)]

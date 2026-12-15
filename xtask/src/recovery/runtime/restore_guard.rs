@@ -49,22 +49,79 @@ pub(in crate::recovery) fn registered_stopped_independent_runtime<T>(
     let backend = registration::backend_root(backend)?;
     let mut inputs = Inputs::new(&backend);
     let bound = Bound::read(&backend, registration_path, target_binding, &mut inputs)?;
-    bound.check_independent(
-        &backend,
-        &inputs,
-        None,
-        check_work_owner,
-        RestoreChecks::default(),
-    )?;
-    let control = control_root(&backend)?;
-    with_checked_owner(
-        &control,
-        &bound.binding,
-        |owner, checks| {
-            bound.check_independent(&backend, &inputs, Some(owner), check_work_owner, checks)
-        },
-        body,
-    )
+    let run = |export: Option<&crate::recovery::clone::native::export::frozen::HeldPayloads>| {
+        bound.check_independent(
+            &backend,
+            &inputs,
+            None,
+            check_work_owner,
+            RestoreChecks {
+                export,
+                ..Default::default()
+            },
+        )?;
+        let control = control_root(&backend)?;
+        with_checked_owner(
+            &control,
+            &bound.binding,
+            |owner, checks| {
+                // 存储锁内已有更窄的完整写入窗口时，仍用其原件。
+                let checks = RestoreChecks {
+                    export: checks.export.or(export),
+                    ..checks
+                };
+                bound.check_independent(&backend, &inputs, Some(owner), check_work_owner, checks)
+            },
+            body,
+        )
+    };
+    #[cfg(windows)]
+    if crate::recovery::inputs::backup::direct::is_direct(&bound.reference.value["source_export"]) {
+        use crate::recovery::inputs::target_plan::{evidence::Frame, independent};
+        let plan = &bound.reference.value["reference_plan"];
+        let work = super::dataset_authority::path(&plan["work_dir"])?;
+        let owner = || check_work_owner(&work, plan);
+        owner()?;
+        let frame = Frame::published(&backend, &bound.reference, bound.target.clone())?;
+        frame.check()?;
+        let window = Window::direct()?;
+        let held = match independent::hold_export(&backend, &frame) {
+            Ok(held) => held,
+            Err(error) => return window.finish(Err(error)),
+        };
+        let before = window.finish(Ok(()));
+        drop(window);
+        if let Some(held) = held {
+            return checked_interval(
+                || {
+                    before
+                        .and_then(|()| owner())
+                        .and_then(|()| run(Some(&held)))
+                },
+                || {
+                    let end = Window::direct()?;
+                    let checked = end.finish(held.check_end());
+                    checked.and(frame.check()).and(owner())
+                },
+            );
+        }
+        before?;
+    }
+    run(None)
+}
+
+#[cfg(windows)]
+fn checked_interval<T>(
+    run: impl FnOnce() -> Result<T>,
+    after: impl FnOnce() -> Result<()>,
+) -> Result<T> {
+    match (run(), after()) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(after)) => {
+            Err(format!("{error}；恢复工作目录或导出终检也失败：{after}").into())
+        }
+    }
 }
 
 struct Bound {
