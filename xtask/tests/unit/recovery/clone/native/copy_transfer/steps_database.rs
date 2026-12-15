@@ -60,6 +60,76 @@ fn reconcile(plan: &Plan<'_>, session: &mut Session<'_>, io: &mut FixtureIo) -> 
 }
 
 #[test]
+fn preserved_rows_drift_after_commit_leaves_one_unknown_intent_and_stops_writes() {
+    use crate::recovery::clone::native::copy_ledger::inspect;
+
+    let fixture = Fixture::new();
+    let declared = declaration();
+    let plan = Plan::from_verified(&declared).unwrap();
+    let mut io = four_databases(&plan);
+    let first = &plan.databases[0].id;
+    let mut committed = io.bases[first]["after"].clone();
+    committed["preserved_sha256"] = json!("0".repeat(64));
+    io.committed_write_image = Some(committed.clone());
+    let error = fixture
+        .run(Mode::New, |session, _| {
+            run(&plan, session, Mode::New, &mut io).map(|_| ())
+        })
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("确认必须对应本次写入 intent 和完整预期后像")
+    );
+    assert_eq!(io.writes, io.database_ids[..1]);
+    assert_eq!(io.current[first], committed);
+    assert_eq!(io.complete_checks, 0);
+    let binding = document::read(&fixture.copy.join("session.json")).unwrap();
+    let saved = inspect(
+        &fixture.backend,
+        &fixture.copy.join("ledger"),
+        binding["plan_sha256"].as_str().unwrap(),
+        binding["generation_sha256"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved["steps"].as_object().unwrap().len(), 1);
+    assert_eq!(saved["steps"][first]["phase"], "unknown");
+    assert_eq!(saved["steps"][first]["after"], io.bases[first]["after"]);
+    assert!(!fixture.copy.join("result.json").exists());
+}
+
+#[test]
+fn reconcile_rejects_a_different_intended_table_digest_before_classification() {
+    let fixture = Fixture::new();
+    let declared = declaration();
+    let plan = Plan::from_verified(&declared).unwrap();
+    let mut io = four_databases(&plan);
+    let first = &plan.databases[0];
+    let basis = &io.bases[&first.id];
+    let mut other = basis["after"].clone();
+    other["tables_sha256"] = json!("7".repeat(64));
+    let original = fixture
+        .run(Mode::New, |session, _| {
+            session.intent(&first.id, &basis["before"], &other, first.artifact)
+        })
+        .unwrap();
+    assert_eq!(original["steps"][&first.id]["phase"], "unknown");
+    let error = fixture
+        .run(Mode::Reconcile, |session, _| {
+            let result = reconcile(&plan, session, &mut io);
+            assert_eq!(Value::Object(session.steps()?), original["steps"]);
+            result.map(|_| ())
+        })
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "原账本意图与同代次完整计划或原始 artifact 不同"
+    );
+    assert!(io.database_events.is_empty());
+    assert!(io.writes.is_empty());
+}
+
+#[test]
 fn pending_and_confirmed_database_batches_only_read_the_required_full_vectors() {
     let declared = declaration();
     let plan = Plan::from_verified(&declared).unwrap();

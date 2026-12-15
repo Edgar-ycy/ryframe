@@ -220,7 +220,13 @@ impl CopyIo for FixtureIo {
                     }
                     return Err("复制进程结束，资源写入结果未知".into());
                 }
-                self.current.insert(step.id.clone(), basis.after.clone());
+                let image = if self.stop_at.is_none() {
+                    self.committed_write_image.take()
+                } else {
+                    None
+                };
+                let committed = image.unwrap_or_else(|| basis.after.clone());
+                self.current.insert(step.id.clone(), committed);
                 check()
             },
         )
@@ -417,6 +423,32 @@ fn rejects_resume_without_target_redis_before_observing_or_writing_steps() {
     assert_eq!(failure.to_string(), "目标 Redis 缺少初始化标记");
     assert_eq!(io.object_batches, previous_batches);
     assert_eq!(io.writes.as_slice(), [first.clone(), interrupted.clone()]);
+    assert_eq!(io.complete_checks, 0);
+}
+
+#[test]
+fn existing_target_matching_the_expected_object_is_not_adopted_or_overwritten() {
+    let fixture = Fixture::new();
+    let declared = declaration(1);
+    let plan = Plan::from_verified(&declared).unwrap();
+    let mut io = FixtureIo::new(&plan);
+    let id = &plan.objects[0].id;
+    let existing = io.bases[id]["after"].clone();
+    io.current.insert(id.clone(), existing.clone());
+    let error = fixture
+        .run(Mode::New, |session, _| {
+            let result = run(&plan, session, Mode::New, &mut io);
+            assert!(session.steps()?.is_empty());
+            result.map(|_| ())
+        })
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "当前资源偏离同代次完整初始前像，禁止接管或重放"
+    );
+    assert_eq!(io.object_batches, [vec![id.clone()]]);
+    assert_eq!(io.current[id], existing);
+    assert!(io.writes.is_empty());
     assert_eq!(io.complete_checks, 0);
 }
 

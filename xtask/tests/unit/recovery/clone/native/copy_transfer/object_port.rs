@@ -604,6 +604,35 @@ fn batch_completes_source_before_target_and_rechecks_unchanged_local_proofs() {
 }
 
 #[test]
+fn registered_source_key_cannot_be_used_as_the_target_of_a_write() -> Result<()> {
+    use crate::recovery::clone::native::copy_ledger::session::{
+        Mode, tests::Fixture as LedgerFixture,
+    };
+
+    let mut fixture = Fixture::new(1);
+    let copy = LedgerFixture::in_root(fixture.root.path(), &json!({"target":true}));
+    let mock = Mock::default();
+    let basis = ObjectPort::new(fixture.inputs(), &mock)?.basis(&fixture.step(0))?;
+    // 保留原导出和载荷，按错误的目标键重新计算步骤编号，排除编号失配的干扰。
+    fixture.items[0]["target_key"] = fixture.items[0]["source_key"].clone();
+    let step = fixture.step(0);
+    let port = ObjectPort::new(fixture.inputs(), &mock)?;
+    let error = copy
+        .run(Mode::New, |session, _| {
+            let result = port.write(&step, session, &basis, &|| {
+                panic!("源 key 不得进入条件 PUT")
+            });
+            assert!(session.steps()?.is_empty());
+            result
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("对象 key 越过目标 scope"));
+    assert_eq!(mock.requests.load(Ordering::SeqCst), 0);
+    assert!(fs::read_dir(&fixture.work)?.next().is_none());
+    Ok(())
+}
+
+#[test]
 fn invalid_object_batches_fail_before_requests_or_observation_files() {
     let fixture = Fixture::new(5);
     let mock = Mock::default();
