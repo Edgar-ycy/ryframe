@@ -8,6 +8,14 @@ use super::super::super::{export::transport::CommandOutput, s3};
 use super::*;
 
 const SESSION: &str = "session-0123456789abcdef0123456789abcdef";
+const PRIVATE_VALUES: [&str; 6] = [
+    "private-source-example",
+    "secret-source-example",
+    "private-target-example",
+    "secret-target-example",
+    "fixture-private",
+    "ignored-password",
+];
 const SQL: &[u8] =
     b"-- ryframe-reference-data-v1\r\nINSERT INTO `a_business` (`id`) VALUES (12);\r\n";
 
@@ -145,10 +153,13 @@ impl Transport for Mock<'_> {
         assert!(before["returncode"].is_null());
         self.observed.borrow_mut().push(spec);
         let code = self.exit.ok_or("模拟错误：fixture-private 和原始 SQL")?;
+        let mut stderr = PRIVATE_VALUES.join(" ").into_bytes();
+        stderr.push(b'\n');
+        stderr.extend_from_slice(SQL);
         Ok(CommandOutput {
             status: exit_status(code),
             stdout: b"fixture-private stdout".to_vec(),
-            stderr: SQL.to_vec(),
+            stderr,
         })
     }
 
@@ -307,15 +318,28 @@ fn failures_keep_the_raw_exit_status_or_unknown_without_retrying() {
         };
         let result = fixture.write(&mock, &check).unwrap_err();
         assert_eq!(mock.observed.borrow().len(), 1);
-        assert!(!result.to_string().contains("fixture-private"));
         let receipt = fixture.receipt();
+        assert_eq!(receipt["output_policy"], "status_only");
+        assert_eq!(receipt["target_key"], "shared-control");
+        assert_eq!(receipt["target_database"], "target_control");
+        assert_eq!(receipt["artifact"], fixture.item["artifact"]);
         assert_eq!(receipt["returncode"], json!(exit));
         assert_eq!(receipt["status"], "unknown");
         assert_eq!(receipt["error_type"], error);
         assert_eq!(receipt["remote_write_may_have_occurred"], true);
         assert_eq!(receipt["automatic_retry_permitted"], false);
-        assert!(!receipt.to_string().contains("fixture-private"));
-        assert!(!receipt.to_string().contains("INSERT INTO"));
+        for field in ["input", "stdin", "stdout", "stderr"] {
+            assert!(receipt.get(field).is_none());
+        }
+        let diagnostic = result.to_string();
+        let persisted = receipt.to_string();
+        for private in PRIVATE_VALUES
+            .into_iter()
+            .chain(["INSERT INTO", "VALUES (12)"])
+        {
+            assert!(!diagnostic.contains(private));
+            assert!(!persisted.contains(private));
+        }
     }
 }
 
