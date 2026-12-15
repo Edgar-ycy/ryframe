@@ -2,6 +2,10 @@ use super::*;
 use crate::recovery::clone::native::resources::{common, storage};
 
 pub(super) fn frozen() -> FakeRuntime {
+    frozen_at("http://127.0.0.1:29200", "http://127.0.0.1:29201")
+}
+
+pub(super) fn frozen_at(api: &str, console: &str) -> FakeRuntime {
     let mut runtime = FakeRuntime::new();
     let fixture = &mut runtime.fixture;
     let output = fixture.run.join("rustfs");
@@ -17,7 +21,7 @@ pub(super) fn frozen() -> FakeRuntime {
     }
     let request = json!({"scope_id":"services-fixture-seed","executable":{"path":identity["executable"],"sha256":"1".repeat(64)},
         "data_directory":{"path":data,"device":device,"inode":inode},"credential_files":credentials,
-        "api_url":"http://127.0.0.1:29200","console_url":"http://127.0.0.1:29201"});
+        "api_url":api,"console_url":console});
     json_io::write_replace(&output.join("request.json"), &request).unwrap();
     let controller = fixture.run.join("controller-0001.json");
     json_io::write_new(&controller, &json!({"fixture":true})).unwrap();

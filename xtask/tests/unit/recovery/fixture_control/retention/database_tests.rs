@@ -35,13 +35,15 @@ fn fixture() -> &'static Path {
                 "{}",
                 String::from_utf8_lossy(&output.stderr)
             );
-            fs::copy(
-                &executable,
-                directory
-                    .path()
-                    .join(format!("mysqldump{}", std::env::consts::EXE_SUFFIX)),
-            )
-            .unwrap();
+            let dump = directory
+                .path()
+                .join(format!("mysqldump{}", std::env::consts::EXE_SUFFIX));
+            // Linux 并发 fork 可能短暂继承复制时的写句柄，使首次执行返回 ETXTBSY。
+            // 同一只读夹具按参数区分两种调用，直接为已链接的程序登记第二个名称。
+            #[cfg(target_os = "linux")]
+            fs::hard_link(&executable, &dump).unwrap();
+            #[cfg(not(target_os = "linux"))]
+            fs::copy(&executable, &dump).unwrap();
             (directory, executable)
         })
         .1

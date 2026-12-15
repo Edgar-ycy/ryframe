@@ -16,7 +16,15 @@ impl PartialRuntime {
     }
 
     fn with_cache(passed: bool) -> Self {
-        let inner = registration_tests::frozen();
+        let ports = [
+            crate::recovery_ports::reserve(),
+            crate::recovery_ports::reserve(),
+        ];
+        let [api, console] = ports
+            .each_ref()
+            .map(|socket| format!("http://{}", socket.local_addr().unwrap()));
+        let inner = registration_tests::frozen_at(&api, &console);
+        ports.into_iter().for_each(crate::recovery_ports::release);
         let mut ledger = inner.fixture.state();
         fs::remove_file(Path::new(
             ledger["attempts"][2]["result"]["path"].as_str().unwrap(),
