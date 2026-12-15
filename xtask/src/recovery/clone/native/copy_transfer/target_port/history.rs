@@ -224,10 +224,16 @@ pub(super) fn verify_arm_storage(
             let request =
                 common::read_bound(backend, &registered["request"], "独立 ARM 原目标请求")?;
             // 同一窗口已观察现场，此处由原请求独立重建后继，不能采信调用方提供的替换值。
-            if let Some(expected) =
-                candidate_storage::select(backend, &fixture.run, &request, false)?
+            if let Some((expected, expected_cache)) =
+                candidate_storage::select_current(backend, &fixture.run, &request, false)?
             {
-                verify_candidate_generation(generation, &expected, selected, cache)?;
+                verify_candidate_generation(
+                    generation,
+                    &expected,
+                    expected_cache.as_ref(),
+                    selected,
+                    cache,
+                )?;
             } else {
                 verify_fixture_generation(generation, runtime, cache)?;
             }
@@ -256,15 +262,16 @@ pub(super) fn verify_arm_storage(
 pub(super) fn verify_candidate_generation(
     generation: &Value,
     expected: &Selected,
+    expected_cache: Option<&Value>,
     selected: &Selected,
     cache: Option<&Value>,
 ) -> Result<()> {
     if generation["kind"] != "initial"
         || selected.value != expected.value
         || selected.runtime != expected.runtime
-        || cache.is_some()
+        || cache != expected_cache
     {
-        return Err("独立 ARM 候选存储不符合首代夹具的 RustFS 后继与原 Redis 登记".into());
+        return Err("独立 ARM 候选存储不符合首代夹具的 RustFS 和 Redis 登记代次".into());
     }
     Ok(())
 }

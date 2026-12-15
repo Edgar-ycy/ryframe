@@ -133,6 +133,7 @@ impl RestoreHistory {
             &proof.incident,
             &proof.result,
             &proof.lineage,
+            true,
         )?;
         let history = Rc::new(History {
             backend: backend.to_owned(),

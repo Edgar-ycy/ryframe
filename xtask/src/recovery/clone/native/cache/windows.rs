@@ -23,7 +23,9 @@ mod supervisor;
 pub(super) use failure::accepted_failure;
 pub(super) use observe::handoff::handoff_markers;
 pub(in crate::recovery) use observe::incident::{redis_reboot_evidence, redis_reboot_incident};
-pub(in crate::recovery) use observe::remount::{RemountWindow, observe as observe_remounted};
+pub(in crate::recovery) use observe::remount::{
+    RemountWindow, SuccessorWindow, historical_events, observe as observe_remounted,
+};
 pub(in crate::recovery) use observe::retained_markers::{
     observe as observe_retained_markers, restore as restore_retained_markers,
 };

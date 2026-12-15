@@ -13,7 +13,7 @@ pub(in crate::recovery::fixture_control::services::lifecycle) fn observe(
     snapshot: &Value,
     events: &Value,
 ) -> Result<Value> {
-    inspect(runtime, backend, run, snapshot, events, None)
+    inspect(runtime, backend, run, snapshot, events, None, false)
 }
 
 /// 后继的独立监督树和两处监听归调用方核验。这里只证明首代退出及 Redis 延续。
@@ -25,7 +25,34 @@ pub(in crate::recovery::fixture_control::services::lifecycle) fn retained(
     events: &Value,
     original: &Value,
 ) -> Result<Value> {
-    inspect(runtime, backend, run, snapshot, events, Some(original))
+    inspect(
+        runtime,
+        backend,
+        run,
+        snapshot,
+        events,
+        Some(original),
+        false,
+    )
+}
+
+pub(in crate::recovery::fixture_control::services::lifecycle) fn sealed(
+    runtime: &mut dyn Runtime,
+    backend: &Path,
+    run: &Path,
+    snapshot: &Value,
+    events: &Value,
+    original: &Value,
+) -> Result<Value> {
+    inspect(
+        runtime,
+        backend,
+        run,
+        snapshot,
+        events,
+        Some(original),
+        true,
+    )
 }
 
 fn inspect(
@@ -35,6 +62,7 @@ fn inspect(
     snapshot: &Value,
     events: &Value,
     original: Option<&Value>,
+    sealed: bool,
 ) -> Result<Value> {
     // current 经 Context::load 执行首次 guard，返回前再次核对同一批原件。
     let (context, history) = current(runtime, backend, run)?;
@@ -53,12 +81,16 @@ fn inspect(
         let services = registered(runtime, &context, true)?;
         verify_origin(&context, snapshot, &services)?;
         let termination = missing(runtime, &services, original.is_some())?;
-        let redis = cache::observe_remounted(
-            backend,
-            &services["requests"]["redis"],
-            &services["runtime"],
-            events,
-        )?;
+        let redis = if sealed {
+            cache::historical_events(&services["runtime"], events)?
+        } else {
+            cache::observe_remounted(
+                backend,
+                &services["requests"]["redis"],
+                &services["runtime"],
+                events,
+            )?
+        };
         check(
             missing(runtime, &services, original.is_some())? == termination,
             "Redis 核对期间 RustFS 事故证据变化",

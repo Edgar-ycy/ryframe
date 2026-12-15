@@ -109,12 +109,13 @@ fn fixture_layout(backend: &Path, target: &Path, value: &Value) -> Result<Value>
         return Err("夹具存储选择与当前清单或账本不同".into());
     }
     let request = common::read_bound(backend, descriptor, "存储布局请求")?;
-    let projection = match super::super::candidate_storage::select(backend, run, &request, true)? {
-        Some(selected) => {
-            json!({"storage":selected.value,"runtime":selected.runtime,"cache_runtime":null})
-        }
-        None => fixture_projection(backend, run, &request["storage"])?,
-    };
+    let projection =
+        match super::super::candidate_storage::select_current(backend, run, &request, true)? {
+            Some((selected, cache)) => {
+                json!({"storage":selected.value,"runtime":selected.runtime,"cache_runtime":cache})
+            }
+            None => fixture_projection(backend, run, &request["storage"])?,
+        };
     if ["storage", "runtime", "cache_runtime"]
         .iter()
         .any(|key| selection[*key] != projection[*key])

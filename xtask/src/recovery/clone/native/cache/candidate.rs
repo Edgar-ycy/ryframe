@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 pub(super) mod inventory;
+pub(in crate::recovery) mod successor;
 
 pub(super) fn interruption(backend: &Path, args: &Value) -> Result<Value> {
     document::exact(args, &["registration"], "候选事故")?;

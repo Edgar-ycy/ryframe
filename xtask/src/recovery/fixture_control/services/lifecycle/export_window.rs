@@ -1,7 +1,7 @@
 //! 备份只读窗口。锁内持有两代原件，逐次验证身份和现场，首尾重验完整血缘。
 use super::*;
 use crate::recovery::clone::native::{
-    cache::RemountWindow,
+    cache::{RemountWindow, SuccessorWindow},
     digest,
     lifecycle::{identity, lock},
     resources::common,
@@ -28,7 +28,27 @@ pub(in crate::recovery) struct ExportWindow {
     request: Value,
     original: Value,
     successor: Value,
-    cache: RemountWindow,
+    cache: Cache,
+}
+
+enum Cache {
+    Original(Box<RemountWindow>),
+    Successor(Box<SuccessorWindow>, Value),
+}
+
+impl Cache {
+    fn check(&self) -> Result<()> {
+        match self {
+            Self::Original(w) => w.check(),
+            Self::Successor(w, _) => w.check(),
+        }
+    }
+    fn finish(&self) -> Result<()> {
+        match self {
+            Self::Original(w) => w.finish(),
+            Self::Successor(w, _) => w.finish(),
+        }
+    }
 }
 
 impl ExportWindow {
@@ -39,6 +59,7 @@ impl ExportWindow {
         incident: &Value,
         result: &Value,
         lineage: &Value,
+        restore: bool,
     ) -> Result<Self> {
         let export = seed.join("candidate-source-export");
         let run = export.join("rustfs-successor");
@@ -119,19 +140,38 @@ impl ExportWindow {
         }
         let redis_request = seed.join("redis/request.json");
         let redis_runtime = seed.join("redis/runtime.json");
+        let successor_cache = if restore {
+            crate::recovery::clone::native::cache::candidate::successor::for_restore(
+                backend, seed, snapshot, lineage,
+            )?
+        } else {
+            None
+        };
+        if successor_cache.is_some() {
+            let root = export.join("redis-successor");
+            directories.push(Boundary::open(root.clone(), &mut paths)?);
+            directories.push(Boundary::open(root.join("redis"), &mut paths)?);
+        }
         let files = Inputs::open(paths)?;
         check(
             read(&run.join("rustfs/request.json"))? == request
                 && common::read_bound(backend, &observation["review"], "卷事件审阅")? == review,
             "打开保护句柄期间存储请求或卷事件审阅发生变化",
         )?;
-        let cache = RemountWindow::open(
-            backend,
-            &read(&redis_request)?,
-            &read(&redis_runtime)?,
-            &review["events"],
-            &result["redis"],
-        )?;
+        let cache = if let Some(evidence) = successor_cache {
+            Cache::Successor(
+                Box::new(SuccessorWindow::open(backend, &evidence)?),
+                evidence,
+            )
+        } else {
+            Cache::Original(Box::new(RemountWindow::open(
+                backend,
+                &read(&redis_request)?,
+                &read(&redis_runtime)?,
+                &review["events"],
+                &result["redis"],
+            )?))
+        };
         let window = Self {
             backend: backend.to_owned(),
             seed: seed.to_owned(),
@@ -155,6 +195,17 @@ impl ExportWindow {
     }
 
     fn verify(&self) -> Result<()> {
+        if let Cache::Successor(_, evidence) = &self.cache {
+            let current = super::restore_lineage(
+                &self.backend,
+                &self.seed,
+                &self.snapshot,
+                &self.incident,
+                &self.result,
+                &self.lineage,
+            )?;
+            return check(current.as_ref() == Some(evidence), "候选缓存后继窗口漂移");
+        }
         check(
             super::verify_lineage(
                 &self.backend,

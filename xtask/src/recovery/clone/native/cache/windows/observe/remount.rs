@@ -399,6 +399,58 @@ impl RemountWindow {
     }
 }
 
+/// 仅核对封存的卷事件，不把已退出的旧映像当作当前在线身份。
+pub(in crate::recovery) fn historical_events(runtime: &Value, events: &Value) -> Result<Value> {
+    document::exact(events, &["before", "after"], "原卷事件")?;
+    let before = number(&events["before"])?;
+    let after = number(&events["after"])?;
+    let wmi = WMIConnection::new().map_err(|_| "无法打开卷事件查询")?;
+    let first = Event::read(&wmi, before)?;
+    let last = Event::read(&wmi, after)?;
+    let exe = document::text(&runtime["supervisor"]["executable"], "原监督映像")?;
+    let drive = exe.get(..2).ok_or("原监督映像缺少盘符")?;
+    let proof = host_boot_proof()?;
+    let boot = verify_host_boot_proof(&proof)?;
+    let before_ticks = timing::filetime(&first.time_generated)?;
+    let after_ticks = timing::filetime(&last.time_generated)?;
+    let created = started(&runtime["supervisor"])?;
+    if before >= after
+        || first.volume(drive)? == last.volume(drive)?
+        || boot >= before_ticks
+        || before_ticks >= created
+        || created >= after_ticks
+        || after_ticks > proof["observed_ticks"].as_u64().ok_or("当前启动时钟缺失")?
+    {
+        return Err("封存的原 Redis 卷事件与创建刻度不符".into());
+    }
+    Ok(json!({"before":before,"after":after,"before_ticks":before_ticks,"after_ticks":after_ticks}))
+}
+
+/// 首尾核对全部原件，窗口内仍逐次认证当前代次并复核端口归属。
+pub(in crate::recovery) struct SuccessorWindow(Registered);
+
+impl SuccessorWindow {
+    pub(in crate::recovery) fn open(backend: &Path, evidence: &Value) -> Result<Self> {
+        let request = super::common::read_bound(backend, &evidence["request"], "后继请求")?;
+        let runtime = super::common::read_bound(backend, &evidence["runtime"], "后继运行")?;
+        if evidence["redis"] != runtime["redis"] {
+            return Err("后继运行身份不一致".into());
+        }
+        let value = Self(Registered::open(backend, Some(&request), &runtime)?);
+        value.check()?;
+        Ok(value)
+    }
+    pub(in crate::recovery) fn check(&self) -> Result<()> {
+        self.0.check_terminal()?;
+        self.0.observe_running()?;
+        Ok(())
+    }
+    pub(in crate::recovery) fn finish(&self) -> Result<()> {
+        self.0
+            .finish(self.0.check_evidence().and_then(|()| self.check()))
+    }
+}
+
 fn require_original(observed: &Value, expected: &Value) -> Result<()> {
     if observed != expected {
         return Err("Windows Redis 原卷事件号或时间与事故登记不同".into());

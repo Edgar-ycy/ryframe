@@ -159,7 +159,7 @@ fn observe(
     Ok(json!({"receipt":captured.receipt,"observations":observations,"objects":objects}))
 }
 
-struct Lineage {
+pub(super) struct Lineage {
     proof: Value,
     run: std::path::PathBuf,
     result: Value,
@@ -167,7 +167,7 @@ struct Lineage {
 }
 
 impl Lineage {
-    fn read(backend: &Path, req: &Value, root: &Path, storage: &Value) -> Result<Self> {
+    pub(super) fn read(backend: &Path, req: &Value, root: &Path, storage: &Value) -> Result<Self> {
         let read = |d: &Value| common::read_bound(backend, d, "候选后继证明");
         let rel = read(&req["candidate_relationship"])?;
         let export = read(&rel["source_export"]["result"])?;
@@ -215,7 +215,7 @@ impl Lineage {
         })
     }
 
-    fn check(&self, backend: &Path) -> Result<()> {
+    pub(super) fn check(&self, backend: &Path) -> Result<()> {
         for side in ["seed", "candidate"] {
             let scope = &self.scopes[side];
             common::require_closed_runtime_ports(

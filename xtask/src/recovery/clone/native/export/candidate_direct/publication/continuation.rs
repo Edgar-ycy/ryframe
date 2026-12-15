@@ -159,6 +159,16 @@ impl Continuation {
         let held = ProtectedInputs::open([state_path.clone(), request_path.clone()])?;
         let runtime = (|| {
             if live {
+                #[cfg(windows)]
+                query::restore_lineage(
+                    backend,
+                    &self.seed,
+                    &self.snapshot,
+                    &self.incident,
+                    &self.result,
+                    &self.lineage,
+                )?;
+                #[cfg(not(windows))]
                 self.verify_live(backend)?;
             }
             if common::bound_file(backend, &self.lineage["state"], "已验后继阶段")? != state_path
@@ -197,6 +207,7 @@ impl Continuation {
             &self.incident,
             &self.result,
             &self.lineage,
+            false,
         )?;
         self.check_backup_clock()?;
         Ok(held)

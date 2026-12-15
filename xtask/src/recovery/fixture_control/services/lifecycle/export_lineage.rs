@@ -5,6 +5,46 @@ use crate::recovery::{
     monitoring::execution::ProtectedInputs,
 };
 
+#[cfg(windows)]
+pub(in crate::recovery) fn restore_lineage(
+    backend: &Path,
+    seed: &Path,
+    snapshot: &Value,
+    incident: &Value,
+    result: &Value,
+    expected: &Value,
+) -> Result<Option<Value>> {
+    let cache = crate::recovery::clone::native::cache::candidate::successor::for_restore(
+        backend, seed, snapshot, expected,
+    )?;
+    if verify_lineage(backend, seed, snapshot, incident, result, cache.is_none())? != *expected {
+        return Err("候选恢复期间原导出血缘漂移".into());
+    }
+    if cache.is_some() {
+        let original = &incident["observation"];
+        let review = common::read_bound(backend, &original["review"], "原卷事件审阅")?;
+        let retained = projection::export_incident::sealed(
+            &mut readonly::NativeRuntime::new(backend),
+            backend,
+            seed,
+            snapshot,
+            &review["events"],
+            &original["services"],
+        )?;
+        let run = Path::new(text(&result["ready"], "path")?)
+            .ancestors()
+            .nth(2)
+            .ok_or("原后继目录缺失")?;
+        if retained["request"] != read(&run.join("rustfs/request.json"))?
+            || retained["redis"] != result["redis"]
+        {
+            return Err("缓存中断前的卷事件或 RustFS 原请求变化".into());
+        }
+        super::verify_export_storage(backend, run, result)?;
+    }
+    Ok(cache)
+}
+
 pub(in crate::recovery) fn verify_lineage(
     backend: &Path,
     seed: &Path,

@@ -37,9 +37,9 @@ pub(crate) fn transition(
     let fixture = manifest["kind"] == "reference-fixture-service-run";
     if fixture
         && let Some(selected) =
-            super::super::candidate_storage::select(backend, run, request, true)?
+            super::super::candidate_storage::select_current(backend, run, request, true)?
     {
-        return Ok((selected, None));
+        return Ok(selected);
     }
     let (runtime, cache) = if fixture {
         let result = query::dispatch(

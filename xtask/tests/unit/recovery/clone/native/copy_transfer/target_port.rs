@@ -241,23 +241,54 @@ fn independent_candidate_requires_exact_successor_and_original_redis() -> Result
         value: json!({"rustfs":{"identity":{"pid":42}},"redis":{"pid":43,"run_id":"original"}}),
         runtime: Some(json!({"storage":{"identity":{"pid":42}},"generation":{"sha256":"bound"}})),
     };
-    verify_candidate_generation(&initial, &expected, &expected, None)?;
+    verify_candidate_generation(&initial, &expected, None, &expected, None)?;
     let restart = json!({"kind":"restart"});
-    assert!(verify_candidate_generation(&restart, &expected, &expected, None).is_err());
+    assert!(verify_candidate_generation(&restart, &expected, None, &expected, None).is_err());
     assert!(
-        verify_candidate_generation(&initial, &expected, &expected, Some(&Value::Null)).is_err()
+        verify_candidate_generation(&initial, &expected, None, &expected, Some(&Value::Null))
+            .is_err()
     );
     let mut changed = expected.clone();
     changed.value["rustfs"]["identity"]["pid"] = json!(41);
-    assert!(verify_candidate_generation(&initial, &expected, &changed, None).is_err());
+    assert!(verify_candidate_generation(&initial, &expected, None, &changed, None).is_err());
     let mut changed = expected.clone();
     changed.value["redis"]["run_id"] = json!("replacement");
-    assert!(verify_candidate_generation(&initial, &expected, &changed, None).is_err());
+    assert!(verify_candidate_generation(&initial, &expected, None, &changed, None).is_err());
     let mut changed = expected.clone();
     changed.runtime =
         Some(json!({"storage":{"identity":{"pid":42}},"generation":{"sha256":"other"}}));
-    assert!(verify_candidate_generation(&initial, &expected, &changed, None).is_err());
+    assert!(verify_candidate_generation(&initial, &expected, None, &changed, None).is_err());
     changed.runtime = None;
-    assert!(verify_candidate_generation(&initial, &expected, &changed, None).is_err());
+    assert!(verify_candidate_generation(&initial, &expected, None, &changed, None).is_err());
+    Ok(())
+}
+
+#[test]
+fn independent_candidate_requires_the_complete_registered_redis_successor() -> Result<()> {
+    use history::verify_candidate_generation;
+
+    let initial = json!({"kind":"initial"});
+    let cache = json!({
+        "redis":{"pid":44,"run_id":"successor"},
+        "request":{"sha256":"request"},"runtime":{"sha256":"runtime"},
+        "restart_result":{"sha256":"result"}
+    });
+    let expected = Selected {
+        value: json!({"rustfs":{"identity":{"pid":42}},"redis":cache["redis"]}),
+        runtime: Some(json!({"storage":{"identity":{"pid":42}}})),
+    };
+    let check = |selected: &Selected, actual: Option<&Value>| {
+        verify_candidate_generation(&initial, &expected, Some(&cache), selected, actual)
+    };
+    check(&expected, Some(&cache))?;
+    assert!(check(&expected, None).is_err());
+    for field in ["request", "runtime", "restart_result"] {
+        let mut swapped = cache.clone();
+        swapped[field]["sha256"] = json!("foreign");
+        assert!(check(&expected, Some(&swapped)).is_err());
+    }
+    let mut original = expected.clone();
+    original.value["redis"]["run_id"] = json!("original");
+    assert!(check(&original, Some(&cache)).is_err());
     Ok(())
 }

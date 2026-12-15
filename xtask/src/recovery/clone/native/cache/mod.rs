@@ -1,7 +1,7 @@
 //! 缓存恢复的请求、收据与有界控制调用；不接管外层锁或重放写入。
 pub(crate) mod binding;
 #[cfg(windows)]
-mod candidate;
+pub(in crate::recovery) mod candidate;
 mod cleanup_diagnostic;
 mod diagnostic;
 pub(crate) use cleanup_diagnostic::{
@@ -38,7 +38,8 @@ mod start_deadline;
 mod windows;
 #[cfg(windows)]
 pub(in crate::recovery) use windows::{
-    RemountWindow, observe_remounted, observe_retained_markers, restore_retained_markers,
+    RemountWindow, SuccessorWindow, historical_events, observe_remounted, observe_retained_markers,
+    restore_retained_markers,
 };
 #[cfg(windows)]
 pub(in crate::recovery) use windows::{redis_reboot_evidence, redis_reboot_incident};
@@ -180,6 +181,8 @@ fn execute_control(backend: &std::path::Path, operation: &str, args: &Value) -> 
         "candidate-interruption" => candidate::interruption(backend, args),
         #[cfg(windows)]
         "candidate-cache-inventory" => candidate::inventory::inspect(backend, args),
+        #[cfg(windows)]
+        "candidate-cache-successor" => candidate::successor::execute(backend, args),
         "images" => {
             document::exact(args, &["markers"], "缓存标记前后像")?;
             let (before, after) = markers::images(&args["markers"]);

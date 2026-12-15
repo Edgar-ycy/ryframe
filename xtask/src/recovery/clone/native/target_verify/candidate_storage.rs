@@ -1,4 +1,4 @@
-//! 正式候选沿用首代请求，仅从已封口的同账本导出选择单独接续的 RustFS。
+//! 正式候选沿用首代请求，区分初始化时的导出存储和当前受管后继。
 use super::super::{
     cache::binding::source::relationship,
     export::candidate_direct,
@@ -11,6 +11,62 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub(in crate::recovery) fn select(
+    backend: &Path,
+    run: &Path,
+    request: &Value,
+    live: bool,
+) -> Result<Option<Selected>> {
+    if live {
+        return Ok(select_current(backend, run, request, true)?.map(|(selected, _)| selected));
+    }
+    export_storage(backend, run, request, false)
+}
+
+/// 即使不观察现场，当前期望代次也必须从原账本重建，不能借用调用方传入的值。
+pub(in crate::recovery) fn select_current(
+    backend: &Path,
+    run: &Path,
+    request: &Value,
+    live: bool,
+) -> Result<Option<(Selected, Option<Value>)>> {
+    let Some(selected) = export_storage(backend, run, request, live)? else {
+        return Ok(None);
+    };
+    #[cfg(windows)]
+    let cache = super::super::cache::candidate::successor::select(backend, run, request, live)?;
+    #[cfg(not(windows))]
+    let cache = None;
+    project_current(selected, cache).map(Some)
+}
+
+fn project_current(
+    mut selected: Selected,
+    cache: Option<Value>,
+) -> Result<(Selected, Option<Value>)> {
+    if let Some(evidence) = &cache {
+        super::json_io::exact(
+            evidence,
+            &["redis", "request", "runtime", "restart_result"],
+            "候选 Redis 后继证据",
+        )?;
+        let original = &selected.value["redis"];
+        let redis = &evidence["redis"];
+        let mut expected = original.clone();
+        if original["platform"] != "windows" || redis["run_id"] == original["run_id"] {
+            return Err("候选 Redis 后继必须来自新的 Windows 运行代次".into());
+        }
+        for key in ["pid", "started", "run_id"] {
+            expected[key] = redis[key].clone();
+        }
+        if *redis != expected {
+            return Err("候选 Redis 后继改变了原配置、端口或工具".into());
+        }
+        selected.value["redis"] = expected;
+    }
+    Ok((selected, cache))
+}
+
+fn export_storage(
     backend: &Path,
     run: &Path,
     request: &Value,
@@ -158,6 +214,50 @@ pub(super) fn prepared_storage(backend: &Path, target: &Path, request: &Value) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn current_redis_projection_keeps_export_and_physical_bindings() -> Result<()> {
+        let original = json!({
+            "platform":"windows","port":6379,"configuration":{"sha256":"config"},
+            "tool":{"sha256":"tool"},"pid":40,"started":"100","run_id":"original"
+        });
+        let history = Selected {
+            value: json!({"rustfs":{"identity":{"pid":42}},"redis":original}),
+            runtime: Some(json!({"storage":{"identity":{"pid":42}}})),
+        };
+        let (unchanged, cache) = project_current(history.clone(), None)?;
+        assert_eq!(unchanged.value, history.value);
+        assert_eq!(unchanged.runtime, history.runtime);
+        assert!(cache.is_none());
+        let mut next = original.clone();
+        next["pid"] = json!(44);
+        next["started"] = json!("200");
+        next["run_id"] = json!("successor");
+        let evidence = json!({
+            "redis":next,"request":{"sha256":"request"},"runtime":{"sha256":"runtime"},
+            "restart_result":{"sha256":"result"}
+        });
+        let (selected, cache) = project_current(history.clone(), Some(evidence.clone()))?;
+        assert_eq!(selected.runtime, history.runtime);
+        assert_eq!(selected.value["rustfs"], history.value["rustfs"]);
+        assert_eq!(selected.value["redis"], next);
+        assert_eq!(cache.as_ref(), Some(&evidence));
+        assert_eq!(history.value["redis"], original);
+        for (field, changed) in [
+            ("run_id", json!("original")),
+            ("port", json!(6380)),
+            ("configuration", json!({"sha256":"changed"})),
+            ("tool", json!({"sha256":"changed"})),
+        ] {
+            let mut swapped = evidence.clone();
+            swapped["redis"][field] = changed;
+            assert!(project_current(history.clone(), Some(swapped)).is_err());
+        }
+        let mut missing = evidence;
+        missing.as_object_mut().unwrap().remove("restart_result");
+        assert!(project_current(history, Some(missing)).is_err());
+        Ok(())
+    }
 
     #[test]
     fn candidate_storage_requires_the_same_request_stop_and_published_successor() -> Result<()> {

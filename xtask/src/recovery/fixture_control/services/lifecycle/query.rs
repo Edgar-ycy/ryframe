@@ -2,6 +2,8 @@
 use super::*;
 #[path = "export_lineage.rs"]
 mod export_lineage;
+#[cfg(windows)]
+pub(in crate::recovery) use export_lineage::restore_lineage;
 pub(in crate::recovery) use export_lineage::verify_lineage;
 #[cfg(windows)]
 #[path = "export_storage.rs"]
