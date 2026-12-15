@@ -133,6 +133,57 @@ fn quota_execution_requires_one_exact_digest_request_and_explicit_write() {
 }
 
 #[test]
+fn private_observation_inputs_are_exclusive_and_reject_new_links() -> crate::Result<()> {
+    use super::data::performance_identities::test_fixture::Fixture as Identity;
+
+    let temporary = tempfile::tempdir()?;
+    let root = temporary.path();
+    let directory = root.join(".local-tests/inputs");
+    fs::create_dir(root.join(".local-tests"))?;
+    Identity::observation_directory(&directory)?;
+    let path = directory.join("environment.json");
+    let original = json!({"fixture":true});
+    let saved = Identity::observation_file(root, &path, &original)?;
+    assert_eq!(saved.value, original);
+    Identity::verify_observation_file(&path)?;
+    assert!(Identity::observation_directory(&directory).is_err());
+    assert!(Identity::observation_file(root, &path, &json!({"fixture":false})).is_err());
+    saved.assert_unchanged()?;
+    fs::hard_link(&path, directory.join("alias.json"))?;
+    assert!(Identity::verify_observation_file(&path).is_err());
+    Ok(())
+}
+
+#[test]
+fn measurement_inputs_is_file_only_and_requires_explicit_write() {
+    let fixture = Fixture::new();
+    let request = fixture.file("measurement-inputs.json");
+    let path = request.to_str().unwrap();
+    let parse = |tail: &[&str]| {
+        let mut args = arguments(&["data", "performance-identities", "measurement-inputs"]);
+        args.extend(arguments(tail));
+        parse_command(&args)
+    };
+    let expected = PerformanceIdentitiesCommand::MeasurementInputs {
+        request: request.clone(),
+    };
+    assert!(private_invocation_at(&expected, &root_dir()).is_err());
+    assert_eq!(
+        parse(&["--request", path, "--write"]).unwrap(),
+        Command::Data(DataCommand::PerformanceIdentities(expected))
+    );
+    for tail in [
+        vec!["--request", path],
+        vec!["--request", "relative", "--write"],
+        vec!["--request", path, "--write", "--write"],
+        vec!["--request", path, "--request", path, "--write"],
+        vec!["--request", path, "--apply", "--write"],
+    ] {
+        assert!(parse(&tail).is_err());
+    }
+}
+
+#[test]
 fn quota_plan_requires_a_single_bound_request_and_explicit_write() {
     let fixture = Fixture::new();
     let request = fixture.file("quota-plan.json");
