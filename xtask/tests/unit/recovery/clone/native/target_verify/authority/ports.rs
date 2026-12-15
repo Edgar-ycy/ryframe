@@ -55,16 +55,18 @@ fn unknown_listener_observations_and_endpoint_overrides_never_prove_a_closed_por
 #[test]
 fn windows_tcp_table_errors_never_prove_closed() {
     use netstat2::{ProtocolSocketInfo, SocketInfo, TcpSocketInfo, TcpState, error::Error};
-    let record = |state| Ok(SocketInfo {
-        associated_pids: vec![42],
-        protocol_socket_info: ProtocolSocketInfo::Tcp(TcpSocketInfo {
-            local_addr: Ipv6Addr::UNSPECIFIED.into(),
-            local_port: 28080,
-            remote_addr: Ipv6Addr::UNSPECIFIED.into(),
-            remote_port: 0,
-            state,
-        }),
-    });
+    let record = |state| {
+        Ok(SocketInfo {
+            associated_pids: vec![42],
+            protocol_socket_info: ProtocolSocketInfo::Tcp(TcpSocketInfo {
+                local_addr: Ipv6Addr::UNSPECIFIED.into(),
+                local_port: 28080,
+                remote_addr: Ipv6Addr::UNSPECIFIED.into(),
+                remote_port: 0,
+                state,
+            }),
+        })
+    };
     assert!(listeners([record(TcpState::Listen), Err(Error::FailedToAllocateBuffer)]).is_err());
     assert!(listeners([record(TcpState::Unknown)]).is_err());
     let rows = listeners([record(TcpState::Established), record(TcpState::Listen)]).unwrap();
