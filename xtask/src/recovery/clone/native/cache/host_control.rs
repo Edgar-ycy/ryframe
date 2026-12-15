@@ -133,9 +133,9 @@ async fn occupied_prelaunch_port_keeps_bind_stage_and_os_code_across_diagnostic_
         (Value::Null, Value::Null)
     );
     assert!(super::diagnostic::primitive_message(stopped.as_ref()).is_none());
-    drop(listener);
-    bind_once(u16::try_from(request["port"].as_u64().unwrap()).unwrap()).unwrap();
-    bind_and_close(&request).unwrap();
+    // 成功路径由内核原子分配新端口，释放的原端口可能被并行测试立即取得。
+    bind_once(0).unwrap();
+    bind_and_close(&json!({"port":0})).unwrap();
 }
 
 pub(crate) fn observe(backend: &Path, request: &Value, runtime: &Value) -> Result<Value> {
