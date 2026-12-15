@@ -7,7 +7,7 @@ use std::{
 };
 
 #[path = "permissions.rs"]
-mod permissions;
+pub(in crate::devex) mod permissions;
 
 pub(crate) struct OptionFile {
     directory: Option<PathBuf>,

@@ -92,7 +92,7 @@ pub(super) fn prepare(
 ) -> Result<super::runtime_native::Input> {
     let path = root.join(".local-tests/devex/runtime.json");
     let config: serde_json::Value = serde_json::from_slice(
-        &fs::read(&path)
+        &super::runtime_native::configuration::read_private(&path)
             .map_err(|error| format!("运行时测量需要显式隔离配置 {}：{error}", path.display()))?,
     )?;
     let projected = super::runtime_native::configuration::selection_config(&config)?;
@@ -106,13 +106,7 @@ pub(super) fn prepare(
             _ => return Err("运行时并发变体必须是 10、50 或 100".into()),
         }
     };
-    let app_env = match std::env::var("APP_ENV") {
-        Ok(value) => value,
-        Err(std::env::VarError::NotPresent) => "dev".into(),
-        Err(std::env::VarError::NotUnicode(_)) => {
-            return Err("APP_ENV 必须是 UTF-8 环境名称".into());
-        }
-    };
+    let app_env = super::runtime_input::test_environment()?;
     super::runtime_input::validate(root, &projected, options.suite, concurrency, &app_env)?;
     let contract = config.get("contract").ok_or("运行时配置缺少 contract")?;
     // contract 不含端点、scope、凭据或源码 SHA。

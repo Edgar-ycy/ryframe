@@ -13,6 +13,43 @@ use serde_json::Value;
 use serde_json::json;
 use std::path::{Component, PathBuf};
 
+/// 从目标计划已经绑定的正式备份单独核对测量数据集，不依赖后续采样收据。
+pub(in crate::recovery) fn verify_measurement_dataset(
+    driver: &std::path::Path,
+    backup_binding: &Value,
+    requested: &Value,
+    scope: &str,
+) -> Result<()> {
+    let window = reads::Window::direct()?;
+    let mut inputs = inputs::Inputs::new(driver);
+    let result = (|| {
+        let backup = inputs.bound(backup_binding)?;
+        let result = &backup.value["result"];
+        check(
+            backup.value["command"] == "backup"
+                && backup.value["status"] == "completed"
+                && result["format_version"] == 2
+                && result["kind"] == "restore-reference-backup",
+            "测量目标缺少完整正式备份收据",
+        )?;
+        let extracted = lineage::extract(&mut inputs, result)?;
+        let original = inputs.bound(&extracted["dataset_lineage"])?;
+        require_measurement_dataset(&original.value, requested, scope)
+    })();
+    window.finish(inputs.finish(result))
+}
+
+fn require_measurement_dataset(lineage: &Value, requested: &Value, scope: &str) -> Result<()> {
+    lineage::validate_for_live(lineage)?;
+    document::binding_shape(requested, "测量数据集")?;
+    check(
+        lineage["dataset"] == *requested
+            && lineage["scopes"]["origin_tenant_scope_id"] == scope
+            && lineage["scopes"]["current_source_scope_id"] == scope,
+        "测量数据集原件或来源范围与恢复血缘不同",
+    )
+}
+
 pub(crate) fn request(arguments: &Value) -> Result<Value> {
     authorized(arguments, |_, _, verified| Ok(verified.authority))
 }

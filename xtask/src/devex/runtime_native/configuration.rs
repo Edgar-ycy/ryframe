@@ -21,6 +21,19 @@ pub(crate) fn hash(value: &Value) -> NativeResult<String> {
         &serde_json::to_vec(value).map_err(|_| Failure::new("configuration_hash"))?,
     ))
 }
+/// 控制器首次读取、测量开始与结果发布均复验私有权限和文件身份。
+pub(crate) fn read_private(path: &Path) -> NativeResult<Vec<u8>> {
+    let verify = || {
+        artifacts::parents(path)?;
+        crate::devex::job_evidence::mysql::options::permissions::verify(path, false)
+            .map_err(|_| Failure::new("runtime_configuration_permissions"))
+    };
+    verify()?;
+    let bytes = artifacts::read(path, 16 * 1024 * 1024)?;
+    verify()?;
+    Ok(bytes)
+}
+
 pub(crate) fn read(bytes: &[u8], input: &Input) -> NativeResult<Value> {
     let text = std::str::from_utf8(bytes).map_err(|_| Failure::new("runtime_configuration"))?;
     let config = crate::recovery::clone::native::json::parse_fragment(text, "运行时配置")
@@ -35,6 +48,14 @@ pub(crate) fn read(bytes: &[u8], input: &Input) -> NativeResult<Value> {
         return Err(Failure::new("runtime_input_binding"));
     }
     selection_config(&config)?;
+    super::super::runtime_identities::verify(&config)
+        .map_err(|_| Failure::new("runtime_identity_source"))?;
+    super::super::runtime_prepare::command::verify_independent(
+        &input.driver,
+        &input.backend,
+        &config,
+    )
+    .map_err(|_| Failure::new("runtime_independent_target"))?;
     if config["bindings"].get("metrics_token_env").is_some() {
         return Err(Failure::new("file_configuration_required"));
     }

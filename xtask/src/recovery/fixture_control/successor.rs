@@ -11,6 +11,8 @@ use crate::{
 };
 
 use super::output_value;
+#[path = "successor/measurement.rs"]
+pub(crate) mod measurement;
 
 #[path = "successor/arm.rs"]
 pub(super) mod arm;

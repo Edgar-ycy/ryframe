@@ -36,9 +36,9 @@ pub(crate) fn model() -> ImportSampleModel {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PerformanceRequest {
-    pub(crate) template: PathBuf,
-    pub(crate) template_sha256: String,
+pub(crate) struct PerformanceRequest<Paths = PathBuf, Hashes = String> {
+    pub(crate) template: Paths,
+    pub(crate) template_sha256: Hashes,
     pub(crate) model_sha256: String,
     pub(crate) directory: PathBuf,
     pub(crate) namespace: String,
@@ -55,10 +55,10 @@ pub(crate) struct ManifestFile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct ImportSampleManifest {
+pub(crate) struct ImportSampleManifest<Hashes = String> {
     pub(crate) format_version: u8,
     pub(crate) namespace: String,
-    pub(crate) template_sha256: String,
+    pub(crate) template_sha256: Hashes,
     pub(crate) model: ImportSampleModel,
     pub(crate) model_sha256: String,
     pub(crate) concurrency: u16,

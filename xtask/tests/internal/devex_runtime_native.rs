@@ -121,6 +121,11 @@ fn native_input_rejects_missing_bindings_and_cold_api() {
     let temp = tempfile::tempdir().unwrap();
     let mut value = input(temp.path());
     assert!(value.validate().is_ok());
+    for environment in ["", "dev", "prod", "TEST"] {
+        value.app_env = environment.into();
+        assert!(value.validate().is_err());
+    }
+    value.app_env = "test".into();
     value.cache = "cold".into();
     assert!(value.validate().is_err());
     value.cache = "warm".into();
@@ -658,7 +663,14 @@ fn output_preserves_failed_measurement_but_never_accepts_changed_configuration()
     let input = input(temp.path());
     let path = input.backend.join(".local-tests/devex/runtime.json");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(&path, b"before").unwrap();
+    crate::devex::job_evidence::mysql::options::permissions::secure_directory(
+        path.parent().unwrap(),
+    )
+    .unwrap();
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+    file.write_all(b"before").unwrap();
+    file.persist_noclobber(&path).unwrap();
+    assert_eq!(configuration::read_private(&path).unwrap(), b"before");
     let output = json!({"collector_failures":0,"failed_cycles":1,"session_failures":0,"scenarios":{"list":{"completed":0,"failed":1}}});
     assert_eq!(
         publish(
@@ -671,6 +683,28 @@ fn output_preserves_failed_measurement_but_never_accepts_changed_configuration()
         1
     );
     fs::remove_file(&input.output).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        assert_eq!(
+            configuration::read_private(&path).unwrap_err().category,
+            "runtime_configuration_permissions"
+        );
+        assert_eq!(
+            publish(
+                &input,
+                b"before",
+                &output,
+                &process::Cancellation::default()
+            )
+            .unwrap_err()
+            .category,
+            "runtime_configuration_permissions"
+        );
+        assert!(!input.output.exists());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
     fs::write(&path, b"after").unwrap();
     assert_eq!(
         publish(

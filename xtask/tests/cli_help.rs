@@ -78,6 +78,7 @@ fn check_help_lists_every_supported_performance_operation() {
     assert!(result.status.success());
     assert!(result.stderr.is_empty());
     let output = String::from_utf8(result.stdout).unwrap();
+    assert!(output.contains("check perf prepare --request <测量请求绝对路径> --write"));
     assert!(output.contains("check perf run|paired|summarize|compare"));
     assert!(output.contains("check ci frontend-source --event-name <事件>"));
     assert!(output.contains("check ci security report <cyclonedx|trivy> --input <绝对文件>"));

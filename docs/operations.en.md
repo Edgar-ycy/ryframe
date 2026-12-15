@@ -212,6 +212,27 @@ The recovery browser suite logs into all eleven tenants individually to read pos
 - `departments-verify` returns fixed failure categories for prerequisite checks such as loading the original files, registration, configuration, API binding, and the first storage layout. Use the stage and any reported system error code to inspect the original evidence and retain the confirmed department apply receipts.
 - If the registered department correction tool fails on the Tokio readiness probe before authentication in its first plan, keep the original launch and process receipts, standard error, logout error, and formal failure record. After zero-write recovery for the same producer and confirmation that there is no authentication or department intent, use the same `departments-plan --request` command to register a separately verified probe fix. The registration keeps using the same API successor and preserves both original tool generations and their run evidence for historical verification.
 
+### Independent runtime measurement configuration
+
+For maintenance acceptance only. Use a running independent B1 measurement copy. Register the request file in the coordinator's private acceptance directory. On Windows, the current user's SID must own the file. Its ACL must contain at least one entry, and every entry must grant exactly `FULL_CONTROL` to that SID. On Unix, the current user must own the file and its mode must be `0600`.
+
+Keep `APP_ENV=test` for both preparation and sampling. In both commands, set `--frontend-dir` to the absolute `paths.frontend_root` from the runtime receipt. Run the sample command separately after preparation succeeds and the environment is exclusive.
+
+```powershell
+$env:APP_ENV = "test"
+cargo xtask check perf prepare --request "<request.json>" --write --frontend-dir "<frontend_root>"
+cargo xtask check perf run --suite runtime-jobs --variant 10 --runs 6 --cache warm --source-backend "<source_backend>" --frontend-dir "<frontend_root>"
+```
+
+Use absolute paths. The root fields are `schema_version` (1), `source_backend` (clean execution backend), `settings` and `bindings`.
+
+- Set `environment_sha256`, `cycles`, `timeout_ms`, `visitor_interval_ms` and `pacing` explicitly in `settings`. Fixed pacing includes `authority_sha256`, `request_interval_ms`, `operation_intervals_ms` and `sample_prepare_wait_ms` and must match the actual rate limits and OpenAPI.
+- Register `scope_id`, `api_url`, `frontend_url`, `metrics_urls`, `database_metrics_urls`, `pacing.login_budget_state`, `provenance` and `identity_source` in `bindings`. Use an API and Worker map and a database URL array for metrics.
+- Set `provenance.environment_document` to the absolute path of the environment file under the execution backend's managed `.local-tests/devex/` directory. In `provenance`, bind the four original files `runtime_receipt`, `target_plan`, `runtime_registration` and `runtime_launch`.
+- In `identity_source`, specify the source tree `backend`, the identity ledger directory `identity_state` and the `plan` and `dataset` file bindings. Use the complete verified `proof` object containing `ledger`, `publication_intent`, `verified` and `templates`. Each file binding contains `path`, `bytes` and `sha256`.
+
+The tool verifies the running instance and independent target plan, builds the configuration from source identities and original per-tenant templates, and derives the control database connection, metrics token and API configuration directory from target registrations. Do not provide credentials, identity pools or source fingerprints. Publication takes an exclusive execution-tree lock and refuses to overwrite the managed `.local-tests/devex/runtime.json`. This file contains credentials. Never commit, share or print it. Preparation starts no services or samples.
+
 ### Metrics and Alerts
 
 - API and Worker backup collectors read control-database summaries every 60 seconds, with a maximum total collection wait of 10 seconds, and expose results through existing Prometheus metrics endpoints. Runtime monitoring shows collection state, required and abnormal resources, the most recent recovery result, and duration. Unknown, failed, or stale states do not establish current data availability; retained valid snapshots are diagnostic only. Backup failures have separate display and alerts and do not change API readiness. `ryframe_backup_last_success_timestamp_seconds` uses the oldest valid backup collection time among all required targets; registering an old backup again does not refresh its recovery point. `ryframe_backup_resources` uses fixed required/missing/expired/invalid dimensions. `ryframe_backup_collector_up` indicates collection success, and `ryframe_backup_collector_last_success_timestamp_seconds` records the most recent successful summary read. A missing value or an age over 150 seconds for the latter triggers a collection alert; it cannot replace the backup recovery point. Recovery metrics include the latest completed outcome, duration, recovery-point age, and running/overdue summaries. Metrics have no tenant, endpoint, or object-key labels.

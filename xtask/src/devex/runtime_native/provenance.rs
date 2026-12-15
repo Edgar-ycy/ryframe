@@ -169,7 +169,7 @@ fn child_request(arguments: usize, reader: impl Read) -> NativeResult<Value> {
     Ok(receipt)
 }
 
-fn verify_request(request: &Value) -> NativeResult<Value> {
+pub(in crate::devex) fn verify_request(request: &Value) -> NativeResult<Value> {
     let input = inputs::Observation::read(request)?;
     let sources = sources::Sources::read(request, &input)?;
     let runtime = crate::recovery::runtime::performance::observe(

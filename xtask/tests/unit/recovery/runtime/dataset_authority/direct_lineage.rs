@@ -107,6 +107,22 @@ fn candidate_direct_restore_lineage_requires_original_seed_and_formal_scale_for_
         "verification":{"scope_id":scope,"request_interval_ms":1000}, "tenants":vec![Value::Null;11],
     });
     crate::recovery::runtime::dataset_authority::lineage::validate_for_live(&value).unwrap();
+    let require = crate::recovery::runtime::dataset_authority::require_measurement_dataset;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dataset = json!({"path":root.join("original.json"),"bytes":123,"sha256":"a".repeat(64)});
+    assert!(require(&value, &dataset, scope).is_err());
+    value["dataset"] = dataset.clone();
+    require(&value, &dataset, scope).unwrap();
+    assert!(require(&value, &dataset, "foreign-source").is_err());
+    for (field, replacement) in [
+        ("path", json!(root.join("other.json"))),
+        ("bytes", json!(124)),
+        ("sha256", json!("b".repeat(64))),
+    ] {
+        let mut changed = dataset.clone();
+        changed[field] = replacement;
+        assert!(require(&value, &changed, scope).is_err());
+    }
     value["scopes"]["current_object_scope_id"] = json!("substitute-scope");
     assert!(validate_live(&value).is_err());
     value["scopes"]["current_object_scope_id"] = json!(scope);

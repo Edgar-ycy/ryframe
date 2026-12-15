@@ -16,10 +16,10 @@ pub(crate) struct Samples {
     files: BTreeMap<String, (String, String)>,
 }
 impl Samples {
-    pub(crate) fn verify(
+    pub(crate) fn verify<Paths, Hashes: PartialEq>(
         directory: &Path,
-        manifest: &ImportSampleManifest,
-        request: &PerformanceRequest,
+        manifest: &ImportSampleManifest<Hashes>,
+        request: &PerformanceRequest<Paths, Hashes>,
     ) -> NativeResult<Self> {
         if manifest.format_version != 1
             || manifest.namespace != request.namespace
@@ -96,6 +96,58 @@ impl Samples {
     }
 }
 
+type TemplateHashes = BTreeMap<String, String>;
+type TenantRequest = PerformanceRequest<BTreeMap<String, PathBuf>, TemplateHashes>;
+
+fn worker_slots(config: &Value, concurrency: u64) -> NativeResult<Vec<String>> {
+    let selection =
+        crate::devex::runtime_selection::workload(config, "jobs", "import", concurrency)
+            .map_err(|_| Failure::new("identity_selection"))?;
+    let evidence = &selection["evidence"];
+    if evidence["identity_pool"] != "tenants" {
+        return Err(Failure::new("identity_selection"));
+    }
+    evidence["slots"]
+        .as_array()
+        .ok_or_else(|| Failure::new("identity_selection"))?
+        .iter()
+        .map(|row| {
+            row["tenant_slot"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Failure::new("identity_selection"))
+        })
+        .collect()
+}
+
+fn tenant_request(
+    config: &Value,
+    namespace: &str,
+    output: PathBuf,
+    concurrency: u64,
+) -> NativeResult<TenantRequest> {
+    let specification = &config["contract"]["import_samples"];
+    Ok(PerformanceRequest {
+        namespace: namespace.to_owned(),
+        directory: output,
+        template: serde_json::from_value(config["bindings"]["import_samples"]["templates"].clone())
+            .map_err(|_| Failure::new("import_template"))?,
+        template_sha256: serde_json::from_value(specification["template_sha256"].clone())
+            .map_err(|_| Failure::new("import_template"))?,
+        model_sha256: specification["model_sha256"]
+            .as_str()
+            .ok_or_else(|| Failure::new("import_model"))?
+            .into(),
+        concurrency: u16::try_from(concurrency).map_err(|_| Failure::new("import_dimensions"))?,
+        cycles: u16::try_from(
+            config["contract"]["cycles"]
+                .as_u64()
+                .ok_or_else(|| Failure::new("import_dimensions"))?,
+        )
+        .map_err(|_| Failure::new("import_dimensions"))?,
+    })
+}
+
 pub(crate) fn prepare(
     config: &Value,
     suite: &str,
@@ -126,53 +178,32 @@ pub(crate) fn prepare(
     }
     let random = uuid::Uuid::new_v4().simple().to_string();
     let namespace = format!("{}{}", &random[..12], &random[24..]);
-    let request = PerformanceRequest {
-        namespace: namespace.clone(),
-        directory: directory.join(format!("import-{namespace}")),
-        template: PathBuf::from(
-            config["bindings"]["import_samples"]["template"]
-                .as_str()
-                .ok_or_else(|| Failure::new("import_template"))?,
-        ),
-        template_sha256: specification["template_sha256"]
-            .as_str()
-            .ok_or_else(|| Failure::new("import_template"))?
-            .into(),
-        model_sha256: specification["model_sha256"]
-            .as_str()
-            .ok_or_else(|| Failure::new("import_model"))?
-            .into(),
-        concurrency: u16::try_from(concurrency).map_err(|_| Failure::new("import_dimensions"))?,
-        cycles: u16::try_from(
-            config["contract"]["cycles"]
-                .as_u64()
-                .ok_or_else(|| Failure::new("import_dimensions"))?,
-        )
-        .map_err(|_| Failure::new("import_dimensions"))?,
-    };
-    if !request.template.is_absolute() {
-        return Err(Failure::new("import_template"));
-    }
+    let output = directory.join(format!("import-{namespace}"));
+    let request = tenant_request(config, &namespace, output.clone(), concurrency);
     let started = Instant::now();
     let mut manifest = None;
-    let result = (|| {
-        manifest = Some(
-            generate(&request, cancel)
-                .map_err(|_| Failure::new("import_sample_preparation_failed"))?,
-        );
-        cancel.check()?;
-        Samples::verify(
-            &request.directory,
-            manifest
-                .as_ref()
-                .ok_or_else(|| Failure::new("import_manifest_binding"))?,
-            &request,
-        )
-    })();
+    let mut slots = Vec::new();
+    let result = request
+        .and_then(|request| {
+            slots = worker_slots(config, concurrency)?;
+            manifest = Some(generate(&request, &slots, cancel)?);
+            Ok(request)
+        })
+        .map_err(|_| Failure::new("import_sample_preparation_failed"))
+        .and_then(|request| {
+            cancel.check()?;
+            Samples::verify(
+                &request.directory,
+                manifest
+                    .as_ref()
+                    .ok_or_else(|| Failure::new("import_manifest_binding"))?,
+                &request,
+            )
+        });
     artifacts::write(
         &directory.join("import-preparation.json"),
         &json!({"format_version":1, "namespace":namespace,
-        "directory":request.directory, "template_sha256":request.template_sha256, "model_sha256":request.model_sha256,
+        "directory":output, "worker_tenant_slots":slots, "template_sha256":manifest.as_ref().map(|m| &m.template_sha256), "model_sha256":specification["model_sha256"],
         "duration_ms": super::milliseconds(started.elapsed()), "success":result.is_ok(),
         "failure":result.as_ref().err().map(|_| "import_sample_preparation_failed"), "manifest":manifest}),
     )?;
@@ -180,30 +211,53 @@ pub(crate) fn prepare(
 }
 
 fn generate(
-    request: &PerformanceRequest,
+    request: &TenantRequest,
+    slots: &[String],
     cancel: &Cancellation,
-) -> NativeResult<ImportSampleManifest> {
+) -> NativeResult<ImportSampleManifest<TemplateHashes>> {
     if !import_samples::valid_namespace(&request.namespace)
-        || !import_samples::valid_sha256(&request.template_sha256)
+        || request.template.len() != 10
+        || request.template_sha256.len() != 10
+        || slots.len() != usize::from(request.concurrency)
         || request.model_sha256
             != import_samples::model_sha256().map_err(|_| Failure::new("import_model"))?
-        || request.concurrency == 0
-        || request.concurrency > 100
-        || request.cycles == 0
-        || request.cycles > 10000
-        || u32::from(request.concurrency) * u32::from(request.cycles) > 10000
+        || !import_samples::valid_dimensions(request.concurrency, request.cycles)
     {
         return Err(Failure::new("import_dimensions"));
     }
     let started = Instant::now();
-    let content = import_samples::read_template_file(&request.template, &request.template_sha256)
-        .map_err(|_| Failure::new("import_template"))?;
-    let template =
-        import_samples::inspect_template(&content).map_err(|_| Failure::new("import_template"))?;
+    let mut templates = BTreeMap::new();
+    for index in 1..=10 {
+        cancel.check()?;
+        let slot = format!("tenant-{index:02}");
+        let path = request
+            .template
+            .get(&slot)
+            .ok_or_else(|| Failure::new("import_template"))?;
+        let hash = request
+            .template_sha256
+            .get(&slot)
+            .ok_or_else(|| Failure::new("import_template"))?;
+        if !path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(&format!("template-{slot}-")))
+        {
+            return Err(Failure::new("import_template"));
+        }
+        let content = import_samples::read_template_file(path, hash)
+            .map_err(|_| Failure::new("import_template"))?;
+        let template = import_samples::inspect_template(&content)
+            .map_err(|_| Failure::new("import_template"))?;
+        templates.insert(slot, (content, template));
+    }
     import_samples::create_new_directory(&request.directory)
         .map_err(|_| Failure::new("import_directory"))?;
     let mut files = Vec::new();
     for worker in 0..request.concurrency {
+        let (content, template) = templates
+            .get(&slots[usize::from(worker)])
+            .ok_or_else(|| Failure::new("import_template"))?;
         for cycle in 0..request.cycles {
             cancel.check()?;
             if started.elapsed() > std::time::Duration::from_secs(300) {
@@ -217,7 +271,7 @@ fn generate(
                 String::new(),
                 template.department.clone(),
             ]];
-            let bytes = import_samples::render_workbook(&content, &template, &rows, false)
+            let bytes = import_samples::render_workbook(content, template, &rows, false)
                 .map_err(|_| Failure::new("import_render"))?;
             cancel.check()?;
             let filename = format!("{worker}-{cycle}.xlsx");
@@ -242,3 +296,7 @@ fn generate(
         files,
     })
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/devex/runtime_imports.rs"]
+mod tests;

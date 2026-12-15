@@ -50,7 +50,7 @@ impl Input {
             || !matches!(self.cache.as_str(), "cold" | "warm")
             || (self.suite != "homepage"
                 && (!matches!(self.concurrency, 10 | 50 | 100) || self.cache != "warm"))
-            || !matches!(self.app_env.as_str(), "dev" | "test")
+            || self.app_env != "test"
             || (self.suite == "homepage" && self.concurrency != 0)
             || (self.capacity && !matches!(self.concurrency, 50 | 100))
             || !self.native_tool.valid()
@@ -85,7 +85,7 @@ impl Input {
 pub(crate) async fn execute(input: &Input, cancel: &process::Cancellation) -> NativeResult<i32> {
     input.validate()?;
     let path = input.backend.join(".local-tests/devex/runtime.json");
-    let before = artifacts::read(&path, 16 * 1024 * 1024)?;
+    let before = configuration::read_private(&path)?;
     let config = configuration::read(&before, input)?;
     let directory = PathBuf::from(format!("{}.artifacts", input.output.display()));
     artifacts::directory(&directory)?;
@@ -120,10 +120,8 @@ pub(crate) fn publish(
     output: &Value,
     cancel: &process::Cancellation,
 ) -> NativeResult<i32> {
-    if artifacts::read(
-        &input.backend.join(".local-tests/devex/runtime.json"),
-        16 * 1024 * 1024,
-    )? != before
+    if configuration::read_private(&input.backend.join(".local-tests/devex/runtime.json"))?
+        != before
     {
         return Err(Failure::new("runtime_configuration_changed"));
     }

@@ -26,7 +26,7 @@ mod execution_tests;
 mod producer_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/data/performance_identities/seed_evidence.rs"]
-mod seed_evidence_tests;
+pub(crate) mod seed_evidence_tests;
 
 #[path = "performance_identities/clone_bridge.rs"]
 mod clone_bridge;

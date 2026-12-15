@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-pub(super) fn secure_directory(path: &Path) -> Result<(), &'static str> {
+pub(in crate::devex) fn secure_directory(path: &Path) -> Result<(), &'static str> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -15,7 +15,7 @@ pub(super) fn secure_directory(path: &Path) -> Result<(), &'static str> {
     verify(path, true)
 }
 
-pub(super) fn verify(path: &Path, directory: bool) -> Result<(), &'static str> {
+pub(in crate::devex) fn verify(path: &Path, directory: bool) -> Result<(), &'static str> {
     let metadata = fs::symlink_metadata(path).map_err(|_| "mysql-option-permissions")?;
     if super::super::invocation::linked(&metadata)
         || metadata.is_dir() != directory

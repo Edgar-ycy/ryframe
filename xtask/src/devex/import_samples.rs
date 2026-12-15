@@ -118,6 +118,12 @@ fn success<T: Serialize>(key: &str, value: T) -> std::result::Result<String, Pro
     serde_json::to_string(&object).map_err(|_| ProtocolFailure::Operation)
 }
 
+pub(super) fn valid_dimensions(concurrency: u16, cycles: u16) -> bool {
+    (1..=100).contains(&concurrency)
+        && (1..=10_000).contains(&cycles)
+        && u32::from(concurrency) * u32::from(cycles) <= 10_000
+}
+
 pub(crate) fn prepare_performance(request: &PerformanceRequest) -> Result<ImportSampleManifest> {
     if !valid_namespace(&request.namespace)
         || !valid_sha256(&request.template_sha256)
@@ -126,12 +132,7 @@ pub(crate) fn prepare_performance(request: &PerformanceRequest) -> Result<Import
     {
         return Err("导入样本namespace或固定模型SHA无效".into());
     }
-    if request.concurrency == 0
-        || request.concurrency > 100
-        || request.cycles == 0
-        || request.cycles > 10_000
-        || u32::from(request.concurrency) * u32::from(request.cycles) > 10_000
-    {
+    if !valid_dimensions(request.concurrency, request.cycles) {
         return Err("样本维度无效或单次准备超过10000个文件".into());
     }
     let content = read_template_file(&request.template, &request.template_sha256)?;

@@ -141,7 +141,7 @@ pub(super) fn execute(
     Ok(session.run_dir)
 }
 
-fn validate_source_backend(path: &Path) -> Result<PathBuf> {
+pub(super) fn validate_source_backend(path: &Path) -> Result<PathBuf> {
     let source = validate_absolute_path(path, LocalTestPathKind::ExistingDirectory)
         .map_err(|error| format!("--source-backend 无效：{error}"))?;
     let root = canonical_worktree(&source, "--source-backend")?;

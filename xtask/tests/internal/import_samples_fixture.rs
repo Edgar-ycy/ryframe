@@ -135,27 +135,6 @@ pub(crate) fn worksheet(rows: &[Vec<String>]) -> Vec<u8> {
     xml.into_bytes()
 }
 
-pub(crate) fn sparse_worksheet(rows: &[(usize, Vec<String>)]) -> Vec<u8> {
-    let max_row = rows.iter().map(|(row, _)| *row).max().unwrap_or(1);
-    let mut xml = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-         <worksheet xmlns=\"{NS}\"><dimension ref=\"A1:E{max_row}\"/><sheetData>"
-    );
-    for (row, values) in rows {
-        xml.push_str(&format!("<row r=\"{row}\">"));
-        for (column_index, value) in values.iter().enumerate() {
-            let name = char::from_u32('A' as u32 + column_index as u32).unwrap();
-            xml.push_str(&format!(
-                "<c r=\"{name}{row}\" t=\"inlineStr\"><is><t>{}</t></is></c>",
-                escape(value)
-            ));
-        }
-        xml.push_str("</row>");
-    }
-    xml.push_str("</sheetData></worksheet>");
-    xml.into_bytes()
-}
-
 pub(crate) fn archive_member(path: &Path, name: &str) -> Vec<u8> {
     let mut archive = ZipArchive::new(File::open(path).unwrap()).unwrap();
     let mut file = archive.by_name(name).unwrap();

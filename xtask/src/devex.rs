@@ -31,14 +31,20 @@ mod report;
 mod runtime;
 #[path = "devex/runtime_configuration.rs"]
 pub(crate) mod runtime_configuration;
+#[path = "devex/runtime_identities.rs"]
+mod runtime_identities;
 #[path = "devex/runtime_input.rs"]
 pub(crate) mod runtime_input;
 #[path = "devex/runtime_native/mod.rs"]
 pub(crate) mod runtime_native;
 #[path = "devex/runtime_pacing.rs"]
 pub(crate) mod runtime_pacing;
+#[path = "devex/runtime_prepare.rs"]
+pub(crate) mod runtime_prepare;
 #[path = "devex/runtime_selection.rs"]
 pub(crate) mod runtime_selection;
+#[path = "devex/runtime_workloads.rs"]
+mod runtime_workloads;
 #[path = "devex/save_config.rs"]
 mod save_config;
 #[path = "devex/support.rs"]
@@ -71,6 +77,16 @@ pub(crate) fn parse_command(args: &[String]) -> std::result::Result<DevexCommand
         return Err(usage().to_owned());
     };
     match operation.as_str() {
+        "prepare" => match &args[1..] {
+            [flag, path, write]
+                if flag == "--request" && Path::new(path).is_absolute() && write == "--write" =>
+            {
+                Ok(DevexCommand::Prepare {
+                    request: PathBuf::from(path),
+                })
+            }
+            _ => Err("perf prepare 要求 --request <绝对路径> --write".into()),
+        },
         "run" => parse_run(&args[1..], true)
             .map(|(options, source_backend)| DevexCommand::Run(options, source_backend)),
         "paired" => parse_paired(&args[1..]),
@@ -377,6 +393,9 @@ pub(crate) fn run(command: &DevexCommand, frontend_dir: &Path) -> Result<()> {
         DevexCommand::Run(options, source_backend) => {
             execution::execute(&root, frontend_dir, options, source_backend.as_deref())?;
         }
+        DevexCommand::Prepare { request } => {
+            runtime_prepare::command::prepare(&root, frontend_dir, request)?
+        }
         DevexCommand::Paired(options) => {
             let (baseline, candidate) = paired::execute(&root, frontend_dir, options)?;
             if !options.check_comparability {
@@ -445,7 +464,8 @@ fn resolve_run_reference(devex_root: &Path, reference: &str) -> Result<PathBuf> 
 }
 
 pub(crate) fn usage() -> &'static str {
-    "cargo xtask check perf run --suite <suite> --variant <name> --runs <1..50> --cache <cold|warm> [--source-backend <运行时后端绝对目录>]\n\
+    "cargo xtask check perf prepare --request <测量请求绝对路径> --write\n\
+    cargo xtask check perf run --suite <suite> --variant <name> --runs <1..50> --cache <cold|warm> [--source-backend <运行时后端绝对目录>]\n\
      cargo xtask check perf paired --base-backend <dir> --candidate-backend <dir> [--base-frontend <dir> --candidate-frontend <dir>] [--base-config-dir <绝对目录> --candidate-config-dir <绝对目录>] [--baseline-contract legacy-cargo-dev-v1|legacy-cargo-dev-v2|legacy-stable-readiness-b0-v1|stable-readiness-b0-common-toolchain-v1] [--targeted-source <JSON 文件>] [--check-comparability] --suite <suite> --variant <name> --runs <1..50> --cache <cold|warm>\n\
      cargo xtask check perf summarize <日期/run-id>\n\
      cargo xtask check perf compare --base <日期/run-id> --candidate <日期/run-id>\n\

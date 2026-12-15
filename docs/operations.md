@@ -212,6 +212,27 @@ Windows 在候选导出和独立备份各自的 STOP 锁内持有 Redis、其依
 - `departments-verify` 为原件加载、登记、配置、API 绑定和首次存储布局等前置检查返回固定的失败类别。按阶段和可公开的系统错误码核对原始证据，保留已确认的部门应用收据。
 - 若已登记的部门修正工具在首次规划的认证前因 Tokio 就绪探针失败，保留原启动与进程收据、标准错误、注销错误及正式失败记录。确认同一生产者已完成零写入回收，且没有认证或部门意图后，才可用同一 `departments-plan --request` 命令登记独立验证的探针修正构建。该登记继续使用同一 API 后继，原两代工具及各自的运行证据继续参与历史核对。
 
+### 独立运行时测量配置
+
+仅用于维护验收。使用已启动的独立 B1 测量副本，在协调树的私有验收目录中登记请求文件。Windows 上文件所有者必须是当前用户的 SID，访问控制列表不能为空，且每项都必须是仅授予该 SID `FULL_CONTROL` 的允许项。Unix 上文件必须归当前用户所有，权限为 `0600`。
+
+准备和采样均使用 `APP_ENV=test`。两条命令的 `--frontend-dir` 都传入运行收据中 `paths.frontend_root` 的绝对路径。准备成功且环境独占后，再单独执行采样命令。
+
+```powershell
+$env:APP_ENV = "test"
+cargo xtask check perf prepare --request "<request.json>" --write --frontend-dir "<frontend_root>"
+cargo xtask check perf run --suite runtime-jobs --variant 10 --runs 6 --cache warm --source-backend "<source_backend>" --frontend-dir "<frontend_root>"
+```
+
+请求使用绝对路径，根字段为 `schema_version`（1）、`source_backend`（干净的执行后端）、`settings` 和 `bindings`。
+
+- `settings` 显式给出 `environment_sha256`、`cycles`、`timeout_ms`、`visitor_interval_ms` 和 `pacing`。固定节奏包含 `authority_sha256`、`request_interval_ms`、`operation_intervals_ms`、`sample_prepare_wait_ms`，须符合实际限流配置和 OpenAPI。
+- `bindings` 登记 `scope_id`、`api_url`、`frontend_url`、`metrics_urls`、`database_metrics_urls`、`pacing.login_budget_state`、`provenance` 和 `identity_source`。指标地址分别使用 API、Worker 映射和数据库地址数组。
+- `provenance.environment_document` 填写执行后端受管目录 `.local-tests/devex/` 下环境文件的绝对路径。`provenance` 还需绑定四份原件 `runtime_receipt`、`target_plan`、`runtime_registration` 和 `runtime_launch`。
+- `identity_source` 登记源树 `backend`、身份账本目录 `identity_state` 及 `plan`、`dataset` 文件绑定。`proof` 使用已验的完整对象，包含 `ledger`、`publication_intent`、`verified` 和 `templates`。文件绑定包含 `path`、`bytes` 和 `sha256`。
+
+工具复核运行现场与独立目标计划，按源身份和租户原模板生成配置，从目标登记取得控制库连接、指标令牌和 API 配置目录。禁止手填凭据、身份池或源码指纹。按执行树独占发布到工具管理的 `.local-tests/devex/runtime.json`，拒绝覆盖。该文件含凭据，禁止提交、共享或打印。准备命令不启动服务或采样。
+
 ### 指标与告警
 
 - API 与 Worker 的备份采集器每 60 秒读取控制库汇总，整次采集最多等待 10 秒，输出到现有 Prometheus 指标接口。运行时监控页显示采集状态、必需及异常资源、最近恢复结果与耗时；未知、失败和陈旧状态不表示当前数据可用，保留的有效快照仅供诊断。备份故障独立展示和告警，不改变 API readiness。 `ryframe_backup_last_success_timestamp_seconds` 取所有必需目标的最旧有效备份采集时间，重新登记旧备份不会刷新恢复点。`ryframe_backup_resources` 使用固定的 required/missing/expired/invalid 维度，`ryframe_backup_collector_up` 表示采集成功与否，`ryframe_backup_collector_last_success_timestamp_seconds` 记录最近成功读取汇总的时间；后者缺失或超过 150 秒会触发采集告警，不能用它替代备份恢复点。恢复指标包括最新完成结果、耗时、恢复点年龄和 running/overdue 汇总。指标没有租户、端点或对象键标签。

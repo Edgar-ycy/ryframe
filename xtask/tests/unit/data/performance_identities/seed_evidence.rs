@@ -6,7 +6,10 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 fn verified() -> Fixture {
-    let mut fixture = Fixture::new();
+    verify_fixture(Fixture::new())
+}
+
+pub(crate) fn verify_fixture(mut fixture: Fixture) -> Fixture {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

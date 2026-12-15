@@ -1,0 +1,492 @@
+{
+  "api": [
+    {
+      "name": "list",
+      "steps": [
+        {
+          "operation": "get_system_posts",
+          "query": {
+            "page": 1,
+            "page_size": 20
+          },
+          "expect": [
+            {
+              "pointer": "/data/page",
+              "equals": 1
+            },
+            {
+              "pointer": "/data/page_size",
+              "equals": 20
+            }
+          ]
+        }
+      ],
+      "identity_pool": "tenants"
+    },
+    {
+      "name": "filter",
+      "steps": [
+        {
+          "operation": "get_system_posts",
+          "query": {
+            "page": 1,
+            "page_size": 20,
+            "code": "__DATASET_POST_CODE_PREFIX__"
+          },
+          "expect": [
+            {
+              "pointer": "/data/page",
+              "equals": 1
+            }
+          ]
+        }
+      ],
+      "identity_pool": "tenants"
+    },
+    {
+      "name": "page",
+      "steps": [
+        {
+          "operation": "get_system_posts",
+          "query": {
+            "page": 2,
+            "page_size": 20
+          },
+          "expect": [
+            {
+              "pointer": "/data/page",
+              "equals": 2
+            }
+          ]
+        }
+      ],
+      "identity_pool": "tenants"
+    },
+    {
+      "name": "login-refresh",
+      "steps": [
+        {
+          "operation": "post_auth_refresh"
+        },
+        {
+          "operation": "get_auth_context"
+        }
+      ],
+      "identity_pool": "tenants"
+    },
+    {
+      "name": "write",
+      "steps": [
+        {
+          "operation": "post_system_posts",
+          "body": {
+            "name": "测量${unique}",
+            "code": "${unique}",
+            "sort": 0
+          },
+          "save": {
+            "post_id": "/data/id"
+          },
+          "expect": [
+            {
+              "pointer": "/data/code",
+              "equals": "${unique}"
+            }
+          ]
+        },
+        {
+          "operation": "put_system_posts_by_id",
+          "path": {
+            "id": "${post_id}"
+          },
+          "body": {
+            "name": "测量修改${unique}",
+            "status": "0",
+            "sort": 0
+          },
+          "expect": [
+            {
+              "pointer": "/data/name",
+              "equals": "测量修改${unique}"
+            },
+            {
+              "pointer": "/data/status",
+              "equals": "0"
+            }
+          ]
+        },
+        {
+          "operation": "get_system_posts_by_id",
+          "path": {
+            "id": "${post_id}"
+          },
+          "expect": [
+            {
+              "pointer": "/data/id",
+              "equals": "${post_id}"
+            }
+          ]
+        },
+        {
+          "operation": "delete_system_posts_by_id",
+          "path": {
+            "id": "${post_id}"
+          }
+        }
+      ],
+      "identity_pool": "tenants"
+    }
+  ],
+  "jobs": [
+    {
+      "name": "export",
+      "steps": [
+        {
+          "operation": "post_system_posts_exports",
+          "body": {
+            "filter": {
+              "code": "__DATASET_POST_CODE_PREFIX__"
+            },
+            "confirm_all": false
+          },
+          "save": {
+            "export_id": "/data/id"
+          }
+        },
+        {
+          "operation": "get_common_jobs_by_id",
+          "path": {
+            "id": "${export_id}"
+          },
+          "poll": {
+            "pointer": "/data/status",
+            "equals": "succeeded",
+            "failures": [
+              "failed",
+              "cancelled",
+              "expired"
+            ]
+          }
+        },
+        {
+          "operation": "get_common_jobs_by_id_download",
+          "path": {
+            "id": "${export_id}"
+          }
+        }
+      ],
+      "job": {
+        "kind": "export",
+        "id": "${export_id}",
+        "job_type": "system.export.execute"
+      },
+      "identity_pool": "tenants"
+    },
+    {
+      "name": "import",
+      "steps": [
+        {
+          "operation": "post_system_user_imports",
+          "multipart": [
+            {
+              "field": "file",
+              "type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              "filename": "devex-${worker}-${cycle}.xlsx",
+              "sample": "${worker}:${cycle}"
+            }
+          ],
+          "save": {
+            "import_id": "/data/id"
+          }
+        },
+        {
+          "operation": "get_system_user_imports_by_id",
+          "path": {
+            "id": "${import_id}"
+          },
+          "poll": {
+            "pointer": "/data/status",
+            "equals": "succeeded",
+            "failures": [
+              "failed",
+              "partial",
+              "cancelled"
+            ]
+          },
+          "expect": [
+            {
+              "pointer": "/data/total_rows",
+              "equals": 1
+            },
+            {
+              "pointer": "/data/success_count",
+              "equals": 1
+            },
+            {
+              "pointer": "/data/failure_count",
+              "equals": 0
+            },
+            {
+              "pointer": "/data/skipped_count",
+              "equals": 0
+            }
+          ]
+        }
+      ],
+      "job": {
+        "kind": "import",
+        "id": "${import_id}",
+        "job_type": "system.user.import"
+      },
+      "identity_pool": "tenants"
+    },
+    {
+      "name": "message",
+      "steps": [
+        {
+          "operation": "post_system_messages",
+          "body": {
+            "topic": "devex-runtime",
+            "severity": "info",
+            "title": "测量${unique}",
+            "content": "隔离运行时任务性能样本",
+            "audiences": [
+              {
+                "kind": "user",
+                "target_id": "__VERIFIED_SYSTEM_USER_1_ID__"
+              },
+              {
+                "kind": "user",
+                "target_id": "__VERIFIED_SYSTEM_USER_2_ID__"
+              },
+              {
+                "kind": "user",
+                "target_id": "__VERIFIED_SYSTEM_USER_3_ID__"
+              },
+              {
+                "kind": "user",
+                "target_id": "__VERIFIED_SYSTEM_USER_4_ID__"
+              },
+              {
+                "kind": "user",
+                "target_id": "__VERIFIED_SYSTEM_USER_5_ID__"
+              },
+              {
+                "kind": "user",
+                "target_id": "__VERIFIED_SYSTEM_USER_6_ID__"
+              },
+              {
+                "kind": "user",
+                "target_id": "__VERIFIED_SYSTEM_USER_7_ID__"
+              },
+              {
+                "kind": "user",
+                "target_id": "__VERIFIED_SYSTEM_USER_8_ID__"
+              },
+              {
+                "kind": "user",
+                "target_id": "__VERIFIED_SYSTEM_USER_9_ID__"
+              },
+              {
+                "kind": "user",
+                "target_id": "__VERIFIED_SYSTEM_USER_10_ID__"
+              }
+            ]
+          },
+          "save": {
+            "message_id": "/data/message/id"
+          },
+          "expect": [
+            {
+              "pointer": "/data/inserted",
+              "equals": true
+            }
+          ]
+        }
+      ],
+      "job": {
+        "kind": "message",
+        "id": "${message_id}",
+        "job_type": "system.message.dispatch"
+      },
+      "identity_pool": "system"
+    },
+    {
+      "name": "schedule",
+      "steps": [
+        {
+          "operation": "post_monitor_schedules",
+          "body": {
+            "name": "测量${unique}",
+            "handler_key": "system.export_result_cleanup",
+            "cron_expression": "0 0 0 1 1 * *",
+            "timezone": "UTC",
+            "enabled": false,
+            "misfire_policy": "skip",
+            "concurrency_policy": "forbid",
+            "max_runtime_seconds": 300
+          },
+          "save": {
+            "schedule_id": "/data/id"
+          }
+        },
+        {
+          "operation": "post_monitor_schedules_by_id_run",
+          "path": {
+            "id": "${schedule_id}"
+          },
+          "save": {
+            "execution_id": "/data/id"
+          },
+          "expect": [
+            {
+              "pointer": "/data/outcome",
+              "equals": "enqueued"
+            },
+            {
+              "pointer": "/data/trigger_kind",
+              "equals": "manual"
+            }
+          ]
+        }
+      ],
+      "job": {
+        "kind": "schedule",
+        "id": "${execution_id}",
+        "job_type": "system.export.cleanup"
+      },
+      "identity_pool": "system"
+    }
+  ],
+  "tenants": [
+    {
+      "name": "list",
+      "steps": [
+        {
+          "operation": "get_system_posts",
+          "query": {
+            "page": 1,
+            "page_size": 20
+          },
+          "expect": [
+            {
+              "pointer": "/data/page",
+              "equals": 1
+            },
+            {
+              "pointer": "/data/page_size",
+              "equals": 20
+            }
+          ]
+        }
+      ],
+      "identity_pool": "tenants"
+    },
+    {
+      "name": "write",
+      "steps": [
+        {
+          "operation": "post_system_posts",
+          "body": {
+            "name": "测量${unique}",
+            "code": "${unique}",
+            "sort": 0
+          },
+          "save": {
+            "post_id": "/data/id"
+          },
+          "expect": [
+            {
+              "pointer": "/data/code",
+              "equals": "${unique}"
+            }
+          ]
+        },
+        {
+          "operation": "put_system_posts_by_id",
+          "path": {
+            "id": "${post_id}"
+          },
+          "body": {
+            "name": "测量修改${unique}",
+            "status": "0",
+            "sort": 0
+          },
+          "expect": [
+            {
+              "pointer": "/data/name",
+              "equals": "测量修改${unique}"
+            },
+            {
+              "pointer": "/data/status",
+              "equals": "0"
+            }
+          ]
+        },
+        {
+          "operation": "get_system_posts_by_id",
+          "path": {
+            "id": "${post_id}"
+          },
+          "expect": [
+            {
+              "pointer": "/data/id",
+              "equals": "${post_id}"
+            }
+          ]
+        },
+        {
+          "operation": "delete_system_posts_by_id",
+          "path": {
+            "id": "${post_id}"
+          }
+        }
+      ],
+      "identity_pool": "tenants"
+    },
+    {
+      "name": "export",
+      "steps": [
+        {
+          "operation": "post_system_posts_exports",
+          "body": {
+            "filter": {
+              "code": "__DATASET_POST_CODE_PREFIX__"
+            },
+            "confirm_all": false
+          },
+          "save": {
+            "export_id": "/data/id"
+          }
+        },
+        {
+          "operation": "get_common_jobs_by_id",
+          "path": {
+            "id": "${export_id}"
+          },
+          "poll": {
+            "pointer": "/data/status",
+            "equals": "succeeded",
+            "failures": [
+              "failed",
+              "cancelled",
+              "expired"
+            ]
+          }
+        },
+        {
+          "operation": "get_common_jobs_by_id_download",
+          "path": {
+            "id": "${export_id}"
+          }
+        }
+      ],
+      "job": {
+        "kind": "export",
+        "id": "${export_id}",
+        "job_type": "system.export.execute"
+      },
+      "identity_pool": "tenants"
+    }
+  ]
+}

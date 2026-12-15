@@ -434,6 +434,7 @@ pub(crate) struct DevexPairedOptions {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DevexCommand {
+    Prepare { request: PathBuf },
     Run(DevexRunOptions, Option<PathBuf>),
     Paired(DevexPairedOptions),
     Summarize { run: String },

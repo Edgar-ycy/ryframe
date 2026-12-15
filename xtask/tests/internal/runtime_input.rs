@@ -69,7 +69,7 @@ impl Fixture {
     }
 
     fn check(&self, suite: DevexSuite) -> crate::Result<()> {
-        runtime_input::validate(
+        runtime_input::validate_model(
             self.root(),
             &self.config,
             suite,
@@ -222,6 +222,26 @@ fn valid_homepage_api_and_tenants_leave_inputs_and_files_unchanged() {
     assert_eq!(snapshot(fixture.root()), files);
     assert_eq!(fixture.config, config);
     assert_eq!(fixture.app_env, app_env);
+}
+
+#[test]
+fn formal_preflight_rejects_unbound_identity_sources_even_with_other_pool_names() {
+    let fixture = Fixture::new();
+    for suite in [
+        DevexSuite::RuntimeHomepage,
+        DevexSuite::RuntimeApi,
+        DevexSuite::RuntimeTenants,
+    ] {
+        let error = runtime_input::validate(
+            fixture.root(),
+            &fixture.config,
+            suite,
+            fixture.concurrency,
+            &fixture.app_env,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("运行时身份来源"));
+    }
 }
 
 #[test]
