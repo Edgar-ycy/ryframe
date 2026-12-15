@@ -178,6 +178,8 @@ fn execute_control(backend: &std::path::Path, operation: &str, args: &Value) -> 
     match operation {
         #[cfg(windows)]
         "candidate-interruption" => candidate::interruption(backend, args),
+        #[cfg(windows)]
+        "candidate-cache-inventory" => candidate::inventory::inspect(backend, args),
         "images" => {
             document::exact(args, &["markers"], "缓存标记前后像")?;
             let (before, after) = markers::images(&args["markers"]);

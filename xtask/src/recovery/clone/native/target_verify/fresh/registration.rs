@@ -130,6 +130,13 @@ pub(in crate::recovery) struct InitializedSource {
 }
 
 impl InitializedSource {
+    #[cfg(windows)]
+    pub(in crate::recovery::clone::native) fn registered_environment(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        super::environment::registered(&self.registered, &self.request)
+    }
+
     pub(in crate::recovery) fn read(
         backend: &Path,
         registration: &Value,
