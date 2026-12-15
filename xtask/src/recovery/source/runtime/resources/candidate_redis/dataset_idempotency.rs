@@ -18,6 +18,73 @@ use crate::{
 
 const PREFIX: &str = "v0.7:idempotency:";
 
+impl crate::recovery::source::evidence::VerifiedCandidateRuntime {
+    /// 仅从已封口原代次取证，调用方另行对照测量副本控制库及登录主体。
+    pub(in crate::recovery) fn measurement_admin(&self, username: &str) -> Result<Value> {
+        let backend = &self.admission.backend;
+        let execution = &self.admission.runtime.execution;
+        let proof = &self.admission.dataset;
+        let plan = &proof.plan.value;
+        let dataset = &proof.dataset.value;
+        let actor = system_actor(plan, dataset, username)?;
+        let scope = document::text(&plan["source"]["scope_id"], "原数据准备 scope")?;
+        let dir = proof.dataset.path.parent().ok_or("原数据准备目录缺失")?;
+        let (_, before) = inputs::bound_file(backend, &self.receipt["before"], "原候选前像")?;
+        let verification = before
+            .path
+            .parent()
+            .and_then(Path::parent)
+            .ok_or("原验证目录缺失")?;
+        if before.path != verification.join("before/image.json") {
+            return Err("原候选前像路径不属于受验代次".into());
+        }
+        let audit = inputs::read(
+            &verification.join("audit/dataset-redis-expiry.json"),
+            backend,
+            "原数据激活审计",
+        )?;
+        super::verify_saved(
+            &audit.value,
+            execution,
+            proof,
+            &before.value["image"]["storage"]["redis"],
+        )?;
+        let (subject, papers) = activation(execution, dir, plan, actor, scope, 0)?;
+        let bindings = papers.each_ref().map(inputs::binding);
+        let saved = document::array(&audit.value["activations"], "原激活审计绑定")?;
+        if saved.get(..3) != Some(bindings.as_slice()) {
+            return Err("系统管理员激活三份原件与受验审计不同".into());
+        }
+        proof.check()?;
+        for paper in &papers {
+            paper.assert_unchanged()?;
+        }
+        before.assert_unchanged()?;
+        audit.assert_unchanged()?;
+        Ok(json!({"subject_id":subject,"activations":bindings}))
+    }
+}
+
+fn system_actor<'a>(plan: &Value, dataset: &'a Value, username: &str) -> Result<&'a Value> {
+    let admin = &plan["dataset"]["admin"];
+    let tenants = document::array(&dataset["tenants"], "原数据准备租户")?;
+    let actor = tenants.first().ok_or("原数据准备缺少系统组")?;
+    if username.trim().is_empty()
+        || admin["tenant_id"] != "system"
+        || admin["username"] != username
+        || tenants.len() != 11
+        || actor["tenant_id"] != "system"
+        || actor["username"] != username
+        || tenants[1..]
+            .iter()
+            .any(|other| other["tenant_id"] == "system")
+        || dataset["source_scope_id"] != plan["source"]["scope_id"]
+    {
+        return Err("原数据集第零组与计划或测量系统管理员不一致".into());
+    }
+    Ok(actor)
+}
+
 pub(super) struct Expected {
     pub(super) posts: BTreeMap<String, Value>,
     pub(super) activations: Vec<inputs::Document>,
@@ -221,6 +288,25 @@ fn check_response(response: &str, expected: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measurement_admin_requires_unique_original_system_slot() {
+        let plan = json!({"source":{"scope_id":"source"},"dataset":{"admin":{"tenant_id":"system","username":"admin"}}});
+        let mut tenants = vec![plan["dataset"]["admin"].clone()];
+        tenants.extend(
+            (1..=10).map(|n| json!({"tenant_id":format!("tenant-{n}"),"username":"owner"})),
+        );
+        let mut dataset = json!({"source_scope_id":"source","tenants":tenants});
+        assert!(system_actor(&plan, &dataset, "admin").is_ok());
+        assert!(system_actor(&plan, &dataset, "other").is_err());
+        dataset["source_scope_id"] = json!("copy");
+        assert!(system_actor(&plan, &dataset, "admin").is_err());
+        dataset["source_scope_id"] = json!("source");
+        dataset["tenants"][1] = plan["dataset"]["admin"].clone();
+        assert!(system_actor(&plan, &dataset, "admin").is_err());
+        dataset["tenants"][0] = json!({"tenant_id":"tenant-1","username":"owner"});
+        assert!(system_actor(&plan, &dataset, "admin").is_err());
+    }
 
     #[test]
     fn candidate_dataset_idempotency_pairs_require_complete_same_digest() -> Result<()> {

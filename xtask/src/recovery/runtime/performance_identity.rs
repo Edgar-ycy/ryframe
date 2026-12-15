@@ -51,6 +51,15 @@ fn check_target(
 }
 
 pub(crate) fn identity_proof(driver: &Path, environment: &Value) -> Result<Value> {
+    inspect(driver, environment, false)
+}
+
+/// 仅测量配额规划需要原管理员的完整来源，普通身份检查不重复追溯备份。
+pub(crate) fn measurement_authority(driver: &Path, environment: &Value) -> Result<Value> {
+    inspect(driver, environment, true)
+}
+
+fn inspect(driver: &Path, environment: &Value, quota: bool) -> Result<Value> {
     if std::env::var("APP_ENV").as_deref() != Ok("test") {
         return Err("测量身份核验只允许 APP_ENV=test".into());
     }
@@ -85,17 +94,96 @@ pub(crate) fn identity_proof(driver: &Path, environment: &Value) -> Result<Value
         let directory = path(&private.value["api_config_dir"])?;
         let receipts = json!({"runtime_receipt":descriptor,"runtime_launch":document::binding(&launch),
             "runtime_registration":binding["registration"],"target_plan":binding["target_plan"]});
-        super::observe(
+        let live = super::observe(
             driver,
             &path(&value["paths"]["backend_execution_root"])?,
             &path(&value["paths"]["frontend_root"])?,
             &receipts,
         )?;
+        if quota {
+            let scope = &reference.value["reference_plan"]["source"]["scope_id"];
+            let original = original_admin(
+                driver,
+                &mut inputs,
+                &target.value["backup_receipt"],
+                scope,
+                environment,
+            )?;
+            return Ok(json!({"source":original,"scope_id":environment["scope_id"],
+                "generation":live["generation"],"api_process":value["processes"]["api"]["identity"],
+                "receipts":receipts,"review":request.value["review"]}));
+        }
         Ok(
             json!({"runtime":{"api_config_dir":directory},"api_process":value["processes"]["api"]["identity"]}),
         )
     })();
     inputs.finish(result)
+}
+
+fn original_admin(
+    driver: &Path,
+    inputs: &mut Inputs,
+    backup_binding: &Value,
+    scope: &Value,
+    environment: &Value,
+) -> Result<Value> {
+    use crate::recovery::{
+        clone::native::session::credentials,
+        runtime::dataset_authority::verify_measurement_dataset,
+        source::evidence::candidate_verified_runtime,
+    };
+    let scope = scope.as_str().ok_or("测量目标缺少原范围")?;
+    let backup = inputs.bound(backup_binding)?;
+    let stop = inputs.bound(&backup.value["result"]["source_generation"])?;
+    let lineage = inputs.bound(&stop.value["dataset_lineage"])?;
+    let dataset = &lineage.value["dataset"];
+    verify_measurement_dataset(driver, backup_binding, dataset, scope)?;
+    check(
+        stop.value["kind"] == "restore-candidate-direct-source-stop",
+        "配额规划仅支持已封口直建来源",
+    )?;
+    let original = candidate_verified_runtime(driver, &stop.value["source_runtime"])?;
+    let proof = &original.admission.dataset;
+    check(
+        original.authority == stop.value["candidate_admission"]
+            && original.receipt["dataset_lineage"] == stop.value["dataset_lineage"]
+            && document::binding(&proof.dataset) == *dataset
+            && proof.dataset.value["source_scope_id"] == scope,
+        "测量配额原代次、数据集或血缘与正式备份不同",
+    )?;
+    let admin = &environment["system_admin"];
+    let username = admin["username"].as_str().ok_or("测量系统管理员缺失")?;
+    let actor = original.measurement_admin(username)?;
+    let password = credentials::load_account(
+        &original.admission.runtime.execution,
+        &proof.plan.value["dataset"]["administrator_credentials"],
+        "system",
+        username,
+    )?;
+    check(
+        admin["tenant_id"] == "system" && admin["password"].as_str() == Some(password.as_str()),
+        "测量管理员与原激活账号不符",
+    )?;
+    let members = proof.dataset.value["tenants"]
+        .as_array()
+        .ok_or("原租户列表缺失")?;
+    let selected = environment["tenants"]
+        .as_array()
+        .ok_or("测量租户列表缺失")?;
+    check(
+        selected.len() == 10
+            && members.len() == 11
+            && selected.iter().zip(&members[1..]).all(|(tenant, actor)| {
+                tenant["tenant_id"] == actor["tenant_id"]
+                    && tenant["admin"]["username"] == actor["username"]
+            }),
+        "测量租户槽位或管理员与原激活租户不同",
+    )?;
+    Ok(
+        json!({"scope_id":scope,"backup":backup_binding,"stop":document::binding(&stop),
+        "source_runtime":stop.value["source_runtime"],"dataset_lineage":document::binding(&lineage),
+        "dataset":dataset,"administrator":actor}),
+    )
 }
 
 #[cfg(test)]

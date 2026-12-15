@@ -56,6 +56,41 @@ fn arguments(values: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn quota_observation_accepts_one_request_and_never_a_write_protocol() {
+    let fixture = Fixture::new();
+    let request = fixture.file("quota request.json");
+    let path = request.to_str().unwrap();
+    let base = arguments(&["data", "performance-identities", "quota-observe"]);
+    let parse = |tail: &[&str]| {
+        let mut args = base.clone();
+        args.extend(arguments(tail));
+        parse_command(&args)
+    };
+    let expected = PerformanceIdentitiesCommand::QuotaObserve {
+        request: request.clone(),
+    };
+    assert!(private_invocation_at(&expected, &root_dir()).is_err());
+    assert_eq!(
+        parse(&["--request", path]).unwrap(),
+        Command::Data(DataCommand::PerformanceIdentities(expected))
+    );
+    for invalid in [
+        vec![],
+        vec!["--request"],
+        vec!["--request", "relative.json"],
+        vec!["--request", path, "--write"],
+        vec!["--plan", path],
+        vec!["--request", path, "--request", path],
+        vec!["--request", path, "--extra"],
+    ] {
+        assert!(parse(&invalid).is_err());
+    }
+    let private =
+        json!({"format_version":1,"operation":"quota-observe","request":request,"write":true});
+    assert!(private_command(&serde_json::to_vec(&private).unwrap(), &root_dir()).is_err());
+}
+
+#[test]
 fn parses_three_explicit_write_operations_with_absolute_local_paths() {
     let fixture = Fixture::new();
     let environment = fixture.file("性能 environment.json");

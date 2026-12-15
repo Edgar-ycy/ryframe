@@ -7,7 +7,7 @@ use crate::{
 
 use super::{CliError, PerformanceIdentitiesCommand};
 
-const USAGE: &str = "用法：cargo xtask data performance-identities plan --environment <绝对环境清单> --output <绝对计划> --write\n  cargo xtask data performance-identities <apply|verify> --plan <绝对计划> --state-dir <绝对账本目录> --write";
+const USAGE: &str = "用法：cargo xtask data performance-identities quota-observe --request <绝对请求文件>\n  cargo xtask data performance-identities plan --environment <绝对环境清单> --output <绝对计划> --write\n  cargo xtask data performance-identities <apply|verify> --plan <绝对计划> --state-dir <绝对账本目录> --write";
 
 pub(super) fn parse_performance_identities(
     args: &[String],
@@ -15,6 +15,22 @@ pub(super) fn parse_performance_identities(
     let Some((operation, values)) = args.split_first() else {
         return Err(CliError::new(USAGE));
     };
+    if operation == "quota-observe" {
+        let [flag, value] = values else {
+            return Err(CliError::new(USAGE));
+        };
+        if flag != "--request" || !valid_value(value) {
+            return Err(CliError::new(USAGE));
+        }
+        let request = PathBuf::from(value);
+        validate(
+            &request,
+            &root_dir(),
+            LocalTestPathKind::ExistingFile,
+            "配额观察请求",
+        )?;
+        return Ok(PerformanceIdentitiesCommand::QuotaObserve { request });
+    }
     let mut environment = None;
     let mut output = None;
     let mut plan = None;

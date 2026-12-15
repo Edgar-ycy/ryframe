@@ -88,18 +88,7 @@ pub(super) fn environment(value: &Value, private: bool) -> Result<()> {
         ],
         "预登记配额",
     )?;
-    let quota = &value["quota"];
-    let number = |key| {
-        quota[key]
-            .as_u64()
-            .filter(|number| (1..=9_007_199_254_740_991).contains(number))
-            .ok_or("配额必须为正安全整数")
-    };
-    if number("system_max_users")? < 101
-        || number("tenant_max_users")? < 11 + number("import_headroom_per_tenant")?
-    {
-        return Err("配额必须覆盖管理员、固定普通身份及导入余量".into());
-    }
+    super::super::measurement_quota::validate_limits(value)?;
     pacing(&value["pacing"])
 }
 

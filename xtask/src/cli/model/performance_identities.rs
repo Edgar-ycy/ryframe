@@ -3,6 +3,9 @@ use std::path::PathBuf;
 /// 性能身份准备的公开请求；所有写入都已由解析器确认显式 `--write`。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PerformanceIdentitiesCommand {
+    QuotaObserve {
+        request: PathBuf,
+    },
     Plan {
         environment: PathBuf,
         output: PathBuf,
@@ -20,6 +23,7 @@ pub(crate) enum PerformanceIdentitiesCommand {
 impl PerformanceIdentitiesCommand {
     pub(crate) const fn operation(&self) -> &'static str {
         match self {
+            Self::QuotaObserve { .. } => "quota-observe",
             Self::Plan { .. } => "plan",
             Self::Apply { .. } => "apply",
             Self::Verify { .. } => "verify",

@@ -38,6 +38,10 @@ mod execution;
 mod inspection;
 #[path = "performance_identities/ledger.rs"]
 mod ledger;
+#[path = "performance_identities/measurement_plan.rs"]
+pub(crate) mod measurement_plan;
+#[path = "performance_identities/measurement_quota.rs"]
+mod measurement_quota;
 #[path = "performance_identities/native.rs"]
 mod native;
 pub(crate) use native::{AdminForceLogout, AdminForceLogoutOutcome, force_logout_as_system_admin};
@@ -163,6 +167,11 @@ pub(crate) struct PrivateIdentityInvocation {
 
 pub(super) fn run(command: &PerformanceIdentitiesCommand) -> Result<()> {
     let root = root_dir();
+    if let PerformanceIdentitiesCommand::QuotaObserve { request } = command {
+        let result = measurement_plan::request(&root, request)?;
+        println!("{}", serde_json::to_string(&result)?);
+        return Ok(());
+    }
     if let PerformanceIdentitiesCommand::Plan {
         environment,
         output,
@@ -178,7 +187,8 @@ pub(super) fn run(command: &PerformanceIdentitiesCommand) -> Result<()> {
     let (path, state_dir) = match command {
         PerformanceIdentitiesCommand::Apply { plan, state_dir } => (plan, state_dir),
         PerformanceIdentitiesCommand::Verify { plan, state_dir } => (plan, state_dir),
-        PerformanceIdentitiesCommand::Plan { .. } => unreachable!("离线计划已返回"),
+        PerformanceIdentitiesCommand::Plan { .. }
+        | PerformanceIdentitiesCommand::QuotaObserve { .. } => unreachable!("计划与只读观察已返回"),
     };
     let summary = execute_at(
         path,
@@ -242,6 +252,9 @@ pub(crate) fn private_invocation_at(
     root: &Path,
 ) -> Result<PrivateIdentityInvocation> {
     let protocol = match command {
+        PerformanceIdentitiesCommand::QuotaObserve { .. } => {
+            return Err("只读配额观察不接受私有写入协议".into());
+        }
         PerformanceIdentitiesCommand::Plan {
             environment,
             output,

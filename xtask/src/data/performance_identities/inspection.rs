@@ -110,6 +110,28 @@ pub(super) fn inspect(
     phase: &str,
     api: Option<&VerifiedApi>,
 ) -> Result<(Value, PathBuf)> {
+    inspect_with_admin(plan, phase, api, None)
+}
+
+/// 仅接受原激活链已验主体；控制库归属、系统账号和配额前像共用只读事务。
+pub(super) fn measurement_admin(plan: &Value, subject_id: &str) -> Result<Value> {
+    let subject = json!(subject_id);
+    let id = super::state::id(&subject)?.parse::<i64>()?;
+    if !plan["environment"]["runtime"]["restore_receipt"].is_object() {
+        return Err("测量管理员必须绑定独立恢复副本".into());
+    }
+    let (observed, _) = inspect_with_admin(plan, QUOTA_PHASE, None, Some(id))?;
+    Ok(json!({"subject_id":subject,"scope_id":observed["scope_id"],
+        "server_uuid":observed["server_uuid"],"api_process":observed["api_process"],
+        "tenants":observed["tenants"]}))
+}
+
+fn inspect_with_admin(
+    plan: &Value,
+    phase: &str,
+    api: Option<&VerifiedApi>,
+    admin: Option<i64>,
+) -> Result<(Value, PathBuf)> {
     if !matches!(phase, "apply" | "verify" | QUOTA_PHASE) || (api.is_some() && phase != "verify") {
         return Err("身份环境检查阶段无效".into());
     }
@@ -132,6 +154,17 @@ pub(super) fn inspect(
     let mut control = open(database, &database["control"])?;
     let result: Result<Vec<Value>> = (|| {
         ownership(&mut control, &database["control"], environment, "control")?;
+        if let Some(id) = admin {
+            let schema = text(&database["control"], "database")?;
+            let users = control
+                .query(&format!(
+                    "SELECT JSON_OBJECT('subject_id',CAST(id AS CHAR),'tenant_id',tenant_id,
+                    'username',username,'status',status,'del_flag',del_flag)
+                 FROM `{schema}`.sys_user WHERE tenant_id='system' AND id={id}"
+                ))
+                .map_err(|_| "独立测量副本系统管理员只读查询失败")?;
+            match_admin(&users, id, &environment["system_admin"])?;
+        }
         let mut rows = Vec::new();
         for group in array(&plan["groups"])? {
             let found = control
@@ -169,6 +202,9 @@ pub(super) fn inspect(
     if let Some(api) = api {
         api.observe(environment)?;
     }
+    if admin.is_some() && runtime_proof(environment)? != proof {
+        return Err("系统管理员核验期间测量副本代次发生变化".into());
+    }
     Ok((
         json!({
             "scope_id": environment["scope_id"],
@@ -179,6 +215,22 @@ pub(super) fn inspect(
         directory,
     ))
 }
+fn match_admin(users: &[Value], id: i64, admin: &Value) -> Result<()> {
+    let [row] = users else {
+        return Err("测量副本系统管理员缺失或重复".into());
+    };
+    if admin["tenant_id"] != "system"
+        || row["tenant_id"] != "system"
+        || super::state::id(&row["subject_id"])?.parse::<i64>()? != id
+        || row["username"] != text(admin, "username")?
+        || row["status"] != "1"
+        || row["del_flag"] != "0"
+    {
+        return Err("测量副本系统管理员与原主体、计划账号或有效状态不一致".into());
+    }
+    Ok(())
+}
+
 fn runtime_proof(environment: &Value) -> Result<Value> {
     let backend = Path::new(text(environment, "backend_dir")?);
     if environment["runtime"].get("restore_receipt").is_some() {
@@ -303,9 +355,7 @@ fn quota_sql(schema: &str, tenant: &str) -> String {
 pub(super) fn quota(row: &Value, group: &Value, environment: &Value, phase: &str) -> Result<()> {
     let quotas = &environment["quota"];
     let kind = text(group, "kind")?;
-    let maximum = quotas[format!("{kind}_max_users")]
-        .as_u64()
-        .ok_or("用户配额配置无效")?;
+    let maximum = super::measurement_quota::maximum(environment, group)?;
     let required = if phase == "apply" {
         group["count"].as_u64().ok_or("身份组计数无效")?
     } else {
@@ -346,6 +396,37 @@ pub(super) fn quota(row: &Value, group: &Value, environment: &Value, phase: &str
             return Err("租户放置目标或状态不同".into());
         }
     }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn independent_admin_requires_one_enabled_original_system_subject() -> Result<()> {
+    let admin = json!({"tenant_id":"system","username":"admin"});
+    let user = json!({"subject_id":"17","tenant_id":"system","username":"admin","status":"1","del_flag":"0"});
+    match_admin(std::slice::from_ref(&user), 17, &admin)?;
+    assert!(match_admin(&[], 17, &admin).is_err());
+    assert!(match_admin(&[user.clone(), user.clone()], 17, &admin).is_err());
+    for (key, value) in [
+        ("subject_id", "18"),
+        ("tenant_id", "tenant-01"),
+        ("username", "other"),
+        ("status", "0"),
+        ("status", "must_reset_password"),
+        ("del_flag", "2"),
+    ] {
+        let mut changed = user.clone();
+        changed[key] = json!(value);
+        assert!(match_admin(&[changed], 17, &admin).is_err());
+    }
+    assert!(measurement_admin(&json!({}), "17").is_err());
+    assert!(
+        measurement_admin(
+            &json!({"environment":{"runtime":{"restore_receipt":{}}}}),
+            "017"
+        )
+        .is_err()
+    );
     Ok(())
 }
 
