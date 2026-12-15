@@ -32,10 +32,7 @@ pub(in crate::recovery) struct Verified<'a> {
 
 pub(super) enum Verification<'a, 'check> {
     Unowned(Option<&'check Path>),
-    Owned {
-        owner: &'a CheckWorkOwner<'a>,
-        checks: RestoreChecks<'check>,
-    },
+    Owned(&'a CheckWorkOwner<'a>),
 }
 
 impl<'a> Verified<'a> {
@@ -54,6 +51,7 @@ impl<'a> Verified<'a> {
             sources,
             side,
             Verification::Unowned(output),
+            RestoreChecks::default(),
         )
     }
 
@@ -64,12 +62,11 @@ impl<'a> Verified<'a> {
         sources: RestoreSources<&Path>,
         side: RestoreInputSide,
         verification: Verification<'a, '_>,
+        checks: RestoreChecks<'_>,
     ) -> Result<Self> {
-        let (output, work, checks) = match verification {
-            Verification::Unowned(output) => {
-                (output, IndependentWork::Absent, RestoreChecks::default())
-            }
-            Verification::Owned { owner, checks } => (None, IndependentWork::Owned(owner), checks),
+        let (output, work) = match verification {
+            Verification::Unowned(output) => (output, IndependentWork::Absent),
+            Verification::Owned(owner) => (None, IndependentWork::Owned(owner)),
         };
         let envelope = independent_reference(&reference_file.value, side)?;
         let (id, work_dir) = reference_location(&envelope["reference_plan"])?;

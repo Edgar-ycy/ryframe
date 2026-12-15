@@ -29,7 +29,12 @@ pub(in crate::recovery) fn verify<'a>(
     frame: &Frame<'a>,
     output: Option<&Path>,
 ) -> Result<(Verified<'a>, Value)> {
-    verify_with(backend, frame, Verification::Unowned(output))
+    verify_with(
+        backend,
+        frame,
+        Verification::Unowned(output),
+        RestoreChecks::default(),
+    )
 }
 
 /// 开始登记控制器只重读已发布目标，回调借用本次占有的目录。
@@ -42,27 +47,70 @@ pub(in crate::recovery) fn verify_owned<'a>(
     if frame.target.is_none() {
         return Err("独立 B1 已占有工作目录只允许重验原正式目标计划".into());
     }
-    verify_with(
-        backend,
-        frame,
-        Verification::Owned {
-            owner: check_owner,
-            checks,
-        },
-    )
+    verify_with(backend, frame, Verification::Owned(check_owner), checks)
 }
 
 fn verify_with<'a>(
     backend: &'a Path,
     frame: &Frame<'a>,
     verification: Verification<'a, '_>,
+    checks: RestoreChecks<'_>,
 ) -> Result<(Verified<'a>, Value)> {
-    // 同一写入窗口中的 ARM、备份及候选来源始终共享同一组导出原件。
-    let checks = match &verification {
-        Verification::Owned { checks, .. } => *checks,
-        Verification::Unowned(_) => RestoreChecks::default(),
-    };
     frame.check()?;
+    // 写入期间继续借用外层原件。其他窗口只在本次已发布目标重验内持有。
+    #[cfg(windows)]
+    if frame.target.is_some()
+        && checks.export.is_none()
+        && matches!(frame.sources, crate::cli::RestoreSources::Candidate(()))
+        && let [receipt, sources, _, _, _] = frame.evidence.as_slice()
+        && let Some(descriptor) = direct_export(
+            &frame.reference.value["source_export"],
+            &receipt.value["result"]["source_export"],
+            &sources.value["source_export"],
+        )?
+    {
+        use crate::recovery::clone::native::export::frozen::HeldPayloads;
+        let held = HeldPayloads::for_restore(backend, descriptor, true)?;
+        let result = project(
+            backend,
+            frame,
+            verification,
+            RestoreChecks {
+                export: Some(&held),
+                ..checks
+            },
+        );
+        return match (result, held.check_end()) {
+            (Err(error), Err(after)) => Err(format!("{error}；导出原件终检也失败：{after}").into()),
+            (result, Ok(())) => result,
+            (Ok(_), Err(error)) => Err(error),
+        };
+    }
+    project(backend, frame, verification, checks)
+}
+
+#[cfg(windows)]
+fn direct_export<'a>(
+    export: &'a Value,
+    receipt: &Value,
+    sources: &Value,
+) -> Result<Option<&'a Value>> {
+    if !backup::direct::is_direct(export) {
+        return Ok(None);
+    }
+    if receipt != export || sources != export {
+        return Err("直建目标的参考、备份与候选导出不一致".into());
+    }
+    backup::direct::validate_export_identity(export)?;
+    Ok(Some(&export["export"]))
+}
+
+fn project<'a>(
+    backend: &'a Path,
+    frame: &Frame<'a>,
+    verification: Verification<'a, '_>,
+    checks: RestoreChecks<'_>,
+) -> Result<(Verified<'a>, Value)> {
     let [backup_file, sources, arm, fresh, product] = frame.evidence.as_slice() else {
         return Err("参考目标计划必须绑定五项原证据".into());
     };
@@ -73,6 +121,7 @@ fn verify_with<'a>(
         frame.sources.map(|()| sources.path.as_path()),
         RestoreInputSide::Candidate,
         verification,
+        checks,
     )?;
     let value = capture_independent_b1(backend, &evidence, product)?;
     require_readback(frame.target.as_ref(), &value)?;
@@ -181,6 +230,34 @@ fn canonical_location(path: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn independent_target_reuses_only_matching_direct_exports() -> Result<()> {
+        use serde_json::json;
+        let fixture = crate::recovery_inputs_fixture::Fixture::new();
+        let source = document::read(&fixture.comparison_sources, &fixture.backend, "来源")?;
+        let old = &source.value["source_export"];
+        assert!(direct_export(old, old, old)?.is_none());
+        let mut export = json!({
+            "kind":"restore-candidate-direct-source-export",
+            "result":old["result"],"source_generation":old["source_generation"],
+            "source_request":old["source_request"],"export":old["export"],
+            "export_sha256":old["export"]["sha256"],
+            "generation_sha256":old["generation_sha256"],
+            "logical_inventory_sha256":old["logical_inventory_sha256"]
+        });
+        export["identity_sha256"] = json!(document::hash(&export)?);
+        assert_eq!(
+            direct_export(&export, &export, &export)?,
+            Some(&export["export"])
+        );
+        assert!(direct_export(&export, old, &export).is_err());
+        assert!(direct_export(&export, &export, old).is_err());
+        export["identity_sha256"] = json!("0".repeat(64));
+        assert!(direct_export(&export, &export, &export).is_err());
+        Ok(())
+    }
 
     #[test]
     fn independent_registration_keeps_output_and_sidecar_outside_protected_locations() -> Result<()>
