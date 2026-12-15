@@ -17,6 +17,10 @@ use crate::recovery::{
     runtime::restore_guard::registered_stopped_independent_runtime,
 };
 
+#[cfg(any(windows, test))]
+#[path = "checkpoints.rs"]
+mod checkpoints;
+
 pub(super) fn run(backend: &Path, request: &Value) -> Result<Value> {
     let selection = RegisteredSelection::read(backend, request)?;
     let pending = PendingApply::read(backend, request, selection)?;
@@ -112,38 +116,31 @@ fn execute(
                 snapshot.candidate(),
             )?;
         #[cfg(windows)]
-        let compared = std::cell::Cell::new(false);
-        let guarded = |checks: RestoreChecks<'_>| {
+        let observations = checkpoints::Checkpoints::new("independent-image");
+        #[cfg(windows)]
+        let writes = checkpoints::Checkpoints::new("independent-restore");
+        let guarded = |requested: RestoreChecks<'_>, held: RestoreChecks<'_>| {
             #[cfg(windows)]
-            if checks.export.is_some()
-                && let Some(history) = &history
+            if let Some(history) = &history
+                && held.export.is_some()
             {
-                let protected = || {
-                    history.checkpoint(|| match checks.source {
-                        Some(source) => source.with_restore_checkpoint(|| checkpoint(checks)),
-                        None => checkpoint(checks),
-                    })
+                let phase = if requested.export.is_some() {
+                    &writes
+                } else {
+                    &observations
                 };
-                if !compared.get() {
-                    let start = std::time::Instant::now();
-                    let original = checkpoint(checks)?;
-                    let full = start.elapsed();
-                    let start = std::time::Instant::now();
-                    let observed = protected()?;
-                    if observed != original {
-                        return Err("首次恢复写入前持有证明与完整检查结果不同".into());
-                    }
-                    eprintln!(
-                        "independent-restore full_ms={} held_ms={}",
-                        full.as_millis(),
-                        start.elapsed().as_millis()
-                    );
-                    compared.set(true);
-                    return Ok(observed);
-                }
-                return protected();
+                return phase.check(
+                    || checkpoint(requested),
+                    || {
+                        history.checkpoint(|| match held.source {
+                            Some(source) => source.with_restore_checkpoint(|| checkpoint(held)),
+                            None => checkpoint(held),
+                        })
+                    },
+                );
             }
-            checkpoint(checks)
+            let _ = held;
+            checkpoint(requested)
         };
         let result = run_writes(&window, &tasks, snapshot, &guarded, evidence, || {
             snapshot.check_final(stage.backend, request, claim)
@@ -166,7 +163,7 @@ fn run_writes(
     window: &Execution<'_>,
     tasks: &Value,
     snapshot: &ApplySnapshot,
-    checkpoint: &dyn Fn(RestoreChecks<'_>) -> Result<Value>,
+    checkpoint: &dyn Fn(RestoreChecks<'_>, RestoreChecks<'_>) -> Result<Value>,
     evidence: &mut Map<String, Value>,
     verify_final: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
@@ -197,16 +194,17 @@ fn run_writes(
                     .candidate()
                     .map(crate::recovery::source::evidence::comparison::HeldCandidate::open)
                     .transpose()?;
+                let held = RestoreChecks {
+                    backup: backup.as_ref(),
+                    export: export.as_ref(),
+                    #[cfg(windows)]
+                    candidate: candidate.as_ref(),
+                    source,
+                };
                 let result = window.run(
                     tasks,
-                    &|checks| snapshot.check_runtime(&checkpoint(checks)?),
-                    RestoreChecks {
-                        backup: backup.as_ref(),
-                        export: export.as_ref(),
-                        #[cfg(windows)]
-                        candidate: candidate.as_ref(),
-                        source,
-                    },
+                    &|checks| snapshot.check_runtime(&checkpoint(checks, held)?),
+                    held,
                     evidence,
                     verify_final,
                 );
