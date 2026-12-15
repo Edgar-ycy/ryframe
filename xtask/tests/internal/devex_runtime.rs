@@ -335,15 +335,20 @@ fn homepage_failure_is_counted_once_across_metrics_and_session_failures_block_su
 
 #[test]
 fn completed_runtime_checks_each_original_and_the_entire_warmup_sequence() {
-    for cache in [CacheState::Cold, CacheState::Warm] {
+    for (suite, cache, variant, concurrency) in [
+        (DevexSuite::RuntimeHomepage, CacheState::Cold, "default", 0),
+        (DevexSuite::RuntimeHomepage, CacheState::Warm, "default", 0),
+        (DevexSuite::RuntimeJobs, CacheState::Warm, "50", 50),
+        (DevexSuite::RuntimeJobs, CacheState::Warm, "100", 100),
+    ] {
         let run = super::devex_tests::fake_run("runtime-sequence", "sha256:same", &[100.; 6]);
         let path = run.join("metadata.json");
         let mut meta: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        meta["suite"] = json!("runtime-homepage");
-        meta["variant"] = json!("default");
+        meta["suite"] = json!(suite.as_str());
+        meta["variant"] = json!(variant);
         meta["cache_state"] = json!(cache);
-        meta["runtime"] = json!({"input_sha256":"a".repeat(64),"concurrency":0});
+        meta["runtime"] = json!({"input_sha256":"a".repeat(64),"concurrency":concurrency});
         fs::write(path, meta.to_string()).unwrap();
         let path = run.join("samples.jsonl");
         let mut rows: Vec<serde_json::Value> = fs::read_to_string(&path)
@@ -358,11 +363,31 @@ fn completed_runtime_checks_each_original_and_the_entire_warmup_sequence() {
             rows.insert(0, warm);
         }
         let metric = json!({"http_429":0,"business_limits":0,"completed":1,"failed":0,"elapsed_ms":100,"p50_ms":10,"p95_ms":20,"p99_ms":30,"throughput":10});
-        let suite = DevexSuite::RuntimeHomepage;
+
         for row in &mut rows {
             let sequence = row["sequence"].as_u64().unwrap() as usize;
             row["cache_state"] = json!(cache);
             row["runtime"] = json!({"input_sha256":"a".repeat(64),"cache_state":cache,"network_requests":5,"completed_cycles":1,"failed_cycles":0,"session_failures":0,"peak_resident_memory_bytes":100,"cpu_seconds":1,"peak_database_connections":5,"collector_failures":0,"scenarios":{"navigation":metric,"lcp":metric,"content":metric}});
+            if suite == DevexSuite::RuntimeJobs {
+                let mut job = metric.clone();
+                job["completed"] = json!(concurrency);
+                job["queue_p95_ms"] = json!(5);
+                job["execution_p95_ms"] = json!(15);
+                let evidence = &mut row["runtime"];
+                evidence["network_requests"] = json!(concurrency * 8);
+                evidence["completed_cycles"] = json!(concurrency * 4);
+                evidence["scenarios"] =
+                    json!({"export":job,"import":job,"message":job,"schedule":job});
+                if sequence == 1 {
+                    evidence["completed_cycles"] = json!(concurrency * 4 - 1);
+                    evidence["failed_cycles"] = json!(1);
+                    let export = &mut evidence["scenarios"]["export"];
+                    export["completed"] = json!(concurrency - 1);
+                    for field in ["failed", "http_429", "business_limits"] {
+                        export[field] = json!(1);
+                    }
+                }
+            }
             let target = super::devex::sample_target(&run, suite, cache, sequence);
             fs::create_dir_all(&target).unwrap();
             let label = if sequence == 0 {
@@ -386,9 +411,30 @@ fn completed_runtime_checks_each_original_and_the_entire_warmup_sequence() {
                     .join("\n"),
             )
             .unwrap();
-            super::devex::completed_runtime(&run, suite, "default", cache, 6)
+            super::devex::completed_runtime(&run, suite, variant, cache, 6)
         };
         assert_eq!(verify(&rows).unwrap().samples, 6);
+        if suite == DevexSuite::RuntimeJobs {
+            let target = super::devex::sample_target(&run, suite, cache, 0);
+            // 预热原件与记录同时含已核实限流，不能借容量例外通过。
+            let warmup = target.join("runtime-warmup.json");
+            let mut limited = rows.clone();
+            limited[0]["runtime"] = rows[1]["runtime"].clone();
+            fs::write(&warmup, limited[0]["runtime"].to_string()).unwrap();
+            let error = verify(&limited).unwrap_err().to_string();
+            assert!(error.contains("运行时样本含失败周期"), "{error}");
+            fs::write(warmup, rows[0]["runtime"].to_string()).unwrap();
+            // 删除最后一份正式记录，保留预热和全部原件。
+            assert!(verify(&rows[..6]).is_err());
+            let sample = target.join("runtime-sample-001.json");
+            let mut tampered = rows[1]["runtime"].clone();
+            tampered["network_requests"] = json!(concurrency * 8 + 1);
+            fs::write(&sample, tampered.to_string()).unwrap();
+            let error = verify(&rows).unwrap_err().to_string();
+            assert!(error.contains("sample-001 与原始测量证据不一致"), "{error}");
+            fs::write(sample, rows[1]["runtime"].to_string()).unwrap();
+            assert_eq!(verify(&rows).unwrap().passed, 6);
+        }
         assert!(verify(&rows[1..]).is_err());
         assert!(super::devex::summarize(&run).is_ok());
         rows.swap(0, 1);
