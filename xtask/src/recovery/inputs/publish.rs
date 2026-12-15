@@ -64,16 +64,79 @@ pub(in crate::recovery) fn publish_verified(
         }
         Ok(())
     })();
-    let written = publish_result.is_ok();
-    match fs::remove_file(&pending) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) if written => {
-            eprintln!("正式恢复输入已发布，但临时文件清理失败：{error}");
-        }
-        Err(error) => {
-            return Err(format!("正式恢复输入发布失败，且临时文件清理失败：{error}").into());
-        }
+    if let Err(error) = fs::remove_file(&pending)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return match publish_result {
+            Ok(()) => {
+                Err(format!("正式恢复输入已写入，但临时文件未封口；保留现场：{error}").into())
+            }
+            Err(publish) => Err(format!("{publish}；临时文件清理失败：{error}").into()),
+        };
     }
-    publish_result
+    publish_result?;
+    document::verify_published(target, value, &content)?;
+    let metadata = fs::symlink_metadata(target)?;
+    if crate::recovery::clone::native::resources::common::link_count_for(target, &metadata)? != 1 {
+        return Err("正式恢复输入仍存在额外硬链接；保留文件且禁止重放".into());
+    }
+    match fs::symlink_metadata(&pending) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("无法复核正式恢复输入的临时文件封口：{error}").into()),
+        Ok(_) => Err("正式恢复输入临时文件在封口时重新出现；保留现场".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn publication_rejects_an_additional_link_and_keeps_the_original_bytes() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let output = directory.path().join("reference.json");
+        let extra = directory.path().join("extra.json");
+        let value = json!({"plan":"original"});
+        let error = publish_verified(&output, &value, || {
+            if output.exists() {
+                fs::hard_link(&output, &extra)?;
+            }
+            Ok(true)
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("额外硬链接"));
+        assert_eq!(fs::read(&output)?, document::canonical_bytes(&value)?);
+        assert_eq!(fs::read(&extra)?, fs::read(&output)?);
+        assert!(publish_verified(&output, &json!({"plan":"replacement"}), || Ok(true)).is_err());
+        assert_eq!(fs::read(&output)?, document::canonical_bytes(&value)?);
+        Ok(())
+    }
+
+    #[test]
+    fn publication_does_not_sign_when_pending_cleanup_fails() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let output = directory.path().join("registration.json");
+        let value = json!({"registration":"original"});
+        let error = publish_verified(&output, &value, || {
+            if output.exists() {
+                let pending = fs::read_dir(directory.path())?
+                    .find_map(|entry| {
+                        let entry = entry.ok()?;
+                        (entry.path().extension()?.to_str()? == "pending").then(|| entry.path())
+                    })
+                    .ok_or("找不到测试临时文件")?;
+                fs::remove_file(&pending)?;
+                fs::create_dir(&pending)?;
+            }
+            Ok(true)
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("临时文件未封口"));
+        assert_eq!(fs::read(&output)?, document::canonical_bytes(&value)?);
+        let fresh = directory.path().join("fresh.json");
+        publish_verified(&fresh, &value, || Ok(true))?;
+        assert_eq!(fs::read(fresh)?, document::canonical_bytes(&value)?);
+        Ok(())
+    }
 }
