@@ -17,6 +17,7 @@ use crate::{
             target_verify::guard::Inputs,
         },
         inputs::{
+            RestoreChecks,
             reference::CheckWorkOwner,
             target_plan::{evidence::Frame, independent},
         },
@@ -26,6 +27,10 @@ use crate::{
         },
     },
 };
+
+#[cfg(windows)]
+#[path = "held.rs"]
+mod held;
 
 pub(super) fn run(
     backend: &Path,
@@ -107,9 +112,11 @@ pub(super) fn run(
             &document::binding(inputs.target),
             &owner,
             |stopped| {
-                run_with_storage(&active, &snapshot, &|| {
+                run_with_storage(&active, &snapshot, &|checks| {
                     owner(work, inputs.plan)?;
-                    snapshot.check_runtime(&stopped(Default::default())?)
+                    let runtime = stopped(checks)?;
+                    snapshot.check_runtime(&runtime)?;
+                    Ok(runtime)
                 })
             },
         )
@@ -204,7 +211,7 @@ fn finish_claimed(
 fn run_with_storage(
     active: &Begin<'_>,
     snapshot: &Snapshot,
-    stopped: &dyn Fn() -> Result<()>,
+    stopped: &dyn Fn(RestoreChecks<'_>) -> Result<Value>,
 ) -> Result<(receipt::Intent, document::Document)> {
     let scope = Scope::load(active.backend, &snapshot.build_bridges, &[])?;
     let storage = Storage::acquire_independent_target(
@@ -221,12 +228,26 @@ fn run_with_storage(
             active.work,
             &scope,
         )?;
-        let check = || {
-            stopped()?;
-            target.check()?;
-            active.maintenance.check()
+        let prepare = |guard: &dyn Fn() -> Result<()>| {
+            active.prepare(&target, &|| {
+                guard()?;
+                target.check()?;
+                active.maintenance.check()
+            })
         };
-        active.prepare(&target, &check)
+        #[cfg(windows)]
+        {
+            held::with_checks(
+                active.backend,
+                active.work,
+                snapshot,
+                &storage,
+                stopped,
+                prepare,
+            )
+        }
+        #[cfg(not(windows))]
+        prepare(&|| stopped(RestoreChecks::default()).map(drop))
     })();
     storage.finish(combine(result, scope.assert_unchanged()))
 }

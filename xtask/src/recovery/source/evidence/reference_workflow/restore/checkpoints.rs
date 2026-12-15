@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) struct Checkpoints {
+pub(in super::super) struct Checkpoints {
     stage: &'static str,
     compared: Cell<bool>,
     calls: Cell<u64>,
@@ -13,7 +13,7 @@ pub(super) struct Checkpoints {
 }
 
 impl Checkpoints {
-    pub(super) fn new(stage: &'static str) -> Self {
+    pub(in super::super) fn new(stage: &'static str) -> Self {
         Self {
             stage,
             compared: Cell::new(false),
@@ -22,7 +22,7 @@ impl Checkpoints {
         }
     }
 
-    pub(super) fn check<T: PartialEq>(
+    pub(in super::super) fn check<T: PartialEq>(
         &self,
         original: impl FnOnce() -> Result<T>,
         protected: impl FnOnce() -> Result<T>,

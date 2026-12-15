@@ -19,7 +19,7 @@ use crate::recovery::{
 
 #[cfg(any(windows, test))]
 #[path = "checkpoints.rs"]
-mod checkpoints;
+pub(super) mod checkpoints;
 
 pub(super) fn run(backend: &Path, request: &Value) -> Result<Value> {
     let selection = RegisteredSelection::read(backend, request)?;
