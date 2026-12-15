@@ -31,7 +31,6 @@ class OfflineGuard:
     def __init__(self, case):
         self.case, self.basis, self.current = case, {}, {}
         self.change_generation = False
-        self.source_changed = False
         self.source_checks = 0
         self.proof_selections = []
         for item in case.plan["databases"]:
@@ -59,8 +58,6 @@ class OfflineGuard:
 
     def verify_complete_snapshot(self):
         self.source_checks += 1
-        if self.source_changed:
-            raise ValueError("源完整清单在复制期间发生变化")
 
     def observe_databases(self):
         return copy.deepcopy(self.current)
@@ -331,17 +328,6 @@ class TransferTests(unittest.TestCase):
             with patch.object(self.guard, "generation", return_value={"target_ready": True}), self.assertRaises(ValueError):
                 self.engine()
         self.assertEqual(self.writes(), [])
-
-    def test_source_changes_at_final_inventory_prevent_completion_receipt(self):
-        with self.assertRaises(ValueError), self.open():
-            engine = self.engine()
-            self.apply_all(engine)
-            self.guard.source_changed = True
-            engine.finish()
-        self.assertEqual(self.guard.source_checks, 1)
-        self.assertNotEqual(self.ledger.inspect()["status"], "ledger_evidence_complete")
-        with self.assertRaises(ValueError):
-            engine.result()
 
     def test_wrong_generation_and_physical_tool_overlap_never_write(self):
         with self.open():

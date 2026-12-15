@@ -724,34 +724,50 @@ fn same_key_replacement_during_final_source_check_blocks_publication() {
 
 #[test]
 fn independent_complete_verification_failure_never_publishes_completion() {
-    let declaration = four_database_declaration(1);
-    let plan = Plan::from_verified(&declaration).unwrap();
+    let fixture = Fixture::new();
+    let mut declaration = four_database_declaration(1);
+    declaration["pending_target_actions"] = json!([]);
+    let prepared = Prepared::from_test_session(&fixture.copy, declaration).unwrap();
+    let plan = Plan::from_verified(&prepared.plan).unwrap();
     let mut io = FixtureIo::new(&plan);
     database_writes(&mut io, &plan.databases[..2]);
-    io.final_check = || Err("测试：独立完整核验失败".into());
-    let fixture = Fixture::new();
-    rejected_session(&fixture, Mode::New, |session, _| {
-        let error = run(&plan, session, Mode::New, &mut io).err().unwrap();
-        assert!(error.to_string().contains("独立完整核验失败"));
-        let steps = session.steps()?;
-        assert_eq!(steps.len(), 3);
-        assert!(steps.values().all(|row| row["phase"] == "confirmed"));
-        assert_eq!(
-            io.writes,
-            plan.databases[..2]
-                .iter()
-                .chain(&plan.objects)
-                .map(|step| step.id.clone())
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(io.complete_checks, 1);
-        assert_eq!(
-            &io.database_events[io.database_events.len() - 2..],
-            &[
-                DatabaseEvent::Observe(io.database_ids.clone()),
-                DatabaseEvent::VerifyComplete
-            ]
-        );
-        Err(error)
-    });
+    io.final_check = || Err("测试：独立完整核验失败，源完整清单在复制期间发生变化".into());
+    let error = run_published_copy(&fixture, &prepared, &plan, Mode::New, &mut io).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "测试：独立完整核验失败，源完整清单在复制期间发生变化"
+    );
+    assert_eq!(
+        io.writes,
+        plan.databases[..2]
+            .iter()
+            .chain(&plan.objects)
+            .map(|step| step.id.clone())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(io.complete_checks, 1);
+    assert_eq!(
+        &io.database_events[io.database_events.len() - 2..],
+        &[
+            DatabaseEvent::Observe(io.database_ids.clone()),
+            DatabaseEvent::VerifyComplete
+        ]
+    );
+    let ledger = fixture.copy.join("ledger");
+    let saved = inspect(
+        &fixture.backend,
+        &ledger,
+        prepared.record["plan_sha256"].as_str().unwrap(),
+        prepared.record["generation_sha256"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved["status"], "needs_reconciliation");
+    assert!(saved["completed_at"].is_null());
+    assert_eq!(saved["steps"].as_object().unwrap().len(), 3);
+    for id in &io.writes {
+        assert_eq!(saved["steps"][id]["phase"], "confirmed");
+        assert_eq!(saved["steps"][id]["attempt"], 1);
+    }
+    assert_eq!(completion_count(&ledger), 0);
+    assert!(!fixture.copy.join("result.json").try_exists().unwrap());
 }
