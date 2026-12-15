@@ -36,7 +36,28 @@ pub(super) fn run(
     if options.copy.is_some() {
         return Err("独立 B1 当前只允许同一正式备份，不能登记失败副本".into());
     }
-    let snapshot = Snapshot::read(backend, request, selection)?;
+    let mut retry = None;
+    let snapshot = if let Some(ticket) = &options.preimage_retry {
+        let plan =
+            super::independent_plan(&selection.selected.reference, &selection.selected.target)?;
+        let original = receipt::directory_for(plan, &selection.selected.target.value)?;
+        let prior = super::retry::Admission::before(backend, ticket, &original)?;
+        let claim = OwnedWork::reenter(backend, plan, &prior.work)?;
+        prior.locked(&options.output)?;
+        let window = Window::direct()?;
+        let owner = |selected: &Path, reference: &Value| claim.check(selected, reference);
+        let snapshot = window.finish(Snapshot::from_plan(
+            backend,
+            request,
+            selection,
+            Some(&owner),
+        ))?;
+        prior.matches(&receipt::bindings(&snapshot.inputs()))?;
+        retry = Some((prior, claim));
+        snapshot
+    } else {
+        Snapshot::read(backend, request, selection)?
+    };
     let inputs = snapshot.inputs();
     let work = path(&inputs.plan["work_dir"])?;
     let maintenance = Maintenance::open(&options.maintenance_root, &options.maintenance_build)?;
@@ -44,10 +65,28 @@ pub(super) fn run(
     let output = output_file(backend, work, &inputs, &directory, &options.output)?;
     verify_output_name(work, &directory, &output)?;
     snapshot.check()?;
-    let claim = claim_begin_work(backend, inputs.plan, &directory)?;
+    let (claim, retry, directory) = match retry {
+        Some((prior, claim)) => {
+            let child = prior.child();
+            validate_local_test_path(&child, backend, LocalTestPathKind::NewDirectory)?;
+            prior.locked(&output)?;
+            (claim, Some(prior), child)
+        }
+        None => (
+            claim_begin_work(backend, inputs.plan, &directory)?,
+            None,
+            directory,
+        ),
+    };
     let work_binding = claim.binding(backend, inputs.plan)?;
     let directory_created = Cell::new(false);
-    let owner = |selected: &Path, reference: &Value| claim.check(selected, reference);
+    let owner = |selected: &Path, reference: &Value| -> Result<()> {
+        claim.check(selected, reference)?;
+        if let Some(prior) = &retry {
+            prior.locked(&output)?;
+        }
+        Ok(())
+    };
     let active = Begin {
         backend,
         work,
@@ -58,6 +97,7 @@ pub(super) fn run(
         directory_created: &directory_created,
         copy: None,
         work_binding: Some(&work_binding),
+        retry: retry.as_ref(),
     };
     let result = (|| {
         output_file(backend, work, &inputs, &directory, &output)?;
@@ -129,6 +169,9 @@ fn finish_claimed(
         };
     }
     let was_registered = result.is_ok();
+    if active.retry.is_some() && !active.directory_created.get() {
+        return result.and(Err("前像接续未创建后继目录".into()));
+    }
     let result = if !was_registered && !active.directory_created.get() {
         let prepared =
             common::ensure_new_directory(active.backend, active.directory, "正式登记证据目录");

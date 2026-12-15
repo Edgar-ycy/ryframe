@@ -22,7 +22,7 @@ pub(super) fn directory_for(plan: &Value, target: &Value) -> Result<PathBuf> {
     Ok(path(&plan["work_dir"])?.join(format!("restore-begin-{side}")))
 }
 
-fn bindings(inputs: &BeginInputs<'_>) -> Value {
+pub(super) fn bindings(inputs: &BeginInputs<'_>) -> Value {
     json!({
         "reference_plan":document::binding(inputs.reference),
         "target_plan":document::binding(inputs.target),
@@ -46,6 +46,7 @@ pub(super) struct Evidence<'a> {
     pub(super) copy: Option<&'a VerifiedCopy>,
     pub(super) product_plan: &'a Document,
     pub(super) work_binding: Option<&'a Value>,
+    pub(super) retry: Option<&'a super::retry::Admission>,
 }
 
 impl Intent {
@@ -69,6 +70,11 @@ impl Intent {
             "resource_image":document::binding(&image), "maintenance":maintenance, "record_path":output,
         });
         let mut paths = vec![preimage.path.clone(), image.path.clone()];
+        if let Some(retry) = evidence.retry {
+            let seal = retry.sealed()?;
+            value["bindings"]["preimage_retry"] = document::binding(seal);
+            paths.push(seal.path.clone());
+        }
         if let Some(binding) = evidence.work_binding {
             value["reference_work"] = binding.clone();
         }
@@ -347,7 +353,16 @@ pub(super) fn verify_intent(
 ) -> Result<Images> {
     let value = &intent.value;
     check_intent(value, record, work)?;
-    if value["bindings"] != bindings(inputs) {
+    let mut expected = bindings(inputs);
+    if super::retry::is_successor(directory) && work.is_some() {
+        let seal = bound(
+            backend,
+            &directory.join("retry.json"),
+            &value["bindings"]["preimage_retry"],
+        )?;
+        expected["preimage_retry"] = document::binding(&seal);
+    }
+    if value["bindings"] != expected {
         return Err("开始登记意图的原备份、计划、运行登记或产物路径不同".into());
     }
     let preimage = bound(
@@ -414,7 +429,7 @@ pub(super) fn bound(backend: &Path, path: &Path, binding: &Value) -> Result<Docu
     Ok(file)
 }
 
-fn publish(backend: &Path, path: &Path, value: &Value) -> Result<Document> {
+pub(super) fn publish(backend: &Path, path: &Path, value: &Value) -> Result<Document> {
     native::json::publish_new(path, value, "正式开始登记收据")?;
     let document = document::read(path, backend, "正式开始登记收据")?;
     if document.value != *value {

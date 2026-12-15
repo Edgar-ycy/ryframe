@@ -436,6 +436,7 @@ fn parses_restore_begin_and_verify_into_typed_requests() {
                 maintenance_build: maintenance_build.into(),
                 output: running.into(),
                 copy: None,
+                preimage_retry: None,
             }
         ))))
     );
@@ -638,6 +639,41 @@ fn restore_verify_binds_external_coordinator_plan_without_changing_invocation_ro
                 .contains("--coordinator-sha")
         );
     }
+}
+
+#[test]
+fn restore_begin_retry_is_explicit_and_excludes_negative_copy() {
+    let fixture = DataFixture::new();
+    let args = [
+        "data",
+        "restore",
+        "begin",
+        "--plan",
+        &fixture.path("plan.json"),
+        "--backup-root",
+        &fixture.path("backup"),
+        "--target-plan",
+        &fixture.path("target.json"),
+        "--runtime-registration",
+        &fixture.path("runtime.json"),
+        "--maintenance-root",
+        &fixture.path("config"),
+        "--maintenance-build",
+        &fixture.path("build.json"),
+        "--output",
+        &fixture.path("uncreated-work/retry.json"),
+        "--preimage-retry",
+        &fixture.path("proof.json"),
+        "--write",
+    ];
+    let Command::Data(DataCommand::Restore(RestoreCommand::Begin(begin))) = command(&args) else {
+        panic!("应解析为开始登记")
+    };
+    assert_eq!(begin.preimage_retry, Some(fixture.root.join("proof.json")));
+    let mut mixed = args.to_vec();
+    let plan = fixture.path("proof.json");
+    mixed.extend(["--copy-source-plan", &plan, "--copy-id", "negative-missing"]);
+    rejects(&mixed);
 }
 
 #[test]

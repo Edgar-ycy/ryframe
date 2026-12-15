@@ -91,6 +91,20 @@ fn parse_restore(args: &[String]) -> Result<RestoreCommand, CliError> {
     let mut options = NamedOptions::parse(rest)?;
     match operation.as_str() {
         "begin" => {
+            let copy = parse_restore_begin_copy(&mut options)?;
+            let preimage_retry = options
+                .take_optional_scalar("--preimage-retry")?
+                .map(|value| {
+                    validate_data_path(
+                        value.into(),
+                        "--preimage-retry",
+                        DataPathRole::ControlledInputFile,
+                    )
+                })
+                .transpose()?;
+            if copy.is_some() && preimage_retry.is_some() {
+                return Err(CliError::new("前像拒绝接续不能与失败副本共用"));
+            }
             let command = RestoreCommand::Begin(Box::new(RestoreBeginOptions {
                 plan: options.take_file("--plan")?,
                 backup_root: options.take_directory("--backup-root")?,
@@ -100,7 +114,8 @@ fn parse_restore(args: &[String]) -> Result<RestoreCommand, CliError> {
                 maintenance_build: options
                     .take_path("--maintenance-build", DataPathRole::ExternalInputFile)?,
                 output: options.take_path("--output", DataPathRole::ControlledPlannedOutput)?,
-                copy: parse_restore_begin_copy(&mut options)?,
+                copy,
+                preimage_retry,
             }));
             options.require_write()?;
             options.finish("data restore begin")?;

@@ -52,6 +52,7 @@ pub(crate) struct RestoreBeginOptions {
     pub(crate) maintenance_build: PathBuf,
     pub(crate) output: PathBuf,
     pub(crate) copy: Option<RestoreBeginCopy>,
+    pub(crate) preimage_retry: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

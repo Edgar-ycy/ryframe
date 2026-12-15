@@ -44,6 +44,8 @@ mod apply_inputs;
 mod independent;
 #[path = "begin/receipt.rs"]
 mod receipt;
+#[path = "begin/retry.rs"]
+mod retry;
 pub(super) use apply_inputs::{ApplySnapshot, PendingApply};
 pub(super) use apply_inputs::{HeldBeginImages, SealedBegin, independent_plan};
 pub(super) use receipt::verify_record;
@@ -84,6 +86,9 @@ pub(in super::super) fn run(backend: &Path, options: &RestoreBeginOptions) -> Re
     let selection = super::inputs::RegisteredSelection::read(backend, &request)?;
     if reference::is_independent_b1(&selection.selected.reference.value) {
         return independent::run(backend, options, &request, selection);
+    }
+    if options.preimage_retry.is_some() {
+        return Err("前像拒绝接续仅适用于独立 B1 原目标".into());
     }
     let snapshot = TargetSnapshot::read(backend, &request, selection, true)?;
     let inputs = BeginInputs::from(&snapshot);
@@ -128,6 +133,7 @@ pub(in super::super) fn run(backend: &Path, options: &RestoreBeginOptions) -> Re
                 directory_created: &directory_created,
                 copy,
                 work_binding: None,
+                retry: None,
             };
             active.run_copy_target(&snapshot, &|| {
                 lock.check()?;
@@ -195,6 +201,7 @@ struct Begin<'a> {
     directory_created: &'a Cell<bool>,
     copy: Option<&'a VerifiedCopy>,
     work_binding: Option<&'a Value>,
+    retry: Option<&'a retry::Admission>,
 }
 
 impl Begin<'_> {
@@ -238,6 +245,9 @@ impl Begin<'_> {
         )?;
         common::ensure_new_directory(self.backend, self.directory, "正式登记证据目录")?;
         self.directory_created.set(true);
+        if let Some(retry) = self.retry {
+            retry.seal(self.backend, self.directory)?;
+        }
         let image = self.observe_before(target, before, check)?;
         self.register(target, &image, check)
     }
@@ -321,6 +331,7 @@ impl Begin<'_> {
                 copy: self.copy,
                 product_plan: &product_plan,
                 work_binding: self.work_binding,
+                retry: self.retry,
             },
         )?;
         let record = (|| -> Result<Document> {

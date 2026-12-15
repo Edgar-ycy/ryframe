@@ -95,7 +95,7 @@ impl PendingApply {
         let snapshot =
             independent::Snapshot::from_plan(backend, request, self.selection, Some(&owner))?;
         let inputs = snapshot.inputs();
-        if receipt::directory(&inputs)? != self.begin.directory
+        if super::retry::select(receipt::directory(&inputs)?)? != self.begin.directory
             || claim.binding(backend, inputs.plan)? != *self.begin.work()
         {
             return Err("独立 B1 恢复未取得原开始登记的目录及归属".into());
@@ -273,6 +273,7 @@ pub(in super::super) struct SealedBegin {
     command: Document,
     directory_guard: Inputs,
     files_guard: Inputs,
+    retry: Option<super::retry::Admission>,
 }
 
 impl SealedBegin {
@@ -284,7 +285,7 @@ impl SealedBegin {
     ) -> Result<Self> {
         let directory = receipt::directory_for(plan, target)?;
         independent::verify_output_name(path(&plan["work_dir"])?, &directory, &record.path)?;
-        Self::read(backend, directory, record)
+        Self::read(backend, super::retry::select(directory)?, record)
     }
 
     pub(in super::super) fn open_recorded(
@@ -292,7 +293,8 @@ impl SealedBegin {
         plan: &Value,
         target: &Value,
     ) -> Result<(Self, Document)> {
-        let directory = receipt::directory_for(plan, target)?;
+        let original = receipt::directory_for(plan, target)?;
+        let directory = super::retry::select(original.clone())?;
         let (directory_guard, result) = Self::read_result(backend, &directory)?;
         if result.value["format_version"] != 1
             || result.value["kind"] != "reference-restore-begin-result"
@@ -301,7 +303,7 @@ impl SealedBegin {
             return Err("独立 B1 原开始登记尚未成功完成".into());
         }
         let binding = document::binding_shape(&result.value["record"], "原 Running 记录")?;
-        independent::verify_output_name(path(&plan["work_dir"])?, &directory, &binding.path)?;
+        independent::verify_output_name(path(&plan["work_dir"])?, &original, &binding.path)?;
         let record = receipt::bound(backend, &binding.path, &result.value["record"])?;
         let begin = Self::verify_result(backend, directory, directory_guard, result, &record)?;
         Ok((begin, record))
@@ -338,6 +340,7 @@ impl SealedBegin {
             &result.value["intent"],
         )?;
         receipt::check_intent(&intent.value, record, Some(&result.value["reference_work"]))?;
+        let retry = super::retry::Admission::restore(backend, &directory, &intent.value)?;
         let command = receipt::bound(
             backend,
             &directory.join("command.json"),
@@ -356,6 +359,7 @@ impl SealedBegin {
             command,
             directory_guard,
             files_guard,
+            retry,
         };
         begin.check()?;
         Ok(begin)
@@ -404,6 +408,9 @@ impl SealedBegin {
     #[cfg(windows)]
     fn checkpoint(&self) -> Result<()> {
         self.directory_guard.check_identities()?;
+        if let Some(prior) = &self.retry {
+            prior.checkpoint()?;
+        }
         require_no_failures(&self.directory)?;
         self.files_guard.check_identities()?;
         self.directory_guard.check_identities()
@@ -411,6 +418,9 @@ impl SealedBegin {
 
     pub(in super::super) fn check(&self) -> Result<()> {
         self.directory_guard.check()?;
+        if let Some(prior) = &self.retry {
+            prior.check()?;
+        }
         require_no_failures(&self.directory)?;
         self.files_guard.check()?;
         self.result.assert_unchanged()?;
