@@ -91,6 +91,48 @@ fn quota_observation_accepts_one_request_and_never_a_write_protocol() {
 }
 
 #[test]
+fn quota_execution_requires_one_exact_digest_request_and_explicit_write() {
+    let fixture = Fixture::new();
+    let file = fixture.file("approval.json");
+    let path = file.to_str().unwrap();
+    let sha = "AB".repeat(32);
+    for operation in ["quota-apply", "quota-reconcile"] {
+        let parse = |tail: &[&str]| {
+            let mut args = arguments(&["data", "performance-identities", operation]);
+            args.extend(arguments(tail));
+            parse_command(&args)
+        };
+        let expected = PerformanceIdentitiesCommand::QuotaExecution {
+            request: file.clone(),
+            sha256: sha.to_ascii_lowercase(),
+            reconcile: operation == "quota-reconcile",
+        };
+        assert!(private_invocation_at(&expected, &root_dir()).is_err());
+        assert_eq!(
+            parse(&["--request", path, "--sha256", &sha, "--write"]).unwrap(),
+            Command::Data(DataCommand::PerformanceIdentities(expected))
+        );
+        for invalid in [
+            vec!["--request", path, "--write"],
+            vec!["--request", path, "--sha256", &sha],
+            vec!["--request", path, "--sha256", "ab", "--write"],
+            vec!["--request", path, "--sha256", &sha, "--write", "--write"],
+            vec![
+                "--request",
+                path,
+                "--sha256",
+                &sha,
+                "--sha256",
+                &sha,
+                "--write",
+            ],
+        ] {
+            assert!(parse(&invalid).is_err());
+        }
+    }
+}
+
+#[test]
 fn quota_plan_requires_a_single_bound_request_and_explicit_write() {
     let fixture = Fixture::new();
     let request = fixture.file("quota-plan.json");

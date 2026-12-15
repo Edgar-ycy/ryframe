@@ -14,7 +14,7 @@ use crate::{
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
-fn single_file(path: &Path) -> Result<()> {
+pub(super) fn single_file(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() || document::linked(&meta) || common::link_count_for(path, &meta)? != 1 {
         return Err("测量输入或证据必须是单链接普通文件".into());
@@ -22,7 +22,7 @@ fn single_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn private(path: &Path) -> Result<()> {
+pub(super) fn private(path: &Path) -> Result<()> {
     single_file(path)?;
     #[cfg(windows)]
     crate::windows_acl::read(path)?.verify_mysql(false)?;
@@ -37,7 +37,7 @@ fn private(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn create_directory(path: &Path) -> Result<()> {
+pub(super) fn create_directory(path: &Path) -> Result<()> {
     let builder = fs::DirBuilder::new();
     #[cfg(unix)]
     let mut builder = builder;
@@ -52,7 +52,7 @@ fn create_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn record(root: &Path, path: &Path, value: &Value) -> Result<Document> {
+pub(super) fn record(root: &Path, path: &Path, value: &Value) -> Result<Document> {
     validate_local_test_path(path, root, Kind::OutputFile)?;
     evidence::new(path, value)?;
     single_file(path)?;
@@ -63,7 +63,7 @@ fn record(root: &Path, path: &Path, value: &Value) -> Result<Document> {
     Ok(saved)
 }
 
-fn unstarted(root: &Path, state: &Path) -> Result<()> {
+pub(super) fn unstarted(root: &Path, state: &Path) -> Result<()> {
     validate_local_test_path(state, root, Kind::StateDirectory)?;
     if state.try_exists()? && fs::read_dir(state)?.next().transpose()?.is_some() {
         return Err("身份状态目录已存在执行记录或未决意图".into());

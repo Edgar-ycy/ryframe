@@ -121,12 +121,12 @@ pub(super) fn actions(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     const HEADROOM: u64 = 960;
 
-    fn fixture() -> (Value, Vec<Value>) {
+    pub(in crate::data::performance_identities) fn fixture() -> (Value, Vec<Value>) {
         let mut groups = Vec::new();
         let mut tenants = Vec::new();
         let mut observations = Vec::new();

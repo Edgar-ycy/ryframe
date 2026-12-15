@@ -122,6 +122,50 @@ impl IdentitySession for FakeSession {
 mod conversation_tests;
 
 #[test]
+fn measurement_update_binds_original_subject_saves_response_before_refresh_and_never_retries() {
+    runtime().block_on(async {
+        for case in ["ok","read_only","lost","refresh","authorization"]{
+            let (mut prepared,rows)=crate::data::performance_identities::measurement_quota::tests::fixture();
+            prepared["environment"]["system_admin"]=plan()["environment"]["system_admin"].clone();
+            let identity=system_identity(&prepared);
+            let mut auth=authorization(&identity,true,&[]);
+            auth["code"]=json!(200);
+            let candidate=json!({"authority":{"source":{"administrator":{"subject_id":SYSTEM_SUBJECT}}},
+                "authorization":{"subject_id":SYSTEM_SUBJECT,"tenant_id":"system","is_super_admin":true,"permissions":[]}});
+            let mut refreshed=auth.clone();
+            if case=="authorization"{refreshed["data"]["user"]["id"]=json!("55");}
+            let observed=Rc::new(RefCell::new(Observed::default()));
+            let mut context=FakeContext{
+                scripts:VecDeque::from([script(identity.clone(),[
+                    ("get_auth_context",vec![auth,refreshed]),
+                    ("get_platform_tenants_by_tenant_id",vec![rows[0]["tenant"].clone()]),
+                    ("get_platform_tenants_by_tenant_id_usage",vec![rows[0]["usage"].clone()]),
+                    ("put_platform_tenants_by_tenant_id",if case=="lost"{vec![]}else{vec![json!({"code":200})]}),
+                    ("post_auth_refresh",if case=="refresh"{vec![]}else{vec![json!({"code":200})]})
+                ],Value::Null)]),observed:observed.clone()
+            };
+            let mut controller=quota::Controller::measurement(&mut context,&prepared,&candidate,case=="read_only").await.unwrap();
+            let original=controller.observe(&json!("system")).await.unwrap();
+            let mut item=json!({"after":{"tenant":original["tenant"]["data"]}});
+            item["after"]["tenant"]["max_users"]=json!(1000);
+            let body=quota::body(&item).unwrap();
+            let mut saved=false;
+            let update=controller.increase("system",&body,&candidate,|raw|{
+                assert_eq!(raw["code"],200);
+                assert_eq!(observed.borrow().requests.last().unwrap()["operation"],"put_platform_tenants_by_tenant_id");
+                saved=true;Ok(())
+            }).await;
+            assert_eq!(saved,!matches!(case,"lost"|"read_only"));
+            assert_eq!(update.is_ok(),case=="ok");
+            assert!(controller.increase("system",&body,&candidate,|_|Ok(())).await.is_err());
+            controller.close().await.unwrap();
+            assert_eq!(observed.borrow().closed,1);
+            assert_eq!(observed.borrow().requests.iter().filter(|r|r["operation"]=="put_platform_tenants_by_tenant_id").count(),usize::from(case!="read_only"));
+        }
+    });
+}
+
+#[test]
 fn measurement_collect_only_reads_and_requires_authorization_and_close() {
     runtime().block_on(async {
         let plan = plan();

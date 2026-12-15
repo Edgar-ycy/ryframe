@@ -38,6 +38,8 @@ mod execution;
 mod inspection;
 #[path = "performance_identities/ledger.rs"]
 mod ledger;
+#[path = "performance_identities/measurement_apply.rs"]
+mod measurement_apply;
 #[path = "performance_identities/measurement_capture.rs"]
 mod measurement_capture;
 #[path = "performance_identities/measurement_plan.rs"]
@@ -169,6 +171,16 @@ pub(crate) struct PrivateIdentityInvocation {
 
 pub(super) fn run(command: &PerformanceIdentitiesCommand) -> Result<()> {
     let root = root_dir();
+    if let PerformanceIdentitiesCommand::QuotaExecution {
+        request,
+        sha256,
+        reconcile,
+    } = command
+    {
+        let result = measurement_apply::run(&root, request, sha256, *reconcile)?;
+        println!("{}", serde_json::to_string(&result)?);
+        return Ok(());
+    }
     if let PerformanceIdentitiesCommand::QuotaPlan { request } = command {
         let result = measurement_capture::capture(&root, request)?;
         println!("{}", serde_json::to_string(&result)?);
@@ -195,6 +207,7 @@ pub(super) fn run(command: &PerformanceIdentitiesCommand) -> Result<()> {
         PerformanceIdentitiesCommand::Apply { plan, state_dir } => (plan, state_dir),
         PerformanceIdentitiesCommand::Verify { plan, state_dir } => (plan, state_dir),
         PerformanceIdentitiesCommand::Plan { .. }
+        | PerformanceIdentitiesCommand::QuotaExecution { .. }
         | PerformanceIdentitiesCommand::QuotaPlan { .. }
         | PerformanceIdentitiesCommand::QuotaObserve { .. } => unreachable!("计划与只读观察已返回"),
     };
@@ -258,6 +271,7 @@ fn execute_at(
     {
         measurement_capture::locked(&root, &prepared, state_dir, |directory| {
             measurement_capture::check_publication(&root, directory)?;
+            measurement_apply::before_identities(&root, directory, &prepared)?;
             run()
         })?
         .0
@@ -273,7 +287,8 @@ pub(crate) fn private_invocation_at(
     root: &Path,
 ) -> Result<PrivateIdentityInvocation> {
     let protocol = match command {
-        PerformanceIdentitiesCommand::QuotaPlan { .. }
+        PerformanceIdentitiesCommand::QuotaExecution { .. }
+        | PerformanceIdentitiesCommand::QuotaPlan { .. }
         | PerformanceIdentitiesCommand::QuotaObserve { .. } => {
             return Err("测量配额命令不接受私有写入协议".into());
         }

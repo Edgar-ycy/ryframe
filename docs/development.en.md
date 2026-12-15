@@ -172,6 +172,22 @@ The plan request contains only `format_version` (1), the previous request bindin
 
 `--write` permits signing in, closing the session, and saving evidence. The tool checks the original system administrator and permissions, reads details and usage for the system tenant and ten ordinary tenants, closes the session, and compares the results with the same generation’s SQL preimage, original import headroom, and tenant placement. The plan retains every tenant and proposes higher user limits only where capacity is insufficient. The tool publishes `sealed.json` only after confirming session closure and lock release. It sends zero quota PUT requests. The seal records `write_authorized` as `false` and grants no quota write authority. On failure, retain the requests, intent, session records, and any candidate files. Inspect the live state before proceeding. Never overwrite evidence, automatically replay operations, or accept an unsealed candidate.
 
+### Adjusting and reconciling quotas on the independent measurement copy
+
+Use these commands only on the same copy before identity preparation starts. Skip adjustment if all 11 groups in the sealed plan already have sufficient capacity. When an increase is needed, separately approve a private JSON file containing only `format_version` (1), `kind` (`measurement-quota-approval`), the original coordinator root `driver`, the original seal file binding `seal`, the original candidate file digest `candidate_sha256`, and `allow_max_users_increase` (`true`). Both commands require the absolute path of that same approval file, the 64 hexadecimal digits of the SHA-256 of its original bytes, and explicit `--write`. Do not pass the candidate or seal digest as the command-line approval digest.
+
+```text
+cargo xtask data performance-identities quota-apply --request <absolute-approval.json> --sha256 <approval-file-sha256> --write
+```
+
+Under the same target lock, the controller checks the administrator, permissions, generation, and API and SQL preimages for every tenant. It increases only insufficient `max_users` limits and skips PUT for groups with sufficient capacity. It records a single intent before each group’s update, saves the raw response when received, refreshes and checks authorization, then reads the full postimage. If the sealed plan requires any increase, identity preparation requires a `verified` completion receipt covering all 11 postimages, session closure, and lock release. Reaching the same limits through another route cannot replace this receipt.
+
+```text
+cargo xtask data performance-identities quota-reconcile --request <absolute-approval.json> --sha256 <approval-file-sha256> --write
+```
+
+Reconcile only an existing unresolved intent with proof of prior session closure and lock release. Here `--write` permits recording the session and reconciliation evidence. Reconciliation sends no quota PUT. A matching full postimage confirms that item separately without fabricating a missing response. A matching full preimage records `unresolved_before` and leaves the item unresolved. Never resend the request. Stop and retain the originals if live state drifts or evidence is missing. If unstarted groups remain after reconciliation confirms the item, invoke `quota-apply` explicitly again. Confirmed groups receive no further updates.
+
 ### Recovery verification timing
 
 Framework maintainers can add `--timings` to the existing `cargo xtask check recovery runtime status` or `cargo xtask check recovery restore` command. Timing is off by default. When enabled, standard error receives one JSON record with fixed phase names, call counts, and durations. Standard output and formal receipts retain their original formats. Inclusive durations include nested phases, and exclusive durations subtract recorded child phases. Use wall-clock time for the entire command. Adding inclusive durations can double-count time. Formal drills still use their registered start and end times to calculate RTO.

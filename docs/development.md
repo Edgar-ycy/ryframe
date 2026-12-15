@@ -172,6 +172,22 @@ cargo xtask data performance-identities quota-plan --request <absolute-plan-requ
 
 `--write` 用于登录、关闭会话和保存采集证据。工具核对原系统管理员及权限，读取系统租户和十个普通租户的详情与用量，关闭会话并对照同代 SQL 前像、原导入余量和分配。计划保留全部租户，仅为容量不足的租户列出拟增加的用户上限。确认会话关闭和锁释放后才发布 `sealed.json`。全程零配额 PUT，`write_authorized` 为 `false`，封口不授予配额写入权限。失败时保留请求、意图、会话记录及已生成的候选，先核对现场，禁止覆盖、自动重放或采用未封口候选。
 
+### 独立测量副本的配额调整与和解
+
+只在上述同一副本开始准备身份之前使用。若封口计划中的 11 组容量均已满足，无需调整。确需增加用户上限时，另行批准一份私有 JSON 授权文件。字段仅含 `format_version`（1）、`kind`（`measurement-quota-approval`）、原协调根 `driver`、原封口的文件绑定 `seal`、原候选文件摘要 `candidate_sha256` 和 `allow_max_users_increase`（`true`）。两条命令都必须使用同一授权文件的绝对路径、原始文件字节的 64 位十六进制 SHA-256 和显式 `--write`。不要将候选或封口的摘要作为命令行授权摘要。
+
+```text
+cargo xtask data performance-identities quota-apply --request <absolute-approval.json> --sha256 <approval-file-sha256> --write
+```
+
+执行器在同一目标锁下核对管理员、权限、代次和全部租户的 API 与 SQL 前像。只提高不足的 `max_users`，已满足的组不发 PUT。每组写入前只登记一次意图，保存实际收到的原始响应，刷新并核对授权，再读取完整后像。只要封口计划要求提额，开始准备身份前就必须取得全部 11 组后像、会话关闭和锁释放对应的 `verified` 完成收据。其他途径把上限调整到相同数值也不能替代该收据。
+
+```text
+cargo xtask data performance-identities quota-reconcile --request <absolute-approval.json> --sha256 <approval-file-sha256> --write
+```
+
+仅在已有未决意图且原会话关闭和锁释放均可证明时执行和解。`--write` 允许记录本次会话和核对证据，和解不发送配额 PUT。完整后像一致时单独确认该项，缺失的响应不补造。仍见完整前像时记录 `unresolved_before` 并保持未决，禁止重发。现场漂移或证据缺失时停止并保留原件。和解确认后若尚有未开始的组，再显式执行 `quota-apply`，已确认的组不会重复写入。
+
 ### 恢复核验耗时
 
 框架维护者可在原有的 `cargo xtask check recovery runtime status` 或 `cargo xtask check recovery restore` 命令上附加 `--timings`。默认关闭。启用后，标准错误输出一条仅含固定阶段名称、调用数和耗时的 JSON 记录，标准输出和正式收据保持原格式。累计时间包含嵌套阶段，独占时间扣除已计入的子阶段。使用墙钟时间核对整个命令的实际耗时，避免把累计值相加作为总耗时。正式演练仍以已登记的起止时间计算 RTO。

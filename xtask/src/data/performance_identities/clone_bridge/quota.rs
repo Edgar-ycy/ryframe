@@ -17,7 +17,7 @@ const FIELDS: [&str; 7] = [
     "max_requests_per_min",
 ];
 
-pub(super) struct Controller {
+pub(in crate::data::performance_identities) struct Controller {
     mode: String,
     desired: BTreeMap<String, u64>,
     before: BTreeMap<String, Value>,
@@ -164,6 +164,18 @@ impl Controller {
         desired: u64,
         path: Value,
     ) -> Result<Value> {
+        let response = self.send(request, tenant, desired, path).await?;
+        let authorization = self.refresh().await?;
+        Ok(json!({"response":response,"authorization":authorization}))
+    }
+
+    async fn send(
+        &mut self,
+        request: &Value,
+        tenant: &str,
+        desired: u64,
+        path: Value,
+    ) -> Result<Value> {
         model::exact(&request["body"], &FIELDS, "配额更新体")?;
         let before = self.before.get(tenant).ok_or("配额更新缺少完整前像")?;
         if self.mode != "apply"
@@ -187,6 +199,10 @@ impl Controller {
                 "operation":"put_platform_tenants_by_tenant_id", "path":path, "body":request["body"]
             }))
             .await?;
+        Ok(response)
+    }
+
+    async fn refresh(&mut self) -> Result<Value> {
         let old = self
             .session
             .token()
@@ -212,12 +228,122 @@ impl Controller {
             &["tenant:list", "tenant:edit", "tenant:usage:list"],
             true,
         )?;
-        Ok(json!({"response":response,"authorization":authorization}))
+        Ok(authorization)
     }
 
-    pub(super) async fn close(&mut self) -> Result<()> {
+    pub(in crate::data::performance_identities) async fn close(&mut self) -> Result<()> {
         self.session.close().await
     }
+}
+
+impl Controller {
+    pub(in crate::data::performance_identities) async fn measurement(
+        context: &mut dyn Context,
+        plan: &Value,
+        candidate: &Value,
+        reconcile: bool,
+    ) -> Result<Self> {
+        let mut identity = plan["environment"]["system_admin"].clone();
+        identity["subject_id"] =
+            candidate["authority"]["source"]["administrator"]["subject_id"].clone();
+        validate_identity(plan, &identity)?;
+        let mut desired = BTreeMap::new();
+        for target in super::super::measurement_quota::targets(plan)? {
+            desired.insert(
+                model::text(&target, "tenant_id")?.to_owned(),
+                target["max_users"].as_u64().ok_or("测量配额上限无效")?,
+            );
+        }
+        let mut session = context.session(&identity).await?;
+        let result: Result<()> = async {
+            session.login().await?;
+            let auth = session
+                .request(&json!({"operation":"get_auth_context"}))
+                .await?;
+            crate::recovery::clone::native::seed::capacity::model::data(&auth)?;
+            let receipt = model::authorization(
+                &auth,
+                &identity,
+                &["tenant:list", "tenant:edit", "tenant:usage:list"],
+                true,
+            )?;
+            match_authorization(receipt, candidate)
+        }
+        .await;
+        if let Err(error) = result {
+            return super::super::execution::close(session.as_mut(), Err(error)).await;
+        }
+        Ok(Self {
+            mode: if reconcile { "reconcile" } else { "apply" }.into(),
+            desired,
+            before: BTreeMap::new(),
+            written: BTreeSet::new(),
+            session,
+            identity,
+            failed: false,
+        })
+    }
+
+    pub(in crate::data::performance_identities) async fn observe(
+        &mut self,
+        tenant: &Value,
+    ) -> Result<Value> {
+        let tenant_data = self
+            .execute(&json!({"id":1,"operation":"get","tenant_id":tenant}))
+            .await?;
+        let usage = self
+            .execute(&json!({"id":2,"operation":"usage","tenant_id":tenant}))
+            .await?;
+        Ok(json!({"tenant":tenant_data,"usage":usage}))
+    }
+
+    pub(in crate::data::performance_identities) async fn increase(
+        &mut self,
+        tenant: &str,
+        body: &Value,
+        candidate: &Value,
+        save: impl FnOnce(&Value) -> Result<()>,
+    ) -> Result<()> {
+        if self.failed {
+            return Err("配额会话已失败".into());
+        }
+        let desired = *self.desired.get(tenant).ok_or("测量租户未登记")?;
+        self.failed = true;
+        let response = self
+            .send(
+                &json!({"body":body}),
+                tenant,
+                desired,
+                json!({"tenant_id":tenant}),
+            )
+            .await?;
+        save(&response)?;
+        match_authorization(self.refresh().await?, candidate)?;
+        self.failed = false;
+        Ok(())
+    }
+}
+
+fn match_authorization(mut receipt: Value, candidate: &Value) -> Result<()> {
+    receipt
+        .as_object_mut()
+        .ok_or("配额授权无效")?
+        .remove("username");
+    if receipt != candidate["authorization"] {
+        return Err("测量系统管理员或权限与封口不同".into());
+    }
+    Ok(())
+}
+
+pub(in crate::data::performance_identities) fn body(item: &Value) -> Result<Value> {
+    let mut result = json!({});
+    for key in FIELDS {
+        result[key] = item["after"]["tenant"]
+            .get(key)
+            .ok_or("测量后像缺少可编辑字段")?
+            .clone();
+    }
+    Ok(result)
 }
 
 /// 只开放固定详情和用量查询，不将可写控制器交给测量计划。

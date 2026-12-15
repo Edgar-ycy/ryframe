@@ -7,7 +7,7 @@ use crate::{
 
 use super::{CliError, PerformanceIdentitiesCommand};
 
-const USAGE: &str = "用法：cargo xtask data performance-identities quota-observe --request <绝对请求文件>\n  cargo xtask data performance-identities quota-plan --request <绝对请求文件> --write\n  cargo xtask data performance-identities plan --environment <绝对环境清单> --output <绝对计划> --write\n  cargo xtask data performance-identities <apply|verify> --plan <绝对计划> --state-dir <绝对账本目录> --write";
+const USAGE: &str = "用法：cargo xtask data performance-identities quota-observe --request <绝对请求文件>\n  cargo xtask data performance-identities quota-plan --request <绝对请求文件> --write\n  cargo xtask data performance-identities <quota-apply|quota-reconcile> --request <绝对授权文件> --sha256 <授权文件摘要> --write\n  cargo xtask data performance-identities plan --environment <绝对环境清单> --output <绝对计划> --write\n  cargo xtask data performance-identities <apply|verify> --plan <绝对计划> --state-dir <绝对账本目录> --write";
 
 pub(super) fn parse_performance_identities(
     args: &[String],
@@ -15,7 +15,10 @@ pub(super) fn parse_performance_identities(
     let Some((operation, values)) = args.split_first() else {
         return Err(CliError::new(USAGE));
     };
-    if matches!(operation.as_str(), "quota-observe" | "quota-plan") {
+    if matches!(
+        operation.as_str(),
+        "quota-observe" | "quota-plan" | "quota-apply" | "quota-reconcile"
+    ) {
         let [flag, value, rest @ ..] = values else {
             return Err(CliError::new(USAGE));
         };
@@ -30,6 +33,18 @@ pub(super) fn parse_performance_identities(
             "配额观察请求",
         )?;
         return match (operation.as_str(), rest) {
+            ("quota-apply" | "quota-reconcile", [flag, sha, write])
+                if flag == "--sha256"
+                    && sha.len() == 64
+                    && sha.bytes().all(|b| b.is_ascii_hexdigit())
+                    && write == "--write" =>
+            {
+                Ok(PerformanceIdentitiesCommand::QuotaExecution {
+                    request,
+                    sha256: sha.to_ascii_lowercase(),
+                    reconcile: operation == "quota-reconcile",
+                })
+            }
             ("quota-observe", []) => Ok(PerformanceIdentitiesCommand::QuotaObserve { request }),
             ("quota-plan", [write]) if write == "--write" => {
                 Ok(PerformanceIdentitiesCommand::QuotaPlan { request })
