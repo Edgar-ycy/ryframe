@@ -49,6 +49,12 @@ pub(crate) struct SystemSourceObserver;
 
 impl SourceObserver for SystemSourceObserver {
     fn snapshot(&self, root: &Path) -> Result<Value> {
+        #[cfg(windows)]
+        if let Some(snapshot) =
+            crate::recovery::fixture_control::source_pair::execution::held_backend_snapshot(root)
+        {
+            return Ok(snapshot);
+        }
         let inventory = source::capture(root)?;
         let mut snapshot = source::binding_value(&inventory.source)["snapshot"].clone();
         snapshot

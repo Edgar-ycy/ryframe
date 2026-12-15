@@ -36,19 +36,35 @@ pub(in crate::recovery) struct HeldSourceRoot {
     git: HeldGit,
 }
 
-// 仅在同一个受管写入检查点内复用四根。只传递已保护清单的绑定，
+#[cfg(windows)]
+struct Publication {
+    binding: Value,
+    root: PathBuf,
+    snapshot: Value,
+}
+
+// 仅在同一个受管写入检查点内复用四根。只传递已保护清单的绑定及对应快照，
 // 不传递句柄或跨线程授权；任何不同清单均不得借用此观察结果。
 #[cfg(windows)]
 thread_local! {
-    static RESTORE_PUBLICATION: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+    static RESTORE_PUBLICATION: std::cell::RefCell<Option<Publication>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(windows)]
 pub(super) fn held_publication(binding: &Value) -> Result<bool> {
     RESTORE_PUBLICATION.with_borrow(|active| match active {
         None => Ok(false),
-        Some(expected) if expected == binding => Ok(true),
+        Some(expected) if &expected.binding == binding => Ok(true),
         Some(_) => Err("独立恢复期间执行源码清单与受保护四根不同".into()),
+    })
+}
+
+/// 只提供受保护的发布后端快照，其他根仍执行原独立采集。
+#[cfg(windows)]
+pub(in crate::recovery) fn held_backend_snapshot(root: &Path) -> Option<Value> {
+    RESTORE_PUBLICATION.with_borrow(|active| {
+        let held = active.as_ref()?;
+        (held.root.as_os_str() == root.as_os_str()).then(|| held.snapshot.clone())
     })
 }
 
@@ -69,7 +85,11 @@ impl HeldTargetSource {
         }
         self.checkpoint()?;
         let result = {
-            RESTORE_PUBLICATION.set(Some(self.window.binding().clone()));
+            RESTORE_PUBLICATION.set(Some(Publication {
+                binding: self.window.binding().clone(),
+                root: self.root.clone(),
+                snapshot: self.binding["source"].clone(),
+            }));
             let _reset = Reset;
             observe()
         };

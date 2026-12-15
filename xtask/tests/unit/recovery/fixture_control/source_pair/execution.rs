@@ -446,12 +446,34 @@ fn held_target_source_reuses_only_the_bound_four_roots() {
     let observed = held
         .with_restore_checkpoint(|| {
             assert!(super::held_target::held_publication(&fixture.binding())?);
+            assert_eq!(
+                super::held_backend_snapshot(&root).as_ref(),
+                Some(&binding["source"])
+            );
+            assert!(super::held_backend_snapshot(&fixture.backend).is_none());
+            use crate::recovery::clone::native::target_verify::input::request;
+            let observation = crate::recovery::runtime::dataset_authority::reads::Window::direct()?;
+            let projected = request::execution_backend(
+                &fixture.backend,
+                Some(&declared),
+                &request::SystemSourceObserver,
+            );
+            assert_eq!(
+                observation.finish(projected)?,
+                (root.clone(), binding.clone())
+            );
+            assert!(
+                !observation
+                    .recorded_files()
+                    .contains(&root.join("Cargo.toml"))
+            );
             assert!(held.with_restore_checkpoint(|| Ok(())).is_err());
             assert!(super::held_target::held_publication(&json!({"path":"other"})).is_err());
             target_binding(&fixture.backend, &declared)
         })
         .unwrap();
     assert_eq!(observed, (root.clone(), binding.clone()));
+    assert!(super::held_backend_snapshot(&root).is_none());
     let unexpected = root.join("unregistered-source.rs");
     let changed = held.with_restore_checkpoint(|| {
         fs::write(&unexpected, b"// extra")?;
