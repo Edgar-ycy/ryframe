@@ -208,6 +208,24 @@ struct Bound {
     prepared: Prepared,
 }
 
+fn transport_plan(
+    source: &Value,
+    target: &Value,
+    initialized: &Value,
+    configuration: &Value,
+) -> Result<Value> {
+    let mut selected = target["target"].clone();
+    for field in ["runtime_dir", "api_url"] {
+        selected[field] = initialized["generation"]["selected"][field].clone();
+    }
+    selected["s3"] = json!({"configuration":configuration});
+    let tools = json!({"mysql":source["tools"]["mysql"]});
+    if tools != target["tools"] || selected["scope_id"] == source["target"]["scope_id"] {
+        return Err("两侧复制必须使用同一 MySQL 工具和独立的目标 scope".into());
+    }
+    Ok(json!({"source":source["target"],"target":selected,"tools":tools}))
+}
+
 impl<'a> Operation<'a> {
     fn load(
         stage: &'a Stage<'a>,
@@ -219,19 +237,12 @@ impl<'a> Operation<'a> {
         let files = Files::bind(stage.backend, &stage.manifest, &stage.descriptor)?;
         let source = Source::load(stage)?;
         let target = Target::open(stage.backend, &stage.manifest, &storage.directory, owner)?;
-        let mut selected = target.request["target"].clone();
-        for field in ["runtime_dir", "api_url"] {
-            selected[field] = target.initialized["generation"]["selected"][field].clone();
-        }
-        selected["s3"] = json!({"configuration":target.configuration});
-        let tools = json!({"mysql":source.request["tools"]["mysql"]});
-        if tools != target.request["tools"]
-            || selected["scope_id"] == source.request["target"]["scope_id"]
-        {
-            return Err("两侧复制必须使用同一 MySQL 工具和独立的目标 scope".into());
-        }
-        let transport_plan =
-            json!({"source":source.request["target"],"target":selected,"tools":tools});
+        let transport_plan = transport_plan(
+            &source.request,
+            &target.request,
+            &target.initialized,
+            &target.configuration,
+        )?;
         let operation = Self {
             stage,
             storage,
@@ -450,3 +461,7 @@ pub(super) fn run_guarded_steps<I: steps::CopyIo>(
         }
     })
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/runner.rs"]
+mod tests;

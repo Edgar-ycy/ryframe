@@ -14,7 +14,7 @@ use crate::recovery::{
     clone::native::{
         export::transport::{CommandOutput, CommandSpec},
         lifecycle::manifest,
-        s3::{Operation, Request, app_configuration},
+        s3::{Configuration, Operation, Request, app_configuration},
     },
     source::evidence::inspect_object,
 };
@@ -147,7 +147,7 @@ fn config(root: &Path, side: &str, endpoint: &str) -> Value {
     let path = root.join(".local-tests").join(side);
     fs::create_dir_all(&path).unwrap();
     fs::write(path.join("app.test.toml"), format!(
-        "[object_storage]\nendpoint={endpoint:?}\nregion={REGION:?}\naccess_key=\"private-example\"\nsecret_key=\"private-example\"\n"
+        "[object_storage]\nendpoint={endpoint:?}\nregion={REGION:?}\naccess_key=\"private-{side}-example\"\nsecret_key=\"secret-{side}-example\"\n"
     )).unwrap();
     app_configuration::configuration_value(root, &path, "test").unwrap()
 }
@@ -244,6 +244,25 @@ impl Transport for Mock {
 
     fn s3(&self, request: Request) -> Result<Value> {
         self.requests.fetch_add(1, Ordering::SeqCst);
+        let key = match &request.operation {
+            Operation::Head { key, .. } | Operation::Get { key, .. } => key,
+            Operation::List { prefix, .. } => prefix,
+            _ => panic!("只读观察不得请求对象写入"),
+        };
+        let (side, endpoint) = match key.split_once('/') {
+            Some((SOURCE, _)) => ("source", SOURCE_ENDPOINT),
+            Some((TARGET, _)) => ("target", TARGET_ENDPOINT),
+            _ => panic!("对象请求缺少已登记的侧前缀"),
+        };
+        let expected = Configuration::read(&json!({
+            "endpoint":endpoint, "region":REGION,
+            "access_key":format!("private-{side}-example"),
+            "secret_key":format!("secret-{side}-example"),
+        }))?;
+        assert!(
+            request.configuration == expected,
+            "对象请求使用了错误侧的配置"
+        );
         match request.operation {
             Operation::Head {
                 key,
@@ -817,10 +836,10 @@ fn preledger_target_owner_gate_rechecks_bound_test_toml_after_first_get() {
         .join(".local-tests/target/app.test.toml");
     let original = fs::read_to_string(&path).unwrap();
     let changed = original.replace(
-        "access_key=\"private-example\"",
-        "access_key=\"rotated-example\"",
+        "access_key=\"private-target-example\"",
+        "access_key=\"rotated-target-example\"",
     );
-    assert_ne!(changed, original);
+    assert!(changed != original, "目标凭据未轮换");
     assert_eq!(changed.len(), original.len());
     let mock = Mock {
         owner_fault: Some(OwnerReadFault::ChangeConfiguration {
@@ -840,7 +859,10 @@ fn preledger_target_owner_gate_rechecks_bound_test_toml_after_first_get() {
         mock.owner_checkpoints.lock().unwrap().as_slice(),
         &[0, 0, 1]
     );
-    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    assert!(
+        fs::read_to_string(&path).unwrap() == changed,
+        "目标配置文件未保留轮换结果"
+    );
     let rebound = app_configuration::configuration_value(
         &fixture.target_root,
         path.parent().unwrap(),
