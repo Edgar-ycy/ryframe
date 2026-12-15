@@ -290,7 +290,7 @@ fn initialization(
             && initialized["scope_id"] == request["target"]["scope_id"],
         "初始化历史候选、请求、代次或未启动声明不一致",
     )?;
-    verify_inventory()?;
+    crate::recovery::timing::measure(crate::recovery::timing::Phase::Inventory, verify_inventory)?;
     check(
         super::evidence_reset::history(
             backend,

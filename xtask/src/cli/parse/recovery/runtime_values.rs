@@ -41,6 +41,13 @@ pub(super) fn parse_options(args: &[String]) -> Result<ParsedOptions<'_>, CliErr
     let mut index = 0;
     while index < args.len() {
         let option = args[index].as_str();
+        if option == "--timings" {
+            if values.insert("--timings", "").is_some() {
+                return Err(CliError::new("--timings 不能重复"));
+            }
+            index += 1;
+            continue;
+        }
         if matches!(option, "--write" | "--help" | "-h") {
             let target = if option == "--write" {
                 &mut write

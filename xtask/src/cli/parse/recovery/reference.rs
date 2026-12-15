@@ -31,6 +31,7 @@ struct Options {
     output: Option<PathBuf>,
     missing: bool,
     write: bool,
+    timings: bool,
 }
 
 pub(super) fn parse(args: &[String]) -> Result<RecoveryReferenceCommand, CliError> {
@@ -68,7 +69,7 @@ fn parse_options(args: &[String]) -> Result<Options, CliError> {
     let mut index = 0;
     while index < args.len() {
         let name = args[index].as_str();
-        if matches!(name, "--write" | "--missing") {
+        if matches!(name, "--write" | "--missing" | "--timings") {
             set_flag(&mut options, name)?;
             index += 1;
             continue;
@@ -87,6 +88,7 @@ fn set_flag(options: &mut Options, name: &str) -> Result<(), CliError> {
     let target = match name {
         "--write" => &mut options.write,
         "--missing" => &mut options.missing,
+        "--timings" => &mut options.timings,
         _ => unreachable!("flag 已由调用方筛选"),
     };
     if *target {
@@ -318,6 +320,7 @@ fn build_restore(
         "--runtime-registration",
         LocalTestPathKind::ExistingFile,
     )?;
+    let timings = std::mem::take(&mut options.timings);
     ensure_empty(&options, "restore")?;
     Ok(RecoveryReferenceCommand::Restore {
         plan,
@@ -325,6 +328,7 @@ fn build_restore(
         record,
         target_plan,
         runtime_registration,
+        timings,
     })
 }
 
@@ -422,6 +426,7 @@ fn ensure_empty(options: &Options, operation: &str) -> Result<(), CliError> {
         ("--output", options.output.is_some()),
         ("--missing", options.missing),
         ("--write", options.write),
+        ("--timings", options.timings),
     ];
     if let Some((name, _)) = present.into_iter().find(|(_, value)| *value) {
         Err(CliError::new(format!("{name} 不属于 recovery {operation}")))

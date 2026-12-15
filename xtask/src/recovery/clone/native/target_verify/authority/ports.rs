@@ -18,16 +18,20 @@ pub(crate) fn require_closed(value: &str) -> Result<()> {
     let address = endpoint(value)?;
     #[cfg(windows)]
     {
-        let rows = listeners(crate::process::windows_tcp::table()?)?;
-        require_idle(address, &rows)
+        crate::recovery::timing::measure(crate::recovery::timing::Phase::Port, || {
+            let rows = listeners(crate::process::windows_tcp::table()?)?;
+            require_idle(address, &rows)
+        })
     }
     #[cfg(not(windows))]
     {
         use std::{io::ErrorKind, net::TcpStream, time::Duration};
-        match TcpStream::connect_timeout(&address, Duration::from_secs(5)) {
-            Err(error) if error.kind() == ErrorKind::ConnectionRefused => Ok(()),
-            _ => Err("目标精确端口仍在监听或无法明确证明连接被拒绝".into()),
-        }
+        crate::recovery::timing::measure(crate::recovery::timing::Phase::Port, || {
+            match TcpStream::connect_timeout(&address, Duration::from_secs(5)) {
+                Err(error) if error.kind() == ErrorKind::ConnectionRefused => Ok(()),
+                _ => Err("目标精确端口仍在监听或无法明确证明连接被拒绝".into()),
+            }
+        })
     }
 }
 

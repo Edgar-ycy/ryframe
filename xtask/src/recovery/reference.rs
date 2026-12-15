@@ -10,7 +10,7 @@ use crate::{
     local_test_path::{LocalTestPathKind, validate_local_test_path},
 };
 
-pub(crate) const USAGE: &str = "cargo xtask check recovery plan --plan <.local-tests 内参考计划> [--target-plan <现有目标计划> | --backup-receipt <文件> (--comparison-sources <文件> | --candidate-sources <文件>) --arm-input <文件> --fresh-target-verify <文件> --product-plan <文件> [--output <新文件> --write]]\n  cargo xtask check recovery check-dataset --plan <参考计划>\n  cargo xtask check recovery check-existing --plan <参考计划> [--side source|target]\n  cargo xtask check recovery dataset --plan <参考计划> --write\n  cargo xtask check recovery backup --plan <参考计划> --inventory <文件> --source-generation <文件> --source-export-result <文件> --write\n  cargo xtask check recovery restore --plan <参考计划> --backup-root <目录> --record <文件> --target-plan <文件> --runtime-registration <文件> --write\n  cargo xtask check recovery copy --plan <参考计划> --backup-root <目录> --copy-id <ID> --write\n  cargo xtask check recovery damage --plan <参考计划> --backup-root <目录> --artifact <相对路径> [--missing] --write";
+pub(crate) const USAGE: &str = "cargo xtask check recovery plan --plan <.local-tests 内参考计划> [--target-plan <现有目标计划> | --backup-receipt <文件> (--comparison-sources <文件> | --candidate-sources <文件>) --arm-input <文件> --fresh-target-verify <文件> --product-plan <文件> [--output <新文件> --write]]\n  cargo xtask check recovery check-dataset --plan <参考计划>\n  cargo xtask check recovery check-existing --plan <参考计划> [--side source|target]\n  cargo xtask check recovery dataset --plan <参考计划> --write\n  cargo xtask check recovery backup --plan <参考计划> --inventory <文件> --source-generation <文件> --source-export-result <文件> --write\n  cargo xtask check recovery restore --plan <参考计划> --backup-root <目录> --record <文件> --target-plan <文件> --runtime-registration <文件> [--timings] --write\n  cargo xtask check recovery copy --plan <参考计划> --backup-root <目录> --copy-id <ID> --write\n  cargo xtask check recovery damage --plan <参考计划> --backup-root <目录> --artifact <相对路径> [--missing] --write";
 
 pub(super) fn run(command: &RecoveryReferenceCommand, root: &Path) -> Result<()> {
     if matches!(command, RecoveryReferenceCommand::Help) {
@@ -18,7 +18,13 @@ pub(super) fn run(command: &RecoveryReferenceCommand, root: &Path) -> Result<()>
         return Ok(());
     }
     let payload = protocol_at(command, root)?;
-    let result = super::source::evidence::reference_workflow::run_local(&payload)?;
+    let timings = matches!(
+        command,
+        RecoveryReferenceCommand::Restore { timings: true, .. }
+    );
+    let result = super::timing::with_report(timings, || {
+        super::source::evidence::reference_workflow::run_local(&payload)
+    })?;
     println!("{}", serde_json::to_string(&result)?);
     Ok(())
 }
@@ -60,6 +66,7 @@ pub(crate) fn protocol_at(command: &RecoveryReferenceCommand, root: &Path) -> Re
             record,
             target_plan,
             runtime_registration,
+            ..
         } => json!({
             "backend_dir": path_text(root, "后端目录")?,
             "backup_root": directory(backup_root, root, "备份目录")?,

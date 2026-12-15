@@ -70,9 +70,9 @@ pub(super) fn run(command: &RuntimeCommand, root: &Path, frontend: &Path) -> Res
             validate_start(options, root)?;
             start::run(root, options)?
         }
-        RuntimeCommand::Status(options) => {
+        RuntimeCommand::Status(options, timings) => {
             validate_control(options, root)?;
-            status::run(root, options)?
+            super::timing::with_report(*timings, || status::run(root, options))?
         }
         RuntimeCommand::Stop(options) => {
             validate_generation(options, root)?;

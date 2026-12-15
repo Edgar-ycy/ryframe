@@ -154,10 +154,13 @@ fn start(values: &BTreeMap<&str, &str>) -> Result<RuntimeCommand, CliError> {
 fn status(values: &BTreeMap<&str, &str>) -> Result<RuntimeCommand, CliError> {
     ensure_only(
         values,
-        &["--runtime-registration", "--target-plan"],
+        &["--runtime-registration", "--target-plan", "--timings"],
         "status",
     )?;
-    control_inputs(values, &root_dir()).map(RuntimeCommand::Status)
+    Ok(RuntimeCommand::Status(
+        control_inputs(values, &root_dir())?,
+        values.contains_key("--timings"),
+    ))
 }
 
 fn stop(values: &BTreeMap<&str, &str>) -> Result<RuntimeCommand, CliError> {

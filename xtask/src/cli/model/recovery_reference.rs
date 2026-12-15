@@ -73,6 +73,7 @@ pub(crate) enum RecoveryReferenceCommand {
         record: PathBuf,
         target_plan: PathBuf,
         runtime_registration: PathBuf,
+        timings: bool,
     },
     Copy {
         plan: PathBuf,

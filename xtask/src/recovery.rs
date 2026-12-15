@@ -37,6 +37,8 @@ pub(crate) mod reference;
 pub(crate) mod runtime;
 #[path = "recovery/source.rs"]
 pub(crate) mod source;
+#[path = "recovery/timing.rs"]
+pub(crate) mod timing;
 
 pub(crate) fn run(command: &RecoveryCommand, frontend_dir: &Path) -> Result<()> {
     match command {

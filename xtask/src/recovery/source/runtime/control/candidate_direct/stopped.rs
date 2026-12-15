@@ -80,21 +80,25 @@ pub(in crate::recovery) fn verify_frozen_stop(
         "候选原生运行归档",
     )?;
     let execution = Path::new(document::text(&runtime["backend_root"], "原候选执行后端")?);
-    let guards = Locks::acquire_roles(&selection)?;
+    let guards = crate::recovery::timing::measure(crate::recovery::timing::Phase::Lock, || {
+        Locks::acquire_roles(&selection)
+    })?;
     let checkpoint = || {
         if ledger::read_passed(&selection, descriptor)? != stage {
             return Err("候选冻结 STOP 原账本变化".into());
         }
         Ok(())
     };
-    if archive::verify_pair(
-        &selection,
-        execution,
-        &guards,
-        &checkpoint,
-        Some(&stop["runtime_roles"]),
-        held,
-    )? != stop["runtime_roles"]
+    if crate::recovery::timing::measure(crate::recovery::timing::Phase::Identity, || {
+        archive::verify_pair(
+            &selection,
+            execution,
+            &guards,
+            &checkpoint,
+            Some(&stop["runtime_roles"]),
+            held,
+        )
+    })? != stop["runtime_roles"]
     {
         return Err("候选冻结 STOP 与两角色完整退出归档不同".into());
     }

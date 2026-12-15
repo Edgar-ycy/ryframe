@@ -225,45 +225,53 @@ fn observe_target(
         Selection::Direct { protected, .. } => *protected,
         _ => None,
     };
-    let observed = target_verify::published::observe_arm_history(
-        backend,
-        &initialized_path,
-        #[cfg(windows)]
-        protected
-            .map(|proof| proof.tree(backend, &workspace.join("target")))
-            .transpose()?,
-        |_, target| {
-            let prepared = document::read(&workspace.join("target/prepare.json"))?;
-            if prepared["request"] != registered["request"] {
-                return Err("arm 初始化请求不属于原目标登记".into());
-            }
-            let (side, review) = verify_selection(
+    let observed =
+        crate::recovery::timing::measure(crate::recovery::timing::Phase::Initialization, || {
+            target_verify::published::observe_arm_history(
                 backend,
-                &target,
-                &registered["request"],
-                &environment,
-                selection,
-            )?;
-            disjoint(source, &target["target"])?;
-            let (generation, state) = storage(
-                backend,
-                &registration,
-                &registered["storage_run"],
-                &target,
-                live,
-            )?;
-            #[cfg(windows)]
-            match protected {
-                Some(held) => held.checkpoint(backend, &target, bridges)?,
-                None => verify_maintenance(backend, &target, bridges)?,
-            }
-            #[cfg(not(windows))]
-            verify_maintenance(backend, &target, bridges)?;
-            common::bound_file(backend, &registered["request"], "arm 原目标请求")?;
-            common::bound_file(backend, &environment, "arm 目标环境")?;
-            Ok((generation, state, side, review))
-        },
-    );
+                &initialized_path,
+                #[cfg(windows)]
+                protected
+                    .map(|proof| proof.tree(backend, &workspace.join("target")))
+                    .transpose()?,
+                |_, target| {
+                    let prepared = document::read(&workspace.join("target/prepare.json"))?;
+                    if prepared["request"] != registered["request"] {
+                        return Err("arm 初始化请求不属于原目标登记".into());
+                    }
+                    let (side, review) = verify_selection(
+                        backend,
+                        &target,
+                        &registered["request"],
+                        &environment,
+                        selection,
+                    )?;
+                    disjoint(source, &target["target"])?;
+                    let (generation, state) = crate::recovery::timing::measure(
+                        crate::recovery::timing::Phase::Storage,
+                        || {
+                            storage(
+                                backend,
+                                &registration,
+                                &registered["storage_run"],
+                                &target,
+                                live,
+                            )
+                        },
+                    )?;
+                    #[cfg(windows)]
+                    match protected {
+                        Some(held) => held.checkpoint(backend, &target, bridges)?,
+                        None => verify_maintenance(backend, &target, bridges)?,
+                    }
+                    #[cfg(not(windows))]
+                    verify_maintenance(backend, &target, bridges)?;
+                    common::bound_file(backend, &registered["request"], "arm 原目标请求")?;
+                    common::bound_file(backend, &environment, "arm 目标环境")?;
+                    Ok((generation, state, side, review))
+                },
+            )
+        });
     let checked = guard.check();
     let (generation, state, side, review) = match (observed, checked) {
         (Ok(value), Ok(())) => value,

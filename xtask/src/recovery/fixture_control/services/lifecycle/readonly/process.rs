@@ -26,10 +26,12 @@ pub(in crate::recovery) fn paired_arguments(
 }
 
 pub(crate) fn require(identity: &Value) -> Result<()> {
-    if common::process_identity(pid(identity)?)?.as_ref() != Some(identity) {
-        return Err("登记进程已退出或内核创建身份变化".into());
-    }
-    Ok(())
+    crate::recovery::timing::measure(crate::recovery::timing::Phase::Identity, || {
+        if common::process_identity(pid(identity)?)?.as_ref() != Some(identity) {
+            return Err("登记进程已退出或内核创建身份变化".into());
+        }
+        Ok(())
+    })
 }
 
 pub(crate) fn listener(identity: &Value, url: &str) -> Result<()> {
@@ -92,7 +94,9 @@ fn observe_listener(
     }
     let pid = pid(identity)?;
     require(identity)?;
-    platform_listener(pid, address, port, mode)
+    crate::recovery::timing::measure(crate::recovery::timing::Phase::Port, || {
+        platform_listener(pid, address, port, mode)
+    })
 }
 
 fn pid(identity: &Value) -> Result<u32> {
@@ -149,8 +153,10 @@ pub(crate) fn require_loopback_peer(identity: &Value, stream: &std::net::TcpStre
 // 每次读取双栈表，不跨观察复用。无对端时保留同端口的所有监听，供调用方判断独占性。
 #[cfg(windows)]
 fn tcp_rows(port: u16, peer: Option<std::net::SocketAddr>) -> Result<Vec<(IpAddr, u32)>> {
-    let table = crate::process::windows_tcp::table()?;
-    select_rows(table, port, peer)
+    crate::recovery::timing::measure(crate::recovery::timing::Phase::Port, || {
+        let table = crate::process::windows_tcp::table()?;
+        select_rows(table, port, peer)
+    })
 }
 
 #[cfg(windows)]

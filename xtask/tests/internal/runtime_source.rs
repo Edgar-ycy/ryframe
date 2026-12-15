@@ -178,9 +178,18 @@ fn parses_runtime_control_and_receipt_operations_into_typed_requests() {
     let mut with_write = status.clone();
     with_write.push("--write".into());
     assert!(parse(with_write).is_err());
-    let RecoveryCommand::Runtime(RuntimeCommand::Status(_)) = parsed_recovery(status) else {
+    let RecoveryCommand::Runtime(RuntimeCommand::Status(_, false)) =
+        parsed_recovery(status.clone())
+    else {
         panic!("Status没有解析为原生只读请求")
     };
+    status.push("--timings".into());
+    assert!(matches!(
+        parsed_recovery(status.clone()),
+        RecoveryCommand::Runtime(RuntimeCommand::Status(_, true))
+    ));
+    status.push("--timings".into());
+    assert!(parse(status).is_err());
 
     let mut stop = fixture.runtime_prefix("stop");
     stop.extend(fixture.control_arguments());

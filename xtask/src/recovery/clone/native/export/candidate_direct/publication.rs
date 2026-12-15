@@ -295,7 +295,9 @@ pub(in crate::recovery) fn read_published_with_payloads(
     descriptor: &Value,
     held: Option<&HeldPayloads>,
 ) -> Result<Published> {
-    read_published_from(backend, descriptor, None, held)
+    crate::recovery::timing::measure(crate::recovery::timing::Phase::Export, || {
+        read_published_from(backend, descriptor, None, held)
+    })
 }
 
 pub(in crate::recovery) fn read_published_stopped(
