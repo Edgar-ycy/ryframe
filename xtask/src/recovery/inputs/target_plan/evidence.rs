@@ -65,20 +65,23 @@ impl<'a> Frame<'a> {
     ) -> Result<Self> {
         let mode = sources.map(|_| ());
         require_compatible_sources(reference, mode)?;
-        // 与独立 ARM 的 Recorded::read 一致，先拒绝越界和链接，再固定原件路径。
-        let canonical_arm = if super::super::reference::is_independent_b1(&reference.value) {
-            validate_local_test_path(arm, backend, LocalTestPathKind::ExistingFile)?;
-            Some(crate::recovery::fixture_control::portable_path(
-                &arm.canonicalize()?,
-            ))
-        } else {
-            None
-        };
-        let arm = canonical_arm.as_deref().unwrap_or(arm);
+        let independent = super::super::reference::is_independent_b1(&reference.value);
         let evidence = [backup, sources.value(), arm, fresh, product]
             .into_iter()
             .zip(names(mode))
-            .map(|(path, label)| document::read(path, backend, label))
+            .map(|(path, label)| {
+                if independent && label == "arm_input" {
+                    // 按五项原顺序读取。独立 ARM 先拒绝越界和链接，再绑定规范路径。
+                    validate_local_test_path(path, backend, LocalTestPathKind::ExistingFile)
+                        .map_err(|error| format!("{label}无效：{error}"))?;
+                    let canonical = path
+                        .canonicalize()
+                        .map_err(|error| format!("{label}规范路径读取失败：{error}"))?;
+                    let canonical = crate::recovery::fixture_control::portable_path(&canonical);
+                    return document::read(&canonical, backend, label);
+                }
+                document::read(path, backend, label)
+            })
             .collect::<Result<Vec<_>>>()?;
         Self::read(backend, reference, None, evidence, mode)
     }
