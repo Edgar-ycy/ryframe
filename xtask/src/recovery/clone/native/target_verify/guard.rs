@@ -158,13 +158,15 @@ impl BackupInputs {
 
     fn check(&self, resolve_file: fn(&Path, bool) -> Result<Identity>) -> Result<()> {
         self.root.check_identity()?;
-        for directory in &self.directories {
-            directory.check_identity()?;
-        }
-        // 父目录依原路径完整复核后，文件仍需重开实际路径并核对持有句柄及链接数量。
-        for file in &self.files {
-            file.check_identity_with(resolve_file)?;
-        }
+        // 大批量只读身份核验按原顺序收集错误。目录全部通过后才重开文件原路径。
+        crate::source_scan::ordered(
+            &self.directories,
+            self.directories.len() >= 64,
+            FrozenEntry::check_identity,
+        )?;
+        crate::source_scan::ordered(&self.files, self.files.len() >= 64, |file| {
+            file.check_identity_with(resolve_file)
+        })?;
         self.root.check_identity()
     }
 }

@@ -2,6 +2,31 @@ use super::{Inputs, digest, digest::held::HeldDigests, fs};
 use crate::Result;
 
 #[test]
+fn backup_batches_reject_late_identity_drift_before_or_after_directory_checks() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut directories = Vec::new();
+    let mut files = Vec::new();
+    for index in 0..65 {
+        let directory = root.path().join(index.to_string());
+        fs::create_dir(&directory)?;
+        let file = directory.join("input");
+        fs::write(&file, b"data")?;
+        directories.push(directory);
+        files.push(file);
+    }
+    let mut held = super::BackupInputs::open(root.path(), directories, files)?;
+    held.check_identities()?;
+    held.checkpoint()?;
+    held.directories[64].identity.inode ^= 1;
+    assert!(held.checkpoint().is_err());
+    held.directories[64].identity.inode ^= 1;
+    held.files[64].identity.links += 1;
+    assert!(held.checkpoint().is_err());
+    assert!(held.check_identities().is_err());
+    Ok(())
+}
+
+#[test]
 fn held_file_binds_exact_path_blocks_changes_and_rechecks_digest() -> Result<()> {
     let root = tempfile::tempdir()?;
     let file = root.path().join("input");
