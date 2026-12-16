@@ -488,5 +488,5 @@ fn validate_review(
 }
 
 #[cfg(test)]
-#[path = "continuation_run_tests.rs"]
+#[path = "../../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/interrupted/continuation_run.rs"]
 mod tests;

@@ -254,5 +254,5 @@ fn submit(
 }
 
 #[cfg(test)]
-#[path = "continuation_objects_tests.rs"]
+#[path = "../../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/interrupted/continuation_objects.rs"]
 mod tests;
