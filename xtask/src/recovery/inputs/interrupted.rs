@@ -67,20 +67,37 @@ pub(super) fn run(backend: &Path, request: &Path, output: &Path) -> Result<()> {
             .map_err(|_| "原控制器仍可能在线或终止证据发生变化".into())
     };
     check()?;
-    let observation = reference_workflow::observe_interrupted(backend, &input, &directory, &check)?;
+    reference_workflow::observe_interrupted(
+        backend,
+        &input,
+        &directory,
+        &check,
+        |observation, boundary| finish(backend, &input, &directory, &output, observation, boundary),
+    )
+}
+
+fn finish(
+    backend: &Path,
+    input: &document::Document,
+    directory: &Path,
+    output: &Path,
+    observation: &Value,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<()> {
+    let controller = &input.value["controller"];
     check()?;
     let inventory =
-        tree::snapshot(backend, &directory, false).map_err(|_| "无法核验中断观察产物")?;
+        tree::snapshot(backend, directory, false).map_err(|_| "无法核验中断观察产物")?;
     let evidence =
-        Inputs::open(tree::files(&directory, &inventory)?).map_err(|_| "无法持有中断观察产物")?;
+        Inputs::open(tree::files(directory, &inventory)?).map_err(|_| "无法持有中断观察产物")?;
     let files_sha256 = document::hash(&inventory)?;
     let report = json!({"kind":"interrupted-copy-observation","format_version":1,
-        "request":document::binding(&input),"controller":controller,
+        "request":document::binding(input),"controller":controller,
         "original_pid_absent":true,"structured_exit_receipt":false,"authoritative_exit":false,
         "remote_writes":0,"automatic_retry_permitted":false,"successor_authorized":false,
         "restore_qualified":false,"measurement_qualified":false,"copy_complete":false,
         "observation":observation,"files_sha256":files_sha256});
-    publish::publish_verified(&output, &report, || {
+    publish::publish_verified(output, &report, || {
         check()?;
         evidence.check()?;
         for name in ["first", "last"] {
@@ -90,7 +107,9 @@ pub(super) fn run(backend: &Path, request: &Path, output: &Path) -> Result<()> {
                 return Ok(false);
             }
         }
-        Ok(tree::snapshot(backend, &directory, false)? == inventory)
+        let unchanged = tree::snapshot(backend, directory, false)? == inventory;
+        check()?;
+        Ok(unchanged)
     })?;
     println!(
         "{}",
@@ -184,6 +203,58 @@ fn identity(controller: &Value) -> Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interrupted_publication_rechecks_originals_before_and_after_link() -> Result<()> {
+        let backend = tempfile::tempdir_in(crate::workspace::root_dir())?;
+        let root = backend.path().join(".local-tests");
+        let directory = root.join("observation");
+        let mut observation = json!({"observed":{}});
+        for name in ["first", "last"] {
+            let path = directory.join(name);
+            std::fs::create_dir_all(&path)?;
+            std::fs::write(path.join("proof.json"), b"{}")?;
+            observation["observed"][name]["files_sha256"] = json!(document::hash(
+                &tree::snapshot(backend.path(), &path, false)?
+            )?);
+        }
+        let request = root.join("request.json");
+        std::fs::write(&request, br#"{"controller":{}}"#)?;
+        let input = document::read(&request, backend.path(), "测试观察请求")?;
+        let output = root.join("report.json");
+        let checks = std::cell::Cell::new(0);
+        let result = finish(
+            backend.path(),
+            &input,
+            &directory,
+            &output,
+            &observation,
+            &|| {
+                checks.set(checks.get() + 1);
+                if checks.get() == 2 {
+                    return Err("原锁重现".into());
+                }
+                Ok(())
+            },
+        );
+        assert!(result.unwrap_err().to_string().contains("原锁重现"));
+        assert!(!output.try_exists()?);
+        let result = finish(
+            backend.path(),
+            &input,
+            &directory,
+            &output,
+            &observation,
+            &|| {
+                if output.try_exists()? {
+                    return Err("原件漂移".into());
+                }
+                Ok(())
+            },
+        );
+        assert!(result.unwrap_err().to_string().contains("原件漂移"));
+        assert!(output.is_file());
+        Ok(())
+    }
     #[test]
     fn terminal_binds_only_the_last_diagnostic() {
         let log = "任务失败：对象条件创建未确认：needs_reconciliation；发送后核验失败；现场检查点；运行登记检查；未分类错误；条件创建返回；创建响应待核验；检查 D:\\test\\a.json；禁止降级或自动重试；参考恢复后验也失败，保留现场；恢复失败后原登记或零进程状态复核也失败，保留现场\r\n";
