@@ -106,7 +106,16 @@ impl Window {
 
     fn finish_checked<T>(result: Result<T>, checked: Result<()>) -> Result<T> {
         #[cfg(windows)]
-        let checked = finish(checked, check_prepare_history());
+        let checked = {
+            // 已完成目标的投影不得跨越短锁或前后验边界。仅保留原件句柄，下一段重新绑定。
+            let end = with_set(|set| {
+                if set.track_directories {
+                    set.candidate = None;
+                }
+                Ok(())
+            });
+            finish(finish(checked, check_prepare_history()), end)
+        };
         finish(result, checked)
     }
 

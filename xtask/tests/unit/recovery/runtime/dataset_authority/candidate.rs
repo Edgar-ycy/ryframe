@@ -3,6 +3,72 @@ use crate::recovery::runtime::dataset_authority::reads::{Window, enable_restore_
 use serde_json::json;
 use std::fs;
 
+#[test]
+fn candidate_manifest_completed_window_preserves_full_reads_and_directory_failures() -> Result<()> {
+    let root = fixture()?;
+    let local = root.path().join(".local-tests");
+    let file = local.join("sources.json");
+    let original = document::read(&file, root.path(), "原始候选来源")?;
+    let descriptor = document::binding(&original);
+    {
+        let window = Window::begin()?;
+        super::super::directory(&local)?;
+        super::bind_completed(&original, &descriptor)?;
+        assert!(read(&file)?.is_none());
+        let checked = document::read(&file, root.path(), "窗口来源")?;
+        let mut changed = descriptor.clone();
+        changed["sha256"] = json!("0".repeat(64));
+        assert!(super::bind_completed(&checked, &changed).is_err());
+        assert!(read(&file)?.is_none());
+        super::bind_completed(&checked, &descriptor)?;
+        let held = read(&file)?.ok_or("已验来源未被保护")?;
+        assert_eq!(held.raw, original.raw);
+        assert_eq!(held.value, original.value);
+        assert!(fs::write(&file, b"{}").is_err());
+        window.finish(Ok(()))?;
+        assert!(read(&file)?.is_none());
+        super::bind_completed(&checked, &descriptor)?;
+        assert!(read(&file)?.is_some());
+        fs::write(local.join("unexpected"), b"drift")?;
+        let error = window
+            .finish::<()>(Err("原业务失败".into()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("原业务失败") && error.contains("目录成员漂移"),
+            "{error}"
+        );
+        assert!(read(&file)?.is_none());
+    }
+    fs::write(&file, b"{}")?;
+    let window = Window::begin()?;
+    assert!(read(&file)?.is_none());
+    let current = document::read(&file, root.path(), "更新后来源")?;
+    assert_eq!(current.value, json!({}));
+    super::bind_completed(&current, &document::binding(&current))?;
+    assert!(read(&file)?.is_none());
+    window.finish(Ok(()))
+}
+
+#[test]
+fn candidate_manifest_completed_mode_does_not_extend_direct_or_unbound_windows() -> Result<()> {
+    let root = fixture()?;
+    let path = root.path().join(".local-tests/sources.json");
+    for window in [Window::begin, Window::direct] {
+        let window = window()?;
+        let source = document::read(&path, root.path(), "来源")?;
+        bind(&source, &document::binding(&source))?;
+        assert!(read(&path)?.is_none());
+        window.finish(Ok(()))?;
+    }
+    let window = Window::direct()?;
+    let source = document::read(&path, root.path(), "来源")?;
+    enable_restore_digests()?;
+    super::bind_completed(&source, &document::binding(&source))?;
+    assert!(read(&path)?.is_none());
+    window.finish(Ok(()))
+}
+
 fn fixture() -> Result<tempfile::TempDir> {
     let directory = tempfile::tempdir()?;
     let raw = serde_json::to_vec(&json!({"candidate":"a".repeat(1024 * 1024)}))?;

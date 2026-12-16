@@ -48,6 +48,15 @@ pub(in crate::recovery) fn with_completed_target<T>(
 ) -> Result<T> {
     let frame = Frame::published(backend, reference, target.clone())?;
     let completed = CompletedIndependentRestore::read(backend, reference, target, backup)?;
+    #[cfg(windows)]
+    if let crate::cli::RestoreSources::Candidate(descriptor) =
+        crate::recovery::inputs::target_plan::source_binding(&target.value)?
+        && let [_, sources, _, _, _] = frame.evidence.as_slice()
+    {
+        crate::recovery::runtime::dataset_authority::reads::candidate::bind_completed(
+            sources, descriptor,
+        )?;
+    }
     let check_work = |selected: &Path, projected: &Value| completed.check_work(selected, projected);
     let (evidence, _) =
         independent::verify_owned(backend, &frame, &check_work, Default::default())?;

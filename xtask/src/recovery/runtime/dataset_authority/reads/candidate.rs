@@ -18,8 +18,17 @@ pub(super) struct Manifest {
 }
 
 pub(in crate::recovery) fn bind(document: &Document, descriptor: &Value) -> Result<()> {
+    bind_in_window(document, descriptor, false)
+}
+
+/// 仅限已完成恢复的只读核验。文件夹和 Git 来源仍在当前窗口首尾逐项验证。
+pub(in crate::recovery) fn bind_completed(document: &Document, descriptor: &Value) -> Result<()> {
+    bind_in_window(document, descriptor, true)
+}
+
+fn bind_in_window(document: &Document, descriptor: &Value, completed: bool) -> Result<()> {
     with_set(|set| {
-        if set.track_directories || !set.reuse {
+        if set.track_directories != completed || (!completed && !set.reuse) {
             return Ok(());
         }
         let path = &document.path;

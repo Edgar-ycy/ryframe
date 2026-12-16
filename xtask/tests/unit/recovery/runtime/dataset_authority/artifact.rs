@@ -20,6 +20,11 @@ fn artifact_retains_large_inputs_between_two_separate_owner_checks() -> Result<(
     let backend = portable_path(&root.path().canonicalize()?);
     fs::create_dir(backend.join(".local-tests"))?;
     let control = control_root(&backend)?;
+    let manifest = control.join("candidate.json");
+    fs::write(
+        &manifest,
+        serde_json::to_vec(&json!({"source":"z".repeat(1024*1024)}))?,
+    )?;
     let file = control.join("payload.bin");
     fs::write(&file, vec![7_u8; 1024 * 1024])?;
     let operation = Operation::Verify.describe(&"a".repeat(64), &"b".repeat(64), 1);
@@ -32,11 +37,16 @@ fn artifact_retains_large_inputs_between_two_separate_owner_checks() -> Result<(
             } else {
                 assert!(window.recorded_files().contains(&file));
             }
+            assert!(reads::candidate::read(&manifest)?.is_none());
+            let source = document::read(&manifest, &backend, "原候选清单")?;
+            reads::candidate::bind_completed(&source, &document::binding(&source))?;
+            assert!(reads::candidate::read(&manifest)?.is_some());
             let digest = reads::restore_digest(&file)?.ok_or("大文件未保护")?;
             reads::directory(&control)?;
             Owner::with(&control, &operation, |owner| {
                 window.finish_runtime_owner(owner, Ok(()))
             })?;
+            assert!(reads::candidate::read(&manifest)?.is_none());
             Ok((digest, first))
         })
     };
