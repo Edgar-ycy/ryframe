@@ -92,6 +92,85 @@ pub(in crate::recovery) fn execute(
     directory: &Path,
     authority: &dyn Fn() -> Result<()>,
 ) -> Result<Value> {
+    with_scope(
+        source,
+        signed,
+        directory,
+        authority,
+        |scope, controller, before, after, full| scope.run(controller, before, after, full),
+    )
+}
+
+pub(in crate::recovery) fn review(
+    source: &Source<'_>,
+    signed: &Value,
+    directory: &Path,
+    authority: &dyn Fn() -> Result<()>,
+    close: &Value,
+) -> Result<Value> {
+    with_scope(
+        source,
+        signed,
+        directory,
+        authority,
+        |scope, _, dirs, _, full| {
+            let ledger = Ledger::open(scope)?.ok_or("审阅要求已封口的两标记账本")?;
+            let guard = || {
+                (scope.dynamic)()?;
+                ledger.check(scope)
+            };
+            full()?;
+            guard()?;
+            let mut observed =
+                session::capture(scope.backend, dirs.0, dirs.1, scope.evidence, &guard)?;
+            guard()?;
+            scope.approved.compare(&observed.image)?;
+            let current = Image::open(scope.backend, dirs.0, observed.image.clone())?;
+            let verified = ledger.reconcile(scope, &current)?;
+            if !verified_close(&verified, close) || current.redis() != scope.approved.expected() {
+                return Err("本次测量实像与唯一两标记确认结果不一致".into());
+            }
+            let binding = &observed.image["binding"];
+            observed.summary["binding_sha256"] = json!(hash(binding)?);
+            observed.summary["redis_state"] = json!("registered_markers");
+            observed.summary["marker_write_authorized"] = json!(false);
+            let original = json!({"registration":close["runtime_registration"],"target_plan":close["target_plan"]});
+            let value = receipt(&original, binding, &observed.summary, &observed.image)?;
+            full()?;
+            current.finish(scope.backend)?;
+            guard()?;
+            Ok(value)
+        },
+    )
+}
+
+fn verified_close(verified: &Value, close: &Value) -> bool {
+    let operation = &close["operation"];
+    close["status"] == "confirmed"
+        && operation["status"] == "confirmed"
+        && operation["remote_writes"] == 1
+        && verified["remote_writes"] == 0
+        && verified["status"] == "observed_only"
+        && verified["original_status"] == "confirmed"
+        && verified["redis_state"] == "registered_markers"
+        && ["intent", "result"]
+            .into_iter()
+            .all(|name| verified[name].is_object() && verified[name] == operation[name])
+}
+
+fn with_scope(
+    source: &Source<'_>,
+    signed: &Value,
+    directory: &Path,
+    authority: &dyn Fn() -> Result<()>,
+    operation: impl FnOnce(
+        &Scope<'_>,
+        &Value,
+        (&Path, &Path),
+        (&Path, &Path),
+        &dyn Fn() -> Result<()>,
+    ) -> Result<Value>,
+) -> Result<Value> {
     authority()?;
     let Source { backend, run, .. } = *source;
     if source.plan["sha256"] != PLAN
@@ -156,7 +235,8 @@ pub(in crate::recovery) fn execute(
                     approved: &approved,
                     dynamic: &dynamic,
                 };
-                let result = scope.run(
+                let result = operation(
+                    &scope,
                     &lock.owner,
                     (directory, &mysql),
                     (&after, &after_mysql),

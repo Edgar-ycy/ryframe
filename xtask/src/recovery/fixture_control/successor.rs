@@ -27,7 +27,7 @@ mod expired_registry;
 pub(crate) mod measurement;
 #[cfg(windows)]
 #[path = "successor/measurement_restart.rs"]
-pub(super) mod measurement_restart;
+pub(in crate::recovery) mod measurement_restart;
 
 #[path = "successor/arm.rs"]
 pub(super) mod arm;

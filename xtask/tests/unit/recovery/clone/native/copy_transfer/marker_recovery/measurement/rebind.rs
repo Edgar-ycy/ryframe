@@ -1,6 +1,30 @@
 use super::evidence::equivalent;
 use super::*;
 
+#[test]
+fn read_only_review_requires_confirmed_pair_on_the_same_ledger() {
+    let close = json!({"status":"confirmed","operation":{"status":"confirmed","remote_writes":1,
+        "intent":{"sha256":"before"},"result":{"sha256":"after"}}});
+    let observed = json!({"status":"observed_only","original_status":"confirmed","remote_writes":0,
+        "redis_state":"registered_markers","intent":close["operation"]["intent"],"result":close["operation"]["result"]});
+    assert!(verified_close(&observed, &close));
+    for key in [
+        "status",
+        "original_status",
+        "remote_writes",
+        "redis_state",
+        "intent",
+        "result",
+    ] {
+        let mut changed = observed.clone();
+        changed[key] = Value::Null;
+        assert!(!verified_close(&changed, &close));
+    }
+    let mut unknown = close.clone();
+    unknown["operation"]["status"] = json!("unknown");
+    assert!(!verified_close(&observed, &unknown));
+}
+
 fn request() -> Value {
     json!({"target":{"scope_id":"b1-measure"},"reset":{"sentinel_key":"ryframe:devex-fresh:b1-measure:sentinel","sentinel_value":"devex-fresh:original"}})
 }

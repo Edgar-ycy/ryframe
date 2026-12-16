@@ -5,6 +5,9 @@ use super::{
 };
 use crate::recovery::clone::native::target_verify::guard::BackupInputs;
 
+#[path = "interrupted_authority/review.rs"]
+pub(super) mod review;
+
 pub(super) fn run(
     backend: &Path,
     approval_path: &Path,

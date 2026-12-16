@@ -297,6 +297,92 @@ pub(in crate::recovery::fixture_control) fn rebind(
     )
 }
 
+pub(in crate::recovery) fn review_current(
+    backend: &Path,
+    close: &Value,
+    directory: &Path,
+) -> Result<Value> {
+    let root = git_root(backend, "测量审阅协调根")?;
+    if root != portable_path(&backend.canonicalize()?) {
+        return Err("测量审阅必须从原协调根运行".into());
+    }
+    let path = |key: &str| -> Result<PathBuf> {
+        Ok(document::binding_shape(&close[key], "原测量签收")?.path)
+    };
+    let state = path("state")?;
+    let options = FixtureSuccessorMeasurementObserve {
+        run_dir: state.parent().ok_or("原状态缺少服务目录")?.to_owned(),
+        report: path("report")?,
+        plan: path("target_plan")?,
+        state,
+        output: directory.to_owned(),
+    };
+    let selected = Selected::load(&root, &options)?;
+    let observation = path("observation")?;
+    let signed = measurement_rebind::signed_observation(&options.report, &observation)?;
+    let original = json!({"registration":binding(&selected.registration),"target_plan":binding(&selected.plan)});
+    let control = portable_path(&root.join(".local-tests").canonicalize()?);
+    let source = MeasurementSource {
+        backend: &root,
+        run: &selected.run,
+        plan: &original["target_plan"],
+        report: &binding(&selected.report),
+        state: &binding(&selected.state),
+    };
+    let file = options
+        .report
+        .with_file_name("r2-postrestart-markers-r1.json");
+    let held = Inputs::open([file.clone()])?;
+    let canonical = document::read(&file, &root, "测量标记签收")?;
+    let spec = canonical.path.with_added_extension("observations");
+    if close != &canonical.value
+        || canonical.raw != document::canonical_bytes(close)?
+        || close["status"] != "confirmed"
+        || close["remote_writes"] != 1
+        || close["observation"] != signed
+        || close["report"] != *source.report
+        || close["state"] != *source.state
+        || close["target_plan"] != *source.plan
+        || close["runtime_registration"] != original["registration"]
+        || directory.parent() != options.report.parent()
+    {
+        return Err("审阅未绑定原测量标记签收、登记和原始计划".into());
+    }
+    let verify = || {
+        held.check()?;
+        canonical.assert_unchanged()?;
+        selected.verify(&root)
+    };
+    let check_markers = || {
+        measurement_rebind::verify_publication(
+            &root,
+            &selected.run,
+            &signed,
+            &spec,
+            &close["operation"],
+        )
+    };
+    let value = with_observation_owner(&control, &original, verify, |checkpoint| {
+        check_markers()?;
+        let value = measurement_rebind::review(
+            &source,
+            &signed,
+            directory,
+            &|| {
+                if checkpoint()? != original {
+                    return Err("测量审阅的运行登记漂移".into());
+                }
+                verify()
+            },
+            close,
+        )?;
+        check_markers()?;
+        Ok(value)
+    })?;
+    verify()?;
+    Ok(value)
+}
+
 #[cfg(test)]
 #[path = "../../../../tests/unit/recovery/fixture_control/successor/measurement_restart.rs"]
 mod tests;
