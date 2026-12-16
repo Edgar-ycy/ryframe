@@ -51,7 +51,11 @@ pub(in crate::recovery::fixture_control) fn run(
         options.mode,
     )? {
         let window = Window::direct()?;
-        return window.finish(run_direct(backend, options, &successor));
+        return window.finish(
+            crate::recovery::fixture_control::services::lifecycle::readonly::with_retired_window(
+                || run_direct(backend, options, &successor),
+            ),
+        );
     }
     let first = observe(backend, options)?;
     if let Some(output) = output {

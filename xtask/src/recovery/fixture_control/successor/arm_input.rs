@@ -73,11 +73,16 @@ pub(in crate::recovery::fixture_control) fn run(
     let directory = new_directory(backend, &options.run_dir)?;
     let bound = Bound::read(backend, &options.request, None)?;
     source_history::require_ready(&bound)?;
-    let initial = bound.observe(
-        false,
-        #[cfg(windows)]
-        None,
-    )?;
+    let initial =
+        crate::recovery::fixture_control::services::lifecycle::readonly::with_retired_window(
+            || {
+                bound.observe(
+                    false,
+                    #[cfg(windows)]
+                    None,
+                )
+            },
+        )?;
     let storage = registered_target(
         backend,
         &initial.target.registration,
@@ -433,26 +438,29 @@ impl Registration {
             &initial.target.registration,
             &initial.target.generation,
         )?;
-        let result = (|| {
-            let check = || {
-                local()?;
-                storage.check()?;
-                if bound.observe(
-                    true,
-                    #[cfg(windows)]
-                    None,
-                )? != *initial
-                {
-                    return Err("独立 B1 ARM 取得目标锁后的观察与原登记不同".into());
-                }
-                local()?;
-                storage.check()
-            };
-            check()?;
-            let (_, owner) =
-                owner_observation(&self.directory)?.ok_or("独立 B1 ARM 缺少本地控制锁")?;
-            self.publish(bound, initial, manifest, &owner, &check)
-        })();
+        let result =
+            crate::recovery::fixture_control::services::lifecycle::readonly::with_retired_window(
+                || {
+                    let check = || {
+                        local()?;
+                        storage.check()?;
+                        if bound.observe(
+                            true,
+                            #[cfg(windows)]
+                            None,
+                        )? != *initial
+                        {
+                            return Err("独立 B1 ARM 取得目标锁后的观察与原登记不同".into());
+                        }
+                        local()?;
+                        storage.check()
+                    };
+                    check()?;
+                    let (_, owner) =
+                        owner_observation(&self.directory)?.ok_or("独立 B1 ARM 缺少本地控制锁")?;
+                    self.publish(bound, initial, manifest, &owner, &check)
+                },
+            );
         storage.finish(result)
     }
 

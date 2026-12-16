@@ -15,6 +15,23 @@ pub(crate) mod process;
 #[path = "readonly/tree.rs"]
 mod tree;
 
+#[cfg(windows)]
+#[path = "readonly/retired.rs"]
+mod retired;
+
+pub(in crate::recovery::fixture_control) fn with_retired_window<T>(
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    #[cfg(windows)]
+    {
+        retired::within(operation)
+    }
+    #[cfg(not(windows))]
+    {
+        operation()
+    }
+}
+
 const FIXTURE_MEMBERS: &[&str] = &["rustfs", "api", "worker"];
 
 #[cfg(windows)]
@@ -118,11 +135,21 @@ impl RetiredMembers {
         if self.completion != common::binding(path)? || self.stopped != *value {
             return Err("进程身份核验跨越原已关闭成员收据".into());
         }
-        for member in document::array(&value["members"], "原导出退出进程")? {
-            common::validate_process_identity(member)?;
-            (self.observe)(member)?;
+        let observe = || {
+            for member in document::array(&value["members"], "原导出退出进程")? {
+                common::validate_process_identity(member)?;
+                (self.observe)(member)?;
+            }
+            (self.observe)(&value["monitor"])
+        };
+        #[cfg(windows)]
+        {
+            retired::verify(path, &self.completion, value, observe)
         }
-        (self.observe)(&value["monitor"])
+        #[cfg(not(windows))]
+        {
+            observe()
+        }
     }
 }
 
