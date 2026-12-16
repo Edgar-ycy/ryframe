@@ -30,8 +30,15 @@ pub(super) const LINUX_REDIS_TOOLS: &[&str] = &["wsl", "native_tool", "redis_pyt
 
 #[path = "review/reconciled.rs"]
 pub(crate) mod reconciled;
+#[path = "review/successor.rs"]
+pub(crate) mod successor;
+#[path = "review/successor_origin.rs"]
+mod successor_origin;
 
 pub(super) fn run(command: &FixtureReviewCommand, backend: &Path) -> Result<()> {
+    if let FixtureReviewCommand::CandidateSuccessor(options) = command {
+        return print_json(&successor::publish(backend, options)?);
+    }
     if let FixtureReviewCommand::AfterReconcile(options) = command {
         return print_json(&reconciled::publish(backend, options)?);
     }
@@ -60,6 +67,7 @@ pub(super) fn run(command: &FixtureReviewCommand, backend: &Path) -> Result<()> 
              --frontend-port <端口> --rustfs-api-port <端口> \
              --rustfs-console-port <端口> --redis-port <端口> --output <新文件> --write\n\
              cargo xtask check recovery fixture review candidate <与 review 相同的选项>\n\
+             cargo xtask check recovery fixture review candidate-successor --original-review <原审阅> --failed-output <原外部复制失败收据> --measurement-review <测量审阅> --id <ID> --candidate-root <新目录> --api-port <端口> --worker-port <端口> --frontend-port <端口> --output <新文件> --write\n\
              cargo xtask check recovery fixture review measurement <与 review 相同的选项> --mysql-port <端口> --mysql-server-uuid <UUID> --secrets-dir <独立秘密集目录>\n\
              cargo xtask check recovery fixture review after-reconcile --workspace <原已收尾目录> \
              --execution-source <新发布收据> --future-root <新目录> --output <新文件> --write"

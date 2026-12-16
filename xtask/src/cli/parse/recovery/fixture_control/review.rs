@@ -1,7 +1,7 @@
 use crate::{
     cli::{
-        CliError, FixtureReconciledReview, FixtureReviewCommand, FixtureReviewOptions,
-        MeasurementDatabase,
+        CliError, FixtureCandidateSuccessor, FixtureReconciledReview, FixtureReviewCommand,
+        FixtureReviewOptions, MeasurementDatabase,
     },
     local_test_path::LocalTestPathKind,
 };
@@ -25,6 +25,11 @@ const OPTIONS: &[&str] = &[
 pub(super) fn parse(args: &[String]) -> Result<FixtureReviewCommand, CliError> {
     if matches!(args, [help] if matches!(help.as_str(), "--help" | "-h")) {
         return Ok(FixtureReviewCommand::Help);
+    }
+    if let Some((first, rest)) = args.split_first()
+        && first == "candidate-successor"
+    {
+        return candidate_successor(rest);
     }
     if let Some((first, rest)) = args.split_first()
         && first == "after-reconcile"
@@ -163,4 +168,48 @@ fn review_id(value: &str) -> Result<String, CliError> {
             "--id 必须以小写字母或数字开头，仅含小写字母、数字或连字符，长度 3 至 32",
         ))
     }
+}
+
+fn candidate_successor(args: &[String]) -> Result<FixtureReviewCommand, CliError> {
+    if matches!(args, [help] if matches!(help.as_str(), "--help" | "-h")) {
+        return Ok(FixtureReviewCommand::Help);
+    }
+    let options = ParsedOptions::parse(
+        args,
+        &[
+            "--original-review",
+            "--failed-output",
+            "--measurement-review",
+            "--id",
+            "--candidate-root",
+            "--api-port",
+            "--worker-port",
+            "--frontend-port",
+            "--output",
+        ],
+    )?;
+    require_write(&options, "review candidate-successor")?;
+    let ports = [
+        port(&options, "--api-port")?,
+        port(&options, "--worker-port")?,
+        port(&options, "--frontend-port")?,
+    ];
+    if std::collections::BTreeSet::from(ports).len() != ports.len() {
+        return Err(CliError::new("后继 API、Worker 和前端端口不得重复"));
+    }
+    Ok(FixtureReviewCommand::CandidateSuccessor(
+        FixtureCandidateSuccessor {
+            original_review: options.path("--original-review", LocalTestPathKind::ExistingFile)?,
+            failed_output: options.path("--failed-output", LocalTestPathKind::ExistingFile)?,
+            measurement_review: options
+                .path("--measurement-review", LocalTestPathKind::ExistingFile)?,
+            id: review_id(options.require("--id")?)?,
+            candidate_root: new_directory(
+                options.require("--candidate-root")?,
+                "--candidate-root",
+            )?,
+            ports,
+            output: output_file(options.require("--output")?, "--output")?,
+        },
+    ))
 }

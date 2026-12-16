@@ -13,7 +13,7 @@ use super::request::KEYS;
 use crate::{Result, recovery::clone::native::cache::windows_tool};
 
 #[path = "candidate_review.rs"]
-mod candidate;
+pub(in crate::recovery) mod candidate;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -28,6 +28,9 @@ impl Kind {
         "review-only-b1-runtime-measurement-with-readonly-preflight";
 
     pub(crate) fn read(review: &Value) -> Result<Self> {
+        if review.get("successor").is_some() {
+            return Err("后继审阅不能作为首代审阅或执行入口".into());
+        }
         match review["kind"].as_str() {
             Some("review-only-perf-resource-plan-with-readonly-preflight") => Ok(Self::Comparison),
             Some(Self::CANDIDATE) if review["format_version"].as_u64() == Some(1) => {
