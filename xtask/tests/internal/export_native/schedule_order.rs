@@ -280,9 +280,19 @@ fn context(fixture: &Fixture) -> Context {
     fs::create_dir(&directory).unwrap();
     let request_file = directory.join("source-request.json");
     let build = directory.join("backend-build.json");
+    let mut request = native::json::read(&fixture.local.join("source-request.json")).unwrap();
+    let source = json!({
+        "snapshot":{"head":"a".repeat(40),"clean":true,"files":[],"patch_sha256":sha(b"")},
+        "worktree_fingerprint":request["worktree_fingerprint"],
+    });
+    let inventory = native::source::validate_inventory(&json!({
+        "source":source,"files":[{"path":"Cargo.toml","sha256":sha(b"fixture")}],
+        "guard":{"head":source["snapshot"]["head"],"index_sha256":sha(b"index"),"modes_sha256":sha(b"modes")}
+    })).unwrap();
+    let sources = native::source::backend_domains(&inventory).unwrap();
     write_json(
         &build,
-        &json!({"sources":{"full":{"source":{"snapshot":{"head":"a".repeat(40)}}}}}),
+        &json!({"format_version":2,"kind":"restore-backend-build","sources":sources,"build":{},"artifacts":{}}),
     );
     let maintenance = directory.join("maintenance.json");
     for tool in ["migrate", "tenant-data"] {
@@ -290,14 +300,11 @@ fn context(fixture: &Fixture) -> Context {
     }
     write_json(
         &maintenance,
-        &json!({"artifacts":{
+        &json!({"source":source,"artifacts":{
             "migrate":{"executable":directory.join("migrate")},
             "tenant-data":{"executable":directory.join("tenant-data")}
         }}),
     );
-    let mut request: Value =
-        serde_json::from_slice(&fs::read(fixture.local.join("source-request.json")).unwrap())
-            .unwrap();
     request["backend_build"] = binding(&build);
     request["maintenance_build"] = binding(&maintenance);
     write_json(&request_file, &request);
@@ -541,4 +548,79 @@ fn source_export_rejects_changed_schedule_before_final_inventory() {
         ]
     );
     assert_no_publication(&output);
+}
+
+fn check_rebound_proof(
+    name: &str,
+    pointer: &str,
+    replacement: Value,
+    reason: &str,
+) -> crate::Result<()> {
+    let fixture = Fixture::new();
+    let context = context(&fixture);
+    let script = Script::new(&context, system_rows(), false);
+    let request = &context.request;
+    let read = |entry: &Value| native::json::read(Path::new(entry["path"].as_str().unwrap()));
+    let maintenance = read(&request["maintenance_build"])?;
+    let generation = json!({
+        "source":maintenance["source"]["snapshot"],
+        "worktree_fingerprint":request["worktree_fingerprint"],
+        "request_sha256":native::digest::plan_hash(request)?,
+        "maintenance":maintenance,"runtime":read(&request["runtime"])?,
+        "processes":{"api":read(&request["processes"]["api"])?["identity"],
+            "worker":read(&request["processes"]["worker"])?["identity"]}
+    });
+    let original =
+        capture::capture_data(&context, &script, &|| Ok(generation.clone()), &|| Ok(()))?;
+    let baseline = native::export::frozen::verify(&fixture.backend, &original)?;
+    assert_eq!(baseline.generation, generation);
+    drop(baseline);
+
+    // 重新登记证据和外层导出，故障必须由前后语义不一致触发。
+    let output = context.output();
+    let path = output.join("export.json");
+    let mut export = native::json::read(&path)?;
+    let file = format!("{name}.json");
+    let evidence = output.join(&file);
+    let mut value = native::json::read(&evidence)?;
+    let field = value
+        .pointer_mut(pointer)
+        .expect("原始证明必须含待修改字段");
+    assert_ne!(*field, replacement);
+    *field = replacement;
+    write_json(&evidence, &value);
+    let updated = binding(&evidence);
+    let entry = &mut export["evidence"][name];
+    assert_ne!(entry["sha256"], updated["sha256"]);
+    entry["bytes"] = updated["bytes"].clone();
+    entry["sha256"] = updated["sha256"].clone();
+    native::export::bound_relative(&output, entry, &file)?;
+    write_json(&path, &export);
+    let rebound = binding(&path);
+    assert_ne!(rebound["sha256"], original["sha256"]);
+    let Err(error) = native::export::frozen::verify(&fixture.backend, &rebound) else {
+        panic!("已重绑的 {name} 不得覆盖前像");
+    };
+    assert_eq!(error.to_string(), reason);
+    Ok(())
+}
+
+#[test]
+fn frozen_export_rejects_rebound_generation_head() -> crate::Result<()> {
+    check_rebound_proof(
+        "generation-after",
+        "/source/head",
+        json!("f".repeat(40)),
+        "源前后代次、构建来源或实际 catalog 不一致",
+    )
+}
+
+#[test]
+fn frozen_export_rejects_rebound_inventory_table_digest() -> crate::Result<()> {
+    check_rebound_proof(
+        "inventory-after",
+        "/databases/0/tables/0/sha256",
+        json!("e".repeat(64)),
+        "源前后完整逻辑清单或 schema 不一致",
+    )
 }
