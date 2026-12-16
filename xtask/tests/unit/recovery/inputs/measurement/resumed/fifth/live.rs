@@ -98,6 +98,33 @@ fn measurement_monitor_limits_digest_reuse_to_the_signed_file_and_observation() 
     for file in [&coordinator, &program, &library] {
         assert!(fs::write(file, b"changed").is_err());
     }
+    let projection = (json!({"review":{"sha256":"original"}}), service().1);
+    monitor.verify_projection(&projection, || Ok(projection.clone()))?;
+    for first in [true, false] {
+        let mut drift = projection.clone();
+        if first {
+            drift.0["review"]["sha256"] = json!("private-value");
+        } else {
+            drift.1["requests"]["redis"]["configuration"]["sha256"] = json!("private-value");
+        }
+        let error = monitor
+            .verify_projection(&projection, || Ok(drift))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(if first {
+            "服务上下文"
+        } else {
+            "服务登记"
+        }));
+        assert!(!error.contains("private-value"));
+    }
+    assert!(
+        monitor
+            .verify_projection(&projection, || Err("projection failure".into()))
+            .unwrap_err()
+            .to_string()
+            .contains("projection failure")
+    );
     let original = common::binding(&other)?;
     let read = || -> Result<()> {
         assert_eq!(common::binding(&path)?, descriptor);

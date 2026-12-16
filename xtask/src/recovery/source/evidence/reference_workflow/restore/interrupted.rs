@@ -369,9 +369,22 @@ impl ObservationState<'_> {
                 #[cfg(windows)]
                 let archive = self.measurement.map(|m| m.archive);
                 #[cfg(windows)]
-                let monitor = self
-                    .measurement
-                    .map(|m| m.generation.measurement_monitor(backend))
+                let boundary = || {
+                    source.check()?;
+                    check_work()?;
+                    snapshot.checkpoint()?;
+                    target.checkpoint()
+                };
+                #[cfg(windows)]
+                let monitor = generation
+                    .map(|current| {
+                        boundary()?;
+                        let held = current.measurement_monitor(backend)?;
+                        if let Err(error) = boundary() {
+                            return held.finish(Err(error), current.live(backend));
+                        }
+                        Ok((current, held))
+                    })
                     .transpose()?;
                 let check = || {
                     #[cfg(windows)]
@@ -381,11 +394,8 @@ impl ObservationState<'_> {
                         archive.checkpoint()?;
                     }
                     #[cfg(windows)]
-                    if let Some(generation) = generation {
-                        match &monitor {
-                            Some(original) => original.observe(|| generation.live(backend))?,
-                            None => generation.live(backend)?,
-                        }
+                    if let Some((current, held)) = &monitor {
+                        held.observe(|| current.live(backend))?;
                     }
                     check_work()?;
                     snapshot.checkpoint()?;
@@ -406,9 +416,9 @@ impl ObservationState<'_> {
                 }
                 let result = combine(result, check());
                 #[cfg(windows)]
-                if let (Some(original), Some(m)) = (&monitor, self.measurement) {
+                if let Some((current, held)) = &monitor {
                     // 离开线程摘要作用域后完整重读，即使采集或末次守卫失败也要终检。
-                    return original.finish(result, m.generation.live(backend));
+                    return held.finish(result, current.live(backend));
                 }
                 result
             })();

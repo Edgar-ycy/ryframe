@@ -63,7 +63,7 @@ impl Service {
     }
 }
 
-// 仅在已完成续传后的观察内保护事故首代监督器、第五代 Redis 监督器和程序包。
+// 仅在第五代续传或后续采集的原三锁窗口内保护两份监督器与 Redis 程序包。
 // 服务目录、所有收据、端口、配置和活体仍由完整的 live 路径逐次核验。
 #[cfg(windows)]
 pub(in crate::recovery) struct Monitor(std::sync::Arc<Inputs>);
@@ -115,6 +115,23 @@ impl Monitor {
         Ok(Self(std::sync::Arc::new(inputs)))
     }
 
+    fn verify_projection(
+        &self,
+        original: &(Value, Value),
+        read: impl FnOnce() -> Result<(Value, Value)>,
+    ) -> Result<()> {
+        self.observe(|| {
+            let current = read()?;
+            if original.0 != current.0 {
+                return Err("第五代持有前后服务上下文不一致".into());
+            }
+            if original.1 != current.1 {
+                return Err("第五代持有前后服务登记不一致".into());
+            }
+            Ok(())
+        })
+    }
+
     pub(in crate::recovery) fn observe(&self, live: impl FnOnce() -> Result<()>) -> Result<()> {
         self.0.check_identities()?;
         use crate::recovery::runtime::dataset_authority::reads;
@@ -135,7 +152,7 @@ impl Monitor {
 #[cfg(windows)]
 impl Approved {
     pub(in crate::recovery) fn measurement_monitor(&self, backend: &Path) -> Result<Monitor> {
-        self.live(backend)?;
+        let original = self.projection(backend)?;
         let (_, incident) = document::bound_file(
             backend,
             &self.fifth().post_binding()["incident"],
@@ -157,21 +174,30 @@ impl Approved {
             &launch.value,
             runtime,
         )?;
-        request.assert_unchanged()?;
-        launch.assert_unchanged()?;
-        incident.assert_unchanged()?;
-        self.checkpoint()?;
+        let verified = monitor.verify_projection(&original, || {
+            request.assert_unchanged()?;
+            launch.assert_unchanged()?;
+            incident.assert_unchanged()?;
+            self.projection(backend)
+        });
+        if let Err(error) = verified {
+            return monitor.finish(Err(error), self.live(backend));
+        }
         Ok(monitor)
     }
 
     /// 调用方在原三锁内使用。此处不取得锁、推进账本或发布写入证明。
     pub(in crate::recovery) fn live(&self, backend: &Path) -> Result<()> {
-        self.checkpoint()?;
-        let observed = self.observe_fifth(backend);
-        finish(observed, self.checkpoint())
+        self.projection(backend).map(drop)
     }
 
-    fn observe_fifth(&self, backend: &Path) -> Result<()> {
+    fn projection(&self, backend: &Path) -> Result<(Value, Value)> {
+        self.checkpoint()?;
+        let observed = self.observe_fifth(backend);
+        super::super::super::finish(observed, self.checkpoint())
+    }
+
+    fn observe_fifth(&self, backend: &Path) -> Result<(Value, Value)> {
         if backend != self.service.backend.as_path() {
             return Err("第五代服务核验必须使用原批准目录".into());
         }
@@ -201,7 +227,8 @@ impl Approved {
             &json!({"value":context,"running":null}),
         )
         .map(|_| ());
-        finish(observed, guard)
+        finish(observed, guard)?;
+        Ok((context, services))
     }
 }
 
