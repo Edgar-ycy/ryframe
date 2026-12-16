@@ -506,3 +506,6 @@ pub(crate) fn active(
             .collect(),
     ))
 }
+
+#[cfg(windows)]
+pub(super) mod single_group;
