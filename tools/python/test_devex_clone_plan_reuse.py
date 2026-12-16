@@ -68,30 +68,46 @@ class PlanReuseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "不属于"):
             clone.reuse_plan(self.backend, str(self.path), second)
 
-    def test_plan_and_input_changes_after_verification_are_rejected(self):
+    def test_reuse_rejects_plan_input_catalog_evidence_and_payload_changes(self):
         token = self.issue()
+        baseline = clone.reuse_plan(self.backend, str(self.path), token)
         for path in (self.path, self.backend / ".local-tests/input.json"):
             with self.subTest(file=path.name):
                 original = path.read_bytes()
-                path.write_bytes(original + b" ")
                 try:
+                    path.write_bytes(original + b" ")
                     with self.assertRaisesRegex(ValueError, "完整输入文件变化"):
                         clone.reuse_plan(self.backend, str(self.path), token)
                 finally:
                     path.write_bytes(original)
+        self.assertEqual(clone.reuse_plan(self.backend, str(self.path), token), baseline)
 
-    def test_all_catalog_inputs_change_including_unsupported_generated_tables(self):
-        token = self.issue()
         for relative in clone.CATALOG_INPUTS:
             with self.subTest(path=relative):
                 path = self.backend / relative
                 original = path.read_bytes()
-                path.write_bytes(original + b"\n// changed\n")
                 try:
+                    path.write_bytes(original + b"\n// changed\n")
                     with self.assertRaisesRegex(ValueError, "源码策略"):
                         clone.reuse_plan(self.backend, str(self.path), token)
                 finally:
                     path.write_bytes(original)
+        self.assertEqual(clone.reuse_plan(self.backend, str(self.path), token), baseline)
+
+        files = [*self.case.fixture.value["evidence"].values(),
+                 *[item["artifact"] for item in self.case.fixture.value["databases"]],
+                 self.case.fixture.value["objects"][-1]["entries"][0]["artifact"]]
+        for binding in files:
+            path = self.case.fixture.root / binding["file"]
+            with self.subTest(file=path.name):
+                original = path.read_bytes()
+                try:
+                    path.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+                    with self.assertRaisesRegex(ValueError, "变化"):
+                        clone.reuse_plan(self.backend, str(self.path), token)
+                finally:
+                    path.write_bytes(original)
+        self.assertEqual(clone.reuse_plan(self.backend, str(self.path), token), baseline)
 
     def test_tool_source_content_and_file_set_are_bound_without_rewriting_real_tools(self):
         # 使用额外隔离目录模拟当前加载模型位置，不改实际候选或主源码。
@@ -114,21 +130,6 @@ class PlanReuseTests(unittest.TestCase):
             module.unlink()
             with self.assertRaises((ValueError, OSError)):
                 clone.reuse_plan(self.backend, str(self.path), token)
-
-    def test_full_evidence_and_payload_hashes_are_checked_at_reuse(self):
-        token = self.issue()
-        files = [*self.case.fixture.value["evidence"].values(),
-                 *[item["artifact"] for item in self.case.fixture.value["databases"]],
-                 self.case.fixture.value["objects"][-1]["entries"][0]["artifact"]]
-        for binding in files:
-            path = self.case.fixture.root / binding["file"]
-            original = path.read_bytes()
-            path.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
-            try:
-                with self.subTest(file=path.name), self.assertRaisesRegex(ValueError, "变化"):
-                    clone.reuse_plan(self.backend, str(self.path), token)
-            finally:
-                path.write_bytes(original)
 
     def test_payload_mutation_after_constructor_and_immediately_before_write_prevents_put(self):
         token = self.issue()
