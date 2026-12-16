@@ -52,6 +52,51 @@ fn binds_original_stop_and_rejects_resealed_substitutions() -> Result<()> {
 }
 
 #[test]
+fn successor_file_rejects_digest_replacement_extra_links_and_noncanonical_bytes() -> Result<()> {
+    use std::fs;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let local = root.join(".local-tests");
+    fs::create_dir(&local)?;
+    let path = local.join("relation.json");
+    let mut value = project(
+        "next",
+        &json!({}),
+        &json!({}),
+        &json!({}),
+        &json!({}),
+        &json!({}),
+        &json!({}),
+    )?;
+    let canonical = receipt_io::canonical_bytes(&value)?;
+    fs::write(&path, &canonical)?;
+    let descriptor = common::binding(&path)?;
+    assert_eq!(sealed(root, &descriptor)?.value, value);
+    // 文件级检查通过也不得代替原关系、STOP、配置和碰撞投影。
+    assert!(read(root, &descriptor).is_err());
+    for (field, wrong) in [
+        ("path", json!(local.join("missing"))),
+        ("bytes", json!(1)),
+        ("sha256", json!("0".repeat(64))),
+    ] {
+        let mut altered = descriptor.clone();
+        altered[field] = wrong;
+        assert!(sealed(root, &altered).is_err(), "{field}");
+    }
+    fs::write(&path, serde_json::to_vec(&value)?)?;
+    assert!(sealed(root, &common::binding(&path)?).is_err());
+    value["id"] = json!("other");
+    fs::write(&path, receipt_io::canonical_bytes(&value)?)?;
+    assert!(sealed(root, &descriptor).is_err());
+    assert!(sealed(root, &common::binding(&path)?).is_err());
+    fs::write(&path, &canonical)?;
+    fs::hard_link(&path, local.join("extra"))?;
+    assert!(sealed(root, &descriptor).is_err());
+    assert_eq!(fs::read(path)?, canonical);
+    Ok(())
+}
+
+#[test]
 fn protects_previous_seed_candidate_and_measurement_resources() -> Result<()> {
     let empty = json!({"scopes":[],"databases":[],"redis":[],"objects":[],"paths":[],"sockets":[]});
     let mut original = json!({"seed":empty,"candidate":empty});

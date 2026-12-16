@@ -44,17 +44,53 @@ pub(super) fn relationship(
         )?,
     };
     Ok(if successor {
-        let hash = required(values, "--environment-sha256")?;
-        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(CliError::new("后继配置收据须提供 64 位十六进制文件摘要"));
-        }
+        let hash = file_hash(required(values, "--environment-sha256")?)?;
         SourceCommand::CandidateSuccessorRelationship(
             options,
             read("--original-relationship", "旧候选关系")?,
-            hash.to_ascii_lowercase(),
+            hash,
         )
     } else {
         SourceCommand::CandidateRelationship(options)
+    })
+}
+
+fn file_hash(hash: &str) -> Result<String, CliError> {
+    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(CliError::new("须提供 64 位十六进制文件摘要"));
+    }
+    Ok(hash.to_ascii_lowercase())
+}
+
+pub(super) fn verify_relationship(
+    values: &BTreeMap<&str, &str>,
+) -> Result<SourceCommand, CliError> {
+    ensure_only(
+        values,
+        &["--receipt", "--relationship-bytes", "--relationship-sha256"],
+        "candidate-successor-relationship-verify",
+    )?;
+    let path = required(values, "--receipt")?;
+    if !std::path::Path::new(path).is_absolute() {
+        return Err(CliError::new("后继关系必须指定签收原件的绝对路径"));
+    }
+    let receipt = local_path(
+        path,
+        &root_dir(),
+        LocalTestPathKind::ExistingFile,
+        "后继关系",
+    )?;
+    let raw = required(values, "--relationship-bytes")?;
+    let bytes = raw
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0 && n.to_string() == raw)
+        .ok_or_else(|| CliError::new("后继关系文件字节数必须是规范正整数"))?;
+    let sha256 = file_hash(required(values, "--relationship-sha256")?)?;
+    Ok(SourceCommand::CandidateSuccessorRelationshipVerify {
+        receipt,
+        bytes,
+        sha256,
     })
 }
 
