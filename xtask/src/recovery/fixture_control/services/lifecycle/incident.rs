@@ -110,6 +110,8 @@ pub(in crate::recovery::fixture_control::services) fn verify_mixed_historical(
 #[path = "incident/mixed.rs"]
 mod mixed;
 #[cfg(windows)]
+pub(in crate::recovery) use mixed::require_retired;
+#[cfg(windows)]
 #[path = "incident/windows.rs"]
 mod windows;
 

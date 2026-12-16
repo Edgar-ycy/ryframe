@@ -1,4 +1,4 @@
-//! 复核已完成成员回收的 RustFS 和同一启动期内失联的 Windows Redis。
+//! 按各自独立的签收条件核对同一启动期内 RustFS 和 Windows Redis 的不同终态。
 use super::*;
 use crate::recovery::{
     clone::native::{cache::host_control, lifecycle::manifest, resources::common},
@@ -6,6 +6,10 @@ use crate::recovery::{
     source::evidence::{host_boot_proof, verify_host_boot_proof},
 };
 use std::collections::BTreeSet;
+
+#[path = "p16_job.rs"]
+mod p16_job;
+pub(in crate::recovery) use p16_job::require_retired;
 
 const BOOT_DRIFT_TICKS: u64 = 60 * 10_000_000;
 
@@ -31,6 +35,11 @@ pub(super) fn observe(
         return Ok(None);
     }
     let member_status = read_status(&context.backend, &members, 4 * 1024 * 1024)?;
+    if p16_job::applies(&services["tree"], &member_status)
+        && read_status(&context.backend, &failure, 64 * 1024)?["cleanup_completed"] == true
+    {
+        return p16_job::observe(runtime, context, services, previous);
+    }
     if member_status["status"] != "stopped"
         || !member_status["error_type"].is_null()
         || read_status(&context.backend, &failure, 64 * 1024)?["cleanup_completed"] != false
@@ -117,7 +126,11 @@ pub(super) fn verify_historical(
     let backend = crate::workspace::root_dir();
     let paths = Origins::new(&backend, run, rustfs, redis)?;
     let evidence = &observation["evidence"];
-    let original = paths.capture(&evidence["host_boot"])?;
+    let original = if evidence["variant"] == p16_job::VARIANT {
+        p16_job::historical(&paths, &evidence["host_boot"])?
+    } else {
+        paths.capture(&evidence["host_boot"])?
+    };
     verify_snapshot(registered, observation, original)
 }
 
