@@ -325,14 +325,21 @@ class TransferTests(unittest.TestCase):
                 self.engine()
         self.assertEqual(self.writes(), [])
 
-    def test_unknown_names_and_source_object_key_cannot_expand_plan(self):
-        with self.open():
+    def test_unknown_database_source_key_and_existing_target_are_rejected_without_writes(self):
+        target = ("uploads", "clone-target/system/file.txt")
+        original = b"data", {"ContentType": "text/plain", "Metadata": {}}
+        self.runner.objects[target] = copy.deepcopy(original)
+        with self.assertRaisesRegex(ValueError, "禁止接管或重放"), self.open():
             engine = self.engine()
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "数据库不在完整离线计划中"):
                 engine.apply_database("not-in-plan")
-            with self.assertRaises(ValueError):
+            self.assertEqual(self.writes(), [])
+            with self.assertRaisesRegex(ValueError, "对象不在完整离线计划中"):
                 engine.apply_object("uploads", "clone-source/system/file.txt")
+            self.assertEqual(self.writes(), [])
+            engine.apply_object(*target)
         self.assertEqual(self.writes(), [])
+        self.assertEqual(self.runner.objects[target], original)
 
     def test_post_image_or_preserved_owner_change_is_unknown_and_blocks_next_write(self):
         def damage(key):
@@ -344,12 +351,6 @@ class TransferTests(unittest.TestCase):
             engine.apply_database("shared-control")
         self.assertEqual(len(self.writes()), 1)
         self.assertEqual(next(iter(self.ledger.snapshot()["steps"].values()))["phase"], "unknown")
-
-    def test_preexisting_object_is_not_adopted_or_overwritten(self):
-        self.runner.objects["uploads", "clone-target/system/file.txt"] = b"data", {"ContentType": "text/plain", "Metadata": {}}
-        with self.assertRaises(ValueError), self.open():
-            self.engine().apply_object("uploads", "clone-target/system/file.txt")
-        self.assertEqual(self.writes(), [])
 
     def test_metadata_difference_fails_confirmation_without_erasing_fields(self):
         def damage():
