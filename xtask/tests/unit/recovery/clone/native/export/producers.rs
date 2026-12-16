@@ -1,23 +1,53 @@
 use super::*;
+use crate::recovery_ports::{release, reserve};
 
 #[test]
 fn runtime_stop_proof_accepts_ready_path_only_after_both_ports_are_released() {
-    let api = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let worker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let api_url = format!("http://{}", api.local_addr().unwrap());
-    let worker_url = format!("http://{}/readyz", worker.local_addr().unwrap());
-    assert!(common::require_closed_runtime_ports(&api_url, &worker_url).is_err());
-    drop(api);
-    assert!(common::require_closed_runtime_ports(&api_url, &worker_url).is_err());
-    drop(worker);
+    let api = reserve();
+    let worker = reserve();
+    let api_port = api.local_addr().unwrap().port();
+    let worker_port = worker.local_addr().unwrap().port();
+    let api_url = format!("http://127.0.0.1:{api_port}");
+    let worker_url = format!("http://127.0.0.1:{worker_port}/readyz");
+    let rejection = |api: &str, worker: &str| {
+        common::require_closed_runtime_ports(api, worker)
+            .unwrap_err()
+            .to_string()
+    };
+    let error = rejection(&api_url, &worker_url);
+    assert!(
+        error.contains(&format!("资源端口 {api_port} 仍被占用")),
+        "{error}"
+    );
+    release(api);
+    let error = rejection(&api_url, &worker_url);
+    assert!(
+        error.contains(&format!("资源端口 {worker_port} 仍被占用")),
+        "{error}"
+    );
+    release(worker);
+    // 上一轮先试绑 API 再拒绝 Worker。只确认前一轮监听已释放，不重试核验。
+    #[cfg(target_os = "linux")]
+    crate::recovery_ports::wait_for_release(api_port);
     common::require_closed_runtime_ports(&api_url, &worker_url).unwrap();
     let api_ready = format!("{api_url}/readyz");
-    assert!(common::require_closed_runtime_ports(&api_ready, &worker_url).is_err());
+    assert_eq!(rejection(&api_ready, &worker_url), "资源端点端口无效");
+    let invalid_worker = |url: &str| {
+        #[cfg(target_os = "linux")]
+        crate::recovery_ports::wait_for_release(api_port);
+        rejection(&api_url, url)
+    };
     let worker_host_name = worker_url.replace("127.0.0.1", "localhost");
-    assert!(common::require_closed_runtime_ports(&api_url, &worker_host_name).is_err());
+    assert_eq!(
+        invalid_worker(&worker_host_name),
+        "资源端点必须为本机 HTTP 根地址"
+    );
     for suffix in ["/readyz?token=hidden", "/other", ""] {
         let invalid = worker_url.replace("/readyz", suffix);
-        assert!(common::require_closed_runtime_ports(&api_url, &invalid).is_err());
+        assert_eq!(
+            invalid_worker(&invalid),
+            "Worker 就绪地址必须以 /readyz 结尾"
+        );
     }
 }
 

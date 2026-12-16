@@ -1,7 +1,6 @@
 use std::{
     collections::BTreeMap,
     fs,
-    net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
@@ -20,6 +19,7 @@ use crate::{
             storage::{self, model as storage_model},
         },
     },
+    recovery_ports::{release, reserve},
     workspace,
 };
 
@@ -313,11 +313,16 @@ fn storage_failure_identity_and_unknown_write_receipts_fail_closed() {
 #[test]
 fn port_digest_and_link_failures_are_explicit() {
     let fixture = Fixture::new("policy");
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let listener = reserve();
     let port = listener.local_addr().unwrap().port();
-    assert!(common::require_closed_port(&format!("http://127.0.0.1:{port}")).is_err());
-    drop(listener);
-    common::require_closed_port(&format!("http://127.0.0.1:{port}")).unwrap();
+    let url = format!("http://127.0.0.1:{port}");
+    let error = common::require_closed_port(&url).unwrap_err().to_string();
+    assert!(
+        error.contains(&format!("资源端口 {port} 仍被占用")),
+        "{error}"
+    );
+    release(listener);
+    common::require_closed_port(&url).unwrap();
 
     let path = fixture.file("bound.json", br#"{"value":1}"#);
     let binding = common::binding(&path).unwrap();
@@ -635,9 +640,9 @@ fn storage_fixture(fixture: &Fixture) -> (PathBuf, Value, Value) {
 }
 
 fn free_url() -> String {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let listener = reserve();
     let port = listener.local_addr().unwrap().port();
-    drop(listener);
+    release(listener);
     format!("http://127.0.0.1:{port}")
 }
 

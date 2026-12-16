@@ -1,6 +1,7 @@
 use super::*;
+use crate::recovery_ports::{release, reserve};
 use serde_json::json;
-use std::{fs, net::TcpListener, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 struct Fixture {
     backend: PathBuf,
@@ -145,8 +146,8 @@ fn pid_reuse_requires_strictly_newer_creation_and_inspection_errors_fail_closed(
 
 #[test]
 fn quiet_checks_both_actual_ports_lineage_and_no_external_writes() {
-    let api = TcpListener::bind("127.0.0.1:0").unwrap();
-    let worker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let api = reserve();
+    let worker = reserve();
     let api_port = api.local_addr().unwrap().port();
     let worker_port = worker.local_addr().unwrap().port();
     let fixture = Fixture::new();
@@ -156,26 +157,32 @@ fn quiet_checks_both_actual_ports_lineage_and_no_external_writes() {
         error.contains(&format!("资源端口 {api_port} 仍被占用")),
         "{error}"
     );
-    drop(api);
+    release(api);
     let error = quiet(&fixture.backend, &input).unwrap_err().to_string();
     assert!(
         error.contains(&format!("资源端口 {worker_port} 仍被占用")),
         "{error}"
     );
-    drop(worker);
+    release(worker);
     let history = fixture.directory.path().join("history.json");
     let before = fs::read(&history).unwrap();
+    // 第二轮 quiet 已成功试绑 API，后续观察前确认该监听也已释放。
+    #[cfg(target_os = "linux")]
+    crate::recovery_ports::wait_for_release(api_port);
     quiet(&fixture.backend, &input).unwrap();
     assert_eq!(before, fs::read(&history).unwrap());
     fs::write(history, b"{\"events\":[\"started\"]}").unwrap();
-    assert!(quiet(&fixture.backend, &input).is_err());
+    assert_eq!(
+        quiet(&fixture.backend, &input).unwrap_err().to_string(),
+        "生产者谱系文件与登记摘要不一致"
+    );
 }
 
 #[test]
 fn quiet_rejects_runtime_binding_and_living_producer() {
-    let api = TcpListener::bind("127.0.0.1:0").unwrap();
+    let api = reserve();
     let port = api.local_addr().unwrap().port();
-    drop(api);
+    release(api);
     let fixture = Fixture::new();
     let mut input = fixture.source(port, port);
     let own = common::process_identity(std::process::id())
@@ -201,5 +208,8 @@ fn quiet_rejects_runtime_binding_and_living_producer() {
         b"{\"worker_ready_url\":\"http://127.0.0.1:1\"}",
     )
     .unwrap();
-    assert!(quiet(&fixture.backend, &input).is_err());
+    assert_eq!(
+        quiet(&fixture.backend, &input).unwrap_err().to_string(),
+        "生产者运行绑定与登记摘要不一致"
+    );
 }
