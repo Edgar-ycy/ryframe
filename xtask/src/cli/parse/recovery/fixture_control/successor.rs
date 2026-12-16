@@ -31,6 +31,35 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureSuccessorCommand, CliError
         "arm-input" => arm_input(values),
         "close-expired" => close_expired(values),
         "measurement-observe" => measurement_observe(values),
+        "dual-reconcile" => {
+            let options = ParsedOptions::parse(values, &["--run-dir"])?;
+            Ok(FixtureSuccessorCommand::DualReconcile {
+                run_dir: options.path("--run-dir", LocalTestPathKind::ExistingDirectory)?,
+                write: options.write,
+            })
+        }
+        "dual-restart" => {
+            let options = ParsedOptions::parse(
+                values,
+                &[
+                    "--run-dir",
+                    "--registration",
+                    "--request",
+                    "--terminal-sha256",
+                ],
+            )?;
+            require_write(&options, "successor dual-restart")?;
+            let evidence = options.require("--terminal-sha256")?;
+            if evidence.len() != 64 || !evidence.bytes().all(|v| v.is_ascii_hexdigit()) {
+                return Err(CliError::new("需要双服务只读核验的完整 SHA-256"));
+            }
+            Ok(FixtureSuccessorCommand::DualRestart {
+                run_dir: options.path("--run-dir", LocalTestPathKind::ExistingDirectory)?,
+                registration: input(&options, "--registration")?,
+                request: input(&options, "--request")?,
+                evidence: evidence.to_ascii_lowercase(),
+            })
+        }
         "dual-terminal" => {
             let options = ParsedOptions::parse(values, &["--run-dir", "--registration"])?;
             reject_write(&options, "successor dual-terminal")?;
@@ -273,6 +302,50 @@ fn input(options: &ParsedOptions, name: &str) -> Result<std::path::PathBuf, CliE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dual_successor_cli_needs_exact_terminal_and_write_switch() {
+        let directory = crate::workspace::root_dir();
+        let local = directory.join(".local-tests");
+        std::fs::create_dir_all(&local).unwrap();
+        let fixture = tempfile::tempdir_in(local).unwrap();
+        let work = fixture.path().join("service-run");
+        std::fs::create_dir(&work).unwrap();
+        let input = fixture.path().join("registration.json");
+        std::fs::write(&input, b"{}").unwrap();
+        let args = [
+            "dual-restart",
+            "--run-dir",
+            work.to_str().unwrap(),
+            "--registration",
+            input.to_str().unwrap(),
+            "--request",
+            input.to_str().unwrap(),
+            "--terminal-sha256",
+            &"b".repeat(64),
+            "--write",
+        ]
+        .map(str::to_owned);
+        let valid = parse(&args).unwrap();
+        assert!(valid.writes());
+        assert_eq!(valid.operation(), "dual-restart");
+        let mut reconcile = vec![
+            "dual-reconcile".to_owned(),
+            args[1].clone(),
+            args[2].clone(),
+        ];
+        assert!(!parse(&reconcile).unwrap().writes());
+        reconcile.push("--write".to_owned());
+        assert!(parse(&reconcile).unwrap().writes());
+        reconcile.push("--write".to_owned());
+        assert!(parse(&reconcile).is_err());
+        assert!(parse(&args[..9]).is_err());
+        for hash in ["b".repeat(63), "z".repeat(64), "0".repeat(65)] {
+            let mut bad = args.clone();
+            bad[8] = hash;
+            assert!(parse(&bad).is_err());
+        }
+    }
 
     #[test]
     fn dual_terminal_cli_accepts_only_existing_original_inputs_without_write() {

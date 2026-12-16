@@ -50,7 +50,7 @@ pub(in crate::recovery) fn inspect(
     held.finish(result)
 }
 
-fn registration_binding(backend: &Path, run: &Path, file: &Path) -> Result<Value> {
+pub(super) fn registration_binding(backend: &Path, run: &Path, file: &Path) -> Result<Value> {
     let workspace = file.parent().ok_or("原登记没有父目录")?;
     // load 只读严格重建登记、原环境和存储状态，不调用 execute 或创建运行锁。
     Registration::load(backend, workspace)?;
@@ -182,7 +182,7 @@ fn require_original(request: &Value) -> Result<()> {
     Ok(())
 }
 
-fn originals(backend: &Path, run: &Path, original: &Value) -> Result<BTreeSet<PathBuf>> {
+pub(super) fn originals(backend: &Path, run: &Path, original: &Value) -> Result<BTreeSet<PathBuf>> {
     let root = run.join("candidate-source-export");
     let rustfs = &root.join("rustfs-successor/rustfs");
     let redis = &root.join("redis-successor/redis");

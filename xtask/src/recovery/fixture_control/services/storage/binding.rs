@@ -7,6 +7,8 @@ use crate::recovery::clone::native::{
 };
 use std::{fs, path::PathBuf};
 
+#[path = "dual_successor.rs"]
+pub(super) mod dual_successor;
 #[path = "export_successor.rs"]
 pub(super) mod export_successor;
 
@@ -22,7 +24,8 @@ fn authority(input: &Start<'_>, request_path: &Path) -> Result<Authority> {
         manifest::bound_file(input.backend, input.manifest, "RustFS 服务清单", true)?;
     let run = manifest_path.parent().ok_or("服务清单无父目录")?;
     let service = document::read(&manifest_path)?;
-    let successor = service["kind"] == export_successor::KIND;
+    let dual = service["kind"] == dual_successor::KIND;
+    let successor = service["kind"] == export_successor::KIND || dual;
     check(
         service["kind"] == "reference-fixture-service-run" || successor,
         "RustFS 必须属于正式服务账本",
@@ -84,14 +87,25 @@ fn authority(input: &Start<'_>, request_path: &Path) -> Result<Authority> {
                 && request_path == run.join("rustfs/request.json"),
             "导出后继只允许 Windows 固定子账本与请求目录",
         )?;
-        paths.extend(export_successor::originals(
-            input.backend,
-            run,
-            &service,
-            attempt,
-            input.request,
-        )?);
-        paths.push(export_successor::locked(run, &owner)?);
+        if dual {
+            paths.extend(dual_successor::originals(
+                input.backend,
+                run,
+                &service,
+                attempt,
+                input.request,
+            )?);
+            paths.push(dual_successor::locked(run, &owner)?);
+        } else {
+            paths.extend(export_successor::originals(
+                input.backend,
+                run,
+                &service,
+                attempt,
+                input.request,
+            )?);
+            paths.push(export_successor::locked(run, &owner)?);
+        }
     }
     Ok(Authority {
         paths,
@@ -270,8 +284,14 @@ pub(super) fn current_owner(actor: &actor::Actor) -> Result<()> {
         bound == actor.owner_binding && controller["owner"] == owner,
         "RustFS 运行锁或控制器 owner 变化",
     )?;
-    if document::read(&manifest_path)?["kind"] == export_successor::KIND {
-        export_successor::locked(run, &owner)?;
+    match document::read(&manifest_path)?["kind"].as_str() {
+        Some(export_successor::KIND) => {
+            export_successor::locked(run, &owner)?;
+        }
+        Some(dual_successor::KIND) => {
+            dual_successor::locked(run, &owner)?;
+        }
+        _ => {}
     }
     let pid = u32::try_from(owner["identity"]["pid"].as_u64().ok_or("owner PID 无效")?)?;
     check(

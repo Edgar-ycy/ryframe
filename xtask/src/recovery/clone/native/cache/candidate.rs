@@ -5,6 +5,7 @@ use crate::Result;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
+pub(in crate::recovery) mod dual;
 pub(super) mod inventory;
 pub(in crate::recovery) mod successor;
 
