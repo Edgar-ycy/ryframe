@@ -43,6 +43,45 @@ pub(super) fn parse(args: &[String]) -> Result<RecoveryInputsCommand, CliError> 
     if matches!(operation.as_str(), "--help" | "-h") && values.is_empty() {
         return Ok(RecoveryInputsCommand::Help);
     }
+    if operation == "continue-interrupted-copy" {
+        if matches!(values, [help] if matches!(help.as_str(), "--help" | "-h")) {
+            return Ok(RecoveryInputsCommand::Help);
+        }
+        let [
+            authorization,
+            approval,
+            digest,
+            sha256,
+            target,
+            output,
+            write,
+        ] = values
+        else {
+            return Err(CliError::new(
+                "接续需要 --approval <文件> --approval-sha256 <摘要> --output <新文件> --write",
+            ));
+        };
+        if authorization != "--approval"
+            || digest != "--approval-sha256"
+            || target != "--output"
+            || write != "--write"
+            || !valid_value(approval)
+            || !valid_value(output)
+            || sha256.len() != 64
+            || !sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            return Err(CliError::new(
+                "接续仅接受已授权原文件、精确小写摘要和唯一新输出",
+            ));
+        }
+        return Ok(RecoveryInputsCommand::ContinueInterruptedCopy {
+            approval: input(&mut Some(PathBuf::from(approval)), "--approval")?,
+            approval_sha256: sha256.clone(),
+            output: output_path(PathBuf::from(output))?,
+        });
+    }
     if operation == "observe-interrupted-copy" {
         if matches!(values, [help] if matches!(help.as_str(), "--help" | "-h")) {
             return Ok(RecoveryInputsCommand::Help);

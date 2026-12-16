@@ -17,6 +17,26 @@ use crate::{
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+#[path = "interrupted_authority.rs"]
+mod authority;
+
+pub(super) fn continue_authorized(
+    backend: &Path,
+    approval: &Path,
+    sha256: &str,
+    output: &Path,
+) -> Result<()> {
+    #[cfg(windows)]
+    return authority::run(backend, approval, sha256, output);
+
+    #[cfg(not(windows))]
+    {
+        let _ = (backend, approval, sha256, output);
+        Err("对象接续仅支持原 Windows 本机".into())
+    }
+}
+
 pub(super) fn run(backend: &Path, request: &Path, output: &Path) -> Result<()> {
     if !cfg!(windows) {
         return Err("中断复制观察仅支持原 Windows 本机".into());
