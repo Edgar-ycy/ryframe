@@ -35,6 +35,47 @@ impl Metadata {
     }
 }
 
+// 仅与同一完整导出树共存。根外原请求仍由 SavedObjectInputs 逐次读取。
+#[cfg(windows)]
+pub(super) struct HeldEvidence {
+    bindings: Value,
+    pub(super) evidence: super::Evidence,
+}
+
+#[cfg(windows)]
+impl HeldEvidence {
+    fn open(root: &Path, export: &Value, proofs: &Value) -> Result<Self> {
+        let evidence = super::Evidence::load(root, export)?;
+        let held = Self {
+            bindings: export["evidence"].clone(),
+            evidence,
+        };
+        held.check(root, export, proofs)?;
+        Ok(held)
+    }
+
+    fn check(&self, root: &Path, export: &Value, proofs: &Value) -> Result<()> {
+        if export["evidence"] != self.bindings {
+            return Err("持有期间原导出九项证明映射变化".into());
+        }
+        for &name in super::EVIDENCE {
+            // safe_file 每次核对路径和链接，并把原路径登记到本次读取窗口。
+            let path = digest::safe_file(root, &format!("{name}.json"))?;
+            let key = crate::recovery::clone::native::lifecycle::manifest::path_text(
+                &path,
+                "原始证明路径",
+            )?;
+            let entry = &self.bindings[name];
+            if proofs.get(&key)
+                != Some(&serde_json::json!({"bytes":entry["bytes"],"sha256":entry["sha256"]}))
+            {
+                return Err("持有导出证明与完整原件清单不同".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(crate) struct HeldPayloads {
     #[cfg(windows)]
     backend: PathBuf,
@@ -55,7 +96,7 @@ pub(crate) struct HeldPayloads {
     #[cfg(windows)]
     inventory: Value,
     #[cfg(windows)]
-    frozen: Option<super::FrozenExport>,
+    frozen: Option<(super::FrozenExport, HeldEvidence)>,
     runtime: Option<HeldRuntime>,
     #[cfg(not(windows))]
     impossible: std::convert::Infallible,
@@ -154,6 +195,9 @@ impl HeldPayloads {
                 return Err("持有的原始证明集合与完整导出复核不同".into());
             }
         }
+        let evidence = hold_proofs
+            .then(|| HeldEvidence::open(&inputs.root, &inputs.export, full.proof_files.value()))
+            .transpose()?;
         let held = Self {
             backend: backend.to_path_buf(),
             descriptor: descriptor.clone(),
@@ -164,7 +208,7 @@ impl HeldPayloads {
             tools,
             request: full.request.clone(),
             inventory: full.inventory.clone(),
-            frozen: hold_proofs.then_some(full),
+            frozen: evidence.map(|proof| (full, proof)),
             runtime: None,
         };
         held.check_tree()?;
@@ -207,7 +251,7 @@ impl HeldPayloads {
     }
 
     #[cfg(windows)]
-    pub(super) fn frozen(&self) -> Option<&super::FrozenExport> {
+    pub(super) fn frozen(&self) -> Option<&(super::FrozenExport, HeldEvidence)> {
         self.frozen.as_ref()
     }
 
@@ -221,7 +265,8 @@ impl HeldPayloads {
         #[cfg(windows)]
         {
             self.check_tree()?;
-            if self.frozen.is_some() {
+            if let Some((original, held)) = &self.frozen {
+                held.check(&inputs.root, &inputs.export, original.proof_files.value())?;
                 let source = &inputs.request["source"];
                 let public =
                     crate::recovery::clone::native::s3::app_configuration::public_configuration(
@@ -301,7 +346,7 @@ impl HeldPayloads {
         {
             let before = self.check_tree();
             let full = super::verify(&self.backend, &self.descriptor).and_then(|full| {
-                if let Some(original) = &self.frozen
+                if let Some((original, _)) = &self.frozen
                     && (full.proof_files.value() != original.proof_files.value()
                         || full.captures != original.captures
                         || full.generation != original.generation)
@@ -412,6 +457,56 @@ mod tests {
         assert!(held.checkpoint().is_err());
         paths.insert(request.with_extension("other"));
         assert!(proof_paths(&root, &request, &paths).is_err());
+    }
+
+    #[test]
+    fn windows_held_export_binds_all_local_evidence_and_rejects_drift() -> Result<()> {
+        use crate::recovery::clone::native::lifecycle::manifest::path_text;
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let mut export = json!({"evidence":{}});
+        let mut proofs = json!({});
+        let mut files = Vec::new();
+        for &name in super::super::EVIDENCE {
+            let filename = format!("{name}.json");
+            let path = root.join(&filename);
+            fs::write(&path, serde_json::to_vec(&json!({"name":name}))?)?;
+            let actual = digest::file(&path)?;
+            proofs[path_text(&path, "测试证明")?] =
+                json!({"bytes":actual.bytes,"sha256":actual.sha256});
+            export["evidence"][name] =
+                json!({"file":filename,"bytes":actual.bytes,"sha256":actual.sha256});
+            files.push(path);
+        }
+        let tree = HeldSourceTree::open(&root, files, &[])?;
+        let held = HeldEvidence::open(&root, &export, &proofs)?;
+        tree.checkpoint()?;
+        held.check(&root, &export, &proofs)?;
+        assert_eq!(
+            held.evidence.values,
+            super::super::Evidence::load(&root, &export)?.values
+        );
+        let original = root.join("schema-after.json");
+        assert!(fs::rename(&original, root.join("other.json")).is_err());
+        assert!(fs::write(&original, b"{}").is_err());
+        let mut swapped = export.clone();
+        swapped["evidence"]["schema-after"]["file"] = json!("schema-before.json");
+        assert!(held.check(&root, &swapped, &proofs).is_err());
+        let key = path_text(&original, "测试证明")?;
+        for field in ["bytes", "sha256"] {
+            let mut changed = proofs.clone();
+            changed[&key][field] = Value::Null;
+            assert!(HeldEvidence::open(&root, &export, &changed).is_err());
+        }
+        let mut missing = proofs;
+        missing.as_object_mut().unwrap().remove(&key);
+        assert!(held.check(&root, &export, &missing).is_err());
+        tree.checkpoint()?;
+        drop(tree);
+        // 释放后替换同一路径，完整读回必须重新核对原字节。
+        fs::write(original, b"{}")?;
+        assert!(super::super::Evidence::load(&root, &export).is_err());
+        Ok(())
     }
 
     #[test]
