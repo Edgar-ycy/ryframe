@@ -56,11 +56,6 @@ use logging::{configure_output, process_log_active};
 mod redirect;
 #[allow(unused_imports)]
 pub(crate) use redirect::run_owned_with_env_redirected;
-#[path = "process/python.rs"]
-mod python;
-use python::configure_environment;
-#[allow(unused_imports)]
-pub(crate) use python::{python_arguments, python_environment};
 
 type StepObserver = fn(String, f64, bool);
 static STEP_OBSERVER: OnceLock<StepObserver> = OnceLock::new();
@@ -140,14 +135,16 @@ pub(crate) fn run_with_stdio(
     let logged = process_log_active();
     let command_executable = resolved_executable(&root_dir(), executable)?;
     let command_label = command_executable.to_string_lossy();
-    let args = python_arguments(executable, args);
     if !logged {
         println!("→ {command_label} {}", args.join(" "));
     }
     let mut command = child_command(&command_executable);
     configure_cargo_cache(executable, &mut command);
-    command.args(&args);
-    configure_environment(&mut command, executable, environment, removed_environment);
+    command.args(args);
+    for name in removed_environment {
+        command.env_remove(name);
+    }
+    command.envs(environment.iter().copied());
     command.current_dir(dir).stdin(input);
     configure_output(&mut command)?;
     let status = command_status(command);
@@ -259,7 +256,6 @@ pub(crate) fn command_output_impl(
     let logged = process_log_active();
     let command_executable = resolved_executable(&root_dir(), executable)?;
     let command_label = command_executable.to_string_lossy();
-    let args = python_arguments(executable, args);
     if visible && !logged {
         println!("→ {command_label} {}", args.join(" "));
     }
@@ -267,9 +263,9 @@ pub(crate) fn command_output_impl(
     if configure_cache {
         configure_cargo_cache(executable, &mut command);
     }
-    configure_environment(&mut command, executable, environment, &[]);
     command
-        .args(&args)
+        .envs(environment.iter().copied())
+        .args(args)
         .current_dir(dir)
         .stdin(protocol_stdin(input)?)
         .stdout(Stdio::piped())
@@ -307,11 +303,12 @@ pub(crate) fn command_output_with_input_timeout(
     timeout: Duration,
 ) -> Result<Output> {
     let command_executable = resolved_executable(&root_dir(), executable)?;
-    let args = python_arguments(executable, args);
     let mut command = child_command(&command_executable);
     configure_cargo_cache(executable, &mut command);
-    configure_environment(&mut command, executable, environment, &[]);
-    command.args(&args).current_dir(dir);
+    command
+        .envs(environment.iter().copied())
+        .args(args)
+        .current_dir(dir);
     command.stdin(protocol_stdin(input)?);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     command_output_result_with_timeout(command, timeout).map_err(|error| {

@@ -10,9 +10,8 @@ use std::{
 };
 
 use super::process::{
-    ChildGroup, command_output, command_output_with_env, configure_pnpm_environment,
-    failure_exit_code, python_arguments, python_environment, resolved_executable, run, stop_child,
-    with_process_log,
+    ChildGroup, command_output, configure_pnpm_environment, failure_exit_code, resolved_executable,
+    run, stop_child, with_process_log,
 };
 
 /// 捕获长时私有阶段的输出，沿用进程树取消规则，不设置总运行期限。
@@ -586,64 +585,6 @@ fn owned_path_components_keep_unc_share_and_drive_boundaries_without_network_io(
     ] {
         assert!(strip_local_test_prefix(Path::new(value), Path::new(boundary)).is_none());
     }
-}
-
-#[test]
-fn python_runner_owns_utf8_arguments_and_environment() {
-    assert_eq!(
-        python_arguments(
-            "python",
-            &[
-                "-B",
-                "-W",
-                "error",
-                "-Xutf8=0",
-                "-X",
-                "UTF8=1",
-                "script.py",
-                "-X",
-                "utf8",
-            ],
-        ),
-        ["-X", "utf8", "-B", "-W", "error", "script.py", "-X", "utf8",]
-    );
-    assert_eq!(python_arguments("node", &["script.mjs"]), ["script.mjs"]);
-    assert_eq!(
-        python_environment(
-            "python",
-            &[
-                ("pythonutf8", "0"),
-                ("PythonIoEncoding", "ascii:strict"),
-                ("RYFRAME_INPUT", "kept"),
-            ],
-        ),
-        [
-            ("RYFRAME_INPUT", "kept"),
-            ("PYTHONUTF8", "1"),
-            ("PYTHONIOENCODING", "utf-8"),
-        ]
-    );
-}
-
-#[test]
-fn python_output_runner_applies_the_same_utf8_policy() {
-    let output = command_output_with_env(
-        std::path::Path::new("."),
-        "python",
-        &[
-            "-c",
-            "import json, os, sys; print(json.dumps([sys.flags.utf8_mode, os.environ.get('PYTHONUTF8'), os.environ.get('PYTHONIOENCODING')]))",
-        ],
-        &[
-            ("pythonUtf8", "0"),
-            ("pythonIoEncoding", "ascii:strict"),
-        ],
-    )
-    .unwrap();
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(output.trim()).unwrap(),
-        serde_json::json!([1, "1", "utf-8"])
-    );
 }
 
 const STDIN_CAPTURE_HELPER: &str = "process_tests::stdin_capture_fixture_helper";
