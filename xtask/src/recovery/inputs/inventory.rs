@@ -204,8 +204,47 @@ fn validate_placements(placements: &[Value], shared: bool) -> Result<()> {
 }
 
 pub(crate) fn verify_artifacts(root: &Path, manifest: &Value) -> Result<()> {
+    verify_bytes(root, manifest, file_sha256)
+}
+
+// 仅供候选的备份登记核验。显式原件复核、复制两端和 HeldArtifacts 的
+// 开窗及终检仍调用 verify_artifacts，不能借用窗口内的摘要。
+pub(super) fn verify_observed_artifacts(root: &Path, manifest: &Value) -> Result<()> {
+    #[cfg(windows)]
+    use crate::recovery::runtime::dataset_authority::reads;
+    #[cfg(windows)]
+    if reads::tracks_completed_candidate()? {
+        return verify_bytes(root, manifest, |path| {
+            if let Some(sha256) = observed_digest(path)? {
+                return Ok(sha256);
+            }
+            file_sha256(path)
+        });
+    }
+    verify_artifacts(root, manifest)
+}
+
+#[cfg(windows)]
+fn observed_digest(path: &Path) -> Result<Option<String>> {
+    use crate::recovery::runtime::dataset_authority::reads;
+    // 清单使用 /，窗口登记使用系统绝对路径。只对已通过 safe_file 的同一路径统一分隔符。
+    if !path.is_absolute() {
+        return Ok(None);
+    }
+    let native = std::path::absolute(path)?;
+    if native != path {
+        return Ok(None);
+    }
+    Ok(reads::restore_digest(&native)?.map(|digest| digest.sha256))
+}
+
+fn verify_bytes(
+    root: &Path,
+    manifest: &Value,
+    hash: impl Fn(&Path) -> Result<String>,
+) -> Result<()> {
     visit_artifacts(root, manifest, |path, bytes, sha| {
-        if file_sha256(&path)? != sha || file_size(&path)? != bytes || bytes == 0 {
+        if hash(&path)? != sha || file_size(&path)? != bytes || bytes == 0 {
             return Err("备份文件大小或摘要被篡改".into());
         }
         Ok(())

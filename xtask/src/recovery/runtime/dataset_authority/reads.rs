@@ -124,10 +124,24 @@ impl Window {
         let checked = {
             // 已完成目标的投影不得跨越短锁或前后验边界。仅保留原件句柄，下一段重新绑定。
             let end = with_set(|set| {
+                // 其他输入或 owner 先失败时，原检查可能在大文件终检前退出。
+                // 补查持有的静态原件，不借用先前的哈希，也不重访任何在线服务。
+                let mut terminal = Ok(());
+                if checked.is_err() && set.track_directories && set.candidate.is_some() && set.reuse
+                {
+                    for (path, guard) in &set.files {
+                        if matches!(guard, ReadGuard::Held { .. }) {
+                            let verified = guard.assert_unchanged(path);
+                            if terminal.is_ok() {
+                                terminal = verified;
+                            }
+                        }
+                    }
+                }
                 if set.track_directories {
                     set.candidate = None;
                 }
-                Ok(())
+                terminal
             });
             finish(finish(checked, check_prepare_history()), end)
         };
@@ -261,6 +275,21 @@ pub(in crate::recovery) fn enable_restore_digests() -> Result<()> {
     with_set(|set| {
         set.reuse = true;
         Ok(())
+    })
+}
+
+// 备份清单只在同时保护目录成员的独立候选读取窗口中复用。
+// 直接运行核验不跟踪目录，历史采集和终检必须保留自己的完整读取。
+#[cfg(windows)]
+pub(in crate::recovery) fn tracks_completed_candidate() -> Result<bool> {
+    if !is_active() || history::is_active() {
+        return Ok(false);
+    }
+    ACTIVE.with(|slot| {
+        Ok(slot
+            .try_borrow()?
+            .as_ref()
+            .is_some_and(|set| set.track_directories && set.reuse && set.candidate.is_some()))
     })
 }
 

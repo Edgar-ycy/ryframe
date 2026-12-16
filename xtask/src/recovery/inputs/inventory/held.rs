@@ -123,6 +123,112 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn candidate_backup_observation_reuses_only_bound_large_files_inside_one_inventory()
+    -> crate::Result<()> {
+        use crate::recovery::{
+            inputs::inventory::verify_observed_artifacts, runtime::dataset_authority::reads,
+        };
+        use std::time::Instant;
+
+        let temp = temporary();
+        let root = temp.path();
+        let local = root.join(".local-tests");
+        fs::create_dir(&local)?;
+        let sources = local.join("sources.json");
+        fs::write(
+            &sources,
+            serde_json::to_vec(&json!({"candidate":"a".repeat(1024 * 1024)}))?,
+        )?;
+        let bind = || -> crate::Result<()> {
+            use crate::recovery::inputs::document;
+            let source = document::read(&sources, root, "候选来源")?;
+            reads::candidate::bind_completed(&source, &document::binding(&source))
+        };
+        let mut manifest = fixture(root);
+        let large = root.join(manifest["artifacts"][0]["relative_path"].as_str().unwrap());
+        let small = root.join(manifest["artifacts"][1]["relative_path"].as_str().unwrap());
+        let size = 8 * 1024 * 1024;
+        fs::write(&large, vec![7u8; size])?;
+        let expected = file_sha256(&large)?;
+        manifest["artifacts"][0]["bytes"] = json!(size);
+        manifest["artifacts"][0]["sha256"] = json!(expected);
+        assert!(!reads::tracks_completed_candidate()?);
+        verify_observed_artifacts(root, &manifest)?;
+        {
+            let direct = reads::Window::direct()?;
+            reads::enable_restore_digests()?;
+            assert!(!reads::tracks_completed_candidate()?);
+            bind()?;
+            assert!(!reads::tracks_completed_candidate()?);
+            direct.finish(Ok(()))?;
+        }
+        {
+            let window = reads::Window::begin()?;
+            assert!(!reads::tracks_completed_candidate()?);
+            reads::enable_restore_digests()?;
+            assert!(!reads::tracks_completed_candidate()?);
+            bind()?;
+            assert!(reads::tracks_completed_candidate()?);
+            verify_observed_artifacts(root, &manifest)?;
+            assert!(
+                window
+                    .recorded_files()
+                    .contains(&std::path::absolute(&large)?)
+            );
+            assert_eq!(super::super::observed_digest(&large)?, Some(expected));
+            assert!(super::super::observed_digest(&small)?.is_none());
+            let start = Instant::now();
+            for _ in 0..4 {
+                verify_artifacts(root, &manifest)?;
+            }
+            let full = start.elapsed();
+            let start = Instant::now();
+            for _ in 0..4 {
+                verify_observed_artifacts(root, &manifest)?;
+            }
+            println!(
+                "backup inventory 4 x 8 MiB full {full:?} held {:?}",
+                start.elapsed()
+            );
+            for (key, bad) in [
+                ("sha256", json!("0".repeat(64))),
+                ("bytes", json!(size - 1)),
+            ] {
+                let mut drift = manifest.clone();
+                drift["artifacts"][0][key] = bad;
+                assert!(verify_artifacts(root, &drift).is_err());
+                assert!(verify_observed_artifacts(root, &drift).is_err());
+            }
+            assert!(fs::write(&large, b"changed").is_err());
+            assert!(fs::rename(&large, large.with_extension("other")).is_err());
+            window.finish(Ok(()))?;
+            assert!(!reads::tracks_completed_candidate()?);
+            bind()?;
+            assert!(reads::tracks_completed_candidate()?);
+            fs::write(large.with_extension("extra"), b"new member")?;
+            let error = window
+                .finish(Err::<(), _>("业务观察失败".into()))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("业务观察失败") && error.contains("目录成员漂移"),
+                "{error}"
+            );
+            assert!(!reads::tracks_completed_candidate()?);
+        }
+        fs::write(&large, vec![8u8; size])?;
+        let next = reads::Window::begin()?;
+        reads::enable_restore_digests()?;
+        bind()?;
+        assert!(
+            next.finish(verify_observed_artifacts(root, &manifest))
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn held_backup_denies_existing_writers_and_new_writes_and_path_replacement() {
         let temporary = temporary();
         let root = temporary.path().join("backup");

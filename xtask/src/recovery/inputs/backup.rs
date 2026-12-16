@@ -258,7 +258,7 @@ pub(super) fn validate(
     validate_manifest_times(&manifest_document.value, started, finished)?;
     match held {
         Some(held) => held.verify(&backup_root, &manifest_document.value)?,
-        None => inventory::verify_artifacts(&backup_root, &manifest_document.value)?,
+        None => inventory::verify_observed_artifacts(&backup_root, &manifest_document.value)?,
     }
     let incident_captured_at = validate_source_identity(
         backend,
