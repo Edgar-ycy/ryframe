@@ -88,6 +88,8 @@ fn jobs(n: u64, sha: &str) -> Value {
         PLAN,
         "ubuntu-24.04",
         &[
+            "Run actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+            "安装 Rust 工具链",
             "构建计划工具",
             "计算动态门禁计划",
             "检查后端 Rust 字节比例下限",
@@ -102,13 +104,27 @@ fn jobs(n: u64, sha: &str) -> Value {
         n * 100 + 7,
         SECURITY,
         "ubuntu-24.04",
-        &["校验供应链来源"],
+        &[
+            "Run actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+            "Install Rust toolchain",
+            "Install cargo-audit",
+            "Install cargo-deny",
+            "校验供应链来源",
+            "校验部署来源",
+            "构建生产镜像",
+            "校验生产镜像内容",
+        ],
     ));
     list.push(item(
         n * 100 + 8,
         REQUIRED,
         "ubuntu-24.04",
-        &["构建汇总工具", "汇总必须门禁"],
+        &[
+            "检出汇总规则",
+            "安装 Rust 工具链",
+            "构建汇总工具",
+            "汇总必须门禁",
+        ],
     ));
     json!({"total_count":list.len(),"jobs":list})
 }
@@ -450,6 +466,14 @@ fn trusted_baseline_rejects_missing_duplicate_stale_or_unsuccessful_steps() -> R
         ("/jobs/1/steps/9/number", json!(9)),
         ("/jobs/1/steps/9/completed_at", json!(stamp(2, 9))),
         ("/jobs/7/steps/1/conclusion", json!("failure")),
+        ("/jobs/7/steps/0/name", json!("未检出")),
+        ("/jobs/7/steps/3/conclusion", json!("skipped")),
+        ("/jobs/6/steps/0/name", json!("Run actions/checkout@main")),
+        ("/jobs/6/steps/2/conclusion", json!("cancelled")),
+        ("/jobs/6/steps/5/conclusion", json!("failure")),
+        ("/jobs/6/steps/6/conclusion", json!("skipped")),
+        ("/jobs/5/steps/1/conclusion", json!("skipped")),
+        ("/jobs/5/steps/9/conclusion", json!("cancelled")),
         ("/jobs/5/steps/0/conclusion", json!("skipped")),
         ("/jobs/5/steps/7/conclusion", json!("skipped")),
     ] {
@@ -460,6 +484,26 @@ fn trusted_baseline_rejects_missing_duplicate_stale_or_unsuccessful_steps() -> R
             succeeded(&case.runs["workflow_runs"][1], &case.jobs[&101], Job::Rust).is_err(),
             "{pointer}"
         );
+    }
+    let run = &case.runs["workflow_runs"][1];
+    let mut no_image = valid.clone();
+    for i in [6, 7] {
+        no_image["jobs"][6]["steps"][i]["conclusion"] = json!("skipped");
+    }
+    assert!(succeeded(run, &no_image, Job::Rust)?.is_some());
+    no_image["jobs"][6]["steps"].as_array_mut().unwrap().pop();
+    assert!(succeeded(run, &no_image, Job::Rust).is_err());
+    for job in [Job::Resource, Job::Integration] {
+        let mut missing = valid.clone();
+        let row = missing["jobs"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["name"] == job.name())
+            .unwrap();
+        let init = row["steps"].as_array_mut().unwrap().remove(0);
+        assert_eq!(init["name"], "Initialize containers");
+        assert!(succeeded(run, &missing, job).is_err());
     }
     let mut actual = valid;
     let mut step = actual["jobs"][1]["steps"][9].clone();
@@ -491,7 +535,14 @@ fn trusted_baseline_uses_current_workflow_job_ids_and_assertions() {
         assert!(body.contains(&format!("    name: {}", job.name())));
         assert!(body.contains(&format!("    runs-on: {}", job.runner())));
         let mut remaining = body.as_str();
+        assert_eq!(
+            body.contains("    services:"),
+            job.steps().starts_with(&["Initialize containers"])
+        );
         for step in job.steps() {
+            if *step == "Initialize containers" {
+                continue;
+            }
             remaining = remaining
                 .split_once(&format!("      - name: {step}"))
                 .unwrap_or_else(|| panic!("{} 缺少 {step}", job.id()))

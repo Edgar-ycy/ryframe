@@ -193,6 +193,8 @@ fn jobs(run: &Value) -> Value {
         PLAN,
         "ubuntu-24.04",
         &[
+            "Run actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+            "安装 Rust 工具链",
             "构建计划工具",
             "计算动态门禁计划",
             "检查后端 Rust 字节比例下限",
@@ -207,9 +209,28 @@ fn jobs(run: &Value) -> Value {
         7,
         REQUIRED,
         "ubuntu-24.04",
-        &["构建汇总工具", "汇总必须门禁"],
+        &[
+            "检出汇总规则",
+            "安装 Rust 工具链",
+            "构建汇总工具",
+            "汇总必须门禁",
+        ],
     ));
-    values.push(task(8, SECURITY, "ubuntu-24.04", &["校验供应链来源"]));
+    values.push(task(
+        8,
+        SECURITY,
+        "ubuntu-24.04",
+        &[
+            "Run actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+            "Install Rust toolchain",
+            "Install cargo-audit",
+            "Install cargo-deny",
+            "校验供应链来源",
+            "校验部署来源",
+            "构建生产镜像",
+            "校验生产镜像内容",
+        ],
+    ));
     json!({"total_count":values.len(),"jobs":values})
 }
 
@@ -467,6 +488,8 @@ async fn extended_baseline_rejects_cross_workflow_attempt_and_missing_steps() ->
         (tasks, "/jobs/0/run_attempt", json!(2)),
         (tasks, "/jobs/0/steps/4/conclusion", json!("failure")),
         (tasks, "/jobs/1/steps", json!([])),
+        (tasks, "/jobs/1/steps/0/name", json!("not initialized")),
+        (tasks, "/jobs/2/steps/0/conclusion", json!("skipped")),
         (tasks, "/jobs/1/workflow_name", json!("CI")),
         (tasks, "/jobs/2/conclusion", json!("skipped")),
         (tasks, "/jobs/2/head_sha", json!("d".repeat(40))),

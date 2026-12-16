@@ -35,6 +35,7 @@ pub(super) const CGROUP: &[&str] = &[
     "保存 cgroup 成功与失败证据",
 ];
 pub(super) const CORE: &[&str] = &[
+    "Initialize containers",
     "检出后端源码",
     "安装 Rust 工具链",
     "缓存 Cargo 依赖",
@@ -63,6 +64,7 @@ pub(super) const CORE: &[&str] = &[
     "保存镜像清单与漏洞报告",
 ];
 pub(super) const BUSINESS: &[&str] = &[
+    "Initialize containers",
     "检出后端源码",
     "安装 Rust 工具链",
     "缓存 Cargo 依赖",

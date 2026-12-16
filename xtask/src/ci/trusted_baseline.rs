@@ -133,6 +133,7 @@ impl Job {
                 "执行 Clippy、feature、Workspace 测试与快照门禁",
             ],
             Self::Resource => &[
+                "Initialize containers",
                 "检出后端源码",
                 "安装 Rust 工具链",
                 "固定 CI Python 3.12",
@@ -147,6 +148,7 @@ impl Job {
                 "执行资源影响闭包与消费者门禁",
             ],
             Self::Integration => &[
+                "Initialize containers",
                 "检出后端源码",
                 "安装 Rust 工具链",
                 "准备离线生成器的锁定 Cargo 依赖",
@@ -495,6 +497,42 @@ fn steps(job: &Value, runner: &str, names: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+// 安全检查本轮仍独立执行。历史部署来源检查按影响决定两个镜像步骤是否同时跳过。
+fn security_steps(job: &Value) -> Result<(), String> {
+    let names = &[
+        "Run actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+        "Install Rust toolchain",
+        "Install cargo-audit",
+        "Install cargo-deny",
+        "校验供应链来源",
+        "校验部署来源",
+        "构建生产镜像",
+        "校验生产镜像内容",
+    ];
+    let records = job["steps"].as_array().ok_or("缺少安全检查步骤")?;
+    let mut deployment = records.iter().filter(|row| {
+        row["name"]
+            .as_str()
+            .is_some_and(|name| names[5..].contains(&name))
+    });
+    // 任一步缺失、重复或顺序不符均不能作为跳过依据。
+    if let (Some(source), Some(build), Some(check), None) = (
+        deployment.next(),
+        deployment.next(),
+        deployment.next(),
+        deployment.next(),
+    ) && source["name"] == "校验部署来源"
+        && build["name"] == "构建生产镜像"
+        && check["name"] == "校验生产镜像内容"
+        && [build, check]
+            .iter()
+            .all(|row| row["status"] == "completed" && row["conclusion"] == "skipped")
+    {
+        return steps(job, "ubuntu-24.04", &names[..6]);
+    }
+    steps(job, "ubuntu-24.04", names)
+}
+
 fn succeeded(run: &Value, jobs: &Value, job: Job) -> Result<Option<u64>, String> {
     let mut by_name = BTreeMap::new();
     let mut ids = BTreeSet::new();
@@ -542,6 +580,8 @@ fn succeeded(run: &Value, jobs: &Value, job: Job) -> Result<Option<u64>, String>
         by_name[PLAN],
         "ubuntu-24.04",
         &[
+            "Run actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+            "安装 Rust 工具链",
             "构建计划工具",
             "计算动态门禁计划",
             "检查后端 Rust 字节比例下限",
@@ -563,11 +603,14 @@ fn succeeded(run: &Value, jobs: &Value, job: Job) -> Result<Option<u64>, String>
     steps(
         by_name[REQUIRED],
         "ubuntu-24.04",
-        &["构建汇总工具", "汇总必须门禁"],
+        &[
+            "检出汇总规则",
+            "安装 Rust 工具链",
+            "构建汇总工具",
+            "汇总必须门禁",
+        ],
     )?;
-    if by_name[SECURITY]["conclusion"] != "success" {
-        return Err("历史安全检查未成功".into());
-    }
+    security_steps(by_name[SECURITY])?;
     let target = by_name[job.name()];
     if target["conclusion"] == "skipped" {
         return Ok(None);
