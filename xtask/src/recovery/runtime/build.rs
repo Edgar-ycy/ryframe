@@ -218,16 +218,41 @@ fn backend(root: &Path, directory: &Path, port: &mut impl Port) -> Result<Value>
     )
 }
 
+fn direct_registration(sources: &crate::cli::RuntimeSources, authority: &Value) -> bool {
+    use crate::recovery::b0;
+    let (Some(head), Some(frontend)) = (
+        authority["backend_execution_sha"].as_str(),
+        authority["frontend_sha"].as_str(),
+    ) else {
+        return false;
+    };
+    super::dataset_authority::reads::is_active()
+        && sources.adapter_contract.is_none()
+        && sources.product_backend.is_none()
+        && authority.get("backend_adapter_contract") == Some(&Value::Null)
+        && authority["backend_product_sha"] == head
+        && head != b0::BACKEND
+        && head != b0::COMMIT
+        && frontend != b0::FRONTEND
+}
+
 pub(super) fn verify_registered(
-    root: &Path,
+    coordinator: &Path,
+    sources: &crate::cli::RuntimeSources,
     receipt: &crate::recovery::inputs::document::Document,
-    expected: &str,
+    authority: &Value,
     descriptor: &Value,
-) -> Result<()> {
+) -> Result<Value> {
     use crate::recovery::inputs::document;
+    let root = &sources.source_backend;
+    let expected = document::text(&authority["backend_execution_sha"], "后端执行来源")?;
     let (environment, input) = document::bound_file(root, descriptor, "后端登记构建环境")?;
     let context = &receipt.value["build"];
-    source::verify(root, &receipt.value, expected, context)?;
+    let identity = (cfg!(windows) && direct_registration(sources, authority))
+        .then(|| source::root_identity(root))
+        .transpose()?;
+    let before = source::verify(root, &receipt.value, expected, context)?;
+    let original = identity.map(|id| (id, before));
     bridge::build_context::verify_registered(
         root,
         &environment.path,
@@ -235,9 +260,20 @@ pub(super) fn verify_registered(
         &document::binding(receipt),
         context,
     )?;
-    source::verify(root, &receipt.value, expected, context)?;
+    let after = source::verify(root, &receipt.value, expected, context)?;
     input.assert_unchanged()?;
-    receipt.assert_unchanged()
+    receipt.assert_unchanged()?;
+    if let Some((identity, before)) = original {
+        return after.registration(before, root, identity);
+    }
+    drop(after);
+    source::registered(
+        coordinator,
+        root,
+        expected,
+        &authority["backend_adapter_contract"],
+        &json!(sources.product_backend),
+    )
 }
 
 fn verify(root: &Path, receipt: &Value, expected: &str, port: &mut impl Port) -> Result<()> {
@@ -246,7 +282,7 @@ fn verify(root: &Path, receipt: &Value, expected: &str, port: &mut impl Port) ->
     if port.context(root)? != context {
         return Err("构建核验期间工具链或环境变化".into());
     }
-    source::verify(root, receipt, expected, &context)
+    source::verify(root, receipt, expected, &context).map(|_| ())
 }
 
 #[cfg(test)]

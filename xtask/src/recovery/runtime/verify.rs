@@ -365,21 +365,7 @@ pub(super) fn backend_sources(
     authority: &Value,
     environment: &Value,
 ) -> Result<Value> {
-    let execution = &sources.source_backend;
-    let expected = &authority["backend_execution_sha"];
-    build::verify_registered(
-        execution,
-        receipt,
-        strict::text(expected, "后端执行来源")?,
-        environment,
-    )?;
-    let inventory = build::source::registered(
-        root,
-        execution,
-        strict::text(expected, "后端执行来源")?,
-        &authority["backend_adapter_contract"],
-        &json!(sources.product_backend),
-    )?;
+    let inventory = build::verify_registered(root, sources, receipt, authority, environment)?;
     let product = if inventory["product"].is_null() {
         &inventory["inventory"]
     } else {

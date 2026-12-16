@@ -27,8 +27,23 @@ pub(crate) fn is_active() -> bool {
     WINDOW_ACTIVE.get()
 }
 
+// 观察值仅保存代次标识，不延长输入句柄寿命。窗口重开不能复用旧标识。
+#[derive(Clone, Default)]
+pub(in crate::recovery::runtime) struct WindowId(std::rc::Rc<()>);
+
+impl WindowId {
+    pub(in crate::recovery::runtime) fn current() -> Option<Self> {
+        ACTIVE.with(|slot| slot.borrow().as_ref().map(|set| set.id.clone()))
+    }
+
+    pub(in crate::recovery::runtime) fn owns(&self, observed: Option<&Self>) -> bool {
+        observed.is_some_and(|id| std::rc::Rc::ptr_eq(&self.0, &id.0))
+    }
+}
+
 #[derive(Default)]
 struct ReadSet {
+    id: WindowId,
     #[cfg(windows)]
     candidate: Option<candidate::Manifest>,
     #[cfg(windows)]

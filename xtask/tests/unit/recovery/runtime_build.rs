@@ -734,6 +734,85 @@ fn frontend_vite_binding_rejects_ignored_shadows_before_dispatch_and_on_recheck(
 }
 
 #[test]
+fn direct_registration_requires_the_current_window_and_unadapted_b1() -> Result<()> {
+    use super::super::dataset_authority::reads::Window;
+    use crate::recovery::b0;
+    let mut sources = RuntimeSources {
+        source_backend: "backend".into(),
+        source_frontend: "frontend".into(),
+        adapter_contract: None,
+        product_backend: None,
+    };
+    let authority = json!({
+        "backend_execution_sha":"a".repeat(40), "backend_product_sha":"a".repeat(40),
+        "frontend_sha":"b".repeat(40), "backend_adapter_contract":null,
+    });
+    assert!(!direct_registration(&sources, &authority));
+    let window = Window::direct()?;
+    assert!(direct_registration(&sources, &authority));
+    for (field, replacement) in [
+        ("backend_product_sha", b0::BACKEND),
+        ("backend_adapter_contract", b0::CONTRACT),
+        ("frontend_sha", b0::FRONTEND),
+    ] {
+        let mut changed = authority.clone();
+        changed[field] = json!(replacement);
+        assert!(!direct_registration(&sources, &changed));
+    }
+    let legacy = json!({
+        "backend_execution_sha":b0::COMMIT, "backend_product_sha":b0::BACKEND,
+        "frontend_sha":b0::FRONTEND, "backend_adapter_contract":b0::CONTRACT,
+    });
+    assert!(b0::matches(&legacy));
+    assert!(!direct_registration(&sources, &legacy));
+    sources.adapter_contract = Some(b0::CONTRACT.into());
+    assert!(!direct_registration(&sources, &authority));
+    sources.adapter_contract = None;
+    sources.product_backend = Some("product".into());
+    assert!(!direct_registration(&sources, &authority));
+    window.finish(Ok(()))
+}
+
+#[test]
+fn verified_registration_matches_full_and_rejects_root_and_source_drift() -> Result<()> {
+    use super::super::dataset_authority::reads::Window;
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    let expected = &fixture.options.expected_head;
+    fs::create_dir(fixture.directory())?;
+    let receipt = backend(root, &fixture.directory(), &mut Commands::default())?;
+    let full = source::registered(root, root, expected, &Value::Null, &Value::Null)?;
+    let window = Window::direct()?;
+    let identity = source::root_identity(root)?;
+    let observe = || source::verify(root, &receipt, expected, &receipt["build"]);
+    let before = observe()?;
+    let after = observe()?;
+    assert_eq!(after.registration(before, root, identity)?, full);
+    assert!(
+        observe()?
+            .registration(observe()?, fixture.frontend(), identity)
+            .is_err()
+    );
+    assert!(
+        observe()?
+            .registration(observe()?, root, (identity.0, identity.1 ^ 1))
+            .is_err()
+    );
+    let old_before = observe()?;
+    let old_after = observe()?;
+    window.finish(Ok(()))?;
+    drop(window);
+    let window = Window::direct()?;
+    let fresh = observe()?;
+    assert!(old_after.registration(old_before, root, identity).is_err());
+    assert!(fresh.registration(observe()?, root, identity).is_ok());
+    fs::write(root.join("new-source.rs"), "fn changed() {}")?;
+    assert!(observe().is_err());
+    assert!(window.finish(Ok(())).is_err());
+    Ok(())
+}
+
+#[test]
 fn reader_keeps_original_target_receipts_and_rejects_unknown_fields_wrong_commands_or_roles() {
     let fixture = Fixture::new();
     let mut port = Commands::default();
