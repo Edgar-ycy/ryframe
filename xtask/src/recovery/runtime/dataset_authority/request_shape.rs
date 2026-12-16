@@ -10,7 +10,13 @@ use crate::{
 use serde_json::Value;
 
 pub(super) fn validate(value: &Value) -> Result<()> {
-    authority(&value["authority"])?;
+    launch_authority(&value["authority"])?;
+    if value["authority"]["kind"] == MEASUREMENT {
+        check(
+            value["frontend_asset_cache"] == super::commands::PRODUCTION_ASSET_CACHE_MODE,
+            "测量仅允许独立候选生产缓存",
+        )?;
+    }
     strict::exact(
         &value["registration"],
         &["registration", "target_plan"],
@@ -130,37 +136,61 @@ fn legacy_configuration(value: &Value) -> Result<()> {
     Ok(())
 }
 
+pub(in crate::recovery::runtime) const MEASUREMENT: &str = "b1-measurement-runtime-authority";
+
+/// 普通 stdin 权威入口不得接受测量收据。
 pub(in crate::recovery::runtime) fn authority(value: &Value) -> Result<()> {
-    strict::exact(
-        value,
-        &[
-            "format_version",
-            "kind",
-            "restore_id",
-            "backup_id",
-            "plan_hash",
-            "scope_id",
-            "data_verified_at",
-            "backup_source_sha",
-            "backend_product_sha",
-            "backend_execution_sha",
-            "backend_adapter_contract",
-            "frontend_sha",
-            "api_endpoint",
-            "worker_endpoint",
-            "frontend_endpoint",
-        ],
-        "恢复请求权威",
-    )?;
+    validate_authority(value, false)
+}
+
+pub(in crate::recovery::runtime) fn launch_authority(value: &Value) -> Result<()> {
+    validate_authority(value, value["kind"] == MEASUREMENT)
+}
+
+fn validate_authority(value: &Value, measurement: bool) -> Result<()> {
+    let mut fields = vec![
+        "format_version",
+        "kind",
+        "restore_id",
+        "backup_id",
+        "plan_hash",
+        "scope_id",
+        "backup_source_sha",
+        "backend_product_sha",
+        "backend_execution_sha",
+        "backend_adapter_contract",
+        "frontend_sha",
+        "api_endpoint",
+        "worker_endpoint",
+        "frontend_endpoint",
+    ];
+    let kind = if measurement {
+        fields.extend(["measurement_sha256", "restore_qualified"]);
+        MEASUREMENT
+    } else {
+        fields.push("data_verified_at");
+        "restore-runtime-authority"
+    };
+    strict::exact(value, &fields, "恢复请求权威")?;
     check(
-        value["format_version"] == 2 && value["kind"] == "restore-runtime-authority",
+        value["format_version"] == 2 && value["kind"] == kind,
         "恢复请求权威类型无效",
     )?;
     for key in ["restore_id", "backup_id"] {
         domain::identifier(strict::text(&value[key], "恢复请求 ID")?)?;
     }
     domain::scope_identifier(strict::text(&value["scope_id"], "恢复请求 scope")?)?;
-    domain::timestamp(&value["data_verified_at"], "恢复请求校验时间")?;
+    if measurement {
+        check(
+            value["restore_qualified"] == false
+                && value["backend_adapter_contract"].is_null()
+                && value["backend_product_sha"] == value["backend_execution_sha"],
+            "测量权威不得作为恢复成功或使用适配构建",
+        )?;
+        document::digest(&value["measurement_sha256"], "测量实证摘要")?;
+    } else {
+        domain::timestamp(&value["data_verified_at"], "恢复请求校验时间")?;
+    }
     document::digest(&value["plan_hash"], "恢复请求计划摘要")?;
     for key in [
         "backup_source_sha",

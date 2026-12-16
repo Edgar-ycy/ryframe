@@ -105,7 +105,17 @@ pub(crate) struct BindingsInputOptions {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MeasurementInputOptions {
+    pub(crate) reference_plan: PathBuf,
+    pub(crate) target_plan: PathBuf,
+    pub(crate) backup_receipt: PathBuf,
+    pub(crate) runtime_registration: PathBuf,
+    pub(crate) output: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RecoveryInputsCommand {
+    MeasurementBindings(MeasurementInputOptions),
     Help,
     Reference(ReferenceInputOptions),
     CandidateBackupReference(CandidateBackupReferenceOptions),

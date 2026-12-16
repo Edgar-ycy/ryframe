@@ -211,6 +211,85 @@ impl<'a> CompletedIndependentRestore<'a> {
         self.assert_unchanged()
     }
 
+    pub(in crate::recovery) fn plans(&self) -> (&Document, &Document, &Document) {
+        (self.reference, self.target, self.backup)
+    }
+
+    pub(in crate::recovery) fn measure_target(
+        &self,
+        backend: &Path,
+        evidence: &crate::recovery::inputs::independent_b1::Verified<'_>,
+        storage: &super::Storage,
+        work: &Path,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Value> {
+        use crate::recovery::clone::native::copy_transfer::{
+            IndependentTargetBinding, ReferenceTarget,
+        };
+        let observed = evidence.arm.observed_target();
+        let binding = IndependentTargetBinding {
+            initialized: observed.initialized.clone(),
+            registration: observed.registration.clone(),
+            initialized_files: observed.files.clone(),
+            environment: observed.environment.clone(),
+            generation: observed.generation.clone(),
+            state: observed.state.clone(),
+        };
+        check()?;
+        native::resources::common::ensure_new_directory(backend, work, "测量副本观察")?;
+        let scope = super::Scope::load(backend, evidence.arm.build_bridges()?, &[])?;
+        let target = ReferenceTarget::open_independent(backend, binding, storage, work, &scope)?;
+        target.check()?;
+        let (_, expected) = expected_images::expected_images(
+            self.plan,
+            &self.manifest.value,
+            target.initialized(),
+        )?;
+        let window = super::images::Observation {
+            backend,
+            target: &target,
+            scope: &scope,
+            reference: self.plan,
+            manifest: &self.manifest,
+            plan: self.target,
+        };
+        let serial = std::sync::Mutex::new(());
+        let result = window.measurement(&work.join("restore-candidate-after"), &expected, &|| {
+            let _guard = serial.lock().map_err(|_| "测量资源观察中断")?;
+            target.checkpoint()
+        });
+        let result = super::combine(result, target.check());
+        let result = super::combine(result, scope.assert_unchanged());
+        super::combine(result, check())
+    }
+
+    pub(in crate::recovery) fn verify_measurement(
+        &self,
+        backend: &Path,
+        evidence: &crate::recovery::inputs::independent_b1::Verified<'_>,
+        work: &Path,
+        binding: &Value,
+    ) -> Result<()> {
+        let (_, initialized) = evidence.arm.initialized()?;
+        let (_, expected) =
+            expected_images::expected_images(self.plan, &self.manifest.value, &initialized.value)?;
+        let image = read_image(backend, work, "after", binding, self.target)?;
+        check_image(
+            backend,
+            &image,
+            &expected,
+            initialized.path.parent().ok_or("测量原初始化目录缺失")?,
+            &evidence.arm.target_request.document.value,
+            Some(ObjectPlan {
+                manifest: &self.manifest.value,
+                reference: self.plan,
+                generation: &initialized.value["generation"],
+            }),
+        )?;
+        image.assert_unchanged()?;
+        initialized.assert_unchanged()
+    }
+
     pub(in crate::recovery) fn running(&self) -> &Document {
         &self.running
     }

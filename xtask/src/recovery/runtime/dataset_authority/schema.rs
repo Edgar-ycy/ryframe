@@ -9,44 +9,61 @@ use crate::{
 };
 use serde_json::Value;
 
+pub(in crate::recovery::runtime) const MEASUREMENT: &str = "b1-measurement-runtime";
+
 pub(in crate::recovery::runtime) fn runtime(value: &Value) -> Result<()> {
-    strict::exact(
-        value,
-        &[
-            "format_version",
-            "kind",
-            "restore",
-            "paths",
-            "digests",
-            "source",
-            "endpoints",
-            "backend",
-            "frontend",
-            "processes",
-        ],
-        "恢复运行收据",
-    )?;
+    validate(value, false)
+}
+
+pub(in crate::recovery::runtime) fn performance_runtime(value: &Value) -> Result<()> {
+    validate(value, value["kind"] == MEASUREMENT)
+}
+
+fn validate(value: &Value, measurement: bool) -> Result<()> {
+    let mut fields = vec![
+        "format_version",
+        "kind",
+        "restore",
+        "paths",
+        "digests",
+        "source",
+        "endpoints",
+        "backend",
+        "frontend",
+        "processes",
+    ];
+    let mut restore = vec!["id", "backup_id", "plan_hash", "scope_id"];
+    let kind = if measurement {
+        fields.push("restore_qualified");
+        restore.push("measurement_sha256");
+        MEASUREMENT
+    } else {
+        restore.push("data_verified_at");
+        "restore-runtime"
+    };
+    strict::exact(value, &fields, "恢复运行收据")?;
     check(
-        value["format_version"] == 3 && value["kind"] == "restore-runtime",
+        value["format_version"] == 3 && value["kind"] == kind,
         "恢复运行收据版本或类型不同",
     )?;
-    strict::exact(
-        &value["restore"],
-        &[
-            "id",
-            "backup_id",
-            "plan_hash",
-            "scope_id",
-            "data_verified_at",
-        ],
-        "恢复身份",
-    )?;
+    strict::exact(&value["restore"], &restore, "恢复身份")?;
     for key in ["id", "backup_id"] {
         domain::identifier(strict::text(&value["restore"][key], "恢复 ID")?)?;
     }
     domain::scope_identifier(strict::text(&value["restore"]["scope_id"], "恢复 scope")?)?;
     document::digest(&value["restore"]["plan_hash"], "恢复计划摘要")?;
-    domain::timestamp(&value["restore"]["data_verified_at"], "恢复数据校验时间")?;
+    if measurement {
+        check(
+            value["restore_qualified"] == false
+                && value["source"]["backend_adapter_contract"].is_null()
+                && value["source"]["backend_product_sha"]
+                    == value["source"]["backend_execution_sha"],
+            "测量运行不得作为恢复成功或使用适配构建",
+        )?;
+        document::digest(&value["restore"]["measurement_sha256"], "测量实证摘要")?;
+    } else {
+        domain::timestamp(&value["restore"]["data_verified_at"], "恢复数据校验时间")?;
+    }
     strict::exact(
         &value["paths"],
         &[

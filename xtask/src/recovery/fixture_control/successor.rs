@@ -81,3 +81,5 @@ pub(super) fn publish_relationship(
         "remote_writes":0,
     }))
 }
+pub(in crate::recovery) use expired_product::verify_timeout;
+pub(in crate::recovery) use expired_registry::observe_failed;

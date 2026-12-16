@@ -111,8 +111,17 @@ pub(super) fn target<'a>(
         return Err("身份计划未绑定独立测量副本、API 或运行收据".into());
     }
     let (_, runtime) = document::bound_file(driver, receipt, "测量副本运行收据")?;
+    match runtime.value["kind"].as_str() {
+        Some(crate::recovery::runtime::performance::MEASUREMENT_RUNTIME) => {
+            crate::recovery::runtime::performance::validate_identity_receipt(
+                &runtime.value,
+                environment,
+            )?;
+        }
+        Some("restore-runtime") => {}
+        _ => return Err("测量副本运行收据类型无效".into()),
+    }
     if runtime.value["format_version"] != 3
-        || runtime.value["kind"] != "restore-runtime"
         || runtime.value["restore"]["scope_id"] != selected
         || runtime.value["endpoints"]["api"] != format!("{api}/readyz")
     {

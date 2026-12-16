@@ -198,6 +198,7 @@ fn measurement_plan_requires_independent_scope_actual_api_and_bound_restore_gene
     for (pointer, replacement) in [
         ("/format_version", json!(1)),
         ("/kind", json!("other")),
+        ("/kind", json!("b1-measurement-runtime")),
         ("/restore/scope_id", json!("other")),
         ("/endpoints/api", json!("http://127.0.0.1:19000/readyz")),
     ] {

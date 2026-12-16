@@ -4,7 +4,7 @@ use crate::recovery::clone::native::target_verify::input::request_review::{self,
 use std::path::Path;
 
 pub(crate) fn validate_identity_receipt(runtime: &Value, environment: &Value) -> Result<()> {
-    schema::runtime(runtime)?;
+    schema::performance_runtime(runtime)?;
     let selected = &environment["runtime"];
     let directory = path(&selected["directory"])?;
     let api = &runtime["processes"]["api"];

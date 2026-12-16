@@ -29,6 +29,59 @@ pub(in crate::recovery::runtime) fn read(
     bindings: &Value,
     inputs: &mut Inputs,
 ) -> Result<TargetProjection> {
+    read_checked(
+        backend,
+        reference,
+        target,
+        expected_registration,
+        bindings,
+        inputs,
+        false,
+    )
+}
+
+pub(in crate::recovery::runtime) const MEASUREMENT: &str = "b1-measurement-data-source";
+
+pub(in crate::recovery::runtime) fn read_measurement(
+    backend: &Path,
+    reference: &Document,
+    target: &Document,
+    expected_registration: &Value,
+    source: &Document,
+    inputs: &mut Inputs,
+) -> Result<TargetProjection> {
+    use crate::local_test_path::{LocalTestPathKind, validate_local_test_path};
+    validate_local_test_path(&source.path, backend, LocalTestPathKind::ExistingFile)?;
+    check(
+        crate::recovery::inputs::reference::is_independent_b1(&reference.value)
+            && source.value["kind"] == MEASUREMENT
+            && source.value["restore_qualified"] == false
+            && source.value["reference_plan"] == document::binding(reference)
+            && source.value["target_plan"] == document::binding(target)
+            && source.value["runtime_registration"] == *expected_registration
+            && target.value["target_side"] == "candidate",
+        "测量数据来源未绑定独立候选的原登记、目标或参考计划",
+    )?;
+    read_checked(
+        backend,
+        reference,
+        target,
+        expected_registration,
+        &source.value,
+        inputs,
+        true,
+    )
+}
+
+fn read_checked(
+    backend: &Path,
+    reference: &Document,
+    target: &Document,
+    expected_registration: &Value,
+    bindings: &Value,
+    inputs: &mut Inputs,
+    measurement: bool,
+) -> Result<TargetProjection> {
     let backup = inputs.bound(&target.value["backup_receipt"])?;
     with_completed_target(
         backend,
@@ -37,13 +90,24 @@ pub(in crate::recovery::runtime) fn read(
         &backup,
         |evidence, completed| {
             let manifest = &completed.manifest().value;
-            verify_handoff(
-                completed.registration(),
-                expected_registration,
-                &completed.running().value,
-                manifest,
-                bindings,
-            )?;
+            if measurement {
+                check(
+                    document::binding(completed.registration()) == *expected_registration
+                        && document::binding(completed.manifest()) == bindings["manifest"],
+                    "测量数据来源未绑定已完成复制的原登记或清单",
+                )?;
+                crate::recovery::inputs::measurement::verify_completed(
+                    backend, bindings, evidence, completed,
+                )?;
+            } else {
+                verify_handoff(
+                    completed.registration(),
+                    expected_registration,
+                    &completed.running().value,
+                    manifest,
+                    bindings,
+                )?;
+            }
             verify_registered_configuration(
                 inputs,
                 completed.registration(),

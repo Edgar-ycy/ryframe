@@ -11,11 +11,11 @@ use super::{
     dataset_authority::{
         check, commands,
         cross::{self, RuntimeDocuments},
-        environment,
+        environment, independent,
         inputs::Inputs,
         path,
         reads::Window,
-        request_shape, schema,
+        registration, request_shape, schema,
     },
     generation, probes,
 };
@@ -87,8 +87,32 @@ pub(super) fn online(
     supplied: &Value,
     inputs: &mut Inputs,
 ) -> Result<Observed> {
-    build::source::repository(root)?;
     schema::runtime(runtime)?;
+    online_checked(root, sources, bindings, runtime, supplied, inputs)
+}
+
+/// 只有受管绑定和测量观察能选择专用运行。普通核验始终走上方的原类型。
+pub(super) fn online_bound(
+    root: &Path,
+    sources: &RuntimeSources,
+    bindings: &Path,
+    runtime: &Value,
+    supplied: &Value,
+    inputs: &mut Inputs,
+) -> Result<Observed> {
+    schema::performance_runtime(runtime)?;
+    online_checked(root, sources, bindings, runtime, supplied, inputs)
+}
+
+fn online_checked(
+    root: &Path,
+    sources: &RuntimeSources,
+    bindings: &Path,
+    runtime: &Value,
+    supplied: &Value,
+    inputs: &mut Inputs,
+) -> Result<Observed> {
+    build::source::repository(root)?;
     verify_paths(runtime, sources, bindings)?;
     let documents = cross::read_documents(inputs, runtime)?;
     let launch = &documents.launch.value;
@@ -121,7 +145,11 @@ pub(super) fn online(
         "backend_adapter_contract":sources.adapter_contract,
         "frontend_sha":frontend.inventory()["source"]["snapshot"]["head"],
     });
-    verify_authority(runtime, &documents, supplied, source)?;
+    if runtime["kind"] == schema::MEASUREMENT {
+        verify_measurement(root, runtime, &documents, supplied, source, inputs)?;
+    } else {
+        verify_authority(runtime, &documents, supplied, source)?;
+    }
     let files = &documents.frontend.value["files"];
     require_frontend_files(files)?;
     let processes = observe_processes(runtime, &commands, inputs)?;
@@ -231,6 +259,36 @@ pub(super) fn same_path(left: &Path, right: &Path) -> bool {
     } else {
         left.components().eq(right.components())
     }
+}
+
+fn verify_measurement(
+    root: &Path,
+    runtime: &Value,
+    documents: &RuntimeDocuments,
+    supplied: &Value,
+    mut source: Value,
+    inputs: &mut Inputs,
+) -> Result<()> {
+    let launch = &documents.launch.value;
+    let binding = &launch["request"]["registration"];
+    let registered = inputs.bound(&binding["registration"])?;
+    let target = inputs.bound(&binding["target_plan"])?;
+    let reference = registration::read_reference(inputs, launch, &target, &registered)?;
+    let projection = independent::read_measurement(
+        root,
+        &reference,
+        &target,
+        &binding["registration"],
+        &documents.bindings,
+        inputs,
+    )?;
+    let authority = cross::measurement_authority(&documents.bindings.value, &projection)?;
+    source["backup_source_sha"] = projection.backup.manifest["source_sha"].clone();
+    check(
+        authority == *supplied && source == runtime["source"],
+        "测量运行的启动权威、备份或实际构建来源不同",
+    )?;
+    cross::verify_projection(runtime, &projection.target, documents, &authority)
 }
 
 fn verify_authority(
@@ -507,7 +565,7 @@ fn reply(
     let value = &runtime.value;
     let descriptor =
         |input: &document::Document| json!({"path":input.path,"sha256":input.sha256()});
-    json!({
+    let mut result = json!({
         "format_version":1, "kind":"restore-runtime-verification", "status":"verified",
         "runtime_receipt_sha256":runtime.sha256(), "bindings":descriptor(&documents.bindings),
         "build_receipts":{"backend":descriptor(&documents.backend),"frontend":descriptor(&documents.frontend),
@@ -515,5 +573,10 @@ fn reply(
         "restore":value["restore"], "source":value["source"], "endpoints":value["endpoints"],
         "processes":processes, "api_readiness":readiness,
         "frontend":{"build_receipt_sha256":documents.frontend.sha256(),"files":documents.frontend.value["files"]},
-    })
+    });
+    if value["kind"] == schema::MEASUREMENT {
+        result["kind"] = json!("b1-measurement-runtime-verification");
+        result["restore_qualified"] = json!(false);
+    }
+    result
 }

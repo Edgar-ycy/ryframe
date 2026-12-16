@@ -79,6 +79,44 @@ pub(in crate::recovery::runtime) fn start_authority(
             && product["backup_id"] == manifest["id"],
         "恢复 bindings 未绑定同一已核验产品计划及唯一备份",
     )?;
+    project(record, target, reference, manifest, None)
+}
+
+/// 仅用于 read_measurement 已核验的同一独立副本与原始清单。
+pub(in crate::recovery::runtime) fn measurement_authority(
+    bindings: &Value,
+    projection: &super::independent::TargetProjection,
+) -> Result<Value> {
+    let record = &bindings["product_failure"];
+    let plan = &projection.target["product_plan"];
+    let manifest = &projection.backup.manifest;
+    check(
+        bindings["kind"] == super::independent::MEASUREMENT
+            && bindings["restore_qualified"] == false
+            && bindings["scope_id"] == plan["scope_id"]
+            && record["status"] == "failed"
+            && record["plan"] == *plan
+            && plan["backup_id"] == manifest["id"]
+            && bindings.get("record").is_none(),
+        "测量运行必须绑定同一失败产品计划和完整复制来源",
+    )?;
+    project(
+        record,
+        &projection.target,
+        &projection.reference,
+        manifest,
+        Some(&bindings["measurement_sha256"]),
+    )
+}
+
+fn project(
+    record: &Value,
+    target: &Value,
+    reference: &Value,
+    manifest: &Value,
+    measurement: Option<&Value>,
+) -> Result<Value> {
+    let product = &target["product_plan"];
     check(
         record["plan_hash"] == product_hash(product)?,
         "恢复记录计划摘要与已核验产品计划不同",
@@ -92,14 +130,12 @@ pub(in crate::recovery::runtime) fn start_authority(
         execution["frontend_sha"] == product["frontend_sha"],
         "恢复前端执行源码与已核验产品计划不同",
     )?;
-    let authority = json!({
+    let mut authority = json!({
         "format_version": 2,
-        "kind": "restore-runtime-authority",
         "restore_id": product["id"],
         "backup_id": product["backup_id"],
         "scope_id": product["scope_id"],
         "plan_hash": record["plan_hash"],
-        "data_verified_at": record["data_verified_at"],
         "backup_source_sha": manifest["source_sha"],
         "backend_product_sha": execution["backend_product_sha"],
         "backend_execution_sha": execution["backend_execution_sha"],
@@ -109,7 +145,15 @@ pub(in crate::recovery::runtime) fn start_authority(
         "worker_endpoint": product["worker_ready_url"],
         "frontend_endpoint": reference["target"]["frontend_url"],
     });
-    request_shape::authority(&authority)?;
+    if let Some(hash) = measurement {
+        authority["kind"] = json!(request_shape::MEASUREMENT);
+        authority["measurement_sha256"] = hash.clone();
+        authority["restore_qualified"] = json!(false);
+    } else {
+        authority["kind"] = json!("restore-runtime-authority");
+        authority["data_verified_at"] = record["data_verified_at"].clone();
+    }
+    request_shape::launch_authority(&authority)?;
     Ok(authority)
 }
 
@@ -121,7 +165,17 @@ pub(in crate::recovery::runtime) fn verify(
     documents: &RuntimeDocuments,
 ) -> Result<Value> {
     let authority = start_authority(&documents.bindings.value, target, reference, manifest)?;
-    verify_runtime_projection(runtime, &authority)?;
+    verify_projection(runtime, target, documents, &authority)?;
+    Ok(authority)
+}
+
+pub(in crate::recovery::runtime) fn verify_projection(
+    runtime: &Value,
+    target: &Value,
+    documents: &RuntimeDocuments,
+    authority: &Value,
+) -> Result<()> {
+    verify_runtime_projection(runtime, authority)?;
     let execution = &target["product_execution"];
     let roots = json!({"backend_product":execution["roots"]["source_backend"], "backend_execution":execution["roots"]["execution_backend"], "frontend":execution["roots"]["frontend"]});
     for (key, root) in [
@@ -139,18 +193,26 @@ pub(in crate::recovery::runtime) fn verify(
             == json!({"backend":document::binding(&documents.backend), "frontend":document::binding(&documents.frontend)}),
         "恢复构建未绑定目标计划的产品执行来源",
     )?;
-    launch(runtime, &documents.launch.value, &roots, &authority)?;
-    Ok(authority)
+    launch(runtime, &documents.launch.value, &roots, authority)
 }
 
-fn verify_runtime_projection(runtime: &Value, authority: &Value) -> Result<()> {
-    let restore = json!({
+pub(in crate::recovery::runtime) fn restore_identity(authority: &Value) -> Value {
+    let mut restore = json!({
         "id": authority["restore_id"],
         "backup_id": authority["backup_id"],
         "scope_id": authority["scope_id"],
         "plan_hash": authority["plan_hash"],
-        "data_verified_at": authority["data_verified_at"],
     });
+    if authority["kind"] == request_shape::MEASUREMENT {
+        restore["measurement_sha256"] = authority["measurement_sha256"].clone();
+    } else {
+        restore["data_verified_at"] = authority["data_verified_at"].clone();
+    }
+    restore
+}
+
+fn verify_runtime_projection(runtime: &Value, authority: &Value) -> Result<()> {
+    let restore = restore_identity(authority);
     let source = json!({
         "backup_source_sha": authority["backup_source_sha"],
         "backend_product_sha": authority["backend_product_sha"],

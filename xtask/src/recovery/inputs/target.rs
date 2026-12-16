@@ -148,7 +148,11 @@ fn validate_for(
     })
 }
 
-fn read_review(backend: &Path, value: &Value, kind: Kind) -> Result<Document> {
+pub(in crate::recovery) fn read_review(
+    backend: &Path,
+    value: &Value,
+    kind: Kind,
+) -> Result<Document> {
     let binding = exact(
         value,
         &["path", "bytes", "sha256", "canonical_sha256"],

@@ -219,6 +219,44 @@ pub(in crate::recovery) fn with_completed_candidate<T>(
         &dyn Fn() -> Result<()>,
     ) -> Result<T>,
 ) -> Result<T> {
+    with_completed_storage(
+        backend,
+        registration_path,
+        CopyUse::Recovery,
+        |verified, completed, _, check| visit(verified, completed, check),
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum CopyUse {
+    Recovery,
+    Measurement,
+}
+
+pub(in crate::recovery) fn with_completed_measurement<T>(
+    backend: &Path,
+    registration_path: &Path,
+    visit: impl FnOnce(
+        &Verified<'_>,
+        &CompletedIndependentRestore<'_>,
+        &Storage,
+        &dyn Fn() -> Result<()>,
+    ) -> Result<T>,
+) -> Result<T> {
+    with_completed_storage(backend, registration_path, CopyUse::Measurement, visit)
+}
+
+fn with_completed_storage<T>(
+    backend: &Path,
+    registration_path: &Path,
+    purpose: CopyUse,
+    visit: impl FnOnce(
+        &Verified<'_>,
+        &CompletedIndependentRestore<'_>,
+        &Storage,
+        &dyn Fn() -> Result<()>,
+    ) -> Result<T>,
+) -> Result<T> {
     let backend = registration::backend_root(backend)?;
     let mut inputs = Inputs::new(&backend);
     let path = registration::protocol_path(registration_path)?;
@@ -232,6 +270,7 @@ pub(in crate::recovery) fn with_completed_candidate<T>(
     )?;
     let backup = inputs.bound(&bound.target.value["backup_receipt"])?;
     let observe = CompletedCandidate {
+        purpose,
         backend: &backend,
         inputs: &inputs,
         bound: &bound,
@@ -239,7 +278,7 @@ pub(in crate::recovery) fn with_completed_candidate<T>(
     };
     // 先证明旧复制完整封口且原工作锁已释放，再使用该次 ARM 给出的唯一存储。
     let original = observe.read(None, |verified, completed, _| {
-        CandidateOrigin::from_verified(&backend, verified, completed)
+        CandidateOrigin::from_verified(&backend, verified, completed, purpose)
     })?;
     let operation = format!(
         "restore:{}:{}",
@@ -256,7 +295,7 @@ pub(in crate::recovery) fn with_completed_candidate<T>(
             &original.generation,
         )?;
         let locks = Some((owner, &storage, &original));
-        let result = observe.read(locks, visit);
+        let result = observe.read(locks, |e, c, check| visit(e, c, &storage, check));
         // 即使观察失败，仍在同一对锁下重开完整窗口，复核原件与动态现场。
         let after = observe.read(locks, |_, _, _| Ok(()));
         storage.finish(finish_candidate(result, after))
@@ -284,10 +323,20 @@ impl CandidateOrigin {
         backend: &Path,
         evidence: &Verified<'_>,
         completed: &CompletedIndependentRestore<'_>,
+        purpose: CopyUse,
     ) -> Result<Self> {
         let arm = &evidence.arm;
         let target = arm.observed_target();
         let export = arm.source_export();
+        if purpose == CopyUse::Measurement {
+            crate::recovery::inputs::measurement::require_target(backend, evidence)?;
+            return Ok(Self {
+                work: super::dataset_authority::path(&evidence.reference_plan()["work_dir"])?,
+                registration: target.registration.clone(),
+                generation: target.generation.clone(),
+                observation: completed.completion_observation()?,
+            });
+        }
         // ARM 读取已按类型重验 CandidateRecovery 与关系，测量请求不能携带该绑定。
         if !direct::is_direct(export)
             || target.side != "candidate"
@@ -313,6 +362,7 @@ impl CandidateOrigin {
 }
 
 struct CompletedCandidate<'a> {
+    purpose: CopyUse,
     backend: &'a Path,
     inputs: &'a Inputs,
     bound: &'a Bound,
@@ -349,8 +399,12 @@ impl CompletedCandidate<'_> {
                     return Err("候选完成收据与指定原运行登记不同".into());
                 }
                 if let Some((_, _, original)) = locks
-                    && CandidateOrigin::from_verified(self.backend, evidence, completed)?
-                        != *original
+                    && CandidateOrigin::from_verified(
+                        self.backend,
+                        evidence,
+                        completed,
+                        self.purpose,
+                    )? != *original
                 {
                     return Err("候选原完成收据或共享存储在取锁期间变化".into());
                 }
