@@ -75,6 +75,27 @@ const COREPACK_EXECUTABLE: &str = "corepack.cmd";
 #[cfg(not(windows))]
 const COREPACK_EXECUTABLE: &str = "corepack";
 
+// 仅修改展示文本；原生工具描述必须作为一个原始参数交给子进程。
+pub(crate) fn display_arguments(args: &[&str]) -> String {
+    let mut output = String::new();
+    let mut binding = false;
+    for (index, &arg) in args.iter().enumerate() {
+        if index != 0 {
+            output.push(' ');
+        }
+        let shown = if arg.starts_with("--rate-limit-tool-binding=") {
+            "--rate-limit-tool-binding=[已隐藏]"
+        } else if binding && !arg.starts_with('-') {
+            "[已隐藏]"
+        } else {
+            arg
+        };
+        output.push_str(shown);
+        binding = arg == "--rate-limit-tool-binding";
+    }
+    output
+}
+
 pub(crate) fn run(dir: &Path, executable: &str, args: &[&str]) -> Result<()> {
     run_with_env(dir, executable, args, &[])
 }
@@ -133,10 +154,11 @@ pub(crate) fn run_with_stdio(
 ) -> Result<()> {
     let started = Instant::now();
     let logged = process_log_active();
+    let shown = display_arguments(args);
     let command_executable = resolved_executable(&root_dir(), executable)?;
     let command_label = command_executable.to_string_lossy();
     if !logged {
-        println!("→ {command_label} {}", args.join(" "));
+        println!("→ {command_label} {shown}");
     }
     let mut command = child_command(&command_executable);
     configure_cargo_cache(executable, &mut command);
@@ -149,7 +171,7 @@ pub(crate) fn run_with_stdio(
     configure_output(&mut command)?;
     let status = command_status(command);
     let elapsed = started.elapsed().as_secs_f64();
-    let label = format!("{command_label} {}", args.join(" "));
+    let label = format!("{command_label} {shown}");
     let status = match status {
         Ok(status) => status,
         Err(error) => {
@@ -165,10 +187,7 @@ pub(crate) fn run_with_stdio(
         Ok(())
     } else {
         Err(CommandFailure::new(
-            format!(
-                "命令执行失败（{elapsed:.1}s）：{command_label} {}",
-                args.join(" ")
-            ),
+            format!("命令执行失败（{elapsed:.1}s）：{command_label} {shown}"),
             status,
         )
         .into())
@@ -186,8 +205,9 @@ pub(crate) fn run_pnpm_with_env(
 ) -> Result<()> {
     let started = Instant::now();
     let logged = process_log_active();
+    let shown = display_arguments(args);
     if !logged {
-        println!("→ pnpm {}", args.join(" "));
+        println!("→ pnpm {shown}");
     }
     let mut command = pnpm_command(dir)?;
     configure_pnpm_environment(&mut command, environment);
@@ -195,7 +215,7 @@ pub(crate) fn run_pnpm_with_env(
     configure_output(&mut command)?;
     let status = command_status(command);
     let elapsed = started.elapsed().as_secs_f64();
-    let label = format!("pnpm {}", args.join(" "));
+    let label = format!("pnpm {shown}");
     let status = match status {
         Ok(status) => status,
         Err(error) => {
@@ -211,7 +231,7 @@ pub(crate) fn run_pnpm_with_env(
         Ok(())
     } else {
         Err(CommandFailure::new(
-            format!("命令执行失败（{elapsed:.1}s）：pnpm {}", args.join(" ")),
+            format!("命令执行失败（{elapsed:.1}s）：pnpm {shown}"),
             status,
         )
         .into())
@@ -254,10 +274,11 @@ pub(crate) fn command_output_impl(
 ) -> Result<String> {
     let started = Instant::now();
     let logged = process_log_active();
+    let shown = display_arguments(args);
     let command_executable = resolved_executable(&root_dir(), executable)?;
     let command_label = command_executable.to_string_lossy();
     if visible && !logged {
-        println!("→ {command_label} {}", args.join(" "));
+        println!("→ {command_label} {shown}");
     }
     let mut command = child_command(&command_executable);
     if configure_cache {
@@ -272,15 +293,14 @@ pub(crate) fn command_output_impl(
         .stderr(Stdio::piped());
     let output = command_output_result(command)?;
     let elapsed = started.elapsed().as_secs_f64();
-    let label = format!("{command_label} {}", args.join(" "));
+    let label = format!("{command_label} {shown}");
     record_step(label, elapsed, output.status.success());
     if !output.status.success() {
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(CommandFailure::new(
             format!(
-                "命令执行失败（{elapsed:.1}s）：{command_label} {}\nstdout:\n{stdout}\nstderr:\n{stderr}",
-                args.join(" ")
+                "命令执行失败（{elapsed:.1}s）：{command_label} {shown}\nstdout:\n{stdout}\nstderr:\n{stderr}"
             ),
             output.status,
         )

@@ -723,6 +723,85 @@ fn child_usage_and_task_failure_exit_codes_are_preserved() {
 }
 
 #[test]
+fn binding_display_preserves_options_and_empty_neighbors() {
+    use super::process::display_arguments;
+    let option = "--rate-limit-tool-binding";
+    let raw = r#"{"path":"D:/中文 工具/xtask.exe","sha256":"private"}"#;
+    let inline = format!("{option}={raw}");
+    assert_eq!(
+        display_arguments(&["检查", option, raw, &inline, "--", "-m", "unittest"]),
+        "检查 --rate-limit-tool-binding [已隐藏] --rate-limit-tool-binding=[已隐藏] -- -m unittest"
+    );
+    assert_eq!(
+        display_arguments(&[option, option, raw]),
+        format!("{option} {option} [已隐藏]")
+    );
+    for args in [
+        vec![option],
+        vec![option, "--", "-m"],
+        vec![option, "--other", "可见"],
+        vec!["", "中文 空格", "--rate-limit-tool-binding-extra", "保留"],
+    ] {
+        assert_eq!(display_arguments(&args), args.join(" "));
+    }
+}
+
+#[test]
+fn binding_display_protects_steps_and_failure_without_changing_argv() {
+    // 观察器是进程级单次安装，隔离运行以免污染并发测试。
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "process_tests::binding_display_probe",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+    assert!(!stdout.contains("private-binding") && !stderr.contains("private-binding"));
+    assert!(stdout.contains("→ git rev-parse --sq-quote --rate-limit-tool-binding [已隐藏]"));
+    assert!(
+        stdout.contains("STEP true git rev-parse --sq-quote --rate-limit-tool-binding [已隐藏]")
+    );
+    assert_eq!(
+        stdout
+            .matches("STEP false git -C absent --rate-limit-tool-binding=[已隐藏]")
+            .count(),
+        2
+    );
+}
+
+#[test]
+#[ignore = "仅由参数展示回归在独立进程中安装步骤观察器"]
+fn binding_display_probe() {
+    super::process::install_step_observer(|label, _, success| println!("STEP {success} {label}"));
+    let directory = tempfile::tempdir().unwrap();
+    let raw = "private-binding 中文 空格";
+    let echoed = command_output(
+        directory.path(),
+        "git",
+        &["rev-parse", "--sq-quote", "--rate-limit-tool-binding", raw],
+    )
+    .unwrap();
+    assert!(echoed.contains("'private-binding 中文 空格'"));
+    let inline = format!("--rate-limit-tool-binding={raw}");
+    let args = ["-C", "absent", inline.as_str()];
+    for error in [
+        run(directory.path(), "git", &args).unwrap_err(),
+        command_output(directory.path(), "git", &args).unwrap_err(),
+    ] {
+        assert_eq!(failure_exit_code(error.as_ref()), Some(128));
+        let message = error.to_string();
+        assert!(message.contains("git -C absent --rate-limit-tool-binding=[已隐藏]"));
+        assert!(!message.contains("private-binding"));
+    }
+}
+
+#[test]
 fn pnpm_commands_default_to_non_interactive_ci_mode() {
     let mut command = Command::new("pnpm");
     configure_pnpm_environment(&mut command, &[]);
