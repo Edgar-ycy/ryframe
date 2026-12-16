@@ -220,6 +220,16 @@ The recovery browser suite logs into all eleven tenants individually to read pos
 
 ### Independent runtime measurement configuration
 
+For an independent Windows measurement copy, run this maintenance command before starting roles only after a complete copy of the formal backup, confirmation of all writes and an explicit timeout failure in the original product database. Supply the original reference plan, target plan, backup receipt and runtime registration. Select a new output file.
+
+```text
+cargo xtask check recovery inputs measurement-bindings --reference-plan <reference-plan> --target-plan <target-plan> --backup-receipt <backup-receipt> --runtime-registration <runtime-registration> --output <measurement-bindings> --write
+```
+
+The tool locks runtime registration and target storage, checks the product clock and failure record at both boundaries of the same generation, and inspects the four databases, ten business tenants and original 100,000 records, content and digests of 256 objects across five buckets, and Redis ownership and state twice. Keep `<measurement-bindings>.observations` beside the output. Preserve failures and never overwrite, automatically replay or accept partial evidence. The receipt is for measurement only. It performs no remote writes and leaves the product failure unchanged. It cannot establish successful formal recovery, RPO or RTO.
+
+If the independent B1 measurement copy is complete and the product recorded `failed` due to timeout, first obtain the independently verified `b1-measurement-data-source` receipt. Pass its absolute path as `--bindings` to both `cargo xtask check recovery runtime start` and `cargo xtask check recovery runtime bind`. Both steps use the original registration and builds and require `--write`. The launch authority `b1-measurement-runtime-authority` and runtime receipt `b1-measurement-runtime` both retain `restore_qualified=false`, bind the independent evidence through `measurement_sha256`, and omit `data_verified_at`. Identity preparation's `restore_receipt` and sampling's `provenance.runtime_receipt` must reference the same runtime receipt. This measurement-only path preserves the original failure and timing. It cannot establish ordinary restore verification, business or monitoring acceptance, or compliance with RPO or RTO.
+
 For maintenance acceptance only. Use a running independent B1 measurement copy. Register the request file in the coordinator's private acceptance directory. On Windows, the current user's SID must own the file. Its ACL must contain at least one entry, and every entry must grant exactly `FULL_CONTROL` to that SID. On Unix, the current user must own the file and its mode must be `0600`.
 
 Keep `APP_ENV=test` for both preparation and sampling. In both commands, set `--frontend-dir` to the absolute `paths.frontend_root` from the runtime receipt. Run the sample command separately after preparation succeeds and the environment is exclusive.

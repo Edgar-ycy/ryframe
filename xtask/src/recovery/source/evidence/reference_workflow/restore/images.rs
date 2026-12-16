@@ -69,62 +69,103 @@ fn observe(
     expected: &Value,
     checkpoint: &(dyn Fn() -> Result<()> + Sync),
 ) -> Result<(bool, Value)> {
-    let target = window.target;
-    let inputs = &window.inputs;
-    let storage = target.inputs();
-    let reference = inputs.plan;
-    let initialized = target.initialized();
-    let configuration = target.configuration();
-    let database = database_images::capture(
-        &database_images::Capture {
-            storage: &storage,
-            reference,
-            initialized,
-            configuration,
-            scope: window.scope,
-            initialized_directory: target.initialized_directory(),
-            phase_root: directory,
-        },
-        &SystemTransport,
-        checkpoint,
-    )?;
-    let objects = &reference["target"]["s3"];
-    let (objects, object_proofs) = object_images::capture(
-        &object_images::Observe {
-            storage: &storage,
-            configuration_root: &storage.execution_backend()?,
-            configuration,
-            directory,
-            scope: text(&reference["target"]["scope_id"])?,
-            endpoint: text(&objects["endpoint"])?,
-            region: text(&objects["region"])?,
-            manifest: &inputs.manifest.value,
-            expected: &expected["objects"],
-            plan_sha256: &plan_hash(reference)?,
-            generation_sha256: &plan_hash(&initialized["generation"])?,
-        },
-        phase,
-        &SystemTransport,
-        checkpoint,
-    )?;
-    Publication {
+    let bound = Observation {
         backend: window.stage.backend,
-        directory,
-        target: inputs.target,
-        phase,
-        expected,
-    }
-    .publish(
-        Observations {
-            database,
-            objects,
-            object_proofs,
-        },
-        || target.redis_state(),
-        checkpoint,
-    )
+        target: window.target,
+        scope: window.scope,
+        reference: window.inputs.plan,
+        manifest: window.inputs.manifest,
+        plan: window.inputs.target,
+    };
+    bound.read(phase, directory, expected, checkpoint)
 }
 
+pub(super) struct Observation<'a> {
+    pub(super) backend: &'a Path,
+    pub(super) target: &'a super::ReferenceTarget<'a>,
+    pub(super) scope: &'a super::Scope,
+    pub(super) reference: &'a Value,
+    pub(super) manifest: &'a Document,
+    pub(super) plan: &'a Document,
+}
+
+impl Observation<'_> {
+    pub(super) fn measurement(
+        &self,
+        directory: &Path,
+        expected: &Value,
+        checkpoint: &(dyn Fn() -> Result<()> + Sync),
+    ) -> Result<Value> {
+        let mut evidence = Map::new();
+        record(self.backend, directory, Phase::After, &mut evidence, || {
+            self.read(Phase::After, directory, expected, checkpoint)
+        })?;
+        evidence
+            .remove("after")
+            .ok_or_else(|| "缺少测量副本观察收据".into())
+    }
+    fn read(
+        &self,
+        phase: Phase,
+        directory: &Path,
+        expected: &Value,
+        checkpoint: &(dyn Fn() -> Result<()> + Sync),
+    ) -> Result<(bool, Value)> {
+        let target = self.target;
+        let storage = target.inputs();
+        let reference = self.reference;
+        let initialized = target.initialized();
+        let configuration = target.configuration();
+        let database = database_images::capture(
+            &database_images::Capture {
+                storage: &storage,
+                reference,
+                initialized,
+                configuration,
+                scope: self.scope,
+                initialized_directory: target.initialized_directory(),
+                phase_root: directory,
+            },
+            &SystemTransport,
+            checkpoint,
+        )?;
+        let objects = &reference["target"]["s3"];
+        let (objects, object_proofs) = object_images::capture(
+            &object_images::Observe {
+                storage: &storage,
+                configuration_root: &storage.execution_backend()?,
+                configuration,
+                directory,
+                scope: text(&reference["target"]["scope_id"])?,
+                endpoint: text(&objects["endpoint"])?,
+                region: text(&objects["region"])?,
+                manifest: &self.manifest.value,
+                expected: &expected["objects"],
+                plan_sha256: &plan_hash(reference)?,
+                generation_sha256: &plan_hash(&initialized["generation"])?,
+            },
+            phase,
+            &SystemTransport,
+            checkpoint,
+        )?;
+        Publication {
+            backend: self.backend,
+            directory,
+            target: self.plan,
+            phase,
+            expected,
+        }
+        .publish(
+            Observations {
+                database,
+                objects,
+                object_proofs,
+            },
+            || target.redis_state(),
+            checkpoint,
+        )
+    }
+}
 struct Observations<'a> {
     database: database_images::Observed<'a>,
     objects: Value,

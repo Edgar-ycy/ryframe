@@ -413,3 +413,100 @@ fn verify_binds_projected_authority_builds_and_processes() {
     inputs.finish(Ok(())).unwrap();
     assert_eq!(members(), before);
 }
+
+#[test]
+fn measurement_projection_keeps_failed_runtime_out_of_restore_and_stdin() {
+    use crate::recovery::runtime::dataset_authority::schema;
+    let mut fixture = Fixture::new();
+    let (_directory, mut runtime) = fixture.runtime_receipt();
+    let mut failed = fixture.bindings["record"].clone();
+    failed["status"] = json!("failed");
+    failed["data_verified_at"] = Value::Null;
+    let hash = json!("c".repeat(64));
+    // 单测只覆盖已验输入的投影边界，不替代独立副本签收。
+    let source = json!({"kind":"b1-measurement-data-source","restore_qualified":false,
+        "measurement_sha256":hash,"scope_id":"arm-b1","product_failure":failed});
+    let projection = crate::recovery::runtime::dataset_authority::independent::TargetProjection {
+        reference: fixture.reference,
+        target: fixture.target,
+        backup: crate::recovery::inputs::backup::Backup {
+            manifest: fixture.manifest,
+            result: Value::Null,
+            incident_captured_at: None,
+        },
+        backend_environment: Value::Null,
+    };
+    let authority = measurement_authority(&source, &projection).unwrap();
+    assert!(
+        start_authority(
+            &source,
+            &projection.target,
+            &projection.reference,
+            &projection.backup.manifest
+        )
+        .is_err()
+    );
+    for (field, value) in [
+        ("/product_failure/status", json!("data_verified")),
+        ("/product_failure/plan/id", json!("other")),
+        ("/scope_id", json!("other")),
+        ("/restore_qualified", json!(true)),
+    ] {
+        let mut altered = source.clone();
+        *altered.pointer_mut(field).unwrap() = value;
+        assert!(
+            measurement_authority(&altered, &projection).is_err(),
+            "{field}"
+        );
+    }
+    let mut mixed = source;
+    mixed["record"] = fixture.bindings["record"].clone();
+    assert!(measurement_authority(&mixed, &projection).is_err());
+    assert!(request_shape::authority(&authority).is_err());
+    assert!(authority.get("data_verified_at").is_none());
+    assert_eq!(authority["kind"], "b1-measurement-runtime-authority");
+    assert_eq!(authority["restore_qualified"], false);
+    assert_eq!(authority["measurement_sha256"], hash);
+    runtime["kind"] = json!("b1-measurement-runtime");
+    runtime["restore_qualified"] = json!(false);
+    runtime["restore"] = restore_identity(&authority);
+    schema::performance_runtime(&runtime).unwrap();
+    assert!(schema::runtime(&runtime).is_err());
+    verify_runtime_projection(&runtime, &authority).unwrap();
+    for (key, value) in [
+        ("restore_qualified", json!(true)),
+        ("data_verified_at", json!("2026-11-09T11:12:00+08:00")),
+        ("measurement_sha256", json!("bad")),
+        (
+            "backend_adapter_contract",
+            json!("legacy-stable-readiness-b0-v1"),
+        ),
+        ("kind", json!("restore-runtime-authority")),
+    ] {
+        let mut altered = authority.clone();
+        altered[key] = value;
+        assert!(request_shape::launch_authority(&altered).is_err(), "{key}");
+    }
+    for (field, value) in [
+        ("/restore/measurement_sha256", json!("d".repeat(64))),
+        ("/restore/scope_id", json!("other")),
+        ("/endpoints/api", json!("http://127.0.0.1:17009/readyz")),
+    ] {
+        let mut altered = runtime.clone();
+        *altered.pointer_mut(field).unwrap() = value;
+        assert!(
+            verify_runtime_projection(&altered, &authority).is_err(),
+            "{field}"
+        );
+    }
+    for (field, value) in [
+        ("kind", json!("restore-runtime")),
+        ("restore_qualified", json!(true)),
+    ] {
+        let mut altered = runtime.clone();
+        altered[field] = value;
+        assert!(schema::performance_runtime(&altered).is_err());
+    }
+    runtime["restore"]["data_verified_at"] = Value::Null;
+    assert!(schema::performance_runtime(&runtime).is_err());
+}

@@ -52,11 +52,31 @@ pub(super) fn project(
     let backup = bound(root, &target.value["backup_receipt"])?;
     let manifest = bound(root, &backup.value["result"]["manifest"])?;
     let verified = runtime_file(root, runtime, "bindings")?;
-    if verified.value["record"]["status"] != "data_verified"
-        || verified.value["manifest"] != manifest.value
+    let source = &verified.value;
+    let same_source = match runtime["kind"].as_str() {
+        Some("restore-runtime") => {
+            source["record"]["status"] == "data_verified"
+                && source["manifest"] == manifest.value
+                && source["record"]["plan"] == target.value["product_plan"]
+        }
+        Some(performance::MEASUREMENT_RUNTIME) => {
+            runtime["restore_qualified"] == false
+                && source["kind"] == performance::MEASUREMENT_SOURCE
+                && source["restore_qualified"] == false
+                && source["measurement_sha256"] == runtime["restore"]["measurement_sha256"]
+                && source["manifest"] == document::binding(&manifest)
+                && source["dataset"] == request["dataset"]
+                && source["target_plan"] == registration["target_plan"]
+                && source["runtime_registration"] == registration["registration"]
+                && source["backup_receipt"] == target.value["backup_receipt"]
+                && source["product_failure"]["status"] == "failed"
+                && source["product_failure"]["plan"] == target.value["product_plan"]
+        }
+        _ => false,
+    };
+    if !same_source
         || manifest.value["scope_id"] != scope
         || manifest.value["id"] != runtime["restore"]["backup_id"]
-        || verified.value["record"]["plan"] != target.value["product_plan"]
     {
         return Err("测量副本未签收同一正式备份".into());
     }

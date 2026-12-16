@@ -28,6 +28,25 @@ pub(super) fn observe(
     running: &Value,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<Value> {
+    query(backend, plan, running, check, expired_product::verify)
+}
+
+pub(in crate::recovery) fn observe_failed(
+    backend: &Path,
+    plan: &Value,
+    running: &Value,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<(Value, Value)> {
+    query(backend, plan, running, check, expired_product::failed)
+}
+
+fn query<T>(
+    backend: &Path,
+    plan: &Value,
+    running: &Value,
+    check: &dyn Fn() -> Result<()>,
+    verify: impl FnOnce(&[Value], &Value, &Value) -> Result<T>,
+) -> Result<T> {
     let source = &plan["source"];
     let db = registry_database(source)?;
     let tool = &plan["tools"]["mysql"];
@@ -66,7 +85,7 @@ pub(super) fn observe(
             }
         }
         let rows = session.query(&sql)?;
-        expired_product::verify(&rows, source, running)
+        verify(&rows, source, running)
     })();
     let closed = session.close();
     match (result, closed) {

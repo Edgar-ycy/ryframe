@@ -215,3 +215,22 @@ pub(super) fn path(value: &Value) -> Result<PathBuf> {
     )?;
     Ok(path)
 }
+/// 调用方已经持有当前直建备份读取窗口，核对同一 STOP 的数据规模与血缘。
+pub(in crate::recovery) fn measurement_dataset(
+    driver: &std::path::Path,
+    backup: &Value,
+) -> Result<Value> {
+    let mut inputs = inputs::Inputs::new(driver);
+    let result = (|| {
+        let extracted = lineage::extract(&mut inputs, backup)?;
+        let original = inputs.bound(&extracted["dataset_lineage"])?;
+        let dataset = &original.value["dataset"];
+        let scope = strict::text(
+            &backup["reference_plan"]["source"]["scope_id"],
+            "正式备份源范围",
+        )?;
+        require_measurement_dataset(&original.value, dataset, scope)?;
+        Ok(dataset.clone())
+    })();
+    inputs.finish(result)
+}

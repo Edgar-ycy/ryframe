@@ -25,6 +25,7 @@ struct Options {
     fault_at: Option<String>,
     target_plan: Option<PathBuf>,
     record: Option<PathBuf>,
+    runtime_registration: Option<PathBuf>,
     output: Option<PathBuf>,
     write: bool,
     independent_b1: bool,
@@ -42,7 +43,7 @@ pub(super) fn parse(args: &[String]) -> Result<RecoveryInputsCommand, CliError> 
     if matches!(operation.as_str(), "--help" | "-h") && values.is_empty() {
         return Ok(RecoveryInputsCommand::Help);
     }
-    if !["reference", "product", "bindings"].contains(&operation.as_str()) {
+    if !["reference", "product", "bindings", "measurement-bindings"].contains(&operation.as_str()) {
         return Err(CliError::new(format!(
             "未知 recovery inputs 子操作：{operation}"
         )));
@@ -56,6 +57,7 @@ pub(super) fn parse(args: &[String]) -> Result<RecoveryInputsCommand, CliError> 
         "reference" => build_reference(options),
         "product" => build_product(options),
         "bindings" => build_bindings(options),
+        "measurement-bindings" => build_measurement(options),
         _ => unreachable!("operation 已由调用方核验"),
     }
 }
@@ -102,6 +104,7 @@ fn set_value(options: &mut Options, name: &str, value: &str) -> Result<(), CliEr
         "--candidate-sources" => set_path(&mut options.candidate_sources, name, value),
         "--fault-at" => set_string(&mut options.fault_at, name, value),
         "--target-plan" => set_path(&mut options.target_plan, name, value),
+        "--runtime-registration" => set_path(&mut options.runtime_registration, name, value),
         "--record" => set_path(&mut options.record, name, value),
         "--output" => set_path(&mut options.output, name, value),
         _ => Err(CliError::new(format!("未知 recovery inputs 参数：{name}"))),
@@ -223,6 +226,20 @@ fn build_product(mut options: Options) -> Result<RecoveryInputsCommand, CliError
     }))
 }
 
+fn build_measurement(mut options: Options) -> Result<RecoveryInputsCommand, CliError> {
+    let selected = crate::cli::MeasurementInputOptions {
+        reference_plan: input(&mut options.reference_plan, "--reference-plan")?,
+        target_plan: input(&mut options.target_plan, "--target-plan")?,
+        backup_receipt: input(&mut options.backup_receipt, "--backup-receipt")?,
+        runtime_registration: input(&mut options.runtime_registration, "--runtime-registration")?,
+        output: publication(&mut options)?
+            .ok_or_else(|| CliError::new("测量观察必须显式指定 --output 与 --write"))?
+            .output,
+    };
+    ensure_empty(&options, "measurement-bindings")?;
+    Ok(RecoveryInputsCommand::MeasurementBindings(selected))
+}
+
 fn build_bindings(mut options: Options) -> Result<RecoveryInputsCommand, CliError> {
     let reference_plan = input(&mut options.reference_plan, "--reference-plan")?;
     let target_plan = input(&mut options.target_plan, "--target-plan")?;
@@ -271,6 +288,10 @@ fn ensure_empty(options: &Options, operation: &str) -> Result<(), CliError> {
         ("--fault-at", options.fault_at.is_some()),
         ("--target-plan", options.target_plan.is_some()),
         ("--record", options.record.is_some()),
+        (
+            "--runtime-registration",
+            options.runtime_registration.is_some(),
+        ),
         ("--output", options.output.is_some()),
         ("--write", options.write),
         ("--independent-b1", options.independent_b1),

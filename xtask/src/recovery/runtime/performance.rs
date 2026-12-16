@@ -20,6 +20,8 @@ use crate::{
 
 #[path = "performance_identity.rs"]
 mod identity;
+pub(crate) const MEASUREMENT_RUNTIME: &str = schema::MEASUREMENT;
+pub(crate) const MEASUREMENT_SOURCE: &str = super::dataset_authority::independent::MEASUREMENT;
 pub(crate) use identity::{identity_proof, measurement_authority, validate_identity_receipt};
 
 pub(crate) fn observe(
@@ -76,7 +78,7 @@ impl Explicit {
             registration: inputs.bound(&receipts["runtime_registration"])?,
             launch: inputs.bound(&receipts["runtime_launch"])?,
         };
-        schema::runtime(&explicit.runtime.value)?;
+        schema::performance_runtime(&explicit.runtime.value)?;
         Ok(explicit)
     }
 
@@ -124,13 +126,23 @@ impl Explicit {
         let runtime = &self.runtime.value;
         let reference = inputs.bound(&control.snapshot["reference_plan"])?;
         let documents = cross::read(inputs, runtime)?;
-        let authority = cross::verify(
-            runtime,
-            &self.target.value,
-            &reference.value,
-            &documents.bindings.value["manifest"],
-            &documents,
-        )?;
+        let authority = if runtime["kind"] == schema::MEASUREMENT {
+            // online_bound 在同一窗口从完整复制与测量签收重建权威，禁止把描述符当作清单。
+            control.launch.value["request"]["authority"].clone()
+        } else {
+            let plan = if crate::recovery::inputs::reference::is_independent_b1(&reference.value) {
+                &reference.value["reference_plan"]
+            } else {
+                &reference.value
+            };
+            cross::verify(
+                runtime,
+                &self.target.value,
+                plan,
+                &documents.bindings.value["manifest"],
+                &documents,
+            )?
+        };
         let adapter = &authority["backend_adapter_contract"];
         let (adapter_contract, product_backend) = if adapter.is_null() {
             (None, None)
@@ -147,7 +159,7 @@ impl Explicit {
             product_backend,
         };
         super::validate_sources(&sources)?;
-        verify::online(
+        verify::online_bound(
             driver,
             &sources,
             &documents.bindings.path,

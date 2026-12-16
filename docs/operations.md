@@ -220,6 +220,16 @@ Windows 在候选导出和独立备份各自的 STOP 锁内持有 Redis、其依
 
 ### 独立运行时测量配置
 
+独立 Windows 测量副本已完整复制正式备份、所有写入均已确认且原产品库明确记录超时失败时，在角色启动前执行以下维护命令。使用原参考计划、目标计划、正式备份收据和运行登记，输出须指向新的文件。
+
+```text
+cargo xtask check recovery inputs measurement-bindings --reference-plan <reference-plan> --target-plan <target-plan> --backup-receipt <backup-receipt> --runtime-registration <runtime-registration> --output <measurement-bindings> --write
+```
+
+工具独占运行登记和目标存储，在同一代次前后核对产品时钟及失败记录，分别实查四库、十个业务租户和原十万条数据、五桶 256 个对象的内容与摘要、Redis 归属和状态。在输出旁保留 `<measurement-bindings>.observations`。观察失败保留原件，禁止覆盖、自动重放或采用不完整的输出。签收仅供测量使用，不写入远端、不改变产品失败状态，不能用于正式恢复成功、RPO 或 RTO。
+
+若独立 B1 测量副本已完整复制、产品因超时记录为 `failed`，仅在独立核验并签收 `b1-measurement-data-source` 后，才可将该原件的绝对路径同时用作 `cargo xtask check recovery runtime start` 和 `cargo xtask check recovery runtime bind` 的 `--bindings`。两步沿用原登记和构建，均需 `--write`。启动权威 `b1-measurement-runtime-authority` 和运行收据 `b1-measurement-runtime` 均保留 `restore_qualified=false`，以 `measurement_sha256` 绑定独立实证，不填 `data_verified_at`。身份准备的 `restore_receipt` 与采样的 `provenance.runtime_receipt` 必须指向同一份运行收据。此路径仅供独立测量，保留原失败记录与计时，不能用于普通恢复验证、业务或监控验收、RPO 或 RTO 达标证明。
+
 仅用于维护验收。使用已启动的独立 B1 测量副本，在协调树的私有验收目录中登记请求文件。Windows 上文件所有者必须是当前用户的 SID，访问控制列表不能为空，且每项都必须是仅授予该 SID `FULL_CONTROL` 的允许项。Unix 上文件必须归当前用户所有，权限为 `0600`。
 
 准备和采样均使用 `APP_ENV=test`。两条命令的 `--frontend-dir` 都传入运行收据中 `paths.frontend_root` 的绝对路径。准备成功且环境独占后，再单独执行采样命令。

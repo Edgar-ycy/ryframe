@@ -7,7 +7,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::{
-    dataset_authority::{check, inputs::Inputs, path, reads::Window},
+    dataset_authority::{check, cross, inputs::Inputs, path, reads::Window, request_shape, schema},
     generation, verify,
 };
 use crate::{
@@ -65,7 +65,7 @@ fn bind_locked(
     let paths = BoundPaths::read(options, &before.launch.value["request"])?;
     let runtime = runtime_receipt(&paths, before, inputs)?;
     let authority = &before.launch.value["request"]["authority"];
-    verify::online(
+    verify::online_bound(
         root,
         &paths.sources,
         &path(&runtime["paths"]["bindings"])?,
@@ -198,11 +198,9 @@ fn runtime_receipt(paths: &BoundPaths, control: &Control, inputs: &mut Inputs) -
     }
     let roots = &request["roots"];
     let documents = &request["paths"];
-    Ok(json!({
+    let mut runtime = json!({
         "format_version":3, "kind":"restore-runtime",
-        "restore":{"id":authority["restore_id"],"backup_id":authority["backup_id"],
-            "scope_id":authority["scope_id"],"plan_hash":authority["plan_hash"],
-            "data_verified_at":authority["data_verified_at"]},
+        "restore":cross::restore_identity(authority),
         "paths":{"backend_product_root":roots["backend_product"],"backend_execution_root":roots["backend_execution"],
             "frontend_root":roots["frontend"],"runtime_dir":launch.value["runtime_directory"],
             "bindings":documents["bindings"],"backend_build":documents["backend_build"],
@@ -214,7 +212,12 @@ fn runtime_receipt(paths: &BoundPaths, control: &Control, inputs: &mut Inputs) -
             "backend_adapter_contract":authority["backend_adapter_contract"],"frontend_sha":authority["frontend_sha"]},
         "endpoints":{"api":authority["api_endpoint"],"worker":authority["worker_endpoint"],"frontend":authority["frontend_endpoint"]},
         "backend":backend.value,"frontend":frontend.value,"processes":processes,
-    }))
+    });
+    if authority["kind"] == request_shape::MEASUREMENT {
+        runtime["kind"] = json!(schema::MEASUREMENT);
+        runtime["restore_qualified"] = json!(false);
+    }
+    Ok(runtime)
 }
 
 pub(super) fn validate_output(root: &Path, output: &Path) -> Result<PathBuf> {

@@ -9,6 +9,53 @@ use super::recovery_inputs_support::{binding, capture_target_plan, read_value, u
 use crate::{recovery::inputs::product, utc_timestamp::rfc3339};
 
 #[test]
+fn measurement_bindings_need_exclusive_output_and_registration() {
+    let fixture = Fixture::new();
+    let out = fixture.root.join("measurement-bindings.json");
+    let reference = fixture.reference_plan.to_str().unwrap();
+    let args = [
+        "check",
+        "recovery",
+        "inputs",
+        "measurement-bindings",
+        "--reference-plan",
+        reference,
+        "--target-plan",
+        fixture.arm_input.to_str().unwrap(),
+        "--backup-receipt",
+        fixture.backup_receipt.to_str().unwrap(),
+        "--runtime-registration",
+        fixture.fresh_verify.to_str().unwrap(),
+        "--output",
+        out.to_str().unwrap(),
+        "--write",
+    ];
+    let parse =
+        |args: &[&str]| crate::cli::parse(args.iter().map(|arg| (*arg).to_owned()).collect());
+    assert!(matches!(
+        parse(&args).unwrap().command,
+        crate::cli::Command::Check(crate::cli::CheckCommand::Recovery(
+            crate::cli::RecoveryCommand::Inputs(
+                crate::cli::RecoveryInputsCommand::MeasurementBindings(_)
+            )
+        ))
+    ));
+    assert!(parse(&args[..args.len() - 1]).is_err());
+    assert!(parse(&args[..12]).is_err());
+    assert!(parse(&[&args[..10], &args[12..]].concat()).is_err());
+    for extra in [
+        ["--record", reference],
+        ["--runtime-registration", reference],
+    ] {
+        assert!(parse(&[args.as_slice(), &extra].concat()).is_err());
+    }
+    let mut legacy = args;
+    legacy[3] = "bindings";
+    assert!(parse(&legacy).is_err());
+    assert!(!out.exists());
+}
+
+#[test]
 fn independent_b1_product_rejects_wrong_side_or_envelope_before_reading_arm() {
     let fixture = Fixture::new();
     let mut options = fixture.product_options(None);

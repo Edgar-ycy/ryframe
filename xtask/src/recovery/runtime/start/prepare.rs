@@ -59,12 +59,16 @@ impl Prepared {
         let frontend_path = frontend_root.join("dist/.vite/restore-build.json");
         let frontend_build =
             registered_build(inputs, &frontend_path, &execution["builds"]["frontend"])?;
-        let authority = cross::start_authority(
-            &bindings.value,
-            &projection.target,
-            &projection.reference,
-            &projection.backup.manifest,
-        )?;
+        let authority = if independent_b1 && bindings.value["kind"] == independent::MEASUREMENT {
+            cross::measurement_authority(&bindings.value, &projection)?
+        } else {
+            cross::start_authority(
+                &bindings.value,
+                &projection.target,
+                &projection.reference,
+                &projection.backup.manifest,
+            )?
+        };
         bound.check_stop_authority(&authority)?;
         let build_environment = &projection.backend_environment;
         let environment_binding = document::binding_shape(build_environment, "已登记后端构建环境")?;
@@ -130,6 +134,17 @@ fn verified_target(
     let reference = registration::read_binding(inputs, &bound.binding, &target, &registered)?;
     if is_independent_b1(&reference.value) {
         let bindings = inputs.read(&canonical_input(bindings_path, ExistingFile)?)?;
+        if bindings.value["kind"] == independent::MEASUREMENT {
+            let projection = independent::read_measurement(
+                backend,
+                &reference,
+                &target,
+                &bound.binding["registration"],
+                &bindings,
+                inputs,
+            )?;
+            return Ok((projection, bindings, true));
+        }
         let projection = independent::read(
             backend,
             &reference,
