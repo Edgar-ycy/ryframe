@@ -82,6 +82,19 @@ impl Run {
         self.run
             .join(format!("seed-runtime/quotas/system/{number:04}"))
     }
+
+    fn confirmations(&self, applied: &Value) -> Vec<Value> {
+        assert_eq!(applied["status"], "seed_quotas_verified");
+        let proof = super::evidence(&self.backend, &self.run, &self.request, None).unwrap();
+        assert_eq!(proof["plan"], applied["plan"]);
+        assert_eq!(proof["confirmed"], applied["confirmed"]);
+        let entries = proof["confirmed"].as_array().unwrap();
+        assert_eq!(entries.len(), 11);
+        entries
+            .iter()
+            .map(|entry| common::read_bound(&self.backend, entry, "配额确认").unwrap())
+            .collect()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,6 +109,7 @@ struct Fake {
     reply: Reply,
     admin_checks: usize,
     logins: usize,
+    reads: usize,
     updates: Vec<String>,
 }
 
@@ -114,9 +128,32 @@ impl Fake {
             reply: Reply::Normal,
             admin_checks: 0,
             logins: 0,
+            reads: 0,
             updates: Vec::new(),
         }
     }
+
+    fn all_pending() -> Self {
+        let mut port = Self::new();
+        for maximum in port.quotas.values_mut() {
+            *maximum = 20;
+        }
+        port
+    }
+
+    fn tenant(&self, tenant: &str) -> Value {
+        let mut data = observed(tenant, self.quotas[tenant])["tenant"]["data"].clone();
+        for key in ["usage", "expiration_status", "capacity_status"] {
+            data.as_object_mut().unwrap().remove(key);
+        }
+        data
+    }
+}
+
+fn tenants() -> Vec<String> {
+    std::iter::once("system".to_owned())
+        .chain((1..=10).map(|i| format!("capacity-{i:02}")))
+        .collect()
 }
 
 fn auth() -> Value {
@@ -132,40 +169,131 @@ impl Port for Fake {
         Ok(())
     }
     fn login(&mut self, tenant_ids: &Value) -> Result<Value> {
-        assert_eq!(
-            tenant_ids,
-            &json!(
-                std::iter::once("system".to_owned())
-                    .chain((1..=10).map(|i| format!("capacity-{i:02}")))
-                    .collect::<Vec<_>>()
-            )
-        );
+        assert_eq!(tenant_ids, &json!(tenants()));
         self.logins += 1;
         Ok(auth())
     }
     fn get(&mut self, tenant: &str) -> Result<Value> {
+        self.reads += 1;
         Ok(observed(tenant, self.quotas[tenant])["tenant"].clone())
     }
     fn usage(&mut self, tenant: &str) -> Result<Value> {
+        self.reads += 1;
         Ok(observed(tenant, self.quotas[tenant])["usage"].clone())
     }
     fn update(&mut self, tenant: &str, body: &Value) -> Result<Value> {
-        assert_eq!(tenant, "system");
-        assert_eq!(body["max_users"], 200);
-        assert_eq!(body.as_object().unwrap().len(), 7);
+        assert_eq!(self.quotas[tenant], 20, "不得重复或无变化写入 {tenant}");
+        let maximum = if tenant == "system" { 200 } else { 100 };
+        assert_eq!(
+            body,
+            &json!({
+                "name":"原租户","domain":null,"expire_at":null,"max_users":maximum,
+                "max_roles":10,"max_storage_mb":1024,"max_requests_per_min":1000
+            })
+        );
         self.updates.push(tenant.into());
         if self.reply != Reply::MissingBefore {
-            self.quotas.insert(tenant.into(), 200);
+            self.quotas.insert(tenant.into(), maximum);
         }
         if self.reply != Reply::Normal {
             return Err("模拟未知 PUT".into());
         }
-        let mut data = self.get(tenant)?["data"].clone();
-        for key in ["usage", "expiration_status", "capacity_status"] {
-            data.as_object_mut().unwrap().remove(key);
-        }
-        Ok(json!({"response":{"code":200,"data":data},"authorization":auth()}))
+        Ok(json!({"response":{"code":200,"data":self.tenant(tenant)},"authorization":auth()}))
     }
+}
+
+#[test]
+fn plan_preserves_raw_tenant_images_and_apply_updates_all_eleven_only_once() {
+    let run = Run::new();
+    let mut port = Fake::all_pending();
+    let planned = run.execute("quotas-plan", &mut port).unwrap();
+    assert_eq!(planned["status"], "seed_quotas_planned");
+    assert_eq!(planned["remote_writes"], 0);
+    assert!(port.updates.is_empty());
+    let plan = common::read_bound(&run.backend, &planned["plan"], "配额计划").unwrap();
+    let actions = plan["actions"].as_array().unwrap();
+    assert_eq!(actions.len(), 11);
+    for (item, tenant) in actions.iter().zip(tenants()) {
+        assert_eq!(item["target"]["tenant_id"], tenant);
+        assert_eq!(
+            item["target"]["import_headroom"],
+            if tenant == "system" { 0 } else { 60 }
+        );
+        assert_eq!(item["before"]["tenant"], port.tenant(&tenant));
+        assert_eq!(item["observed"], observed(&tenant, 20));
+        assert_eq!(item["observed"]["tenant"]["message"], "成功");
+    }
+
+    let applied = run.execute("quotas-apply", &mut port).unwrap();
+    assert_eq!(applied["plan"], planned["plan"]);
+    assert_eq!(port.updates, tenants());
+    for (item, confirmation) in actions.iter().zip(run.confirmations(&applied)) {
+        assert_eq!(confirmation["target"], item["target"]);
+        assert_eq!(confirmation["put_attempted"], true);
+        assert_eq!(confirmation["api_response_proven"], true);
+        let tenant = item["target"]["tenant_id"].as_str().unwrap();
+        assert_eq!(port.tenant(tenant), item["after"]["tenant"]);
+    }
+    assert_eq!(run.execute("quotas-apply", &mut port).unwrap(), applied);
+    assert_eq!(port.updates, tenants());
+}
+
+#[test]
+fn all_satisfied_tenants_publish_only_readonly_confirmations() {
+    let run = Run::new();
+    let mut port = Fake::new();
+    port.quotas.insert("system".into(), 200);
+    run.execute("quotas-plan", &mut port).unwrap();
+    let applied = run.execute("quotas-apply", &mut port).unwrap();
+    assert!(port.updates.is_empty());
+    for (confirmation, tenant) in run.confirmations(&applied).into_iter().zip(tenants()) {
+        assert_eq!(confirmation["target"]["tenant_id"], tenant);
+        assert_eq!(confirmation["put_attempted"], false);
+        assert_eq!(confirmation["api_response_proven"], false);
+        assert!(confirmation["evidence"].get("api-response").is_none());
+        assert!(confirmation["evidence"].get("intent").is_none());
+    }
+}
+
+#[test]
+fn lost_first_response_requires_readonly_reconciliation_then_only_ten_remaining_writes() {
+    let run = Run::new();
+    let mut port = Fake::all_pending();
+    run.execute("quotas-plan", &mut port).unwrap();
+    port.reply = Reply::MissingAfter;
+    let lost = run.execute("quotas-apply", &mut port).unwrap_err();
+    assert_eq!(lost.to_string(), "模拟未知 PUT");
+    assert_eq!(port.updates, ["system"]);
+    assert_eq!(port.quotas["system"], 200);
+    assert!(!run.attempt(1).join("api-response.json").exists());
+    port.reply = Reply::Normal;
+    let calls = (port.admin_checks, port.logins, port.reads);
+    let blocked = run.execute("quotas-apply", &mut port).unwrap_err();
+    assert!(blocked.to_string().contains("必须先显式核对"));
+    assert_eq!((port.admin_checks, port.logins, port.reads), calls);
+    assert_eq!(port.updates, ["system"]);
+
+    let reconciled = run.execute("quotas-reconcile", &mut port).unwrap();
+    assert_eq!(reconciled["status"], "seed_quotas_reconciled");
+    assert_eq!(reconciled["remote_writes"], 0);
+    assert_eq!(port.updates, ["system"]);
+    assert_eq!(reconciled["confirmed"].as_array().unwrap().len(), 1);
+    let first = common::read_bound(&run.backend, &reconciled["confirmed"][0], "首项核对").unwrap();
+    assert_eq!(first["target"]["tenant_id"], "system");
+    assert_eq!(first["put_attempted"], true);
+    assert_eq!(first["api_response_proven"], false);
+    assert!(first["evidence"].get("api-response").is_none());
+    let incomplete = super::evidence(&run.backend, &run.run, &run.request, None).unwrap_err();
+    assert!(incomplete.to_string().contains("尚未覆盖全部十一租户"));
+
+    let applied = run.execute("quotas-apply", &mut port).unwrap();
+    assert_eq!(port.updates, tenants());
+    assert_eq!(applied["confirmed"][0], reconciled["confirmed"][0]);
+    for confirmation in run.confirmations(&applied).into_iter().skip(1) {
+        assert_eq!(confirmation["put_attempted"], true);
+        assert_eq!(confirmation["api_response_proven"], true);
+    }
+    assert!(!run.attempt(2).exists());
 }
 
 #[test]

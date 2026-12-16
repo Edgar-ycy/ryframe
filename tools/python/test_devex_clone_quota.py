@@ -101,14 +101,6 @@ class QuotaTests(unittest.TestCase):
         self.run_mode("quotas-plan")
         return model.load_plan(self.backend, self.directory, self.request)
 
-    def test_plan_keeps_all_original_responses_and_explicit_headroom(self):
-        plan = self.plan_actions()
-        self.assertEqual(len(plan["actions"]), 11)
-        self.assertEqual(plan["actions"][1]["target"]["import_headroom"], 60)
-        self.assertEqual(plan["actions"][0]["before"]["tenant"]["name"], "原租户")
-        self.assertEqual(plan["actions"][0]["observed"]["tenant"]["message"], "成功")
-        self.assertFalse(any(call[0] == "update" for call in self.bridge.calls))
-
     def test_plan_publication_retry_keeps_original_bytes_and_rejects_new_before(self):
         self.run_mode("quotas-plan", fail_outer=True)
         original = binding(model.plan_path(self.directory))
@@ -118,46 +110,6 @@ class QuotaTests(unittest.TestCase):
         self.bridge.rows["system"]["name"] = "变化"
         with self.assertRaises(ValueError): self.run_mode("quotas-plan")
         self.assertEqual(binding(model.plan_path(self.directory)), original)
-
-    def test_apply_eleven_once_preserves_other_fields_and_binds_capacity(self):
-        plan = self.plan_actions()
-        result = self.run_mode("quotas-apply")
-        self.assertEqual(result["status"], "seed_quotas_verified")
-        self.assertEqual(len([c for c in self.bridge.calls if c[0] == "update"]), 11)
-        evidence = model.capacity_evidence(self.backend, self.directory, self.request)
-        self.assertEqual(len(evidence["confirmed"]), 11)
-        self.run_mode("quotas-apply")
-        self.assertEqual(len([c for c in self.bridge.calls if c[0] == "update"]), 11)
-        for item in plan["actions"]:
-            self.assertEqual(self.bridge.rows[item["target"]["tenant_id"]], item["after"]["tenant"])
-
-    def test_already_satisfied_is_readonly_without_fabricated_api_response(self):
-        self.bridge = FakeBridge(model.targets(self.plan), satisfied=True)
-        plan = self.plan_actions()
-        self.run_mode("quotas-apply")
-        self.assertFalse(any(c[0] == "update" for c in self.bridge.calls))
-        for item in plan["actions"]:
-            attempt = model.directories(self.directory, item)[1][-1]
-            confirmed = model.confirmation(self.backend, self.directory, plan, item, attempt)
-            self.assertFalse(confirmed["put_attempted"])
-            self.assertFalse(confirmed["api_response_proven"])
-
-    def test_unknown_after_requires_readonly_reconcile_then_skips_confirmed_put(self):
-        plan = self.plan_actions()
-        self.bridge.failure = "after"
-        with self.assertRaises(TimeoutError): self.run_mode("quotas-apply")
-        count = len(self.bridge.calls)
-        with self.assertRaises(ValueError): self.run_mode("quotas-apply")
-        self.assertEqual(len(self.bridge.calls), count)
-        self.bridge.failure = None
-        reconciled = self.run_mode("quotas-reconcile")
-        self.assertEqual(reconciled["status"], "seed_quotas_reconciled")
-        first = model.directories(self.directory, plan["actions"][0])[1][-1]
-        confirmed = model.confirmation(self.backend, self.directory, plan, plan["actions"][0], first)
-        self.assertFalse(confirmed["api_response_proven"])
-        with self.assertRaises(ValueError): model.capacity_evidence(self.backend, self.directory, self.request)
-        self.run_mode("quotas-apply")
-        self.assertEqual(len([c for c in self.bridge.calls if c[0] == "update"]), 11)
 
     def test_unknown_before_needs_explicit_reconcile_and_new_attempt(self):
         plan = self.plan_actions()
