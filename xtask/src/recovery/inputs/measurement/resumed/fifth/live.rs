@@ -4,7 +4,9 @@ use super::{Approved, Held, Path, binding, state};
 use super::{Result, Value, document, json};
 #[cfg(windows)]
 use crate::recovery::{
-    clone::native::copy_transfer::observe_running_services,
+    clone::native::{
+        copy_transfer::observe_running_services, digest::held, target_verify::guard::Inputs,
+    },
     fixture_control::services::lifecycle::query,
 };
 use std::path::PathBuf;
@@ -61,8 +63,56 @@ impl Service {
     }
 }
 
+// 仅在已完成续传后的两像采集内构造。只保护事故签收中的首代监督器，
+// 服务目录、所有收据、端口、配置和活体仍由完整的 live 路径逐次核验。
+#[cfg(windows)]
+pub(in crate::recovery) struct Monitor(std::sync::Arc<Inputs>);
+
+#[cfg(windows)]
+impl Monitor {
+    fn open(tool: &Value) -> Result<Self> {
+        let expected = document::binding_shape(tool, "测量首代监督器")?;
+        let inputs = Inputs::hold_file(&expected.path)?;
+        let actual = inputs.file_digest(&expected.path)?;
+        if actual.bytes != expected.bytes || actual.sha256 != expected.sha256 {
+            return Err("测量首代监督器原件与事故签收不同".into());
+        }
+        Ok(Self(std::sync::Arc::new(inputs)))
+    }
+
+    pub(in crate::recovery) fn observe(&self, live: impl FnOnce() -> Result<()>) -> Result<()> {
+        self.0.check_identities()?;
+        use crate::recovery::runtime::dataset_authority::reads;
+        // 外层正在采集读取集合时保留逐项登记，不让线程内的命中绕开历史保护。
+        let observed = if reads::is_active() || reads::history::is_active() {
+            live()
+        } else {
+            held::observe(self.0.clone(), live)
+        };
+        finish(observed, self.0.check_identities())
+    }
+
+    pub(in crate::recovery) fn finish<T>(&self, result: Result<T>, live: Result<()>) -> Result<T> {
+        super::super::super::finish(result, finish(live, self.0.check()))
+    }
+}
+
 #[cfg(windows)]
 impl Approved {
+    pub(in crate::recovery) fn measurement_monitor(&self, backend: &Path) -> Result<Monitor> {
+        self.live(backend)?;
+        let (_, incident) = document::bound_file(
+            backend,
+            &self.fifth().post_binding()["incident"],
+            "第五代重启前的原事故签收",
+        )?;
+        let monitor =
+            Monitor::open(&incident.value["observation"]["evidence"]["monitor_contract"]["tool"])?;
+        incident.assert_unchanged()?;
+        self.checkpoint()?;
+        Ok(monitor)
+    }
+
     /// 调用方在原三锁内使用。此处不取得锁、推进账本或发布写入证明。
     pub(in crate::recovery) fn live(&self, backend: &Path) -> Result<()> {
         self.checkpoint()?;

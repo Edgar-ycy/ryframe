@@ -368,6 +368,11 @@ impl ObservationState<'_> {
                     .or_else(|| self.measurement.map(|m| m.generation));
                 #[cfg(windows)]
                 let archive = self.measurement.map(|m| m.archive);
+                #[cfg(windows)]
+                let monitor = self
+                    .measurement
+                    .map(|m| m.generation.measurement_monitor(backend))
+                    .transpose()?;
                 let check = || {
                     #[cfg(windows)]
                     source.check()?;
@@ -377,7 +382,10 @@ impl ObservationState<'_> {
                     }
                     #[cfg(windows)]
                     if let Some(generation) = generation {
-                        generation.live(backend)?;
+                        match &monitor {
+                            Some(original) => original.observe(|| generation.live(backend))?,
+                            None => generation.live(backend)?,
+                        }
                     }
                     check_work()?;
                     snapshot.checkpoint()?;
@@ -396,7 +404,13 @@ impl ObservationState<'_> {
                 if result.is_ok() {
                     stage.set("观察窗口末端存储和原件");
                 }
-                combine(result, check())
+                let result = combine(result, check());
+                #[cfg(windows)]
+                if let (Some(original), Some(m)) = (&monitor, self.measurement) {
+                    // 离开线程摘要作用域后完整重读，即使采集或末次守卫失败也要终检。
+                    return original.finish(result, m.generation.live(backend));
+                }
+                result
             })();
             let result = combine(result, self.original.check(true));
             storage.finish(combine(result, scope.assert_unchanged()))
