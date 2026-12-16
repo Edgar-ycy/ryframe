@@ -95,6 +95,18 @@ pub(super) fn run(command: &SourceCommand, root: &Path) -> Result<()> {
                 root, options, original, hash,
             )?
         }
+        SourceCommand::CandidateSuccessorRelationshipVerify {
+            receipt,
+            bytes,
+            sha256,
+        } => {
+            let descriptor = serde_json::json!({"path":receipt,"bytes":bytes,"sha256":sha256});
+            use crate::recovery::clone::native::cache::binding::source::relationship;
+            let verified = relationship::read_successor(root, &descriptor)?;
+            serde_json::json!({"status":"candidate_successor_relationship_verified","result":descriptor,
+                "relationship_sha256":verified["relationship_sha256"],"ready_for_execution":false,
+                "remote_writes":0,"restore_qualified":false})
+        }
         SourceCommand::CandidateCapture(options) => evidence::comparison::publish_candidate(
             root,
             &options.source_export_result,
@@ -238,6 +250,9 @@ pub(crate) fn validate_command(command: &SourceCommand, root: &Path) -> Result<(
                 LocalTestPathKind::ExistingFile,
             )?;
             local(&options.output, root, LocalTestPathKind::OutputFile)
+        }
+        SourceCommand::CandidateSuccessorRelationshipVerify { receipt, .. } => {
+            local(receipt, root, LocalTestPathKind::ExistingFile)
         }
         SourceCommand::CandidateCapture(options) => validate_candidate_capture(options, root),
         SourceCommand::Help(_) => Err("source 帮助没有可执行请求".into()),

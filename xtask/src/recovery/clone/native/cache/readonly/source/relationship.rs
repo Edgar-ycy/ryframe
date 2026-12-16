@@ -17,7 +17,9 @@ pub(in crate::recovery) use direct_relationship::{
     direct, direct_bound, direct_candidate_environment, is_direct, publish as publish_direct,
     require_direct_measurement_disjoint,
 };
-pub(in crate::recovery) use successor_relationship::publish as publish_successor;
+pub(in crate::recovery) use successor_relationship::{
+    publish as publish_successor, read as read_successor,
+};
 
 pub(in crate::recovery) fn admit_target(
     backend: &Path,

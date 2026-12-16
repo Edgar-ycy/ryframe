@@ -18,7 +18,9 @@ use super::super::super::model::{
 #[path = "source/candidate.rs"]
 mod candidate;
 
-const NAMED: [&str; 26] = [
+const NAMED: [&str; 28] = [
+    "--relationship-bytes",
+    "--relationship-sha256",
     "--environment-sha256",
     "--original-relationship",
     "--review",
@@ -77,6 +79,9 @@ pub(super) fn parse(args: &[String]) -> Result<SourceCommand, CliError> {
     let operation = parse_operation(operation)?;
     let parsed = parse_options(operation, values)?;
     if parsed.help {
+        if operation == SourceOperation::CandidateSuccessorRelationshipVerify && values.len() != 1 {
+            return Err(CliError::new("后继关系只读核验帮助不接受其他参数"));
+        }
         if (operation == SourceOperation::CandidateExportRestartRustfs
             || operation.requires_export_successor())
             && values.len() != 1
@@ -183,6 +188,9 @@ fn parse_operation(value: &str) -> Result<SourceOperation, CliError> {
         "candidate-export-resume-inspect" => Ok(SourceOperation::CandidateExportResumeInspect),
         "candidate-relationship" => Ok(SourceOperation::CandidateRelationship),
         "candidate-successor-relationship" => Ok(SourceOperation::CandidateSuccessorRelationship),
+        "candidate-successor-relationship-verify" => {
+            Ok(SourceOperation::CandidateSuccessorRelationshipVerify)
+        }
         "candidate-capture" => Ok(SourceOperation::CandidateCapture),
         _ => Err(CliError::new(format!(
             "未知 recovery source 子操作：{value}"
@@ -207,6 +215,7 @@ fn validate_write(operation: SourceOperation, write: bool) -> Result<(), CliErro
     let read_only = matches!(
         operation,
         SourceOperation::ComparisonVerify
+            | SourceOperation::CandidateSuccessorRelationshipVerify
             | SourceOperation::CandidateExportInspect
             | SourceOperation::CandidateExportIncident
             | SourceOperation::CandidateExportResumeInspect
@@ -337,6 +346,9 @@ fn build_command(
         }
         SourceOperation::CandidateRelationship => candidate::relationship(values, false),
         SourceOperation::CandidateSuccessorRelationship => candidate::relationship(values, true),
+        SourceOperation::CandidateSuccessorRelationshipVerify => {
+            candidate::verify_relationship(values)
+        }
         SourceOperation::CandidateCapture => candidate::capture(values),
     }
 }

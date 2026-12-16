@@ -675,6 +675,58 @@ fn successor_relationship_requires_approved_receipt_and_original_relation() {
 }
 
 #[test]
+fn successor_relationship_verification_requires_one_explicit_read_only_binding() {
+    let f = Fixture::new();
+    let args = strings(&[
+        "check",
+        "recovery",
+        "source",
+        "candidate-successor-relationship-verify",
+        "--receipt",
+        &text(&f.files.receipt),
+        "--relationship-bytes",
+        "123",
+        "--relationship-sha256",
+        &"A".repeat(64),
+    ]);
+    let RecoveryCommand::Source(command) = parsed_recovery(args.clone()) else {
+        panic!("后继关系核验解析失败")
+    };
+    source::validate_command(&command, &root_dir()).unwrap();
+    assert!(
+        matches!(command,SourceCommand::CandidateSuccessorRelationshipVerify{receipt,bytes:123,sha256}
+        if receipt==f.files.receipt && sha256=="a".repeat(64))
+    );
+    for index in [4, 6, 8] {
+        let mut missing = args.clone();
+        missing.drain(index..index + 2);
+        assert!(parse(missing).is_err());
+        let mut duplicate = args.clone();
+        duplicate.extend_from_slice(&args[index..index + 2]);
+        assert!(parse(duplicate).is_err());
+    }
+    for (index, value) in [
+        (5, "relative.json"),
+        (7, "0"),
+        (7, "001"),
+        (7, "-3"),
+        (9, "abcd"),
+    ] {
+        let mut altered = args.clone();
+        altered[index] = value.into();
+        assert!(parse(altered).is_err());
+    }
+    for extras in [
+        strings(&["--write"]),
+        strings(&["--help", "--write"]),
+        strings(&["--output", &text(&f.directory.join("out.json"))]),
+    ] {
+        assert!(parse([args.clone(), extras].concat()).is_err());
+    }
+    assert!(!f.directory.join("out.json").exists());
+}
+
+#[test]
 fn candidate_capture_only_accepts_native_candidate_arguments() {
     let fixture = Fixture::new();
     let comparison = comparison_arguments(&fixture);
