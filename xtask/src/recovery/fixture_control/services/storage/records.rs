@@ -9,6 +9,15 @@ pub(in crate::recovery::fixture_control::services) fn load(
     run: &Path,
     attempt: &Value,
 ) -> Result<Value> {
+    load_history(backend, run, attempt, None)
+}
+
+pub(in crate::recovery::fixture_control::services) fn load_history(
+    backend: &Path,
+    run: &Path,
+    attempt: &Value,
+    retired: Option<&super::super::lifecycle::readonly::RetiredMembers>,
+) -> Result<Value> {
     let output = run.join("rustfs");
     let original = document::read(&output.join("actor-binding.json"))?;
     binding::verify_snapshot(&original)?;
@@ -26,7 +35,7 @@ pub(in crate::recovery::fixture_control::services) fn load(
     )?)?;
     authorization(backend, run, attempt, &actor)?;
     receipts(&actor)?;
-    let ready = members(&actor)?;
+    let ready = members(&actor, retired)?;
     files(&actor)?;
     let mut bindings = json!({"rustfs_actor.json":original["binding"],
         "rustfs_actor-binding.json":common::binding(&output.join("actor-binding.json"))?,
@@ -219,7 +228,10 @@ fn snapshots(
     Ok(())
 }
 
-fn members(actor: &actor::Actor) -> Result<Value> {
+fn members(
+    actor: &actor::Actor,
+    retired: Option<&super::super::lifecycle::readonly::RetiredMembers>,
+) -> Result<Value> {
     let ready = document::read(&actor.member_path("ready"))?;
     document::exact(
         &ready,
@@ -251,13 +263,17 @@ fn members(actor: &actor::Actor) -> Result<Value> {
         )?;
     }
     product(actor, &ready)?;
-    if actor.member_path("stopped").try_exists()? {
+    let has_stopped = actor.member_path("stopped").try_exists()?;
+    if retired.is_some() && !has_stopped {
+        return Err("原导出成员退出收据缺失".into());
+    }
+    if has_stopped {
         let stopped = document::read(&actor.member_path("stopped"))?;
         check(
             stopped["supervisor"] == ready["supervisor"] && stopped["monitor"] == ready["monitor"],
             "历史 stopped 不是原 monitor/supervisor 代次",
         )?;
-        actor::validate_members(actor, &stopped)?;
+        actor::validate_history(actor, &stopped, retired)?;
         if actor.path("rustfs.json").try_exists()? {
             let product = document::read(&actor.path("rustfs.json"))?;
             check(

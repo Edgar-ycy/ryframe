@@ -53,6 +53,21 @@ pub(in crate::recovery) fn verify_lineage(
     result: &Value,
     live: bool,
 ) -> Result<Value> {
+    verify_history(backend, seed, snapshot, incident, result, live, None)
+}
+
+pub(in crate::recovery) fn verify_history(
+    backend: &Path,
+    seed: &Path,
+    snapshot: &Value,
+    incident: &Value,
+    result: &Value,
+    live: bool,
+    retired: Option<&readonly::RetiredMembers>,
+) -> Result<Value> {
+    if retired.is_some() && live {
+        return Err("成员终态不能作为在线代次".into());
+    }
     let ready = common::bound_file(backend, &result["ready"], "后继就绪路径")?;
     let original = Path::new(text(&result["ready"], "path")?);
     let expected = seed
@@ -139,7 +154,7 @@ pub(in crate::recovery) fn verify_lineage(
             #[cfg(not(windows))]
             return Err("后继现场观察仅支持原 Windows 主机".into());
         } else {
-            storage::records::load(backend, &run, attempt)?;
+            storage::records::load_history(backend, &run, attempt, retired)?;
             let ready = common::read_bound(backend, &result["ready"], "后继原就绪收据")?;
             check(
                 ready

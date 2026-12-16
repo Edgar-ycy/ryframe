@@ -375,6 +375,23 @@ pub(in crate::recovery) fn require_retired(member: &Value) -> Result<()> {
         ),
         "原事故成员未退出、创建刻度未晚于旧成员或进程句柄结果未知",
     )?;
+    // 仅限这两次事故。更晚创建且已退出的内核对象可能已无法转换为盘符路径。
+    // 直接双读同一进程句柄的完整 NT 映像，不在查询失败时切换身份来源。
+    if created > started && status == WAIT::OBJECT_0 {
+        let image = || {
+            handle
+                .QueryFullProcessImageName(co::PROCESS_NAME::NATIVE)
+                .map_err(|error| format!("历史成员 {pid} 的后继原生映像读取失败：{error}"))
+        };
+        let first = image()?;
+        let second = image()?;
+        return check(
+            same_native_image(&first, &second)
+                && handle.WaitForSingleObject(Some(0))? == WAIT::OBJECT_0
+                && identity::windows_lifetime(&handle, pid)? == (created, exit),
+            "已退出后继的完整原生映像、创建或退出时间在同一句柄内不一致",
+        );
+    }
     let snapshot = identity::windows_snapshot(&handle, pid)?;
     common::validate_process_identity(&snapshot)?;
     if created == started {
@@ -386,6 +403,24 @@ pub(in crate::recovery) fn require_retired(member: &Value) -> Result<()> {
             && identity::windows_snapshot(&handle, pid)? == snapshot,
         "原事故成员在同一进程句柄核验期间变化",
     )
+}
+
+fn same_native_image(first: &str, second: &str) -> bool {
+    let Some((volume, relative)) = first
+        .strip_prefix(r"\Device\HarddiskVolume")
+        .and_then(|rest| rest.split_once('\\'))
+    else {
+        return false;
+    };
+    first == second
+        && !first.chars().any(char::is_control)
+        && !first.contains(['/', ':', '\u{fffd}'])
+        && volume
+            .parse::<u32>()
+            .is_ok_and(|n| n > 0 && n.to_string() == volume)
+        && relative
+            .split('\\')
+            .all(|part| !matches!(part, "" | "." | ".."))
 }
 
 fn retired_by_handle(started: u64, created: u64, exit: u64, signaled: bool, running: bool) -> bool {

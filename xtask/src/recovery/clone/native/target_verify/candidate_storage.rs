@@ -19,7 +19,7 @@ pub(in crate::recovery) fn select(
     if live {
         return Ok(select_current(backend, run, request, true)?.map(|(selected, _)| selected));
     }
-    export_storage(backend, run, request, false)
+    export_storage(backend, run, request, false, None)
 }
 
 /// 即使不观察现场，当前期望代次也必须从原账本重建，不能借用调用方传入的值。
@@ -29,7 +29,7 @@ pub(in crate::recovery) fn select_current(
     request: &Value,
     live: bool,
 ) -> Result<Option<(Selected, Option<Value>)>> {
-    let Some(selected) = export_storage(backend, run, request, live)? else {
+    let Some(selected) = export_storage(backend, run, request, live, None)? else {
         return Ok(None);
     };
     #[cfg(windows)]
@@ -66,11 +66,24 @@ fn project_current(
     Ok((selected, cache))
 }
 
+#[cfg(windows)]
+pub(in crate::recovery) fn terminal(
+    backend: &Path,
+    run: &Path,
+    request: &Value,
+    retired: &crate::recovery::fixture_control::services::lifecycle::readonly::RetiredMembers,
+) -> Result<Option<Selected>> {
+    export_storage(backend, run, request, false, Some(retired))
+}
+
 fn export_storage(
     backend: &Path,
     run: &Path,
     request: &Value,
     live: bool,
+    retired: Option<
+        &crate::recovery::fixture_control::services::lifecycle::readonly::RetiredMembers,
+    >,
 ) -> Result<Option<Selected>> {
     let Some(descriptor) = request.get("candidate_relationship") else {
         return Ok(None);
@@ -115,21 +128,30 @@ fn export_storage(
     if admission["admission"]["review"] != request["review"] {
         return Err("候选接续与原停止结果的审阅不一致".into());
     }
-    let mut runtime = candidate_direct::Continuation::historical(
-        backend,
-        &root,
-        &lineage["result"],
-        |proof, held| {
-            if proof.binding() != lineage {
-                return Err("候选已发布血缘与原事故、存储后继不一致".into());
-            }
-            if !live && let Some(runtime) = held {
-                proof.require_stop(run, &snapshot["stop"], original)?;
-                return Ok(runtime.clone());
-            }
-            proof.target_runtime(backend, run, &snapshot["stop"], original, live)
-        },
-    )?;
+    let project = |proof: &candidate_direct::Continuation, held: Option<&Value>| {
+        if proof.binding() != lineage {
+            return Err("候选已发布血缘与原事故、存储后继不一致".into());
+        }
+        if !live && let Some(runtime) = held {
+            proof.require_stop(run, &snapshot["stop"], original)?;
+            return Ok(runtime.clone());
+        }
+        proof.target_runtime(backend, run, &snapshot["stop"], original, live)
+    };
+    let mut runtime = if let Some(terminal) = retired {
+        if live {
+            return Err("事故后继不能作为在线代次".into());
+        }
+        let proof = candidate_direct::Continuation::open_history(
+            backend,
+            &root,
+            &lineage["result"],
+            Some(terminal),
+        )?;
+        project(&proof, None)?
+    } else {
+        candidate_direct::Continuation::historical(backend, &root, &lineage["result"], project)?
+    };
     runtime["storage"] = storage_projection(&lineage["storage"]);
     let value = json!({"rustfs":runtime["storage"],"redis":original["redis"]});
     for bound in [

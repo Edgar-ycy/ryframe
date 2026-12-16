@@ -147,3 +147,29 @@ fn measurement_incident_live_handle_must_be_strictly_later_than_the_signed_membe
     assert!(require_retired(&older).is_err());
     Ok(())
 }
+
+#[test]
+fn measurement_incident_exited_successor_requires_identical_absolute_native_paths() {
+    let valid = r"\Device\HarddiskVolume8\Program Files\Git\git.exe";
+    assert!(same_native_image(valid, valid));
+    for other in [
+        r"\Device\HarddiskVolume9\Program Files\Git\git.exe",
+        r"\Device\HarddiskVolume8\Program Files\Git\GIT.exe",
+    ] {
+        assert!(!same_native_image(valid, other));
+    }
+    for invalid in [
+        "",
+        r"git.exe",
+        r"C:\git.exe",
+        r"\Device\HarddiskVolume\git.exe",
+        r"\Device\HarddiskVolume0\git.exe",
+        r"\Device\HarddiskVolume8\",
+        r"\Device\HarddiskVolume8\a\..\git.exe",
+        r"\Device\HarddiskVolume8\\git.exe",
+        r"\Device\HarddiskVolume8\file:stream",
+        "\u{fffd}",
+    ] {
+        assert!(!same_native_image(invalid, invalid));
+    }
+}

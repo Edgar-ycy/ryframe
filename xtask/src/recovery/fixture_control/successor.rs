@@ -11,6 +11,9 @@ use crate::{
 };
 
 use super::output_value;
+#[cfg(windows)]
+#[path = "successor/dual_terminal.rs"]
+pub(in crate::recovery) mod dual_terminal;
 #[path = "successor/expired.rs"]
 pub(super) mod expired;
 #[path = "successor/expired_product.rs"]

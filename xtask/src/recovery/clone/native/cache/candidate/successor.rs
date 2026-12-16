@@ -350,4 +350,4 @@ impl<'a> Proof<'a> {
 }
 #[path = "successor_evidence.rs"]
 mod evidence;
-pub(in crate::recovery) use evidence::{for_restore, select};
+pub(in crate::recovery) use evidence::{for_restore, select, terminal_history};

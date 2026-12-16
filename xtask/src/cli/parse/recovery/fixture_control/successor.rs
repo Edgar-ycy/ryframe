@@ -29,6 +29,14 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureSuccessorCommand, CliError
         "arm-request" => arm(values),
         "arm-input" => arm_input(values),
         "close-expired" => close_expired(values),
+        "dual-terminal" => {
+            let options = ParsedOptions::parse(values, &["--run-dir", "--registration"])?;
+            reject_write(&options, "successor dual-terminal")?;
+            Ok(FixtureSuccessorCommand::DualTerminal {
+                run_dir: options.path("--run-dir", LocalTestPathKind::ExistingDirectory)?,
+                registration: input(&options, "--registration")?,
+            })
+        }
         _ => Err(CliError::new(format!(
             "未知 fixture successor 操作：{operation}"
         ))),
@@ -246,6 +254,45 @@ fn input(options: &ParsedOptions, name: &str) -> Result<std::path::PathBuf, CliE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dual_terminal_cli_accepts_only_existing_original_inputs_without_write() {
+        let local = crate::workspace::root_dir().join(".local-tests");
+        std::fs::create_dir_all(&local).unwrap();
+        let fixture = tempfile::tempdir_in(local).unwrap();
+        let directory = fixture.path().join("service-run");
+        std::fs::create_dir(&directory).unwrap();
+        let registration = fixture.path().join("registration.json");
+        std::fs::write(&registration, b"{}").unwrap();
+        let args = [
+            "dual-terminal",
+            "--run-dir",
+            directory.to_str().unwrap(),
+            "--registration",
+            registration.to_str().unwrap(),
+        ]
+        .map(str::to_owned);
+        let parsed = parse(&args).unwrap();
+        assert!(!parsed.writes());
+        assert_eq!(parsed.operation(), "dual-terminal");
+        assert_eq!(
+            parsed,
+            FixtureSuccessorCommand::DualTerminal {
+                run_dir: directory,
+                registration
+            }
+        );
+        assert!(parse(&args[..3]).is_err());
+        assert!(parse(&[args.to_vec(), args[1..3].to_vec()].concat()).is_err());
+        for extra in ["--write", "--output", "--unknown"] {
+            let mut changed = args.to_vec();
+            changed.push(extra.to_owned());
+            assert!(parse(&changed).is_err(), "{extra}");
+        }
+        let mut reversed = args;
+        reversed.swap(2, 4);
+        assert!(parse(&reversed).is_err());
+    }
 
     #[test]
     fn successor_arm_cli_verification_is_explicit_and_candidate_only() {

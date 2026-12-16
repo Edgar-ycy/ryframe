@@ -188,6 +188,14 @@ pub(super) fn running_tree(actor: &Actor, expected: &Value) -> Result<()> {
 }
 
 pub(super) fn validate_members(actor: &Actor, value: &Value) -> Result<()> {
+    validate_history(actor, value, None)
+}
+
+pub(super) fn validate_history(
+    actor: &Actor,
+    value: &Value,
+    retired: Option<&super::super::lifecycle::readonly::RetiredMembers>,
+) -> Result<()> {
     document::exact(
         value,
         &[
@@ -219,6 +227,9 @@ pub(super) fn validate_members(actor: &Actor, value: &Value) -> Result<()> {
         members.contains(&value["supervisor"]),
         "完整成员缺少监督进程",
     )?;
+    if let Some(verified) = retired {
+        return verified.check(&actor.member_path("stopped"), value);
+    }
     for member in members {
         common::validate_process_identity(member)?;
         let pid = u32::try_from(member["pid"].as_u64().ok_or("成员 PID 无效")?)?;

@@ -37,6 +37,95 @@ pub(super) fn read_rustfs_completion(
     Ok((tree, tree_binding, completion))
 }
 
+/// 仅为原导出在已确认监督失败并关闭后产生的成员收据签发。
+/// 不允许从运行中的服务、普通重启或未知清理结果构造。
+pub(in crate::recovery) struct RetiredMembers {
+    completion: Value,
+    stopped: Value,
+    observe: fn(&Value) -> Result<()>,
+}
+
+impl RetiredMembers {
+    #[cfg(windows)]
+    pub(in crate::recovery) fn r4(backend: &Path, run: &Path) -> Result<Self> {
+        let root = run.join("candidate-source-export/rustfs-successor");
+        let result = document::read(&common::common_file(
+            backend,
+            &root.join("results/0001.json"),
+            "原导出后继",
+        )?)?;
+        let ready = common::bound_file(backend, &result["ready"], "原导出后继就绪")?;
+        let output = ready.parent().ok_or("原导出就绪路径无效")?;
+        if output != root.join("rustfs") || ready != output.join("ready.json") {
+            return Err("退出证明不属于原导出后继目录".into());
+        }
+        let (tree, tree_binding, completion) =
+            read_rustfs_completion(backend, output, "services-fixture-seed-v1p14r4")?;
+        let stopped = common::read_bound(backend, &completion, "原导出成员退出证明")?;
+        let failure = document::read(&common::common_file(
+            backend,
+            &output.join("actor-failed.json"),
+            "原导出监督失败",
+        )?)?;
+        if tree_binding != result["storage"]["tree"]
+            || tree["process"] != result["storage"]["identity"]
+        {
+            return Err("原导出后继进程树与已发布身份不符".into());
+        }
+        Self::require_closed(&tree, &completion, &stopped, &failure)?;
+        Ok(Self {
+            completion,
+            stopped,
+            observe: super::incident::require_retired,
+        })
+    }
+
+    #[cfg(windows)]
+    pub(in crate::recovery) fn require_closed(
+        tree: &Value,
+        completion: &Value,
+        stopped: &Value,
+        failure: &Value,
+    ) -> Result<()> {
+        let operation = document::text(&tree["operation_id"], "原导出操作")?;
+        if tree["scope_id"] != "services-fixture-seed-v1p14r4"
+            || tree["role"] != "rustfs"
+            || completion["sha256"]
+                != "f9d6bc9d528dbb02160e38afed7bbc27f80dc0ab752d37aebe8754da029e9f07"
+            || *failure
+                != json!({"operation_id":operation,"stage":"supervision",
+                "error_type":"SupervisionFailed","outcome":"closed"})
+        {
+            return Err("只有原导出后继已确认完整关闭的同一成员收据允许核对历史进程身份".into());
+        }
+        tree::validate_members(tree, stopped)?;
+        if !document::array(&stopped["members"], "原 RustFS 成员")?.contains(&tree["process"]) {
+            return Err("原导出后继收据缺少 RustFS 产品身份".into());
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub(in crate::recovery) fn evidence(&self) -> (&Value, &Value) {
+        (&self.completion, &self.stopped)
+    }
+
+    pub(in crate::recovery::fixture_control::services) fn check(
+        &self,
+        path: &Path,
+        value: &Value,
+    ) -> Result<()> {
+        if self.completion != common::binding(path)? || self.stopped != *value {
+            return Err("进程身份核验跨越原已关闭成员收据".into());
+        }
+        for member in document::array(&value["members"], "原导出退出进程")? {
+            common::validate_process_identity(member)?;
+            (self.observe)(member)?;
+        }
+        (self.observe)(&value["monitor"])
+    }
+}
+
 pub(in crate::recovery) fn restore_completion(backend: &Path, tree: &Value) -> Result<Value> {
     tree::members(
         backend,

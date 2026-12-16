@@ -6,15 +6,14 @@ use crate::recovery::clone::native::{
 };
 
 impl Proof<'_> {
-    fn evidence(&self, live: bool) -> Result<Value> {
-        let runtime = self.current()?;
+    fn marker_receipts(&self, runtime: &Value) -> Result<Value> {
         let ready = self.load("ready.json")?;
         let result = self.load("result.json")?;
         let intent = self.load("intent.json")?;
         let confirmed = json!({"process":runtime["process"],"run_id":runtime["redis"]["run_id"],
             "markers_sha256":digest::plan_hash(&self.markers)?,"classification":"preserved",
             "image":self.initialized["redis"]});
-        if self.intent(&runtime, &ready["before"], &ready["source_empty"])? != ready
+        if self.intent(runtime, &ready["before"], &ready["source_empty"])? != ready
             || intent
                 != json!({"ready":self.bind("ready.json")?,"operation":"restore-candidate-only","automatic_retry":false})
             || !matches!(
@@ -24,22 +23,64 @@ impl Proof<'_> {
             || result
                 != json!({"format_version":1,"kind":"candidate-cache-restored",
                 "intent":self.bind("intent.json")?,"after":confirmed,"operation":result["operation"],"source_resume_allowed":false})
-            || windows::predecessor_request(
-                self.backend,
-                &self.root.join("redis/runtime.json"),
-                &runtime,
-            )? != self.request
         {
-            return Err(rejected("缓存后继的前后像、原意图或进程收据不一致"));
-        }
-        if live {
-            host_control::observe(self.backend, &self.request, &runtime)?;
-            self.require_source_empty(&runtime)?;
+            return Err(rejected("缓存后继的前后像或原意图不一致"));
         }
         Ok(
             json!({"redis":runtime["redis"],"request":ready["request"],"runtime":ready["runtime"],
             "restart_result":self.bind("result.json")?}),
         )
+    }
+
+    fn evidence(&self, live: bool) -> Result<Value> {
+        let runtime = self.current()?;
+        let receipts = self.marker_receipts(&runtime)?;
+        if windows::predecessor_request(
+            self.backend,
+            &self.root.join("redis/runtime.json"),
+            &runtime,
+        )? != self.request
+        {
+            return Err(rejected("缓存后继原进程收据不一致"));
+        }
+        if live {
+            host_control::observe(self.backend, &self.request, &runtime)?;
+            self.require_source_empty(&runtime)?;
+        }
+        Ok(receipts)
+    }
+}
+
+/// 终态专用。保留原标记签收，禁止将失败代次当作运行中的缓存。
+pub(in crate::recovery) fn terminal_history(
+    backend: &Path,
+    run: &Path,
+    original: &Value,
+) -> Result<Value> {
+    let proof = load(backend, run)?.ok_or("缺少已使用的独立缓存后继")?;
+    if proof.target != *original {
+        return Err(rejected("事故缓存与候选请求不一致"));
+    }
+    let held = proof.hold(run, "terminal-history")?;
+    let observed = (|| {
+        let runtime = proof.current()?;
+        let receipts = proof.marker_receipts(&runtime)?;
+        let terminal = host_control::accepted_failure(backend, &proof.request, &runtime, true)?;
+        if terminal["kind"] != "windows-redis-accepted-failure"
+            || terminal["runtime"] != receipts["runtime"]
+            || terminal["windows_closed"]["process"] != runtime["process"]
+            || terminal["windows_closed"]["supervisor"] != runtime["supervisor"]
+        {
+            return Err(rejected("缓存失败收据缺少原后继与完整 Job 退出绑定"));
+        }
+        Ok(json!({"receipts":receipts,"terminal":terminal}))
+    })();
+    match (observed, held.check()) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(check)) => {
+            Err(format!("{error}；缓存事故证据复核同时失败：{check}").into())
+        }
     }
 }
 

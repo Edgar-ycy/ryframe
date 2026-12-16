@@ -4,7 +4,7 @@ use super::*;
 mod export_lineage;
 #[cfg(windows)]
 pub(in crate::recovery) use export_lineage::restore_lineage;
-pub(in crate::recovery) use export_lineage::verify_lineage;
+pub(in crate::recovery) use export_lineage::{verify_history, verify_lineage};
 #[cfg(windows)]
 #[path = "export_storage.rs"]
 mod export_storage;

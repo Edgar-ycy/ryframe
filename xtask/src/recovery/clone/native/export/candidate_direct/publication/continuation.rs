@@ -42,6 +42,17 @@ impl Continuation {
         root: &Path,
         successor: &Value,
     ) -> Result<Self> {
+        Self::open_history(backend, root, successor, None)
+    }
+
+    pub(in crate::recovery) fn open_history(
+        backend: &Path,
+        root: &Path,
+        successor: &Value,
+        retired: Option<
+            &crate::recovery::fixture_control::services::lifecycle::readonly::RetiredMembers,
+        >,
+    ) -> Result<Self> {
         let paths = paths(backend, root)?;
         let run = root.join("rustfs-successor");
         let file = common::bound_file(backend, successor, "原导出 RustFS 后继")?;
@@ -73,8 +84,15 @@ impl Continuation {
             return Err("接续的原卷事件或服务退出记录变化".into());
         }
         let result = common::read_bound(backend, successor, "后继 RustFS 结果")?;
-        let lineage =
-            query::verify_lineage(backend, &paths.seed, &snapshot, &incident, &result, false)?;
+        let lineage = query::verify_history(
+            backend,
+            &paths.seed,
+            &snapshot,
+            &incident,
+            &result,
+            false,
+            retired,
+        )?;
         if lineage["result"] != *successor || lineage["redis"] != *cache {
             return Err("后继结果或 Redis 观察不一致".into());
         }

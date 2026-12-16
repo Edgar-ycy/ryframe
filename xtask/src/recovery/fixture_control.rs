@@ -95,6 +95,24 @@ pub(super) fn run(command: &FixtureControlCommand, root: &Path) -> Result<()> {
             FixtureSuccessorCommand::ArmInput(options) => {
                 print_json(&successor::arm_input::run(root, options)?)
             }
+            FixtureSuccessorCommand::DualTerminal {
+                run_dir,
+                registration,
+            } => {
+                #[cfg(windows)]
+                {
+                    print_json(&successor::dual_terminal::inspect(
+                        root,
+                        run_dir,
+                        registration,
+                    )?)
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = (run_dir, registration);
+                    Err("双服务终态核对仅支持原 Windows 主机".into())
+                }
+            }
             FixtureSuccessorCommand::CloseExpired(options) => {
                 print_json(&successor::expired::run(root, options)?)
             }
