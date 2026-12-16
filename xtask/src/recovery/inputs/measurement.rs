@@ -27,7 +27,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-mod intents;
+pub(in crate::recovery) mod intents;
 
 const KIND: &str = "b1-measurement-data-source";
 

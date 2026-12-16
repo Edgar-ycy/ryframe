@@ -21,7 +21,7 @@ use crate::{
     },
 };
 
-pub(super) fn read_image(
+pub(in super::super) fn read_image(
     backend: &Path,
     work: &Path,
     phase: &str,
@@ -63,13 +63,13 @@ pub(super) fn read_image(
     Ok(file)
 }
 
-pub(super) struct ObjectPlan<'a> {
-    pub(super) manifest: &'a Value,
-    pub(super) reference: &'a Value,
-    pub(super) generation: &'a Value,
+pub(in super::super) struct ObjectPlan<'a> {
+    pub(in super::super) manifest: &'a Value,
+    pub(in super::super) reference: &'a Value,
+    pub(in super::super) generation: &'a Value,
 }
 
-pub(super) fn check_image(
+pub(in super::super) fn check_image(
     backend: &Path,
     file: &Document,
     expected: &Value,
@@ -81,6 +81,25 @@ pub(super) fn check_image(
     if value["image"] != *expected || value["expected_sha256"] != digest::plan_hash(expected)? {
         return Err("原恢复整体像的内容与同一正式备份和初始化记录不同".into());
     }
+    check_contents(
+        backend,
+        file,
+        expected,
+        initialized,
+        target_request,
+        objects_from,
+    )
+}
+
+pub(in super::super) fn check_contents(
+    backend: &Path,
+    file: &Document,
+    expected: &Value,
+    initialized: &Path,
+    target_request: &Value,
+    objects_from: Option<ObjectPlan<'_>>,
+) -> Result<()> {
+    let value = &file.value;
     let phase = file.path.parent().ok_or("原恢复整体像缺少阶段目录")?;
     let directory = phase.join("inventory");
     require_absent(&directory.join("failure.json"))?;

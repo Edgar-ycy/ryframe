@@ -121,4 +121,5 @@ pub(crate) enum RecoveryInputsCommand {
     CandidateBackupReference(CandidateBackupReferenceOptions),
     Product(ProductInputOptions),
     Bindings(BindingsInputOptions),
+    ObserveInterruptedCopy { request: PathBuf, output: PathBuf },
 }
