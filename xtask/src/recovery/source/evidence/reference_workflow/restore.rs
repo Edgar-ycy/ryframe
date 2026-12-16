@@ -274,11 +274,52 @@ struct Execution<'a> {
     scope: &'a Scope,
 }
 
+#[derive(Debug)]
+enum Guard {
+    Runtime,
+    Work,
+    Inputs,
+    Target,
+}
+
+impl Guard {
+    fn check(self, result: Result<()>) -> Result<()> {
+        result.map_err(|error| {
+            GuardFailure {
+                stage: self,
+                category: object_write::cause(error.as_ref()),
+            }
+            .into()
+        })
+    }
+}
+
+// 只保留封闭的阶段和错误类别，原始错误可能包含私有路径、连接信息或响应正文。
+#[derive(Debug)]
+struct GuardFailure {
+    stage: Guard,
+    category: &'static str,
+}
+
+impl std::fmt::Display for GuardFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let stage = match self.stage {
+            Guard::Runtime => "运行登记检查",
+            Guard::Work => "工作锁与运行收据检查",
+            Guard::Inputs => "静态输入检查",
+            Guard::Target => "目标现场检查",
+        };
+        write!(f, "{stage}；{}", self.category)
+    }
+}
+
+impl std::error::Error for GuardFailure {}
+
 impl Execution<'_> {
     fn check(&self) -> Result<()> {
-        self.stage.check()?;
-        (self.check_inputs)()?;
-        self.target.checkpoint()
+        Guard::Work.check(self.stage.check())?;
+        Guard::Inputs.check((self.check_inputs)())?;
+        Guard::Target.check(self.target.checkpoint())
     }
 
     fn run(
@@ -294,7 +335,7 @@ impl Execution<'_> {
             &self.inputs.manifest.value,
             self.target.initialized(),
         )?;
-        let runtime = || checkpoint(RestoreChecks::default());
+        let runtime = || Guard::Runtime.check(checkpoint(RestoreChecks::default()));
         capture_around_write(
             |phase, evidence| {
                 let expected = if phase == Phase::Before {
@@ -313,7 +354,7 @@ impl Execution<'_> {
                     manifest: &self.inputs.manifest.value,
                 }
                 .run(tasks, &SystemTransport, s3::put_if_absent, &|| {
-                    checkpoint(checks)?;
+                    Guard::Runtime.check(checkpoint(checks))?;
                     self.check()
                 })?;
                 inventory::verify_artifacts(self.inputs.root, &self.inputs.manifest.value)
@@ -333,14 +374,14 @@ impl Execution<'_> {
         evidence: &mut Map<String, Value>,
     ) -> Result<()> {
         runtime()?;
-        self.target.check()?;
+        Guard::Target.check(self.target.check())?;
         let serial = Mutex::new(());
         let observe = || {
             let _guard = serial.lock().map_err(|_| "参考恢复观察检查点中断")?;
             self.check()
         };
         images::capture(self, phase, expected, &observe, evidence)?;
-        self.target.check()?;
+        Guard::Target.check(self.target.check())?;
         runtime()
     }
 }
