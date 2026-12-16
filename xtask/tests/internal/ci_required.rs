@@ -412,10 +412,19 @@ fn workflow_calls_xtask_required_with_the_complete_needs_document() {
             })
     }));
     let step = &steps[invocation];
-    assert!(step.get("env").is_none());
+    let env = step.get("env").unwrap();
+    assert_eq!(env.as_mapping().unwrap().len(), 1);
+    assert_eq!(
+        env.get("GITHUB_TOKEN").unwrap().as_str(),
+        Some(
+            "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Edgar-ycy/ryframe' && github.token || '' }}"
+        )
+    );
     assert_eq!(
         step.get("shell").unwrap().as_str(),
-        Some(r#"xtask check ci required --input "{0}""#)
+        Some(
+            r#"bash --noprofile --norc -eo pipefail -c "export -n GITHUB_TOKEN; exec xtask check ci required --input \"$0\" <<<\"$GITHUB_TOKEN\"" "{0}""#
+        )
     );
     let needs = expected
         .needs

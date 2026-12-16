@@ -137,7 +137,7 @@ fn assert_plan_execution_context(ci: &YamlValue, plan: &YamlValue) {
         .filter_map(|step| step.get("run").and_then(YamlValue::as_str))
         .map(|run| run.matches(PLAN_TOOL).count())
         .sum::<usize>();
-    assert_eq!(direct_calls, 3, "仅 Plan 的三个步骤可复用当前二进制");
+    assert_eq!(direct_calls, 4, "仅 Plan 的四个步骤可复用当前二进制");
     let defaults = plan.get("defaults").unwrap().get("run").unwrap();
     assert_eq!(text(defaults, "working-directory"), "backend");
     assert!(defaults.get("shell").is_none());
@@ -152,6 +152,7 @@ fn plan_reuses_only_its_own_xtask_between_sibling_checkouts() {
     let [
         backend,
         install,
+        compile,
         build,
         language,
         select,
@@ -161,12 +162,12 @@ fn plan_reuses_only_its_own_xtask_between_sibling_checkouts() {
         checks,
     ] = steps(plan)
     else {
-        panic!("Plan 必须在同一检出中构建一次并复用三次");
+        panic!("Plan 必须在同一检出中构建一次并复用四次");
     };
     for (index, step) in steps(plan).iter().enumerate() {
         assert!(step.get("working-directory").is_none());
         assert!(step.get("continue-on-error").is_none());
-        if index < 4 {
+        if index < 5 {
             assert!(step.get("if").is_none());
         } else {
             assert_eq!(
@@ -197,6 +198,11 @@ fn plan_reuses_only_its_own_xtask_between_sibling_checkouts() {
         text(checkout, "ref"),
         "${{ steps.preflight-frontend-ref.outputs.ref }}"
     );
+    assert_eq!(
+        text(compile, "run"),
+        "cargo build --locked --target-dir target/xtask-run -p xtask --bin xtask"
+    );
+    assert!(compile.get("env").is_none());
     assert_eq!(text(build, "id"), "plan");
     assert_eq!(text(select, "id"), "preflight-frontend-ref");
     assert_eq!(text(select, "shell"), "bash");
@@ -212,7 +218,12 @@ fn plan_reuses_only_its_own_xtask_between_sibling_checkouts() {
     let base = r#"--base-sha "${{ github.event.pull_request.base.sha || (github.ref_type == 'branch' && github.event.before) || '' }}""#;
     let source = r#"--event-name "$EVENT_NAME" --event "$GITHUB_EVENT_PATH" --base-sha "$BASE_SHA" --prefer-marker --release-ref "$GITHUB_REF""#;
     for (step, expected) in [
-        (build, format!("cargo xtask check ci plan {base}")),
+        (
+            build,
+            format!(
+                "export -n GITHUB_TOKEN\n{PLAN_TOOL} check ci plan {base} <<<\"$GITHUB_TOKEN\""
+            ),
+        ),
         (
             language,
             format!("{PLAN_TOOL} check language --min-rust-percent 80"),
@@ -303,13 +314,10 @@ fn ci_preflight_python_uses_the_plan_checkout_and_runs_only_the_python_part() {
 fn commit_range_expressions_do_not_use_tag_before_as_a_commit_baseline() {
     let ci = workflow("ci.yml");
     let expected = "${{github.event.pull_request.base.sha||(github.ref_type=='branch'&&github.event.before)||''}}";
-    for prefix in [
-        "cargo xtask check ci plan",
-        &format!("{PLAN_TOOL} check ci preflight"),
-    ] {
-        let (_, step) = command(job(&ci, "plan"), prefix);
-        assert_eq!(github_value(step, r"--base-sha(?:\s+|=)"), expected);
-    }
+    let (_, plan) = command(job(&ci, "plan"), &format!("{PLAN_TOOL} check ci plan"));
+    assert_eq!(github_value(plan, r"--base-sha(?:\s+|=)"), expected);
+    let (_, checks) = command(job(&ci, "plan"), &format!("{PLAN_TOOL} check ci preflight"));
+    assert_eq!(github_value(checks, r"--base-sha(?:\s+|=)"), expected);
     let (_, python) = command(
         job(&ci, "preflight-python"),
         "cargo xtask check ci preflight",
@@ -329,7 +337,7 @@ fn commit_range_expressions_do_not_use_tag_before_as_a_commit_baseline() {
             text(step.get("env").unwrap(), "DEPLOYMENT_BASE_SHA")
                 .split_whitespace()
                 .collect::<String>(),
-            expected
+            "${{github.event_name=='push'&&github.ref=='refs/heads/main'&&needs.plan.outputs.scope_base!='full'&&needs.plan.outputs.scope_base||github.event.pull_request.base.sha||''}}"
         );
     }
 }
@@ -432,4 +440,110 @@ fn frontend_selection_precedes_checkout_and_the_consumer_uses_exact_source_input
             .iter()
             .any(|step| uses(step, "actions/setup-node@"))
     );
+}
+
+#[test]
+fn main_push_collects_scope_only_in_independent_read_only_steps() {
+    let ci = workflow("ci.yml");
+    for (id, step_name) in [("plan", "计算动态门禁计划"), ("required", "汇总必须门禁")]
+    {
+        let task = job(&ci, id);
+        let permissions = task.get("permissions").unwrap();
+        assert_eq!(permissions.as_mapping().unwrap().len(), 2);
+        for key in ["contents", "actions"] {
+            assert_eq!(text(permissions, key), "read");
+        }
+        assert!(
+            task.get("env")
+                .and_then(|v| v.get("GITHUB_TOKEN"))
+                .is_none()
+        );
+        for step in steps(task) {
+            if uses(step, "actions/checkout@") {
+                assert_eq!(
+                    step.get("with").unwrap().get("persist-credentials"),
+                    Some(&YamlValue::Bool(false))
+                );
+            }
+            let token = step
+                .get("env")
+                .and_then(|v| v.get("GITHUB_TOKEN"))
+                .and_then(YamlValue::as_str);
+            let expected = step.get("name").and_then(YamlValue::as_str) == Some(step_name);
+            assert_eq!(token,expected.then_some("${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Edgar-ycy/ryframe' && github.token || '' }}"));
+        }
+    }
+    let outputs = job(&ci, "plan").get("outputs").unwrap();
+    for field in ["scope_base", "scope_digest"] {
+        assert_eq!(
+            text(outputs, field),
+            format!("${{{{ steps.plan.outputs.{field} }}}}")
+        );
+    }
+    let (_, step) = command(
+        job(&ci, "resource-gate"),
+        "cargo xtask check ci resource-gate",
+    );
+    let run = text(step, "run");
+    assert!(run.contains(
+        r#"targeted=(--targeted)
+if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+  cumulative="${{ needs.plan.outputs.scope_base }}"
+  if [[ "$cumulative" =~ ^[0-9a-f]{40}$ ]]; then
+    base="$cumulative"
+  else
+    targeted=()
+  fi
+fi"#
+    ));
+    assert!(run.contains(r#""${targeted[@]}" --jobs 12 --test-jobs 8"#));
+}
+
+#[test]
+fn required_receives_actual_security_and_deployment_outcomes() {
+    let ci = workflow("ci.yml");
+    let security = job(&ci, "security-audit");
+    let outputs = security.get("outputs").unwrap();
+    assert_eq!(
+        text(outputs, "verified_backend"),
+        "${{ steps.backend-checkout.outputs.commit || 'unverified' }}"
+    );
+    assert_eq!(
+        text(outputs, "deployment_required"),
+        "${{ steps.deployment.outputs.required || 'missing' }}"
+    );
+    assert_eq!(text(&steps(security)[0], "id"), "backend-checkout");
+    for (key, id, prefix, image) in [
+        (
+            "supply_chain",
+            "supply-chain",
+            "cargo xtask check ci security source",
+            false,
+        ),
+        (
+            "deployment_source",
+            "deployment",
+            "cargo xtask check ci security deployment source",
+            false,
+        ),
+        ("deployment_build", "build-image", "docker build", true),
+        (
+            "deployment_image",
+            "verify-image",
+            "cargo xtask check ci security deployment image",
+            true,
+        ),
+    ] {
+        let (_, step) = command(security, prefix);
+        assert_eq!(text(step, "id"), id);
+        assert!(step.get("continue-on-error").is_none());
+        assert_eq!(
+            step.get("if").and_then(YamlValue::as_str),
+            image.then_some("steps.deployment.outputs.required == 'true'")
+        );
+        assert_eq!(
+            text(outputs, key),
+            format!("${{{{ steps.{id}.outcome || 'missing' }}}}")
+        );
+    }
 }

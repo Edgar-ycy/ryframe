@@ -45,6 +45,8 @@ mod security;
 mod task_plan;
 #[path = "ci/tls.rs"]
 pub(crate) mod tls;
+#[path = "ci/trusted_baseline.rs"]
+mod trusted_baseline;
 
 #[allow(unused_imports)]
 pub(crate) use required::validate_required_jobs;
@@ -111,9 +113,13 @@ fn plan(base: Option<&str>) -> Result<()> {
     let root = root_dir();
     let event = env::var("GITHUB_EVENT_NAME").unwrap_or_else(|_| "local".to_owned());
     let action = env::var("GITHUB_EVENT_ACTION").unwrap_or_default();
+    let scope = trusted_baseline::Scope::collect(&root, &event, &action, base)?;
     let isolated = independent::independent(&root, &event, &action, base);
-    let jobs = select_jobs(&root, &event, &action, base, isolated)?;
-    write_github_outputs(&jobs, isolated)
+    let jobs = match &scope {
+        Some(scope) => scope.jobs(&root, base)?,
+        None => select_jobs(&root, &event, &action, base, isolated)?,
+    };
+    write_github_outputs(&jobs, isolated, scope.as_ref())
 }
 
 fn select_jobs(
@@ -235,11 +241,20 @@ pub(crate) fn resource_gate_required_for_ci_range(
     event == "pull_request" && !repository_range_valid
 }
 
-fn write_github_outputs(plan: &[CiJob], isolated: bool) -> Result<()> {
+fn write_github_outputs(
+    plan: &[CiJob],
+    isolated: bool,
+    scope: Option<&trusted_baseline::Scope>,
+) -> Result<()> {
     let Some(path) = env::var_os("GITHUB_OUTPUT").map(PathBuf::from) else {
         return Ok(());
     };
     let mut output = OpenOptions::new().create(true).append(true).open(&path)?;
+    if let Some(scope) = scope {
+        for (name, value) in scope.outputs() {
+            writeln!(output, "{name}={value}")?;
+        }
+    }
     let (cgroup, full_stack) = extended::selection(isolated);
     writeln!(output, "extended_cgroup={cgroup}")?;
     writeln!(output, "extended_full_stack={full_stack}")?;

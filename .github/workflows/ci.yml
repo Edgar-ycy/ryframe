@@ -31,6 +31,9 @@ jobs:
   # ============================================================
   plan:
     name: Plan & Preflight
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -39,6 +42,8 @@ jobs:
         working-directory: backend
     outputs:
       backend_commit: ${{ steps.backend-checkout.outputs.commit }}
+      scope_base: ${{ steps.plan.outputs.scope_base }}
+      scope_digest: ${{ steps.plan.outputs.scope_digest }}
       preflight: ${{ steps.plan.outputs.preflight }}
       rust_gate: ${{ steps.plan.outputs.rust_gate }}
       resource_gate: ${{ steps.plan.outputs.resource_gate }}
@@ -52,19 +57,24 @@ jobs:
         with:
           fetch-depth: 0
           path: backend
+          persist-credentials: false
 
       - name: 安装 Rust 工具链
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
         with:
           toolchain: "1.100.0"
 
+      - name: 构建计划工具
+        run: cargo build --locked --target-dir target/xtask-run -p xtask --bin xtask
+
       - name: 计算动态门禁计划
         id: plan
         env:
           GITHUB_EVENT_ACTION: ${{ github.event.action }}
-        run: >-
-          cargo xtask check ci plan
-          --base-sha "${{ github.event.pull_request.base.sha || (github.ref_type == 'branch' && github.event.before) || '' }}"
+          GITHUB_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Edgar-ycy/ryframe' && github.token || '' }}
+        run: |-
+          export -n GITHUB_TOKEN
+          ./target/xtask-run/debug/xtask check ci plan --base-sha "${{ github.event.pull_request.base.sha || (github.ref_type == 'branch' && github.event.before) || '' }}" <<<"$GITHUB_TOKEN"
 
       - name: 检查后端 Rust 字节比例下限
         run: ./target/xtask-run/debug/xtask check language --min-rust-percent 80
@@ -92,6 +102,7 @@ jobs:
           repository: ${{ steps.preflight-frontend-ref.outputs.repository }}
           ref: ${{ steps.preflight-frontend-ref.outputs.ref }}
           path: frontend
+          persist-credentials: false
 
       - name: 安装 Rust 格式化工具链
         if: ${{ steps.plan.outputs.preflight == 'true' }}
@@ -443,13 +454,22 @@ jobs:
         working-directory: backend
         run: |
           base="${{ github.event.pull_request.base.sha || (github.ref_type == 'branch' && github.event.before) || '' }}"
+          targeted=(--targeted)
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            cumulative="${{ needs.plan.outputs.scope_base }}"
+            if [[ "$cumulative" =~ ^[0-9a-f]{40}$ ]]; then
+              base="$cumulative"
+            else
+              targeted=()
+            fi
+          fi
           base_args=()
           if [ -n "$base" ]; then base_args=(--base-sha "$base"); fi
           cargo xtask check ci resource-gate --frontend-dir ../frontend \
             "${base_args[@]}" \
             --head-sha "${{ github.event.pull_request.head.sha || github.sha }}" \
             --frontend-ref "${{ steps.frontend-checkout.outputs.commit }}" \
-            --targeted --jobs 12 --test-jobs 8
+            "${targeted[@]}" --jobs 12 --test-jobs 8
 
       - name: 校验正式前端消费契约
         if: ${{ needs.plan.outputs.consumer_contract == 'true' }}
@@ -698,6 +718,13 @@ jobs:
   security-audit:
     name: Security, Supply Chain & Deployment
     needs: plan
+    outputs:
+      verified_backend: ${{ steps.backend-checkout.outputs.commit || 'unverified' }}
+      supply_chain: ${{ steps.supply-chain.outcome || 'missing' }}
+      deployment_source: ${{ steps.deployment.outcome || 'missing' }}
+      deployment_required: ${{ steps.deployment.outputs.required || 'missing' }}
+      deployment_build: ${{ steps.build-image.outcome || 'missing' }}
+      deployment_image: ${{ steps.verify-image.outcome || 'missing' }}
     if: ${{ needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
     env:
@@ -707,6 +734,7 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        id: backend-checkout
         with:
           fetch-depth: 0
           path: backend
@@ -729,12 +757,13 @@ jobs:
           fallback: none
 
       - name: 校验供应链来源
+        id: supply-chain
         run: cargo xtask check ci security source
 
       - name: 校验部署来源
         id: deployment
         env:
-          DEPLOYMENT_BASE_SHA: ${{ github.event.pull_request.base.sha || (github.ref_type == 'branch' && github.event.before) || '' }}
+          DEPLOYMENT_BASE_SHA: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.scope_base != 'full' && needs.plan.outputs.scope_base || github.event.pull_request.base.sha || '' }}
         run: >-
           cargo xtask check ci security deployment source
           --base "$DEPLOYMENT_BASE_SHA"
@@ -742,6 +771,7 @@ jobs:
           --github-output "$GITHUB_OUTPUT"
 
       - name: 构建生产镜像
+        id: build-image
         if: steps.deployment.outputs.required == 'true'
         run: >-
           docker build
@@ -751,9 +781,10 @@ jobs:
           .
 
       - name: 校验生产镜像内容
+        id: verify-image
         if: steps.deployment.outputs.required == 'true'
         env:
-          DEPLOYMENT_BASE_SHA: ${{ github.event.pull_request.base.sha || (github.ref_type == 'branch' && github.event.before) || '' }}
+          DEPLOYMENT_BASE_SHA: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.scope_base != 'full' && needs.plan.outputs.scope_base || github.event.pull_request.base.sha || '' }}
         run: >-
           cargo xtask check ci security deployment image
           --base "$DEPLOYMENT_BASE_SHA"
@@ -766,6 +797,9 @@ jobs:
   # 分支保护只绑定这个稳定名称；事件不适用的 job 可以 skipped，失败和取消均拒绝。
   required:
     name: Required
+    permissions:
+      contents: read
+      actions: read
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     needs:
@@ -781,6 +815,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: 安装 Rust 工具链
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
@@ -793,7 +828,10 @@ jobs:
           printf '%s\n' "$GITHUB_WORKSPACE/target/xtask-run/debug" >> "$GITHUB_PATH"
 
       - name: 汇总必须门禁
-        shell: xtask check ci required --input "{0}"
+        env:
+          GITHUB_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Edgar-ycy/ryframe' && github.token || '' }}
+        shell: >-
+          bash --noprofile --norc -eo pipefail -c "export -n GITHUB_TOKEN; exec xtask check ci required --input \"$0\" <<<\"$GITHUB_TOKEN\"" "{0}"
         run: |
           {
             "event": ${{ toJSON(github.event_name) }},
