@@ -4,18 +4,24 @@ use super::{
 };
 use crate::cli::{SourceCandidateCaptureOptions, SourceCandidateRelationshipOptions};
 
-pub(super) fn relationship(values: &BTreeMap<&str, &str>) -> Result<SourceCommand, CliError> {
-    ensure_only(
-        values,
-        &[
-            "--review",
-            "--candidate-environment",
-            "--source-export-result",
-            "--id",
-            "--output",
-        ],
-        "candidate-relationship",
-    )?;
+pub(super) fn relationship(
+    values: &BTreeMap<&str, &str>,
+    successor: bool,
+) -> Result<SourceCommand, CliError> {
+    let mut fields = vec![
+        "--review",
+        "--candidate-environment",
+        "--source-export-result",
+        "--id",
+        "--output",
+    ];
+    let operation = if successor {
+        fields.extend(["--original-relationship", "--environment-sha256"]);
+        "candidate-successor-relationship"
+    } else {
+        "candidate-relationship"
+    };
+    ensure_only(values, &fields, operation)?;
     let root = root_dir();
     let read = |name, label| {
         local_path(
@@ -25,20 +31,31 @@ pub(super) fn relationship(values: &BTreeMap<&str, &str>) -> Result<SourceComman
             label,
         )
     };
-    Ok(SourceCommand::CandidateRelationship(
-        SourceCandidateRelationshipOptions {
-            review: read("--review", "候选直建审阅")?,
-            environment: read("--candidate-environment", "候选直建私有环境")?,
-            source_export_result: read("--source-export-result", "候选正式导出")?,
-            id: required(values, "--id")?.to_owned(),
-            output: local_path(
-                required(values, "--output")?,
-                &root,
-                LocalTestPathKind::OutputFile,
-                "候选直建关系",
-            )?,
-        },
-    ))
+    let options = SourceCandidateRelationshipOptions {
+        review: read("--review", "候选直建审阅")?,
+        environment: read("--candidate-environment", "候选直建私有环境")?,
+        source_export_result: read("--source-export-result", "候选正式导出")?,
+        id: required(values, "--id")?.to_owned(),
+        output: local_path(
+            required(values, "--output")?,
+            &root,
+            LocalTestPathKind::OutputFile,
+            "候选直建关系",
+        )?,
+    };
+    Ok(if successor {
+        let hash = required(values, "--environment-sha256")?;
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(CliError::new("后继配置收据须提供 64 位十六进制文件摘要"));
+        }
+        SourceCommand::CandidateSuccessorRelationship(
+            options,
+            read("--original-relationship", "旧候选关系")?,
+            hash.to_ascii_lowercase(),
+        )
+    } else {
+        SourceCommand::CandidateRelationship(options)
+    })
 }
 
 pub(super) fn capture(values: &BTreeMap<&str, &str>) -> Result<SourceCommand, CliError> {

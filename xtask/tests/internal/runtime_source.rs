@@ -618,6 +618,63 @@ fn candidate_stop_resume_requires_original_receipt_and_explicit_write() {
 }
 
 #[test]
+fn successor_relationship_requires_approved_receipt_and_original_relation() {
+    let f = Fixture::new();
+    let output = f.directory.join("successor.json");
+    let mut base = strings(&[
+        "check",
+        "recovery",
+        "source",
+        "candidate-relationship",
+        "--review",
+        &text(&f.files.plan),
+        "--candidate-environment",
+        &text(&f.files.receipt),
+        "--source-export-result",
+        &text(&f.files.export),
+        "--id",
+        "candidate-next",
+        "--output",
+        &text(&output),
+        "--write",
+    ]);
+    assert!(matches!(
+        parsed_recovery(base.clone()),
+        RecoveryCommand::Source(SourceCommand::CandidateRelationship(_))
+    ));
+    let args = strings(&[
+        "--original-relationship",
+        &text(&f.files.registration),
+        "--environment-sha256",
+        &"B".repeat(64),
+    ]);
+    assert!(parse([base.clone(), args.clone()].concat()).is_err());
+    base[3] = "candidate-successor-relationship".into();
+    for extra in [
+        args[..2].to_vec(),
+        args[2..].to_vec(),
+        [args.clone(), args.clone()].concat(),
+    ] {
+        assert!(parse([base.clone(), extra].concat()).is_err());
+    }
+    let mut full = [base, args].concat();
+    let RecoveryCommand::Source(command) = parsed_recovery(full.clone()) else {
+        panic!("后继关系命令解析失败")
+    };
+    source::validate_command(&command, &root_dir()).unwrap();
+    assert!(
+        matches!(command, SourceCommand::CandidateSuccessorRelationship(options,old,hash)
+        if old==f.files.registration && options.output==output && hash=="b".repeat(64))
+    );
+    let mut preview = full.clone();
+    preview.retain(|arg| arg != "--write");
+    assert!(parse(preview).is_err());
+    *full.last_mut().unwrap() = "Z".repeat(64);
+    assert!(parse(full).is_err());
+    assert!(!output.exists());
+}
+
+#[test]
 fn candidate_capture_only_accepts_native_candidate_arguments() {
     let fixture = Fixture::new();
     let comparison = comparison_arguments(&fixture);

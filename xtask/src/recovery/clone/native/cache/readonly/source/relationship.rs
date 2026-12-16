@@ -11,10 +11,13 @@ mod candidate;
 pub(in crate::recovery) use candidate::{build_candidate, candidate_environment, is_candidate};
 #[path = "relationship_direct.rs"]
 mod direct_relationship;
+#[path = "relationship_successor.rs"]
+mod successor_relationship;
 pub(in crate::recovery) use direct_relationship::{
     direct, direct_bound, direct_candidate_environment, is_direct, publish as publish_direct,
     require_direct_measurement_disjoint,
 };
+pub(in crate::recovery) use successor_relationship::publish as publish_successor;
 
 pub(in crate::recovery) fn admit_target(
     backend: &Path,

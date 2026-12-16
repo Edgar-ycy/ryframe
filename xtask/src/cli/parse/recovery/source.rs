@@ -18,7 +18,9 @@ use super::super::super::model::{
 #[path = "source/candidate.rs"]
 mod candidate;
 
-const NAMED: [&str; 24] = [
+const NAMED: [&str; 26] = [
+    "--environment-sha256",
+    "--original-relationship",
     "--review",
     "--candidate-environment",
     "--id",
@@ -180,6 +182,7 @@ fn parse_operation(value: &str) -> Result<SourceOperation, CliError> {
         "candidate-export-seal" => Ok(SourceOperation::CandidateExportSeal),
         "candidate-export-resume-inspect" => Ok(SourceOperation::CandidateExportResumeInspect),
         "candidate-relationship" => Ok(SourceOperation::CandidateRelationship),
+        "candidate-successor-relationship" => Ok(SourceOperation::CandidateSuccessorRelationship),
         "candidate-capture" => Ok(SourceOperation::CandidateCapture),
         _ => Err(CliError::new(format!(
             "未知 recovery source 子操作：{value}"
@@ -332,7 +335,8 @@ fn build_command(
                 .transpose()?;
             Ok(SourceCommand::CandidateExportIncident { ledger, review })
         }
-        SourceOperation::CandidateRelationship => candidate::relationship(values),
+        SourceOperation::CandidateRelationship => candidate::relationship(values, false),
+        SourceOperation::CandidateSuccessorRelationship => candidate::relationship(values, true),
         SourceOperation::CandidateCapture => candidate::capture(values),
     }
 }
