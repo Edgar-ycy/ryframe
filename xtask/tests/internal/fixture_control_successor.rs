@@ -343,3 +343,56 @@ fn parse_independent_b1_arm_request(arm: &[String]) -> FixtureControlCommand {
     );
     preview
 }
+
+#[test]
+fn successor_runtime_requires_an_explicit_sealed_relationship_and_new_sibling() {
+    use crate::cli::{FIXTURE_CONTROL_USAGE, FixtureEnvironmentCommand};
+    let fixture = Fixture::new();
+    let output = fixture.path("runtime");
+    let args = words(&[
+        "--relationship",
+        &text(&fixture.input),
+        "--relationship-bytes",
+        "3",
+        "--relationship-sha256",
+        &"AB".repeat(32),
+        "--output",
+        &text(&output),
+        "--write",
+    ]);
+    let parse = |args| {
+        parse_control(command(
+            "environment",
+            Some("prepare-successor-runtime"),
+            args,
+        ))
+    };
+    let parsed = parse(args.clone()).unwrap();
+    assert!(
+        matches!(&parsed,FixtureControlCommand::Environment(FixtureEnvironmentCommand::PrepareSuccessorRuntime(options))
+        if options.relationship==fixture.input && options.bytes==3 && options.sha256=="ab".repeat(32) && options.output==output)
+    );
+    assert!(FIXTURE_CONTROL_USAGE.contains("environment prepare-successor-runtime"));
+    assert!(parse(args[..8].to_vec()).is_err());
+    for (index, value) in [
+        (1, "relative.json".to_owned()),
+        (3, "03".to_owned()),
+        (3, "0".to_owned()),
+        (5, "zz".repeat(32)),
+        (7, text(&fixture.controlled_dir)),
+        (7, text(&fixture.controlled_dir.join("nested"))),
+    ] {
+        let mut invalid = args.clone();
+        invalid[index] = value;
+        assert!(parse(invalid).is_err());
+    }
+    for extra in ["--relationship", "--secrets-dir", "--environment"] {
+        let mut invalid = args.clone();
+        invalid.extend(words(&[extra, &text(&fixture.input)]));
+        assert!(parse(invalid).is_err());
+    }
+    let command = RecoveryCommand::FixtureControl(Box::new(parsed));
+    assert!(crate::recovery::run(&command, &root_dir()).is_err());
+    assert!(!output.exists());
+    assert_eq!(fs::read(&fixture.input).unwrap(), b"{}\n");
+}

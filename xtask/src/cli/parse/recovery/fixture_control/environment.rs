@@ -1,7 +1,7 @@
 use crate::{
     cli::{
         CliError, FixtureEnvironmentCommand, FixtureEnvironmentInputs, FixtureFileOutput,
-        FixtureSecretCredential, SuccessorEnvironment,
+        FixtureSecretCredential, SuccessorEnvironment, SuccessorRuntimeEnvironment,
     },
     local_test_path::LocalTestPathKind,
 };
@@ -28,6 +28,7 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureEnvironmentCommand, CliErr
     match operation.as_str() {
         "plan" => parse_plan(values),
         "prepare" => parse_prepare(values),
+        "prepare-successor-runtime" => parse_runtime(values),
         "prepare-successor" => {
             let options = ParsedOptions::parse(
                 values,
@@ -73,6 +74,47 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureEnvironmentCommand, CliErr
             "未知 fixture environment 操作：{operation}"
         ))),
     }
+}
+
+fn parse_runtime(args: &[String]) -> Result<FixtureEnvironmentCommand, CliError> {
+    let options = ParsedOptions::parse(
+        args,
+        &[
+            "--relationship",
+            "--relationship-bytes",
+            "--relationship-sha256",
+            "--output",
+        ],
+    )?;
+    require_write(&options, "environment prepare-successor-runtime")?;
+    let raw = options.require("--relationship-bytes")?;
+    let bytes = raw
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0 && n.to_string() == raw)
+        .ok_or_else(|| CliError::new("后继关系文件字节数必须是规范正整数"))?;
+    let sha256 = options.require("--relationship-sha256")?;
+    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(CliError::new("后继关系文件 SHA-256 格式错误"));
+    }
+    for key in ["--relationship", "--output"] {
+        if !std::path::Path::new(options.require(key)?).is_absolute() {
+            return Err(CliError::new(format!("{key} 必须是绝对路径")));
+        }
+    }
+    let relationship = options.path("--relationship", LocalTestPathKind::ExistingFile)?;
+    let output = new_directory(options.require("--output")?, "--output")?;
+    if relationship.parent() != output.parent() {
+        return Err(CliError::new("后继运行环境必须与已签关系文件同级"));
+    }
+    Ok(FixtureEnvironmentCommand::PrepareSuccessorRuntime(
+        SuccessorRuntimeEnvironment {
+            relationship,
+            bytes,
+            sha256: sha256.to_ascii_lowercase(),
+            output,
+        },
+    ))
 }
 
 fn parse_plan(args: &[String]) -> Result<FixtureEnvironmentCommand, CliError> {

@@ -17,6 +17,8 @@ use std::{
 mod files;
 #[path = "prepare/render.rs"]
 mod render;
+#[path = "prepare/runtime.rs"]
+pub(in crate::recovery::fixture_control) mod runtime;
 #[path = "prepare/successor.rs"]
 pub(in crate::recovery::fixture_control) mod successor;
 

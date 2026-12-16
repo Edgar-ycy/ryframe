@@ -21,6 +21,7 @@ pub(crate) enum FixtureEnvironmentCommand {
     Help,
     Plan(FixtureEnvironmentInputs),
     PrepareSuccessor(SuccessorEnvironment),
+    PrepareSuccessorRuntime(SuccessorRuntimeEnvironment),
     Prepare {
         inputs: FixtureEnvironmentInputs,
         output: PathBuf,
@@ -54,6 +55,7 @@ impl FixtureEnvironmentCommand {
             Self::Help => "help",
             Self::Plan(_) => "plan",
             Self::PrepareSuccessor(_) => "prepare-successor",
+            Self::PrepareSuccessorRuntime(_) => "prepare-successor-runtime",
             Self::Prepare { .. } => "prepare",
             Self::Review { .. } => "review",
             Self::MeasurementSecrets { .. } => "measurement-secrets",
@@ -65,6 +67,14 @@ impl FixtureEnvironmentCommand {
     pub(crate) const fn writes(&self) -> bool {
         !matches!(self, Self::Help | Self::Plan(_))
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SuccessorRuntimeEnvironment {
+    pub(crate) relationship: PathBuf,
+    pub(crate) bytes: u64,
+    pub(crate) sha256: String,
+    pub(crate) output: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
