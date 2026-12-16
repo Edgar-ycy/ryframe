@@ -20,7 +20,7 @@ fn read_only_review_requires_confirmed_pair_on_the_same_ledger() {
         changed[key] = Value::Null;
         assert!(!verified_close(&changed, &close));
     }
-    let mut unknown = close.clone();
+    let mut unknown = close;
     unknown["operation"]["status"] = json!("unknown");
     assert!(!verified_close(&observed, &unknown));
 }
