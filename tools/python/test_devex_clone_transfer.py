@@ -222,7 +222,11 @@ class TransferTests(unittest.TestCase):
             engine = self.engine()
             self.apply_all(engine)
             engine.finish()
-            with self.assertRaises(ValueError):
+            self.assertTrue(engine.finished)
+            self.assertFalse(engine.failed)
+            self.assertTrue(self.ledger.active)
+            self.assertEqual((self.ledger_dir / "clone.lock").stat().st_ino, self.ledger.lock_identity)
+            with self.assertRaisesRegex(ValueError, "^数据步骤或排他锁收尾尚未完成$"):
                 engine.result()
         result = engine.result()
         self.assertEqual(result["status"], "data_steps_verified")
@@ -306,23 +310,47 @@ class TransferTests(unittest.TestCase):
                 engine.finish()
         self.assertEqual(len(self.writes()), 1)
 
-    def test_missing_fresh_guard_or_ready_dictionary_never_writes(self):
+    def test_transfer_preflight_rejects_invalid_guard_generation_or_physical_binding(self):
+        invalid_generation = "^真实来源、初始化代次、停止状态或工具绑定不完整$"
         with self.open():
-            with self.assertRaises(ValueError):
-                self.engine(False)
-            with patch.object(self.guard, "generation", return_value={"target_ready": True}), self.assertRaises(ValueError):
-                self.engine()
-        self.assertEqual(self.writes(), [])
+            with self.subTest(reason="missing_guard"):
+                with self.assertRaisesRegex(ValueError, "^必须提供真实 guard 与当前持锁账本，离线计划不是执行许可$"):
+                    self.engine(False)
+                self.assertEqual(self.writes(), [])
+                self.assertEqual(self.ledger.snapshot()["steps"], {})
 
-    def test_wrong_generation_and_physical_tool_overlap_never_write(self):
-        with self.open():
-            self.guard.change_generation = True
-            with self.assertRaises(ValueError):
-                self.engine()
-            self.guard.change_generation = False
-            self.tools.plan["target"]["databases"][0]["database"] = self.tools.plan["source"]["databases"][0]["database"]
-            with self.assertRaises(ValueError):
-                self.engine()
+            with self.subTest(reason="ready_dictionary"):
+                with patch.object(self.guard, "generation", return_value={"target_ready": True}), \
+                        self.assertRaisesRegex(ValueError, "^缺少真实初始化代次观察，不能接收 ready 字典$"):
+                    self.engine()
+                self.assertEqual(self.writes(), [])
+                self.assertEqual(self.ledger.snapshot()["steps"], {})
+
+            with self.subTest(reason="wrong_generation"):
+                with patch.object(self.guard, "change_generation", True), \
+                        self.assertRaisesRegex(ValueError, invalid_generation):
+                    self.engine()
+                self.assertEqual(self.writes(), [])
+                self.assertEqual(self.ledger.snapshot()["steps"], {})
+
+            original = self.guard.generation
+            for field in ("target_stopped", "source_stopped", "target_never_started"):
+                with self.subTest(reason=field):
+                    with patch.object(self.guard, "generation", side_effect=lambda *args, field=field, **kwargs:
+                                      replace(original(*args, **kwargs), **{field: False})), \
+                            self.assertRaisesRegex(ValueError, invalid_generation):
+                        self.engine()
+                    self.assertEqual(self.writes(), [])
+                    self.assertEqual(self.ledger.snapshot()["steps"], {})
+
+            with self.subTest(reason="physical_database"):
+                target = self.tools.plan["target"]["databases"][0]
+                source = self.tools.plan["source"]["databases"][0]
+                with patch.dict(target, database=source["database"]), \
+                        self.assertRaisesRegex(ValueError, "^工具物理数据库不属于计划$"):
+                    self.engine()
+                self.assertEqual(self.writes(), [])
+                self.assertEqual(self.ledger.snapshot()["steps"], {})
         self.assertEqual(self.writes(), [])
 
     def test_unknown_database_source_key_and_existing_target_are_rejected_without_writes(self):
@@ -363,14 +391,6 @@ class TransferTests(unittest.TestCase):
         captures = list(self.work.glob("transfer-capture-*/capture.json"))
         self.assertEqual(json.loads(captures[0].read_text(encoding="utf-8"))["metadata"]["ContentLanguage"], "en")
 
-    def test_target_started_or_source_running_denies_write(self):
-        original = self.guard.generation
-        with self.open():
-            for changes in ({"target_stopped": False}, {"source_stopped": False}, {"target_never_started": False}):
-                with patch.object(self.guard, "generation", side_effect=lambda *args, **kwargs: replace(original(*args, **kwargs), **changes)), self.assertRaises(ValueError):
-                    self.engine()
-        self.assertEqual(self.writes(), [])
-
     def test_reconcile_cannot_accept_intent_for_different_logical_image(self):
         with self.open():
             engine = self.engine()
@@ -400,15 +420,6 @@ class TransferTests(unittest.TestCase):
         with self.assertRaises(ValueError), self.open():
             self.engine().apply_database("shared-control")
         self.assertEqual(self.writes(), [])
-
-    def test_lock_release_failure_prevents_data_success(self):
-        with self.assertRaises(ExceptionGroup), self.open():
-            engine = self.engine()
-            self.apply_all(engine)
-            engine.finish()
-            self.ledger._release = lambda: (_ for _ in ()).throw(OSError("fixture lock failure"))
-        with self.assertRaises(ValueError):
-            engine.result()
 
     def test_excluded_tenant_migration_snapshot_is_preserved(self):
         key = "dedicated-a"

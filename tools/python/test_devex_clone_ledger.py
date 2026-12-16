@@ -142,6 +142,7 @@ class CloneLedgerTests(unittest.TestCase):
                 self.release = patch.object(ledger, "_release", side_effect=OSError("lock release fixture"))
                 self.release.start()
         self.release.stop()
+        self.assertTrue(ledger.active)
         self.assertTrue((self.root / "clone.lock").exists())
         self.assertIsNone(ledger.receipt)
         self.assertFalse(list(self.root.glob("complete-*.json")))
