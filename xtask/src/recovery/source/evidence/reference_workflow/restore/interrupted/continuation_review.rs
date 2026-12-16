@@ -176,7 +176,7 @@ pub(super) fn absent(work: &Path) -> Result<()> {
     }
 }
 
-fn sql_evidence(backend: &Path, work: &Path, writes: &Value) -> Result<Value> {
+pub(super) fn sql_evidence(backend: &Path, work: &Path, writes: &Value) -> Result<Value> {
     let mut results = BTreeMap::new();
     for entry in fs::read_dir(work)? {
         let path = entry?.path();

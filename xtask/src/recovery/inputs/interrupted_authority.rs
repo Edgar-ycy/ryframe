@@ -153,6 +153,34 @@ fn sibling(path: &Path, suffix: &str) -> Result<PathBuf> {
     Ok(path.with_file_name(name))
 }
 
+/// 只借用原观察，不领用写权限或创建输出。
+pub(in crate::recovery::inputs) fn with_observation<T>(
+    backend: &Path,
+    input: &document::Document,
+    report: &document::Document,
+    operation: impl FnOnce(&dyn Fn() -> Result<()>) -> Result<T>,
+) -> Result<T> {
+    let controller = Controller::read(backend, &input.value["controller"])?;
+    let diagnostic =
+        document::binding_shape(&input.value["reconciliation_diagnostic"], "原未决诊断")?;
+    terminal(&std::fs::read_to_string(&controller.log)?, &diagnostic.path)?;
+    let archive = ObservationArchive::open(backend, report)?;
+    let check = || {
+        controller.files.check_identities()?;
+        if common::process_identity(controller.pid)?.is_some() {
+            return Err("测量签发不能确认原复制控制器退出".into());
+        }
+        archive.check()
+    };
+    controller.check()?;
+    check()?;
+    let result = operation(&check);
+    let end = controller.check();
+    let observed = archive.finish();
+    let finish = super::super::measurement::resumed::finish;
+    finish(finish(result, end), observed)
+}
+
 struct ObservationArchive<'a> {
     backend: &'a Path,
     root: PathBuf,

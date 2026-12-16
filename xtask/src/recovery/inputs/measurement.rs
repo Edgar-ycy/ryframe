@@ -30,6 +30,8 @@ use serde_json::{Value, json};
 pub(in crate::recovery) mod intents;
 #[cfg(windows)]
 pub(in crate::recovery) mod resumed;
+#[cfg(windows)]
+pub(in crate::recovery) use resumed::publication::verify_materialized;
 
 const KIND: &str = "b1-measurement-data-source";
 
@@ -164,6 +166,15 @@ pub(super) fn run(backend: &Path, options: &MeasurementInputOptions) -> Result<(
     let output = validate_local_test_path(&options.output, backend, LocalTestPathKind::OutputFile)?;
     let directory = output.with_added_extension("observations");
     validate_local_test_path(&directory, backend, LocalTestPathKind::NewDirectory)?;
+    if let Some((result, sha)) = &options.continuation {
+        #[cfg(windows)]
+        return resumed::publication::run(backend, options, result, sha, &output, &directory);
+        #[cfg(not(windows))]
+        {
+            let _ = (result, sha);
+            return Err("已签收续传的测量复验仅支持原 Windows 本机".into());
+        }
+    }
     let value = with_completed_measurement(
         backend,
         &options.runtime_registration,

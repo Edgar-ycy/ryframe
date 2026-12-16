@@ -245,7 +245,7 @@ fn members(work: &Path, running: &str, mode: Mode<'_>) -> Result<BTreeSet<String
 type Key = (String, String);
 type Expected = BTreeMap<Key, Value>;
 
-fn expected(
+pub(super) fn expected(
     backend: &Path,
     plan: &Value,
     manifest: &Value,
@@ -461,7 +461,7 @@ fn require_bound(backend: &Path, file: &document::Document, descriptor: &Value) 
     Ok(())
 }
 
-fn parse_name(name: &str) -> Result<(&str, Option<&str>, uuid::Uuid)> {
+pub(super) fn parse_name(name: &str) -> Result<(&str, Option<&str>, uuid::Uuid)> {
     let (stem, db, token) = if let Some(stem) = name.strip_suffix(".intent.json") {
         let (key, token) = stem
             .strip_prefix("restore-mysql-")

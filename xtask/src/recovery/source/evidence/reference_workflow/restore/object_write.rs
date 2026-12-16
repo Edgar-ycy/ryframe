@@ -308,7 +308,7 @@ fn classify(result: Result<Value>) -> (Outcome, &'static str) {
     }
 }
 
-fn response_identity(value: &Value) -> Option<Value> {
+pub(in crate::recovery) fn response_identity(value: &Value) -> Option<Value> {
     let fields = value.as_object()?;
     let text = |key| {
         fields
