@@ -24,15 +24,33 @@ pub(super) fn run(options: &RequiredOptions) -> Result<()> {
         return Err("Required 事件与运行环境不符".into());
     }
     let action = options.action.map(RequiredAction::as_str).unwrap_or("");
-    let head = super::independent::checked_head(&root)?;
     let base = super::documentation::event_base(event);
-    let isolated = super::independent::independent(&root, event, action, base.as_deref());
-    let expected = super::select_jobs(&root, event, action, base.as_deref(), isolated)?;
+    let mut options = options.clone();
+    let scope = super::trusted_baseline::Scope::collect(&root, event, action, base.as_deref())?
+        .map(|scope| {
+            let plan = options
+                .needs
+                .get_mut("plan")
+                .ok_or("Required 缺少 Plan 结果")?;
+            scope.reconcile(&mut plan.outputs)
+        })
+        .transpose()?;
+    let expected = match &scope {
+        Some(scope) => scope.jobs(&root, base.as_deref())?,
+        None => {
+            let isolated = super::independent::independent(&root, event, action, base.as_deref());
+            super::select_jobs(&root, event, action, base.as_deref(), isolated)?
+        }
+    };
+    let head = super::independent::checked_head(&root)?;
     let source = super::independent::source_head(event, &head)?;
-    let errors = validate_required_jobs(options, &expected, &head, &source)?;
+    let errors = validate_required_jobs(&options, &expected, &head, &source)?;
     if !errors.is_empty() {
         return Err(errors.join("\n").into());
     }
+    let deployment_base = deployment_base(options.event, base.as_deref(), scope.as_ref());
+    let deployment = super::deployment_required_at(&root, deployment_base, &head)?;
+    verify_deployment(&options.needs["security-audit"].outputs, &head, deployment)?;
     let action = match options.action {
         Some(action) => format!(", action={}", action.as_str()),
         None => String::new(),
@@ -229,4 +247,39 @@ fn output_enabled(outputs: &BTreeMap<String, String>, job: CiJob) -> bool {
 
 fn bool_text(value: bool) -> &'static str {
     if value { "true" } else { "false" }
+}
+
+pub(super) fn verify_deployment(
+    outputs: &BTreeMap<String, String>,
+    head: &str,
+    required: bool,
+) -> Result<()> {
+    let image = if required { "success" } else { "skipped" };
+    for (key, value) in [
+        ("verified_backend", head),
+        ("supply_chain", "success"),
+        ("deployment_source", "success"),
+        ("deployment_required", bool_text(required)),
+        ("deployment_build", image),
+        ("deployment_image", image),
+    ] {
+        if outputs.get(key).map(String::as_str) != Some(value) {
+            return Err(
+                format!("security-audit 的 {key} 与实际检出或独立重算的部署计划不一致").into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn deployment_base<'a>(
+    event: RequiredEvent,
+    before: Option<&'a str>,
+    scope: Option<&'a super::trusted_baseline::Scope>,
+) -> &'a str {
+    match event {
+        RequiredEvent::PullRequest => before.unwrap_or(""),
+        RequiredEvent::Push => scope.map_or("", super::trusted_baseline::Scope::deployment_base),
+        RequiredEvent::WorkflowDispatch => "",
+    }
 }

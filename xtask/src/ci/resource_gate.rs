@@ -24,6 +24,9 @@ use crate::{
 mod cargo_surface;
 #[path = "resource_gate/execution_support.rs"]
 mod execution_support;
+#[cfg(test)]
+#[path = "../../tests/unit/ci/resource_gate/impact_replay.rs"]
+mod impact_replay;
 #[path = "resource_gate/model.rs"]
 mod model;
 #[path = "resource_gate/replay/mod.rs"]

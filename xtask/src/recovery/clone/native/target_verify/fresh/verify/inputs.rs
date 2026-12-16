@@ -17,7 +17,7 @@ pub(in crate::recovery::clone::native) fn protect(
 ) -> Result<Inputs> {
     protect_with(inputs, target, before, None)
 }
-pub(super) fn protect_with(
+pub(in crate::recovery::clone::native::target_verify::fresh) fn protect_with(
     inputs: &StorageInputs<'_>,
     target: &Path,
     before: &Value,

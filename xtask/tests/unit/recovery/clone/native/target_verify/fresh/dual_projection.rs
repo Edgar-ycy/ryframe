@@ -32,6 +32,14 @@ fn missing_r4next_ledger_cannot_select_the_closed_generation() {
     std::fs::write(child.join("state.json"), b"{}").unwrap();
     assert!(missing().is_err());
     assert!(!child.join("verified.json").exists());
+    std::fs::write(child.join("manifest.json"), b"{}").unwrap();
+    for live in [false, true] {
+        let error = registered(&backend, &run, &request, live, None)
+            .err()
+            .expect("伪造清单被采用");
+        assert!(error.to_string().contains("唯一子清单"));
+    }
+    assert!(!child.join("verified.json").exists());
 }
 
 #[test]
@@ -99,5 +107,30 @@ fn projection_keeps_the_actual_generation_and_only_the_registered_physical_chang
         let mut other = started.clone();
         *other.pointer_mut(path).unwrap() = changed;
         assert!(build(&other).is_err(), "{path}");
+    }
+}
+
+#[test]
+fn prepared_history_rejects_copied_request_and_substituted_parent() {
+    let run = Path::new("root/service-run");
+    let manifest = json!({"service_manifest":{"path":"service/manifest.json","sha256":"m"},
+        "successor_request":{"path":"issued/request.json","sha256":"r","bytes":7571}});
+    let state = json!({"path":"service/state.json","sha256":"s"});
+    let registration = json!({"request":manifest["successor_request"],
+        "storage_run":{"path":run,"manifest":manifest["service_manifest"],"state":state}});
+    let verify = |value: &Value| require_registration(value, run, &manifest, &state);
+    verify(&registration).unwrap();
+    for path in [
+        "/request/path",
+        "/request/sha256",
+        "/request/bytes",
+        "/storage_run/path",
+        "/storage_run/manifest/sha256",
+        "/storage_run/state/path",
+        "/storage_run/state/sha256",
+    ] {
+        let mut changed = registration.clone();
+        *changed.pointer_mut(path).unwrap() = json!("other");
+        assert!(verify(&changed).is_err(), "{path}");
     }
 }

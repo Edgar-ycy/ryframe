@@ -6,12 +6,9 @@ use crate::recovery::{
         cache::handoff::locks::registered_target,
         export::candidate_direct::{IDENTIFICATION, RestoreHistory},
         resources::common,
-        target_verify::{
-            guard::Inputs,
-            input::request_review::{self, Kind},
-        },
+        target_verify::{guard::Inputs, input::request_review::Kind},
     },
-    fixture_control::successor::arm_target::projection::Projection,
+    fixture_control::successor::arm_target::projection::{Projection, claim_kind},
     inputs::inventory::HeldArtifacts,
     source::evidence::comparison::HeldCandidate,
 };
@@ -60,14 +57,14 @@ pub(super) fn claim_source(
         return Err("独立开始登记必须沿用原 ARM 与备份的同一正式导出".into());
     }
     request.assert_unchanged()?;
-    let review = request_review::read(backend, &target["review"])?;
     let directory = registered_target(
         backend,
         &snapshot.binding.registration,
         &snapshot.binding.generation,
     )?;
     let shared = same_service(&directory, candidate)?;
-    check_mode(Kind::read(&review)?, target, shared)?;
+    let kind = claim_kind(backend, &snapshot.target_request, &directory, export)?;
+    check_mode(kind, target, shared)?;
     let source = if shared {
         None
     } else {

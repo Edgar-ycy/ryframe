@@ -697,3 +697,28 @@ fn reconcile_selects_baseline_or_freeze_from_the_shared_release_stage() {
     assert!(after.ends_with(b"\n") && !after.ends_with(b"\n\n"));
     assert!(check_history(&development.0, true, "HEAD").is_empty());
 }
+
+#[test]
+fn cumulative_ci_must_keep_the_immediate_before_when_a_cancelled_push_froze_a_migration() {
+    let root = TestRoot::new();
+    let a = root.commit_all("A: verified baseline");
+    let source = root.create_forward("m20260823_010203_add_business", false);
+    assert!(freeze_history(&root.0).is_empty());
+    let b = root.commit_all("B: frozen migration, CI cancelled");
+    let original = sha256(&source).unwrap();
+    let body = fs::read_to_string(&source).unwrap();
+    fs::write(&source, format!("{body}// changed after freeze\n")).unwrap();
+    let lock = fs::read_to_string(root.lock()).unwrap();
+    fs::write(
+        root.lock(),
+        lock.replace(&original, &sha256(&source).unwrap()),
+    )
+    .unwrap();
+    root.commit_all("C: source and lock changed together");
+    assert_eq!(check_history(&root.0, true, &a), Vec::<String>::new());
+    assert!(
+        check_history(&root.0, true, &b)
+            .iter()
+            .any(|error| error.contains("HEAD 条目"))
+    );
+}

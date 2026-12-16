@@ -150,14 +150,16 @@ fn independent_target_uses_original_history_and_the_locked_storage_state() -> Re
             "storage":null,"cache":null}),
         state: original["state"].clone(),
     };
-    let mut binding = TargetBinding::Independent(Box::new(binding));
+    let mut binding = TargetBinding::Independent(Box::new(binding), None);
     let copy = TargetBinding::Copy(document::read(&fixture.run.join("manifest.json"))?);
     let history = History::read(root, &binding, None)?;
     assert_eq!(
         history.initialized,
         History::read(root, &copy, None)?.initialized
     );
-    let TargetBinding::Independent(bound) = &mut binding else {
+    assert!(binding.successor().is_none());
+    assert!(copy.successor().is_none());
+    let TargetBinding::Independent(bound, _) = &mut binding else {
         unreachable!();
     };
     let storage = Storage::acquire_independent_target(
@@ -170,6 +172,32 @@ fn independent_target_uses_original_history_and_the_locked_storage_state() -> Re
         bound.locked_storage(root, &storage.directory)?,
         storage.directory
     );
+    assert!(
+        super::super::super::target_verify::published::IndependentSuccessor::open(
+            root,
+            &bound.registration,
+            &storage
+        )?
+        .is_none()
+    );
+    let mut other = registered.clone();
+    let next_file = current.join("request.json");
+    document::write_new(
+        &next_file,
+        &json!({"target":{"scope_id":"fixture-candidate-v1p14r4next"}}),
+    )?;
+    other["request"] = common::binding(&next_file)?;
+    let replacement = current.join("registration.json");
+    document::write_new(&replacement, &other)?;
+    assert!(
+        super::super::super::target_verify::published::IndependentSuccessor::open(
+            root,
+            &common::binding(&replacement)?,
+            &storage
+        )
+        .is_err()
+    );
+    storage.check()?;
     assert!(bound.locked_storage(root, &current).is_err());
     let original_generation = bound.generation.clone();
     bound.generation["manifest"] = bound.registration.clone();

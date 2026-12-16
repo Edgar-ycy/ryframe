@@ -1,4 +1,5 @@
 //! 维护构建只在已持有的同一发布树、协调树及独立恢复锁内复用。
+pub(in crate::recovery) use super::held::claim_kind;
 use super::{Result, Value, held::HeldMaintenance};
 use crate::recovery::clone::native::target_verify::evidence_protocol::inventory_history::FreshWindow;
 use crate::recovery::inputs::target::TargetRequest;
@@ -49,6 +50,7 @@ impl Projection {
     ) -> Result<Self> {
         use crate::recovery::clone::native::resources::common;
         storage.check()?;
+        self.build.check_storage(request, &storage.directory)?;
         let original = common::bound_file(&self.root, initialized, "原独立目标初始化")?;
         if original.file_name().and_then(|name| name.to_str()) != Some("initialized.json") {
             return Err("独立恢复必须持有固定初始化文件的父目录".into());

@@ -61,7 +61,7 @@ pub(in crate::recovery) struct History {
 }
 
 impl History {
-    pub(super) fn check(&self) -> Result<()> {
+    pub(in crate::recovery) fn check(&self) -> Result<()> {
         self.held.check()?;
         members(&self.child, self.publication)
     }

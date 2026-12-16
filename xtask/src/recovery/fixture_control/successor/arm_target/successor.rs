@@ -19,6 +19,7 @@ pub(super) fn observe(
     source: &direct::Source,
     next: &direct::Successor,
     live: bool,
+    #[cfg(windows)] protected: Option<&super::projection::Projection>,
 ) -> Result<(Target, IndependentB1Review)> {
     let workspace = common::local_directory(backend, workspace, "后继 ARM 工作区")?;
     let init = workspace.join("target/initialized.json");
@@ -67,6 +68,21 @@ pub(super) fn observe(
                 original,
                 request,
             )?;
+            #[cfg(windows)]
+            match protected {
+                Some(held) => {
+                    // 仅借用维护构建。上面的后继初始化历史、库存和代次仍完整核对。
+                    held.fresh_inventory(backend)?;
+                    let boundary = || require_held(&fixture.run, request, bridges, live);
+                    boundary()?;
+                    super::super::arm_input::finish(
+                        held.checkpoint(backend, request, bridges),
+                        boundary(),
+                    )?;
+                }
+                None => verify_maintenance(backend, request, bridges)?,
+            }
+            #[cfg(not(windows))]
             verify_maintenance(backend, request, bridges)?;
             Ok(IndependentB1Review {
                 binding: request["review"].clone(),
@@ -97,6 +113,20 @@ pub(super) fn observe(
         },
         review,
     ))
+}
+
+#[cfg(windows)]
+fn require_held(run: &Path, request: &Value, bridges: &[Value], live: bool) -> Result<()> {
+    if live
+        || !bridges.is_empty()
+        || request["target"]["scope_id"] != "fixture-candidate-v1p14r4next"
+    {
+        return Err("后继维护构建仅在 r4next 无桥接的独立恢复读窗内复用".into());
+    }
+    crate::recovery::clone::native::lifecycle::lock::ProcessGuard::require_existing_named_held(
+        run,
+        "run-control.guard",
+    )
 }
 
 fn match_target(request: &Value, binding: &Value, relation: &Value) -> Result<()> {

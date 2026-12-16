@@ -193,7 +193,10 @@ impl<S: Borrow<Scope>> Target<S> {
         let execution = inputs.execution_backend()?;
         let (configuration, endpoint, region) = object_binding(&inputs, &execution)?;
         let before = tree::protected_snapshot(backend, &history.target, owner)?;
-        let protected = fresh::verify::inputs::protect(&inputs, &history.target, &before)?;
+        let protected = match binding.successor() {
+            Some(proof) => proof.protect(&inputs, &history.target, &before)?,
+            None => fresh::verify::inputs::protect(&inputs, &history.target, &before)?,
+        };
         let registered = Inputs::open(history.descriptors(backend, &binding)?)?;
         let scope = scope()?;
         let (observed_generation, storage, cache) = observe(
@@ -252,6 +255,9 @@ impl<S: Borrow<Scope>> Target<S> {
     }
 
     pub(in crate::recovery::clone::native) fn check_inputs(&self) -> Result<()> {
+        if let Some(proof) = self.binding.successor() {
+            proof.checkpoint(&self.evidence_root, &self.request)?;
+        }
         self.protected.checkpoint()?;
         self.registered.checkpoint()?;
         common::directory_identity(&self.evidence_root, &self.temporary_identity)?;
@@ -340,9 +346,23 @@ impl<'a> ReferenceTarget<'a> {
         scope: &'a Scope,
     ) -> Result<Self> {
         let (observation, observation_identity) = reference_directory(backend, observation)?;
+        let successor = reference_fence(
+            || storage.check(),
+            || {
+                let proof = super::super::target_verify::published::IndependentSuccessor::open(
+                    backend,
+                    &binding.registration,
+                    storage,
+                )?;
+                if proof.is_some() {
+                    binding.locked_storage(backend, &storage.directory)?;
+                }
+                Ok(proof)
+            },
+        )?;
         Self::open_bound(
             backend,
-            TargetBinding::Independent(Box::new(binding)),
+            TargetBinding::Independent(Box::new(binding), successor),
             storage,
             observation,
             observation_identity,
@@ -493,7 +513,16 @@ fn observe(
         scope,
         run: active.as_deref(),
     };
-    let (generation, selected, cache) = resources.generation_in_window(owner, false, window)?;
+    let (generation, selected, cache) = match binding.successor() {
+        Some(proof) => {
+            let actual = resources.independent_generation(owner, window, proof)?;
+            if actual.0 != history.initialized["generation"] {
+                return Err("独立恢复后继的完整代次与原初始化不同".into());
+            }
+            actual
+        }
+        None => resources.generation_in_window(owner, false, window)?,
+    };
     storage::generation::validate_complete(
         &history.initialized["generation"],
         &generation,
@@ -509,7 +538,7 @@ fn observe(
             cache.as_ref(),
             None,
         )?,
-        TargetBinding::Independent(bound) => verify_arm_storage(
+        TargetBinding::Independent(bound, _) => verify_arm_storage(
             backend,
             &bound.registration,
             &bound.generation,
