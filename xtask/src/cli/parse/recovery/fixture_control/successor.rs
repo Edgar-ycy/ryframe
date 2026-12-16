@@ -2,7 +2,8 @@ use crate::{
     cli::{
         CliError, FixtureArmMode, FixtureRelationshipMode, FixtureSuccessorArm,
         FixtureSuccessorArmInput, FixtureSuccessorCloseExpired, FixtureSuccessorCommand,
-        FixtureSuccessorGeneration, FixtureSuccessorRelationship,
+        FixtureSuccessorGeneration, FixtureSuccessorMeasurementObserve,
+        FixtureSuccessorRelationship,
     },
     local_test_path::LocalTestPathKind,
 };
@@ -29,6 +30,7 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureSuccessorCommand, CliError
         "arm-request" => arm(values),
         "arm-input" => arm_input(values),
         "close-expired" => close_expired(values),
+        "measurement-observe" => measurement_observe(values),
         "dual-reconcile" => {
             let options = ParsedOptions::parse(values, &["--run-dir"])?;
             Ok(FixtureSuccessorCommand::DualReconcile {
@@ -70,6 +72,23 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureSuccessorCommand, CliError
             "未知 fixture successor 操作：{operation}"
         ))),
     }
+}
+
+fn measurement_observe(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
+    let options = ParsedOptions::parse(
+        args,
+        &["--run-dir", "--plan", "--report", "--state", "--output"],
+    )?;
+    require_write(&options, "successor measurement-observe")?;
+    Ok(FixtureSuccessorCommand::MeasurementObserve(
+        FixtureSuccessorMeasurementObserve {
+            run_dir: options.path("--run-dir", LocalTestPathKind::ExistingDirectory)?,
+            plan: input(&options, "--plan")?,
+            report: input(&options, "--report")?,
+            state: input(&options, "--state")?,
+            output: output_file(options.require("--output")?, "--output")?,
+        },
+    ))
 }
 
 fn close_expired(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
@@ -449,6 +468,66 @@ mod tests {
         std::fs::write(&output, b"prior evidence").unwrap();
         assert!(parse(&valid).is_err());
         assert_eq!(std::fs::read(&output).unwrap(), b"prior evidence");
+    }
+
+    #[test]
+    fn measurement_observe_requires_all_originals_new_output_and_write_without_starting_services() {
+        let local = crate::workspace::root_dir().join(".local-tests");
+        std::fs::create_dir_all(&local).unwrap();
+        let fixture = tempfile::tempdir_in(local).unwrap();
+        let run = fixture.path().join("service-run");
+        std::fs::create_dir(&run).unwrap();
+        let plan = fixture.path().join("target.json");
+        let report = fixture.path().join("report.json");
+        let state = run.join("state.json");
+        for path in [&plan, &report, &state] {
+            std::fs::write(path, b"{}").unwrap();
+        }
+        let output = fixture.path().join("receipt.json");
+        let args = [
+            "measurement-observe",
+            "--run-dir",
+            run.to_str().unwrap(),
+            "--plan",
+            plan.to_str().unwrap(),
+            "--report",
+            report.to_str().unwrap(),
+            "--state",
+            state.to_str().unwrap(),
+            "--output",
+            output.to_str().unwrap(),
+            "--write",
+        ]
+        .map(str::to_owned);
+        let command = parse(&args).unwrap();
+        assert!(command.writes());
+        assert_eq!(command.operation(), "measurement-observe");
+        assert_eq!(
+            command,
+            FixtureSuccessorCommand::MeasurementObserve(FixtureSuccessorMeasurementObserve {
+                run_dir: run,
+                plan,
+                report,
+                state,
+                output: output.clone()
+            })
+        );
+        for start in (1..args.len()).step_by(2) {
+            let mut missing = args.to_vec();
+            missing.drain(start..(start + 2).min(args.len()));
+            assert!(parse(&missing).is_err());
+        }
+        for extra in [
+            vec!["--write".into()],
+            vec!["--state".into(), args[8].clone()],
+            vec!["--operation".into(), "restart".into()],
+        ] {
+            assert!(parse(&[args.to_vec(), extra].concat()).is_err());
+        }
+        assert!(!output.exists());
+        std::fs::write(&output, b"keep").unwrap();
+        assert!(parse(&args).is_err());
+        assert_eq!(std::fs::read(&output).unwrap(), b"keep");
     }
 
     #[test]

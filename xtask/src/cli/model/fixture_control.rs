@@ -66,6 +66,7 @@ pub(crate) const FIXTURE_CONTROL_USAGE: &str = concat!(
     "  successor dual-reconcile --run-dir <原 service-run> [--write]\n",
     "  successor dual-restart --run-dir <原 service-run> --registration <原候选初始化 registration.json> --request <已签后继请求> --terminal-sha256 <双终态摘要> --write\n",
     "  successor dual-terminal --run-dir <原 service-run> --registration <原候选初始化 registration.json>\n",
+    "  successor measurement-observe --run-dir <原服务目录> --plan <原目标计划> --report <原观察> --state <当前账本> --output <新收据> --write（仅 Windows，仅读取现场并发布本地证据）\n",
     "  successor close-expired --runtime-registration <原候选登记> --output <新文件> --write\n",
     "  services <rustfs|redis|buckets|close> --review <文件> --environment <文件> --write\n",
     "  services status --review <文件> --environment <文件>\n",

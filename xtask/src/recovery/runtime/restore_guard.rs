@@ -563,8 +563,8 @@ fn with_checked_owner<T>(
     )
 }
 
-#[cfg(test)]
-pub(crate) fn with_fixture_owner<T>(
+#[cfg(any(windows, test))]
+pub(crate) fn with_observation_owner<T>(
     control: &Path,
     binding: &Value,
     verify: impl Fn() -> Result<()>,

@@ -71,7 +71,7 @@ impl Drop for Lock {
 }
 
 /// 持有当前参考阶段的目录、归属文件与独占锁。
-pub(super) struct OwnedWork {
+pub(in crate::recovery) struct OwnedWork {
     directory: PathBuf,
     identity: (u64, u64),
     directory_guard: Inputs,
@@ -146,7 +146,11 @@ impl OwnedWork {
     }
 
     /// 重新取得原工作目录的恢复写入锁，沿用开始登记已保存的文件身份。
-    pub(super) fn reenter(backend: &Path, reference: &Value, expected: &Value) -> Result<Self> {
+    pub(in crate::recovery) fn reenter(
+        backend: &Path,
+        reference: &Value,
+        expected: &Value,
+    ) -> Result<Self> {
         if reads::is_active() {
             return Err("重入独立 B1 工作目录前必须结束静态读取窗口".into());
         }
@@ -175,7 +179,7 @@ impl OwnedWork {
         Ok(claimed)
     }
 
-    pub(super) fn check(&self, selected: &Path, reference: &Value) -> Result<()> {
+    pub(in crate::recovery) fn check(&self, selected: &Path, reference: &Value) -> Result<()> {
         self.check_reentry()?;
         self.directory_guard.check()?;
         if selected != self.directory

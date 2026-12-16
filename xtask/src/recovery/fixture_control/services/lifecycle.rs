@@ -34,6 +34,8 @@ mod ledger;
 pub(super) mod model;
 #[path = "lifecycle/observation.rs"]
 mod observation;
+#[cfg(windows)]
+pub(in crate::recovery) use observation::no_close_receipts;
 #[path = "lifecycle/partial.rs"]
 pub(super) mod partial;
 #[path = "lifecycle/prepared.rs"]

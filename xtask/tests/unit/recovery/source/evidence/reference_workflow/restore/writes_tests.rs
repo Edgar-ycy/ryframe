@@ -19,7 +19,7 @@ use crate::recovery::{
     },
     fixture_control::portable_path,
     inputs::domain::BUCKETS,
-    runtime::restore_guard::with_fixture_owner,
+    runtime::restore_guard::with_observation_owner,
 };
 
 const DATABASES: [(&str, &str, &str); 4] = [
@@ -124,7 +124,7 @@ impl Fixture {
             plan: &self.plan,
             manifest: &self.manifest,
         };
-        let result = with_fixture_owner(
+        let result = with_observation_owner(
             &self.control,
             &self.binding,
             || mock.verify(),
