@@ -90,6 +90,11 @@ pub(super) fn run(command: &SourceCommand, root: &Path) -> Result<()> {
                 &options.output,
             )?
         }
+        SourceCommand::CandidateSuccessorRelationship(options, original, hash) => {
+            crate::recovery::clone::native::cache::binding::source::relationship::publish_successor(
+                root, options, original, hash,
+            )?
+        }
         SourceCommand::CandidateCapture(options) => evidence::comparison::publish_candidate(
             root,
             &options.source_export_result,
@@ -220,7 +225,11 @@ pub(crate) fn validate_command(command: &SourceCommand, root: &Path) -> Result<(
             }
             local(review, root, LocalTestPathKind::ExistingFile)
         }
-        SourceCommand::CandidateRelationship(options) => {
+        SourceCommand::CandidateRelationship(options)
+        | SourceCommand::CandidateSuccessorRelationship(options, ..) => {
+            if let SourceCommand::CandidateSuccessorRelationship(_, original, _) = command {
+                local(original, root, LocalTestPathKind::ExistingFile)?;
+            }
             local(&options.review, root, LocalTestPathKind::ExistingFile)?;
             local(&options.environment, root, LocalTestPathKind::ExistingFile)?;
             local(

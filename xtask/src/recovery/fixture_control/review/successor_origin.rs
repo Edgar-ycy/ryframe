@@ -34,6 +34,7 @@ pub(in crate::recovery::fixture_control) struct VerifiedOrigin {
     pub(in crate::recovery::fixture_control) failed_output: Value,
     pub(in crate::recovery::fixture_control) old_work: PathBuf,
     pub(in crate::recovery::fixture_control) relation: Value,
+    pub(in crate::recovery::fixture_control) relation_binding: Value,
     originals: Inputs,
     directory: Inputs,
     members: BTreeSet<PathBuf>,
@@ -73,7 +74,8 @@ pub(in crate::recovery::fixture_control) fn verify(
     check_failure(&failed)?;
     let mut files = Vec::new();
     let candidate = &original.value["scopes"]["candidate"];
-    let (expected, relation) = check_origin(backend, &original, &failed, &old_work, &mut files)?;
+    let (expected, relation, relation_binding) =
+        check_origin(backend, &original, &failed, &old_work, &mut files)?;
     let members = diagnostic_paths(&old_work)?;
     check_intents(backend, candidate, &members, &expected, &mut files)?;
     files.extend([original.clone(), measurement.clone(), failed.clone()]);
@@ -88,6 +90,7 @@ pub(in crate::recovery::fixture_control) fn verify(
         original: original.value,
         measurement: measurement.value,
         relation,
+        relation_binding,
         old_work,
         originals,
         directory,
@@ -134,7 +137,7 @@ fn check_origin(
     failed: &Document,
     work: &Path,
     files: &mut Vec<Document>,
-) -> Result<(Vec<ObjectKey>, Value)> {
+) -> Result<(Vec<ObjectKey>, Value, Value)> {
     let failure = &failed.value;
     let target = bound(backend, &failure["target_plan"], "原目标计划")?;
     let running = bound(backend, &failure["record"], "原 Running")?;
@@ -189,6 +192,7 @@ fn check_origin(
     }
     let expected = ordered_object_keys(backend, &backup, plan, &original.value, files)?;
     let original_relation = relation.value.clone();
+    let relation_binding = document::binding(&relation);
     files.extend([
         target,
         running,
@@ -204,7 +208,7 @@ fn check_origin(
         arm_request,
         relation,
     ]);
-    Ok((expected, original_relation))
+    Ok((expected, original_relation, relation_binding))
 }
 
 type ObjectKey = (String, String);

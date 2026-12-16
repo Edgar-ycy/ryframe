@@ -16,6 +16,7 @@ mod output;
 pub(in crate::recovery) mod plan;
 #[path = "environment/prepare.rs"]
 pub(super) mod prepare;
+pub(in crate::recovery) use prepare::successor::bound::SuccessorConfiguration;
 #[path = "environment/protocol.rs"]
 pub(crate) mod protocol;
 #[path = "environment/review.rs"]

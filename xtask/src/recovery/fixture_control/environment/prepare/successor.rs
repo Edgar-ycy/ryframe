@@ -33,6 +33,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "successor/bound.rs"]
+pub(in crate::recovery::fixture_control) mod bound;
+
 struct Context {
     review: Document,
     origin: VerifiedOrigin,
@@ -99,9 +102,12 @@ fn verify_secrets(actual: &Value, mysql: &Value, expected: &Value) -> Result<()>
 }
 
 impl Context {
-    fn open(root: &Path, options: &SuccessorEnvironment) -> Result<Self> {
-        let path =
-            validate_local_test_path(&options.review, root, LocalTestPathKind::ExistingFile)?;
+    fn open(
+        root: &Path,
+        review_path: &Path,
+        options: Option<&SuccessorEnvironment>,
+    ) -> Result<Self> {
+        let path = validate_local_test_path(review_path, root, LocalTestPathKind::ExistingFile)?;
         let review = document::read(&path, root, "后继审阅")?;
         let origin = open_origin(root, &review.value)?;
         let projection = validate_projection(&review.value, &origin)?;
@@ -110,10 +116,19 @@ impl Context {
         let (_, bootstrap) = document::bound_file(root, &previous.binding, "原候选环境")?;
         let receipt = &bootstrap.value;
         let plan = &receipt["plan"];
-        let source = require_file(root, &options.execution_source, &plan["execution_source"])?;
+        let registered = |key: &str, selected: Option<&Path>| {
+            let binding = document::binding_shape(&plan[key], "原候选登记输入")?;
+            require_file(root, selected.unwrap_or(&binding.path), &plan[key])
+        };
+        let source = registered(
+            "execution_source",
+            options.map(|o| o.execution_source.as_path()),
+        )?;
         let publication = document::read(&source, root, "原执行源码")?;
-        let maintenance =
-            require_file(root, &options.maintenance_build, &plan["maintenance_build"])?;
+        let maintenance = registered(
+            "maintenance_build",
+            options.map(|o| o.maintenance_build.as_path()),
+        )?;
         let execution = PathBuf::from(native::text(
             &publication.value["published"]["backend"]["path"],
             "执行树",
@@ -136,7 +151,7 @@ impl Context {
         let selected = document::binding_shape(&expected["redis-password.txt"], "原应用秘密绑定")?;
         let directory = selected.path.parent().ok_or("原私有目录缺失")?;
         if validate_local_test_path(
-            &options.secrets_dir,
+            options.map_or(directory, |o| o.secrets_dir.as_path()),
             root,
             LocalTestPathKind::ExistingDirectory,
         )? != directory
@@ -255,7 +270,7 @@ fn verify_render(settings: &Value, client: &Value, actual: &Value) -> Result<()>
     Ok(())
 }
 
-fn render_private(root: &Path, context: &Context, directory: &Path) -> Result<Inputs> {
+fn settings_for(root: &Path, context: &Context) -> Result<(Value, Value, Value)> {
     let selected = &context.projection["candidate"];
     let databases = native::array(&selected["databases"], "后继四库")?;
     let shared = databases
@@ -275,14 +290,28 @@ fn render_private(root: &Path, context: &Context, directory: &Path) -> Result<In
     }
     let settings = configuration::settings(&json!({"selected":selected,"client":client,
         "values":context.secrets.values()?,"side":"candidate"}))?;
+    Ok((settings, client, credentials))
+}
+
+fn render_private(root: &Path, context: &Context, directory: &Path) -> Result<Inputs> {
+    let (settings, client, credentials) = settings_for(root, context)?;
     render::configuration(&context.execution, directory, &settings, &credentials)?;
+    check_private(context, directory, &settings, &client)
+}
+
+fn check_private(
+    context: &Context,
+    directory: &Path,
+    settings: &Value,
+    client: &Value,
+) -> Result<Inputs> {
     let common = directory.join("config/app.toml");
     let private = directory.join("config/app.test.toml");
     let held = Inputs::open([common.clone(), private.clone()])?;
     if fs::read(common)? != fs::read(context.execution.join("config/app.toml"))? {
         return Err("执行树公共配置回读不符".into());
     }
-    verify_render(&settings, &client, &parsed(&fs::read_to_string(private)?)?)?;
+    verify_render(settings, client, &parsed(&fs::read_to_string(private)?)?)?;
     held.check()?;
     Ok(held)
 }
@@ -331,15 +360,7 @@ fn publish(root: &Path, context: &Context, directory: &Path) -> Result<Value> {
     let held = render_private(root, context, directory)?;
     let config = directory.join("config");
     let hash = render::digest(&context.execution, "test", &config)?;
-    let receipt = json!({"format_version":2,"kind":"reference-fixture-successor-configuration",
-        "status":"configuration_only","ready_for_execution":false,"side":"candidate","app_env":"test",
-        "review":document::binding(&context.review),"original_environment":context.previous.binding,
-        "original_review":context.origin.original_review,"measurement_review":context.origin.measurement_review,
-        "failed_output":context.origin.failed_output,"execution_source":document::binding(&context.publication),
-        "maintenance_build":context.bootstrap.value["maintenance"],
-        "secret_files_sha256":digest::plan_hash(&context.bootstrap.value["secret_files"])?,
-        "scope_id":context.projection["candidate"]["scope_id"],"projection_sha256":digest::plan_hash(&context.projection)?,
-        "config_dir":config,"configuration_sha256":hash,"services_started":false,"remote_writes":0});
+    let receipt = configuration_receipt(context, &config, &hash)?;
     let path = directory.join("successor-environment.json");
     let check = |published| -> Result<()> {
         #[cfg(windows)]
@@ -376,11 +397,25 @@ fn publish(root: &Path, context: &Context, directory: &Path) -> Result<Value> {
     )
 }
 
+fn configuration_receipt(context: &Context, config: &Path, hash: &str) -> Result<Value> {
+    Ok(
+        json!({"format_version":2,"kind":"reference-fixture-successor-configuration",
+        "status":"configuration_only","ready_for_execution":false,"side":"candidate","app_env":"test",
+        "review":document::binding(&context.review),"original_environment":context.previous.binding,
+        "original_review":context.origin.original_review,"measurement_review":context.origin.measurement_review,
+        "failed_output":context.origin.failed_output,"execution_source":document::binding(&context.publication),
+        "maintenance_build":context.bootstrap.value["maintenance"],
+        "secret_files_sha256":digest::plan_hash(&context.bootstrap.value["secret_files"])?,
+        "scope_id":context.projection["candidate"]["scope_id"],"projection_sha256":digest::plan_hash(&context.projection)?,
+        "config_dir":config,"configuration_sha256":hash,"services_started":false,"remote_writes":0}),
+    )
+}
+
 pub(in crate::recovery::fixture_control) fn run(
     root: &Path,
     options: &SuccessorEnvironment,
 ) -> Result<Value> {
-    let context = Context::open(root, options)?;
+    let context = Context::open(root, &options.review, Some(options))?;
     let directory = context.output(root, &options.output)?;
     super::create_output(&directory)?;
     finish(&directory, publish(root, &context, &directory))
