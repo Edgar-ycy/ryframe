@@ -32,14 +32,69 @@ fn measurement_bindings_need_exclusive_output_and_registration() {
     ];
     let parse =
         |args: &[&str]| crate::cli::parse(args.iter().map(|arg| (*arg).to_owned()).collect());
-    assert!(matches!(
-        parse(&args).unwrap().command,
-        crate::cli::Command::Check(crate::cli::CheckCommand::Recovery(
+    let continuation = |values: &[&str]| {
+        let crate::cli::Command::Check(crate::cli::CheckCommand::Recovery(
             crate::cli::RecoveryCommand::Inputs(
-                crate::cli::RecoveryInputsCommand::MeasurementBindings(_)
-            )
-        ))
-    ));
+                crate::cli::RecoveryInputsCommand::MeasurementBindings(selected),
+            ),
+        )) = parse(values).unwrap().command
+        else {
+            panic!("expected measurement-bindings")
+        };
+        selected.continuation
+    };
+    assert_eq!(continuation(&args), None);
+    let sha = super::recovery_inputs_support::file_sha(&fixture.reference_plan);
+    let pair = [
+        "--continuation-result",
+        reference,
+        "--continuation-sha256",
+        sha.as_str(),
+    ];
+    let resumed = [args.as_slice(), &pair].concat();
+    assert_eq!(
+        continuation(&resumed),
+        Some((fixture.reference_plan.clone(), sha.clone()))
+    );
+    for invalid in [
+        [&args[..args.len() - 1], &pair].concat(),
+        [&args[..12], &pair].concat(),
+        [resumed.as_slice(), &["--approval", reference]].concat(),
+        [args.as_slice(), &pair[..2]].concat(),
+        [args.as_slice(), &pair[2..]].concat(),
+        [resumed.as_slice(), &pair[..2]].concat(),
+        [resumed.as_slice(), &pair[2..]].concat(),
+    ] {
+        assert!(parse(&invalid).is_err());
+    }
+    let relative = fixture
+        .reference_plan
+        .strip_prefix(super::workspace::root_dir())
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let mut bad_path = resumed;
+    for invalid in [
+        relative,
+        out.to_str().unwrap(),
+        fixture.root.to_str().unwrap(),
+    ] {
+        bad_path[args.len() + 1] = invalid;
+        assert!(parse(&bad_path).is_err());
+    }
+    for invalid in [
+        "a".repeat(63),
+        "0".repeat(65),
+        "A".repeat(64),
+        "g".repeat(64),
+    ] {
+        assert!(parse(&[args.as_slice(), &pair[..3], &[invalid.as_str()]].concat()).is_err());
+    }
+    let mut bindings = args;
+    bindings[3] = "bindings";
+    bindings[10] = "--record";
+    assert!(parse(&bindings).is_ok());
+    assert!(parse(&[bindings.as_slice(), &pair].concat()).is_err());
     assert!(parse(&args[..args.len() - 1]).is_err());
     assert!(parse(&args[..12]).is_err());
     assert!(parse(&[&args[..10], &args[12..]].concat()).is_err());

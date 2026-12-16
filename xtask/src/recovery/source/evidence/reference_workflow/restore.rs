@@ -44,7 +44,9 @@ mod independent;
 mod interrupted;
 pub(in crate::recovery) use interrupted::observe_interrupted;
 #[cfg(windows)]
-pub(in crate::recovery) use interrupted::{ReviewScope, continue_interrupted};
+pub(in crate::recovery) use interrupted::{
+    ReviewScope, continue_interrupted, measure_interrupted, with_materialized,
+};
 #[path = "restore/inputs.rs"]
 mod inputs;
 #[cfg(windows)]
@@ -56,6 +58,8 @@ pub(in crate::recovery) use measurement_inventory::verify_measurement_inventory;
 pub(in crate::recovery) mod object_images;
 #[path = "restore/object_write.rs"]
 mod object_write;
+#[cfg(windows)]
+pub(in crate::recovery) use object_write::response_identity;
 #[path = "restore/writes.rs"]
 mod writes;
 

@@ -260,6 +260,12 @@ cargo xtask check recovery inputs measurement-bindings --reference-plan <referen
 
 工具独占运行登记和目标存储，在同一代次前后核对产品时钟及失败记录，分别实查四库、十个业务租户和原十万条数据、五桶 256 个对象的内容与摘要、Redis 归属和状态。在输出旁保留 `<measurement-bindings>.observations`。观察失败保留原件，禁止覆盖、自动重放或采用不完整的输出。签收仅供测量使用，不写入远端、不改变产品失败状态，不能用于正式恢复成功、RPO 或 RTO。
 
+仅在已单独批准的对象续传全部完成、正式结果及发布签收齐全后，才可用以下命令申请测量复验。`--continuation-result` 必须是原续传结果文件的绝对路径，`--continuation-sha256` 必须是独立核对的原文件字节摘要，使用 64 位小写十六进制。两项须同时提供，不能代替续传批准。在原 Windows 主机上，将 `--output` 指向续传结果同目录下的新文件。原产品登记必须已记录同一次运行的超时失败。若仍为 `Running`，请先核对登记与原控制器的操作结果。此命令不推进产品状态，也不重放写入，保留原超时与失败记录。仍须在同一代次重新核实完整现场，复验通过后才可签发仅供测量使用的凭据。续传完成不能证明恢复成功或 RPO、RTO 达标。全部终检通过后，工具才会独占创建 `<measurement-bindings>.published.json`。保留该收据和测量输出原件，缺少收据或内容不符时禁止启动。后继代次须沿用首代测量来源的路径和摘要。
+
+```text
+cargo xtask check recovery inputs measurement-bindings --reference-plan <reference-plan> --target-plan <target-plan> --backup-receipt <backup-receipt> --runtime-registration <runtime-registration> --continuation-result <absolute-result-path> --continuation-sha256 <sha256> --output <measurement-bindings> --write
+```
+
 独立测量复制在写入结果未确认时，由维护者使用原失败收据、运行登记和原控制器结束证据，登记受管事故观察请求。执行 `cargo xtask check recovery inputs observe-interrupted-copy --request <请求> --output <新文件> --write`。--write 仅发布新的本地观察。入口独占原恢复范围，复核四库、五桶内已写入的对象、待核对对象、Redis 和同一运行代次。观察首尾不一致即拒绝。原复制失败、产品登记和计时原样保留，任何复制接续或业务启动仍须另行满足各自的验收条件。
 
 独立测量的原复制中断后，若同一 Windows 夹具的 Redis 和 RustFS 已按批准的事故流程重启，可用 `cargo xtask check recovery fixture successor measurement-observe --run-dir <service-run> --plan <target-plan> --report <report> --state <state> --output <output> --write` 复核。此入口仅接受本次登记的原目标计划、已封口观察报告和重启后服务账本，按各自的 SHA-256 核对。API、Worker 和前端必须仍处于原登记的未启动状态。选择原报告同级的新结果文件，工具独占核查四库、五桶中已确认的 39 个对象和其余 217 个键的缺席，并核对 Redis 命名空间和哨兵。已有标记写入意图、归属不明或现场漂移时停止，保留证据并先对账。

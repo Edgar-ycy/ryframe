@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 #[path = "p16_job.rs"]
 mod p16_job;
-pub(in crate::recovery) use p16_job::require_retired;
+pub(in crate::recovery) use p16_job::{RetiredHandleError, require_retired};
 
 const BOOT_DRIFT_TICKS: u64 = 60 * 10_000_000;
 

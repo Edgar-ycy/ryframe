@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 #[path = "interrupted_authority.rs"]
 mod authority;
 #[cfg(windows)]
-pub(super) use authority::review::run as review;
+pub(super) use authority::{review::run as review, with_observation};
 
 pub(super) fn continue_authorized(
     backend: &Path,

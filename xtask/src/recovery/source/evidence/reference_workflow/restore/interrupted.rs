@@ -73,7 +73,7 @@ pub(in crate::recovery) fn observe_interrupted(
         directory,
         check,
         #[cfg(windows)]
-        None,
+        Operation::Observe,
     )?;
     // 退出短期锁后仍持有原件，发布的前后边界均须确认没有新的占有者。
     finalize(&report, &|| {
@@ -84,12 +84,29 @@ pub(in crate::recovery) fn observe_interrupted(
     })
 }
 
+#[cfg(windows)]
+#[path = "interrupted/certify.rs"]
+mod certify;
+#[cfg(windows)]
+#[path = "interrupted/materialized.rs"]
+mod materialized;
+#[cfg(windows)]
+pub(in crate::recovery) use certify::{measure_interrupted, with_materialized};
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+enum Operation<'a> {
+    Observe,
+    Resume(&'a continuation_run::Approved<'a>),
+    Measure(&'a materialized::Measurement<'a>),
+}
+
 fn session(
     backend: &Path,
     input: &Document,
     directory: &Path,
     check: &dyn Fn() -> Result<()>,
-    #[cfg(windows)] continuation: Option<&continuation_run::Approved<'_>>,
+    #[cfg(windows)] operation: Operation<'_>,
 ) -> Result<(Value, Original)> {
     let stage = Cell::new("原终态和意图原件");
     let result = (|| {
@@ -154,12 +171,20 @@ fn session(
                     snapshot: &snapshot,
                     check_work: &check_work,
                     #[cfg(windows)]
-                    resume: continuation.map(|approved| continuation_run::Runtime {
-                        approved,
-                        checkpoint,
-                        export: _export,
-                        check,
-                    }),
+                    resume: match operation {
+                        Operation::Resume(approved) => Some(continuation_run::Runtime {
+                            approved,
+                            checkpoint,
+                            export: _export,
+                            check,
+                        }),
+                        _ => None,
+                    },
+                    #[cfg(windows)]
+                    measurement: match operation {
+                        Operation::Measure(value) => Some(value),
+                        _ => None,
+                    },
                 };
                 let result = state.observe(&stage, &|| {
                     snapshot.check_runtime(&checkpoint(Default::default())?)
@@ -183,61 +208,17 @@ fn session(
         Ok((report, original))
     })();
     result.map_err(|error: Box<dyn std::error::Error>| {
-        let detail = if let Some(io) = error.downcast_ref::<std::io::Error>() {
-            format!("{:?}", io.kind())
-        } else {
-            match error.to_string().as_str() {
-                "中断复制的 Running 原件不同或观察时钟回退" => "历史记录或时钟变化",
-                "中断复制未在原恢复期限后失败收口或观察时钟回退"
-                | "恢复操作尚未开始、时钟回退或已超过60分钟" => {
-                    "原复制时间窗口不符"
-                }
-                "restore-begin记录与目标计划内嵌产品计划或产品摘要不完全一致"
-                | "还原必须绑定restore-begin的运行中记录和相同精确目标"
-                | "恢复记录的恢复点与同一备份清单不一致" => {
-                    "原产品计划、目标或恢复点不符"
-                }
-                "开始登记意图的原备份、计划、运行登记或产物路径不同"
-                | "开始登记前像不等于本次恢复绑定的原初始化" => {
-                    "开始登记或前像绑定变化"
-                }
-                "恢复静态核验期间 Git 来源、索引或完整文件集合漂移" => {
-                    "来源或索引变化"
-                }
-                "fresh target 运行目录或三端口不再保持登记的零进程状态" => {
-                    "三端口或运行目录变化"
-                }
-                "fresh target 运行目录已出现 lifecycle、launch、进程树或未知文件" => {
-                    "运行目录非空"
-                }
-                "恢复运行目录在三端口核验期间偏离原登记" => "运行目录身份变化",
-                "恢复运行私有环境与登记角色配置不同" | "fresh target 配置不属于其原执行树" => {
-                    "登记配置绑定变化"
-                }
-                "明确测试端口已有监听，不能声明生产者停止" => {
-                    "已登记角色端口被占用"
-                }
-                "Windows TCP 表存在未知状态，无法确认端口关闭"
-                | "目标监听表返回非监听或无效端口；保留现场" => {
-                    "TCP 表状态无效"
-                }
-                "独立 B1 正式目标计划与当前完整来源、ownership 或产品计划不同" => {
-                    "目标计划和完整投影漂移"
-                }
-                "目标输入的内核身份、链接数量或文件内容发生变化" => {
-                    "持有的原件身份变化"
-                }
-                "目标保护输入的文件摘要发生变化" => "持有的原件摘要变化",
-                "对象范围既非前 38 项也非前 39 项，保留观察并停止" => {
-                    "对象前缀未能确认"
-                }
-                "中断观察四库、Redis 或对象规模不符" => "数据库、Redis 或规模漂移",
-                _ => "原件、归属或现场核验失败",
-            }
-            .to_owned()
-        };
+        let detail = redacted_reason(error.as_ref());
         #[cfg(windows)]
-        if continuation.is_some() {
+        if matches!(operation, Operation::Measure(_)) {
+            return format!(
+                "测量签发被拒绝，保留现场并只读核对；{}；{detail}",
+                stage.get()
+            )
+            .into();
+        }
+        #[cfg(windows)]
+        if matches!(operation, Operation::Resume(_)) {
             return format!(
                 "对象续传未确认，保留原件且禁止重放；{}；{detail}",
                 stage.get()
@@ -248,6 +229,83 @@ fn session(
     })
 }
 
+fn redacted_reason(error: &(dyn std::error::Error + 'static)) -> String {
+    #[cfg(windows)]
+    use crate::recovery::fixture_control::services::lifecycle::incident::RetiredHandleError;
+    #[cfg(windows)]
+    if let Some(handle) = error.downcast_ref::<RetiredHandleError>() {
+        return handle.to_string();
+    }
+    if let Some(io) = error.downcast_ref::<std::io::Error>() {
+        format!("{:?}", io.kind())
+    } else {
+        match error.to_string().as_str() {
+            "中断复制的 Running 原件不同或观察时钟回退" => "历史记录或时钟变化",
+            "中断复制未在原恢复期限后失败收口或观察时钟回退"
+            | "恢复操作尚未开始、时钟回退或已超过60分钟" => "原复制时间窗口不符",
+            "restore-begin记录与目标计划内嵌产品计划或产品摘要不完全一致"
+            | "还原必须绑定restore-begin的运行中记录和相同精确目标"
+            | "恢复记录的恢复点与同一备份清单不一致" => {
+                "原产品计划、目标或恢复点不符"
+            }
+            "开始登记意图的原备份、计划、运行登记或产物路径不同"
+            | "开始登记前像不等于本次恢复绑定的原初始化" => {
+                "开始登记或前像绑定变化"
+            }
+            "恢复静态核验期间 Git 来源、索引或完整文件集合漂移" => {
+                "来源或索引变化"
+            }
+            "fresh target 运行目录或三端口不再保持登记的零进程状态" => {
+                "三端口或运行目录变化"
+            }
+            "fresh target 运行目录已出现 lifecycle、launch、进程树或未知文件" => {
+                "运行目录非空"
+            }
+            "恢复运行目录在三端口核验期间偏离原登记" => "运行目录身份变化",
+            "恢复运行私有环境与登记角色配置不同" | "fresh target 配置不属于其原执行树" => {
+                "登记配置绑定变化"
+            }
+            "明确测试端口已有监听，不能声明生产者停止" => {
+                "已登记角色端口被占用"
+            }
+            "Windows TCP 表存在未知状态，无法确认端口关闭"
+            | "目标监听表返回非监听或无效端口；保留现场" => "TCP 表状态无效",
+            "独立 B1 正式目标计划与当前完整来源、ownership 或产品计划不同" => {
+                "目标计划和完整投影漂移"
+            }
+            "目标输入的内核身份、链接数量或文件内容发生变化" => {
+                "持有的原件身份变化"
+            }
+            "目标保护输入的文件摘要发生变化" => "持有的原件摘要变化",
+            "对象范围既非前 38 项也非前 39 项，保留观察并停止" => {
+                "对象前缀未能确认"
+            }
+            "中断观察四库、Redis 或对象规模不符" => "数据库、Redis 或规模漂移",
+            "原测量 ARM 或重建的当前服务绑定不同"
+            | "原 ARM 除已验初代服务与精确前缀之外存在漂移"
+            | "独立 B1 ARM 意图与当前源历史、目标初始化或存储账本不同" => {
+                "原 ARM 与当前登记不符"
+            }
+            "原测量服务、第五代重启收据与已签标记后像不一致"
+            | "续传守卫未观察到同一第五代存储与缓存"
+            | "服务首代、事故封口或重启顺序不符"
+            | "服务首代或事故封口不属于原账本"
+            | "独立测量服务只能从首次登记接续至第五步" => {
+                "第五代服务或事故证据不符"
+            }
+            "独立批准、原未决项、审阅或受管后继不是同一组证据" => {
+                "第五代批准与审阅不符"
+            }
+            _ => "原件、归属或现场核验失败",
+        }
+        .to_owned()
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/interrupted/reason.rs"]
+mod reason_tests;
+
 struct ObservationState<'a> {
     backend: &'a Path,
     directory: &'a Path,
@@ -256,6 +314,8 @@ struct ObservationState<'a> {
     check_work: &'a (dyn Fn() -> Result<()> + Sync),
     #[cfg(windows)]
     resume: Option<continuation_run::Runtime<'a>>,
+    #[cfg(windows)]
+    measurement: Option<&'a materialized::Measurement<'a>>,
 }
 
 impl ObservationState<'_> {
@@ -304,10 +364,17 @@ impl ObservationState<'_> {
                 let generation = self
                     .resume
                     .as_ref()
-                    .and_then(|runtime| runtime.approved.generation);
+                    .and_then(|runtime| runtime.approved.generation)
+                    .or_else(|| self.measurement.map(|m| m.generation));
+                #[cfg(windows)]
+                let archive = self.measurement.map(|m| m.archive);
                 let check = || {
                     #[cfg(windows)]
                     source.check()?;
+                    #[cfg(windows)]
+                    if let Some(archive) = archive {
+                        archive.checkpoint()?;
+                    }
                     #[cfg(windows)]
                     if let Some(generation) = generation {
                         generation.live(backend)?;
@@ -319,6 +386,8 @@ impl ObservationState<'_> {
                 #[cfg(windows)]
                 let result = if let Some(resume) = &self.resume {
                     resume.run(self, stage, (&source, &storage), &target, &scope, &check)
+                } else if let Some(m) = self.measurement {
+                    m.observe(self, &target, &scope, stage, runtime, &check)
                 } else {
                     self.collect(&target, &scope, stage, runtime, &check)
                 };

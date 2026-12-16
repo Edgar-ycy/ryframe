@@ -435,7 +435,7 @@ fn check_receipt(value: &Value, plan: &Value, target: &Document, backup: &Docume
     Ok(())
 }
 
-fn check_registration(
+pub(super) fn check_registration(
     registration: &Document,
     reference: &Document,
     target: &Document,

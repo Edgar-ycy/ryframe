@@ -156,7 +156,10 @@ impl<'a> Observation<'a> {
 }
 
 // 原 HTTP 分类来自绑定的终止日志。两次 HEAD 只描述当前现场，不能反推原写入结果。
-fn unresolved_observation(count: usize, absence_proved: bool) -> Result<Value> {
+pub(in super::super) fn unresolved_observation(
+    count: usize,
+    absence_proved: bool,
+) -> Result<Value> {
     let heads = match (count, absence_proved) {
         (38, true) => json!([404, 404]),
         (39, false) => Value::Null,
@@ -170,7 +173,7 @@ fn unresolved_observation(count: usize, absence_proved: bool) -> Result<Value> {
     )
 }
 
-fn prefix_manifest(manifest: &Value, mut left: usize) -> Result<Value> {
+pub(in super::super) fn prefix_manifest(manifest: &Value, mut left: usize) -> Result<Value> {
     let mut rows = manifest["objects"].clone();
     for row in rows.as_array_mut().ok_or("备份桶清单无效")? {
         let entries = row["entries"].as_array_mut().ok_or("对象清单无效")?;
@@ -183,7 +186,12 @@ fn prefix_manifest(manifest: &Value, mut left: usize) -> Result<Value> {
     Ok(json!({"scope_id":manifest["scope_id"],"objects":rows}))
 }
 
-fn prefix_count(actual: &Value, expected: &Value, tasks: &[Value], scope: &str) -> Result<usize> {
+pub(in super::super) fn prefix_count(
+    actual: &Value,
+    expected: &Value,
+    tasks: &[Value],
+    scope: &str,
+) -> Result<usize> {
     if tasks.len() != 256
         || actual["databases"] != expected["databases"]
         || actual["redis"] != expected["redis"]

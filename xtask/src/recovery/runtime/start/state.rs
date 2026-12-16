@@ -23,7 +23,7 @@ use crate::{
             },
             generation::{self, LAUNCH, ROLES, STATE},
             registration::runtime_observation,
-            status::{Bound, optional_file, roles},
+            status::{optional_file, roles},
             stop,
         },
     },
@@ -55,7 +55,7 @@ impl State {
         };
         let window = Window::direct()?;
         owner.check()?;
-        let before = runtime.before(&prepared.bound, inputs);
+        let before = runtime.before(prepared, inputs);
         let before = window.finish_runtime_owner(owner, inputs.finish(before))?;
         drop(window);
 
@@ -186,7 +186,8 @@ struct Previous {
 }
 
 impl Runtime {
-    fn before(&self, bound: &Bound, inputs: &mut Inputs) -> Result<Before> {
+    fn before(&self, prepared: &Prepared, inputs: &mut Inputs) -> Result<Before> {
+        let bound = &prepared.bound;
         let state_path = self.root.join(STATE);
         if !optional_file(&state_path)? {
             let creation_path = generation::creation_path(&self.root);
@@ -194,6 +195,9 @@ impl Runtime {
                 return Err("原首次启动意图仍存在，须显式恢复原控制器".into());
             }
             let before = runtime_observation(&self.backend, &self.root)?;
+            #[cfg(windows)]
+            bound.verify_first_launch(&self.backend, &prepared.request, inputs)?;
+            #[cfg(not(windows))]
             bound.verify_not_started(&self.backend)?;
             if runtime_observation(&self.backend, &self.root)? != before
                 || optional_file(&creation_path)?
@@ -212,6 +216,11 @@ impl Runtime {
         if creation.value["request"] != value["generations"][0]["request"] {
             return Err("首代状态与原创建意图绑定的启动请求不同".into());
         }
+        super::super::status::require_measurement_continuity(
+            &creation.value["request"],
+            strict::array(&value["generations"], "恢复原运行代次")?,
+            &prepared.request,
+        )?;
         let generation = strict::array(&value["generations"], "恢复原运行代次")?
             .last()
             .ok_or("恢复运行生命周期缺少代次")?;

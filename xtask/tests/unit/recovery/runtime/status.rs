@@ -2,6 +2,87 @@ use super::*;
 use std::fs;
 
 #[test]
+fn first_measurement_launch_requires_same_receipt_registration_and_authority() -> Result<()> {
+    let binding =
+        json!({"registration":{"sha256":"a".repeat(64)},"target_plan":{"sha256":"b".repeat(64)}});
+    let source = |value: Value| -> Result<document::Document> {
+        Ok(document::Document {
+            path: "measurement.json".into(),
+            raw: document::canonical_bytes(&value)?,
+            value,
+        })
+    };
+    let receipt = source(json!({
+        "format_version":2,"kind":"b1-measurement-data-source","restore_qualified":false,
+        "runtime_registration":binding["registration"],"target_plan":binding["target_plan"],
+        "scope_id":"candidate","measurement_sha256":"c".repeat(64)
+    }))?;
+    let request = json!({
+        "authority":{"kind":"b1-measurement-runtime-authority","restore_qualified":false,
+            "scope_id":"candidate","measurement_sha256":"c".repeat(64)},
+        "registration":binding,"digests":{"bindings":receipt.sha256()}
+    });
+    require_materialized_launch(&binding, &request, &receipt)?;
+    for (path, replacement) in [
+        ("/authority/kind", json!("restore-runtime-authority")),
+        ("/authority/restore_qualified", json!(true)),
+        ("/authority/measurement_sha256", json!("d".repeat(64))),
+        ("/registration/registration/sha256", json!("e".repeat(64))),
+        ("/digests/bindings", json!("f".repeat(64))),
+    ] {
+        let mut changed = request.clone();
+        *changed.pointer_mut(path).unwrap() = replacement;
+        assert!(require_materialized_launch(&binding, &changed, &receipt).is_err());
+    }
+    for (path, replacement) in [
+        ("/format_version", json!(1)),
+        ("/format_version", json!(3)),
+        ("/kind", json!("restore-runtime")),
+        ("/scope_id", json!("other")),
+        ("/restore_qualified", json!(true)),
+        ("/runtime_registration/sha256", json!("d".repeat(64))),
+        ("/target_plan/sha256", json!("e".repeat(64))),
+    ] {
+        let mut changed = receipt.value.clone();
+        *changed.pointer_mut(path).unwrap() = replacement;
+        let changed = source(changed)?;
+        let mut rebound = request.clone();
+        rebound["digests"]["bindings"] = json!(changed.sha256());
+        assert!(require_materialized_launch(&binding, &rebound, &changed).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn measurement_successors_cannot_switch_source_or_cross_restore_roles() -> Result<()> {
+    let first = json!({
+        "authority":{"kind":"b1-measurement-runtime-authority","restore_qualified":false,
+            "scope_id":"candidate","measurement_sha256":"c".repeat(64)},
+        "paths":{"bindings":"a.json"},"digests":{"bindings":"d".repeat(64)}
+    });
+    let history = [json!({"request":first})];
+    let mut next = first.clone();
+    next["paths"]["frontend_build"] = json!("another-build.json");
+    require_measurement_continuity(&first, &history, &next)?;
+    for (field, replacement) in [
+        ("/authority/kind", json!("restore-runtime-authority")),
+        ("/authority/restore_qualified", json!(true)),
+        ("/authority/scope_id", json!("other")),
+        ("/authority/measurement_sha256", json!("e".repeat(64))),
+        ("/paths/bindings", json!("b.json")),
+        ("/digests/bindings", json!("f".repeat(64))),
+    ] {
+        let mut changed = next.clone();
+        *changed.pointer_mut(field).unwrap() = replacement;
+        assert!(require_measurement_continuity(&first, &history, &changed).is_err());
+        assert!(require_measurement_continuity(&changed, &[], &first).is_err());
+        let extra = [history[0].clone(), json!({"request":changed})];
+        assert!(require_measurement_continuity(&first, &extra, &next).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn status_derived_from_all_three_observations_preserves_terminal_states() {
     let observe = |states: [&str; 3]| {
         json!({

@@ -346,6 +346,24 @@ fn verify_retired(
     retired(&original.cache["process"])
 }
 
+/// 脱敏错误只携带原记录中的 PID 和内核错误，不转发路径、命令行或任意文本。
+#[derive(Debug)]
+pub(in crate::recovery) struct RetiredHandleError {
+    pid: u32,
+    error: co::ERROR,
+}
+
+impl std::fmt::Display for RetiredHandleError {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            output,
+            "核对事故原进程 {} 的 Windows 句柄失败：{}",
+            self.pid, self.error
+        )
+    }
+}
+impl std::error::Error for RetiredHandleError {}
+
 /// 仅用于已绑定原件的两组双服务事故。新身份只证明旧 PID 已释放，不操作新进程。
 pub(in crate::recovery) fn require_retired(member: &Value) -> Result<()> {
     use co::WAIT;
@@ -360,7 +378,7 @@ pub(in crate::recovery) fn require_retired(member: &Value) -> Result<()> {
         Ok(process) => process,
         Err(co::ERROR::INVALID_PARAMETER) => return Ok(()),
         Err(error) => {
-            return Err(format!("核对事故原进程 {pid} 的 Windows 句柄失败：{error}").into());
+            return Err(Box::new(RetiredHandleError { pid, error }));
         }
     };
     let status = handle.WaitForSingleObject(Some(0))?;

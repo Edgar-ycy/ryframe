@@ -26,6 +26,8 @@ struct Options {
     target_plan: Option<PathBuf>,
     record: Option<PathBuf>,
     runtime_registration: Option<PathBuf>,
+    continuation_result: Option<PathBuf>,
+    continuation_sha256: Option<String>,
     output: Option<PathBuf>,
     write: bool,
     independent_b1: bool,
@@ -67,10 +69,7 @@ pub(super) fn parse(args: &[String]) -> Result<RecoveryInputsCommand, CliError> 
             || write != "--write"
             || !valid_value(approval)
             || !valid_value(output)
-            || sha256.len() != 64
-            || !sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            || !valid_sha256(sha256)
         {
             return Err(CliError::new(
                 "接续仅接受已授权原文件、精确小写摘要和唯一新输出",
@@ -188,6 +187,8 @@ fn set_value(options: &mut Options, name: &str, value: &str) -> Result<(), CliEr
         "--fault-at" => set_string(&mut options.fault_at, name, value),
         "--target-plan" => set_path(&mut options.target_plan, name, value),
         "--runtime-registration" => set_path(&mut options.runtime_registration, name, value),
+        "--continuation-result" => set_path(&mut options.continuation_result, name, value),
+        "--continuation-sha256" => set_string(&mut options.continuation_sha256, name, value),
         "--record" => set_path(&mut options.record, name, value),
         "--output" => set_path(&mut options.output, name, value),
         _ => Err(CliError::new(format!("未知 recovery inputs 参数：{name}"))),
@@ -310,7 +311,34 @@ fn build_product(mut options: Options) -> Result<RecoveryInputsCommand, CliError
 }
 
 fn build_measurement(mut options: Options) -> Result<RecoveryInputsCommand, CliError> {
+    let continuation = match (
+        options.continuation_result.take(),
+        options.continuation_sha256.take(),
+    ) {
+        (None, None) => None,
+        (Some(result), Some(sha256)) => {
+            if !result.is_absolute() || !valid_sha256(&sha256) {
+                return Err(CliError::new(
+                    "--continuation-result 必须为绝对路径，--continuation-sha256 必须为 64 位小写十六进制摘要",
+                ));
+            }
+            Some((
+                path(
+                    result,
+                    LocalTestPathKind::ExistingFile,
+                    "--continuation-result",
+                )?,
+                sha256,
+            ))
+        }
+        _ => {
+            return Err(CliError::new(
+                "--continuation-result 与 --continuation-sha256 必须同时提供",
+            ));
+        }
+    };
     let selected = crate::cli::MeasurementInputOptions {
+        continuation,
         reference_plan: input(&mut options.reference_plan, "--reference-plan")?,
         target_plan: input(&mut options.target_plan, "--target-plan")?,
         backup_receipt: input(&mut options.backup_receipt, "--backup-receipt")?,
@@ -374,6 +402,14 @@ fn ensure_empty(options: &Options, operation: &str) -> Result<(), CliError> {
         (
             "--runtime-registration",
             options.runtime_registration.is_some(),
+        ),
+        (
+            "--continuation-result",
+            options.continuation_result.is_some(),
+        ),
+        (
+            "--continuation-sha256",
+            options.continuation_sha256.is_some(),
         ),
         ("--output", options.output.is_some()),
         ("--write", options.write),
@@ -503,6 +539,13 @@ fn set_side(
         _ => return Err(CliError::new("--side 只允许 base 或 candidate")),
     });
     Ok(())
+}
+
+fn valid_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
 fn valid_value(value: &str) -> bool {

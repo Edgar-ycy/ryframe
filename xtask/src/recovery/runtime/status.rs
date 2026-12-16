@@ -134,6 +134,55 @@ impl Bound {
         ))
     }
 
+    /// 只有持启动锁且已重建启动请求的首代入口能领用续传测量来源。
+    #[cfg(windows)]
+    pub(super) fn verify_first_launch(
+        &self,
+        backend: &Path,
+        request: &Value,
+        inputs: &mut Inputs,
+    ) -> Result<()> {
+        use super::dataset_authority::request_shape;
+        use crate::recovery::inputs::measurement::verify_materialized;
+
+        let authority = &request["authority"];
+        if authority["kind"] != request_shape::MEASUREMENT {
+            return self.verify_not_started(backend);
+        }
+        let source = inputs.read(&path(&request["paths"]["bindings"])?)?;
+        if source.value["format_version"] == 1 {
+            return self.verify_not_started(backend);
+        }
+        request_shape::launch_authority(authority)?;
+        self.check_stop_authority(authority)?;
+        let registration = inputs.bound(&self.binding["registration"])?;
+        let target = inputs.bound(&self.binding["target_plan"])?;
+        let reference = read_binding(inputs, &self.binding, &target, &registration)?;
+        if !self.independent_b1
+            || registration.value != self.registration
+            || source.value["reference_plan"] != document::binding(&reference)
+        {
+            return Err("续传首启必须使用原独立测量登记与参考计划".into());
+        }
+        require_materialized_launch(&self.binding, request, &source)?;
+        self.require_registered_directory(backend)?;
+        self.verify_closed_roles()?;
+        verify_materialized(backend, &source, |evidence, original| {
+            if document::binding(original) != self.binding["registration"] {
+                return Err("续传测量首启的运行登记与原件不符".into());
+            }
+            registration::verify_independent_projection(
+                backend,
+                &reference,
+                &target,
+                original,
+                evidence.reference_plan(),
+                &evidence.arm.target_request,
+            )
+        })?;
+        self.require_registered_directory(backend)
+    }
+
     pub(super) fn verify_not_started(&self, backend: &Path) -> Result<()> {
         if self.independent_b1 {
             let (_, registration) =
@@ -222,6 +271,59 @@ impl Bound {
         }))?;
         Ok(commands)
     }
+}
+
+/// 在申请后继前绑定首代来源。停止入口仍可独立回收已启动的角色。
+pub(super) fn require_measurement_continuity(
+    first: &Value,
+    history: &[Value],
+    next: &Value,
+) -> Result<()> {
+    use super::dataset_authority::request_shape::MEASUREMENT;
+    for request in history.iter().map(|item| &item["request"]).chain([next]) {
+        let original = &first["authority"];
+        let current = &request["authority"];
+        if original["kind"] != MEASUREMENT && current["kind"] != MEASUREMENT {
+            continue;
+        }
+        if original["kind"] != current["kind"]
+            || original["restore_qualified"] != false
+            || current["restore_qualified"] != false
+            || original["scope_id"] != current["scope_id"]
+            || original["measurement_sha256"] != current["measurement_sha256"]
+            || first["paths"]["bindings"] != request["paths"]["bindings"]
+            || first["digests"]["bindings"] != request["digests"]["bindings"]
+        {
+            return Err("测量后继必须沿用首代的独立测量来源、路径和摘要".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn require_materialized_launch(
+    binding: &Value,
+    request: &Value,
+    source: &document::Document,
+) -> Result<()> {
+    use super::dataset_authority::{independent, request_shape};
+
+    let authority = &request["authority"];
+    if authority["kind"] != request_shape::MEASUREMENT
+        || authority["restore_qualified"] != false
+        || request["registration"] != *binding
+        || request["digests"]["bindings"] != source.sha256()
+        || source.value["format_version"] != 2
+        || source.value["kind"] != independent::MEASUREMENT
+        || source.value["restore_qualified"] != false
+        || source.value["runtime_registration"] != binding["registration"]
+        || source.value["target_plan"] != binding["target_plan"]
+        || source.value["scope_id"] != authority["scope_id"]
+        || source.value["measurement_sha256"] != authority["measurement_sha256"]
+    {
+        return Err("续传测量首启来源、登记、目标或权威摘要不同".into());
+    }
+    Ok(())
 }
 
 fn registration_reply(status: &str, binding: &Value, generation: Option<u64>) -> Value {

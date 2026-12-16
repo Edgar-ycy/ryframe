@@ -4,6 +4,21 @@ fn identity(pid: u32, born: u64, exe: &str) -> Value {
     json!({"pid":pid,"started":born.to_string(),"executable":format!(r"C:\fixture\{exe}.exe")})
 }
 
+#[test]
+fn retired_handle_error_preserves_only_pid_and_os_error() {
+    let error = RetiredHandleError {
+        pid: 37940,
+        error: co::ERROR::ACCESS_DENIED,
+    };
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "核对事故原进程 37940 的 Windows 句柄失败：{}",
+            co::ERROR::ACCESS_DENIED
+        )
+    );
+}
+
 fn sample() -> Snapshot {
     let tree = json!({"scope_id":SCOPE,"operation_id":"1".repeat(32),"group_id":20,
         "runtime_directory":r"C:\fixture\rustfs","monitor":identity(19,101,"xtask"),

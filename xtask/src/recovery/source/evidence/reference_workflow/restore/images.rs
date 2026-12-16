@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "images/interrupted.rs"]
 mod interrupted;
+#[cfg(windows)]
+pub(super) use interrupted::{prefix_count, prefix_manifest, unresolved_observation};
 
 use serde_json::{Map, Value, json};
 

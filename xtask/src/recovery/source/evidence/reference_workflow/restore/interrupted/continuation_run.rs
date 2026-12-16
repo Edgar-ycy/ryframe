@@ -80,7 +80,13 @@ pub(in crate::recovery) fn continue_interrupted(
             held.check_identities()?;
             check()
         };
-        let result = super::session(backend, input, evidence_dir, &checkpoint, Some(&approved));
+        let result = super::session(
+            backend,
+            input,
+            evidence_dir,
+            &checkpoint,
+            super::Operation::Resume(&approved),
+        );
         let (copy, original) = combine(result, verify())?;
         original.check(false)?;
         Ok(
@@ -290,10 +296,14 @@ impl Runtime<'_> {
         image.check()?;
         result.assert_unchanged()?;
         ready()?;
-        Ok(
-            json!({"before":image.proof,"after":descriptor,"provisional":provisional,
-            "ledger_sha256":document::hash(&inventory)?,"preserved_objects":39,"conditional_creates":217}),
-        )
+        let mut completed = json!({"before":image.proof,"after":descriptor,"provisional":provisional,
+            "ledger_sha256":document::hash(&inventory)?,"preserved_objects":39,"conditional_creates":217});
+        if self.approved.generation.is_some() {
+            let files = tree::snapshot(state.backend, state.directory, false)?;
+            completed["evidence_sha256"] = json!(document::hash(&files)?);
+            ready()?;
+        }
+        Ok(completed)
     }
 
     fn protected(
@@ -372,10 +382,26 @@ impl Runtime<'_> {
 }
 
 #[cfg(windows)]
-fn check_object_metadata(backend: &Path, after: &Document, tasks: &[Value]) -> Result<()> {
+pub(super) fn check_object_metadata(
+    backend: &Path,
+    after: &Document,
+    tasks: &[Value],
+) -> Result<()> {
     let receipts = document::array(&after.value["object_observations"], "完整后像对象观察")?;
     if tasks.len() != 256 || receipts.len() != tasks.len() + 1 {
         return Err("完整后像缺少全部对象或最终 HEAD".into());
+    }
+    check_receipt_metadata(backend, &receipts[..tasks.len()], tasks)
+}
+
+#[cfg(windows)]
+pub(super) fn check_receipt_metadata(
+    backend: &Path,
+    receipts: &[Value],
+    tasks: &[Value],
+) -> Result<()> {
+    if tasks.len() != receipts.len() {
+        return Err("对象元数据收据数量不匹配".into());
     }
     for (binding, task) in receipts.iter().zip(tasks) {
         let (_, receipt) = document::bound_file(backend, binding, "对象后像")?;
@@ -428,7 +454,7 @@ fn review_files(state: &ObservationState<'_>, review: &Value) -> Result<ReviewFi
 
 // 原始 v2 字节和独立批准已单独验证，提取共有字段复用旧版的 SQL 和逐对象核对。
 #[cfg(any(windows, test))]
-fn reviewed_range(review: &Value) -> Result<Value> {
+pub(super) fn reviewed_range(review: &Value) -> Result<Value> {
     let mut range = review.clone();
     if range["format_version"] != 2
         || [

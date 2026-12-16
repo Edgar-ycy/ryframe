@@ -1,4 +1,4 @@
-//! 从已完成的独立 B1 恢复读取运行权威，读取窗口由调用方持有。
+//! 从独立 B1 恢复或已签收的测量副本读取运行权威，读取窗口由调用方持有。
 use std::path::Path;
 
 use serde_json::Value;
@@ -10,6 +10,7 @@ use crate::{
         backup::Backup,
         bindings::{verify_advance, with_completed_target},
         document::{self, Document},
+        independent_b1::Verified,
         target::TargetRequest,
     },
 };
@@ -62,14 +63,52 @@ pub(in crate::recovery::runtime) fn read_measurement(
             && target.value["target_side"] == "candidate",
         "测量数据来源未绑定独立候选的原登记、目标或参考计划",
     )?;
-    read_checked(
-        backend,
-        reference,
-        target,
-        expected_registration,
-        &source.value,
-        inputs,
-        true,
+    match source.value["format_version"].as_u64() {
+        Some(1) => read_checked(
+            backend,
+            reference,
+            target,
+            expected_registration,
+            &source.value,
+            inputs,
+            true,
+        ),
+        #[cfg(windows)]
+        Some(2) => {
+            // 续传签收不产生原恢复的完成收据。只在归档重建的同一窗口使用其登记。
+            let backup = inputs.bound(&target.value["backup_receipt"])?;
+            let manifest = inputs.bound(&backup.value["result"]["manifest"])?;
+            crate::recovery::inputs::measurement::verify_materialized(
+                backend,
+                source,
+                |evidence, registration| {
+                    verify_measurement_links(&source.value, registration, &manifest)?;
+                    check(
+                        source.value["backup_receipt"] == document::binding(&backup)
+                            && backup.value["result"] == evidence.backup.result
+                            && manifest.value == evidence.backup.manifest
+                            && reference.value["reference_plan"] == *evidence.reference_plan(),
+                        "续传测量来源与原备份、清单或独立参考计划不同",
+                    )?;
+                    project(inputs, registration, evidence, target, &manifest.value)
+                },
+            )
+        }
+        #[cfg(not(windows))]
+        Some(2) => Err("续传测量来源只能在 Windows 上核验".into()),
+        _ => Err("不支持的测量数据来源版本".into()),
+    }
+}
+
+fn verify_measurement_links(
+    source: &Value,
+    registration: &Document,
+    manifest: &Document,
+) -> Result<()> {
+    check(
+        document::binding(registration) == source["runtime_registration"]
+            && document::binding(manifest) == source["manifest"],
+        "测量数据来源未绑定原运行登记或备份清单",
     )
 }
 
@@ -91,11 +130,7 @@ fn read_checked(
         |evidence, completed| {
             let manifest = &completed.manifest().value;
             if measurement {
-                check(
-                    document::binding(completed.registration()) == *expected_registration
-                        && document::binding(completed.manifest()) == bindings["manifest"],
-                    "测量数据来源未绑定已完成复制的原登记或清单",
-                )?;
+                verify_measurement_links(bindings, completed.registration(), completed.manifest())?;
                 crate::recovery::inputs::measurement::verify_completed(
                     backend, bindings, evidence, completed,
                 )?;
@@ -108,24 +143,30 @@ fn read_checked(
                     bindings,
                 )?;
             }
-            verify_registered_configuration(
-                inputs,
-                completed.registration(),
-                &evidence.arm.target_request,
-            )?;
-            let arm = evidence.product_arm()?;
-            Ok(TargetProjection {
-                reference: evidence.reference_plan().clone(),
-                target: target.value.clone(),
-                backup: Backup {
-                    manifest: manifest.clone(),
-                    result: evidence.backup.result.clone(),
-                    incident_captured_at: evidence.backup.incident_captured_at,
-                },
-                backend_environment: arm["backend_environment"].clone(),
-            })
+            project(inputs, completed.registration(), evidence, target, manifest)
         },
     )
+}
+
+fn project(
+    inputs: &mut Inputs,
+    registration: &Document,
+    evidence: &Verified<'_>,
+    target: &Document,
+    manifest: &Value,
+) -> Result<TargetProjection> {
+    verify_registered_configuration(inputs, registration, &evidence.arm.target_request)?;
+    let arm = evidence.product_arm()?;
+    Ok(TargetProjection {
+        reference: evidence.reference_plan().clone(),
+        target: target.value.clone(),
+        backup: Backup {
+            manifest: manifest.clone(),
+            result: evidence.backup.result.clone(),
+            incident_captured_at: evidence.backup.incident_captured_at,
+        },
+        backend_environment: arm["backend_environment"].clone(),
+    })
 }
 
 fn verify_registered_configuration(
@@ -167,6 +208,36 @@ mod tests {
     };
     use serde_json::json;
     use std::{collections::BTreeMap, fs};
+
+    #[test]
+    fn measurement_rejects_moved_registration_and_reencoded_manifest() -> Result<()> {
+        let registration = Document {
+            path: "runtime-registration.json".into(),
+            raw: b"{}".to_vec(),
+            value: json!({}),
+        };
+        let manifest = Document {
+            path: "manifest.json".into(),
+            raw: b"{}".to_vec(),
+            value: json!({}),
+        };
+        let bindings = json!({
+            "runtime_registration":document::binding(&registration),
+            "manifest":document::binding(&manifest),
+        });
+        verify_measurement_links(&bindings, &registration, &manifest)?;
+        let moved = Document {
+            path: "other/runtime-registration.json".into(),
+            ..registration.clone()
+        };
+        assert!(verify_measurement_links(&bindings, &moved, &manifest).is_err());
+        let reencoded = Document {
+            raw: b"{ }".to_vec(),
+            ..manifest
+        };
+        assert!(verify_measurement_links(&bindings, &registration, &reencoded).is_err());
+        Ok(())
+    }
 
     #[test]
     fn independent_runtime_rejects_role_configuration_drift_under_the_original_registration()
