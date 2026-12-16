@@ -146,6 +146,70 @@ fn checkpoints_hold_the_exact_restore_owner_and_repeat_on_exit() {
 
 #[cfg(windows)]
 #[test]
+fn borrowed_entry_requires_owner_and_binding_and_always_finishes() {
+    for fault in [
+        "owner", "binding", "lost", "body", "close", "frame", "exit", "none",
+    ] {
+        let owners = Cell::new(0);
+        let calls = Cell::new(0);
+        let closes = Cell::new(0);
+        let checks = Cell::new(0);
+        let outcome = borrowed_entry(
+            || {
+                owners.set(owners.get() + 1);
+                match (fault, owners.get()) {
+                    ("owner", 1) | ("lost", 2) | ("exit", 3) => Err("工作锁变化".into()),
+                    _ => Ok(()),
+                }
+            },
+            || {
+                if fault == "binding" {
+                    return Err("清单绑定变化".into());
+                }
+                Ok(42)
+            },
+            || {
+                calls.set(calls.get() + 1);
+                if fault == "body" {
+                    return Err("正文失败".into());
+                }
+                Ok(())
+            },
+            || {
+                closes.set(closes.get() + 1);
+                if matches!(fault, "body" | "close") {
+                    return Err("导出终检失败".into());
+                }
+                Ok(())
+            },
+            |frame| {
+                assert_eq!(*frame, 42);
+                checks.set(checks.get() + 1);
+                if fault == "frame" {
+                    return Err("原件被替换".into());
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(outcome.is_ok(), fault == "none", "{fault}");
+        assert_eq!(
+            calls.get(),
+            i32::from(!matches!(fault, "owner" | "binding" | "lost"))
+        );
+        assert_eq!(closes.get(), 1);
+        assert_eq!(
+            checks.get(),
+            i32::from(!matches!(fault, "owner" | "binding"))
+        );
+        if fault == "body" {
+            let error = outcome.unwrap_err().to_string();
+            assert!(error.contains("正文失败") && error.contains("导出终检失败"));
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
 fn independent_restore_requires_export_readback_even_after_failure() {
     for failed in [false, true] {
         let calls = Cell::new(0);

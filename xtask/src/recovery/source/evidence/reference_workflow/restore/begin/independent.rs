@@ -2,6 +2,9 @@ use std::{cell::Cell, path::Path};
 
 use serde_json::Value;
 
+#[cfg(windows)]
+use crate::recovery::clone::native::export::frozen::HeldPayloads;
+
 use super::super::super::local::OwnedWork;
 use super::super::inputs::{self, BoundBackup, RegisteredSelection};
 use super::{
@@ -56,6 +59,8 @@ pub(super) fn run(
             request,
             selection,
             Some(&owner),
+            #[cfg(windows)]
+            None,
         ))?;
         prior.matches(&receipt::bindings(&snapshot.inputs()))?;
         retry = Some((prior, claim));
@@ -269,7 +274,14 @@ pub(super) struct Snapshot {
 impl Snapshot {
     fn read(backend: &Path, request: &Value, selection: RegisteredSelection) -> Result<Self> {
         let window = Window::direct()?;
-        let result = Self::from_plan(backend, request, selection, None);
+        let result = Self::from_plan(
+            backend,
+            request,
+            selection,
+            None,
+            #[cfg(windows)]
+            None,
+        );
         window.finish(result)
     }
 
@@ -278,6 +290,7 @@ impl Snapshot {
         request: &Value,
         selection: RegisteredSelection,
         owner: Option<&CheckWorkOwner<'_>>,
+        #[cfg(windows)] retained: Option<&mut Option<HeldPayloads>>,
     ) -> Result<Self> {
         let frame = Frame::published(
             backend,
@@ -285,7 +298,18 @@ impl Snapshot {
             selection.selected.target.clone(),
         )?;
         let (evidence, _) = match owner {
-            Some(owner) => independent::verify_owned(backend, &frame, owner, Default::default())?,
+            Some(owner) => {
+                let verify =
+                    || independent::verify_owned(backend, &frame, owner, Default::default());
+                #[cfg(windows)]
+                let result = match retained {
+                    Some(slot) => independent::verify_owned_entry(backend, &frame, owner, slot),
+                    None => verify(),
+                };
+                #[cfg(not(windows))]
+                let result = verify();
+                result?
+            }
             None => independent::verify(backend, &frame, None)?,
         };
         verify_independent_projection(

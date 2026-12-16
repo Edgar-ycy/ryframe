@@ -64,6 +64,8 @@ pub(in crate::recovery) fn registered_stopped_independent_runtime<T>(
         registration_path,
         target_binding,
         check_work_owner,
+        #[cfg(windows)]
+        None,
         |_, checkpoint, _| body(checkpoint),
     )
 }
@@ -74,6 +76,7 @@ pub(in crate::recovery) fn with_independent_entry<T>(
     registration_path: &Path,
     target_binding: &Value,
     check_work_owner: &CheckWorkOwner<'_>,
+    #[cfg(windows)] retained: Option<&HeldPayloads>,
     body: impl FnOnce(
         &Value,
         &dyn Fn(RestoreChecks<'_>) -> Result<Value>,
@@ -110,11 +113,41 @@ pub(in crate::recovery) fn with_independent_entry<T>(
         )
     };
     #[cfg(windows)]
-    if crate::recovery::inputs::backup::direct::is_direct(&bound.reference.value["source_export"]) {
+    if retained.is_some()
+        || crate::recovery::inputs::backup::direct::is_direct(
+            &bound.reference.value["source_export"],
+        )
+    {
         use crate::recovery::inputs::target_plan::{evidence::Frame, independent};
         let plan = &bound.reference.value["reference_plan"];
         let work = super::dataset_authority::path(&plan["work_dir"])?;
         let owner = || check_work_owner(&work, plan);
+        if let Some(held) = retained {
+            // 重新从当前登记和目标取三方导出描述，不允许借用失败时另开原件。
+            return borrowed_entry(
+                owner,
+                || {
+                    let frame = Frame::published(&backend, &bound.reference, bound.target.clone())?;
+                    frame.check()?;
+                    let window = Window::direct()?;
+                    let verified = (|| {
+                        let descriptor = independent::export_descriptor(&frame)?
+                            .ok_or("借用来源导出必须重验原直建候选目标")?;
+                        crate::recovery::clone::native::export::frozen::verify_with_payloads(
+                            &backend,
+                            descriptor,
+                            Some(held),
+                        )
+                        .map(drop)
+                    })();
+                    window.finish(verified)?;
+                    Ok(frame)
+                },
+                || run(Some(held)),
+                || Window::direct()?.finish(held.check_end()),
+                Frame::check,
+            );
+        }
         owner()?;
         let frame = Frame::published(&backend, &bound.reference, bound.target.clone())?;
         frame.check()?;
@@ -142,6 +175,24 @@ pub(in crate::recovery) fn with_independent_entry<T>(
         before?;
     }
     run(None)
+}
+
+#[cfg(windows)]
+fn borrowed_entry<F, T>(
+    owner: impl Fn() -> Result<()>,
+    verify: impl FnOnce() -> Result<F>,
+    run: impl FnOnce() -> Result<T>,
+    finish: impl FnOnce() -> Result<()>,
+    check_frame: impl FnOnce(&F) -> Result<()>,
+) -> Result<T> {
+    let frame = match owner().and_then(|()| verify()) {
+        Ok(frame) => frame,
+        Err(error) => return checked_interval(|| Err(error), || finish().and(owner())),
+    };
+    checked_interval(
+        || owner().and_then(|()| run()),
+        || finish().and(check_frame(&frame)).and(owner()),
+    )
 }
 
 #[cfg(windows)]

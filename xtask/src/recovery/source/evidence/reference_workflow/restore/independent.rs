@@ -25,7 +25,15 @@ pub(super) fn run(backend: &Path, request: &Value) -> Result<Value> {
     let selection = RegisteredSelection::read(backend, request)?;
     let pending = PendingApply::read(backend, request, selection)?;
     let claim = pending.claim(backend)?;
-    let snapshot = pending.verify(backend, request, &claim)?;
+    #[cfg(windows)]
+    let mut retained = None;
+    let snapshot = pending.verify(
+        backend,
+        request,
+        &claim,
+        #[cfg(windows)]
+        Some(&mut retained),
+    )?;
     let plan = snapshot.plan();
     let work = path(&plan["work_dir"])?;
     let output = inputs::output(backend, plan, &snapshot.target().value, snapshot.root())?;
@@ -49,6 +57,8 @@ pub(super) fn run(backend: &Path, request: &Value) -> Result<Value> {
         &snapshot.registration().path,
         &document::binding(snapshot.target()),
         &owner,
+        #[cfg(windows)]
+        retained.as_ref(),
         |runtime, checkpoint, export| {
             execute(
                 &stage,

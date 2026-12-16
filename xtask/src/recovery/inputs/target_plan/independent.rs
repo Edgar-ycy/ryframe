@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+#[cfg(windows)]
+use crate::recovery::clone::native::export::frozen::HeldPayloads;
+
 use crate::{
     Result,
     cli::RestoreInputSide,
@@ -34,6 +37,8 @@ pub(in crate::recovery) fn verify<'a>(
         frame,
         Verification::Unowned(output),
         RestoreChecks::default(),
+        #[cfg(windows)]
+        None,
     )
 }
 
@@ -47,7 +52,44 @@ pub(in crate::recovery) fn verify_owned<'a>(
     if frame.target.is_none() {
         return Err("独立 B1 已占有工作目录只允许重验原正式目标计划".into());
     }
-    verify_with(backend, frame, Verification::Owned(check_owner), checks)
+    verify_with(
+        backend,
+        frame,
+        Verification::Owned(check_owner),
+        checks,
+        #[cfg(windows)]
+        None,
+    )
+}
+
+/// 外部复制首检。仅在本次工作锁内保留通过完整终检的原件。
+#[cfg(windows)]
+pub(in crate::recovery) fn verify_owned_entry<'a>(
+    backend: &'a Path,
+    frame: &Frame<'a>,
+    check_owner: &'a CheckWorkOwner<'a>,
+    retained: &mut Option<HeldPayloads>,
+) -> Result<(Verified<'a>, Value)> {
+    if frame.target.is_none() || retained.is_some() {
+        return Err("外部复制必须从原正式目标开始且不得替换已持有导出".into());
+    }
+    if !matches!(frame.sources, crate::cli::RestoreSources::Candidate(()))
+        || !crate::recovery::inputs::backup::direct::is_direct(
+            &frame.reference.value["source_export"],
+        )
+    {
+        return verify_owned(backend, frame, check_owner, RestoreChecks::default());
+    }
+    let plan = &frame.reference.value["reference_plan"];
+    let work = Path::new(document::text(&plan["work_dir"], "原参考工作目录")?);
+    check_owner(work, plan)?;
+    verify_with(
+        backend,
+        frame,
+        Verification::Owned(check_owner),
+        RestoreChecks::default(),
+        Some(retained),
+    )
 }
 
 fn verify_with<'a>(
@@ -55,6 +97,7 @@ fn verify_with<'a>(
     frame: &Frame<'a>,
     verification: Verification<'a, '_>,
     checks: RestoreChecks<'_>,
+    #[cfg(windows)] retained: Option<&mut Option<HeldPayloads>>,
 ) -> Result<(Verified<'a>, Value)> {
     #[cfg(windows)]
     if let Some(target) = &frame.target
@@ -89,8 +132,13 @@ fn verify_with<'a>(
         );
         return match (result, held.check_end()) {
             (Err(error), Err(after)) => Err(format!("{error}；导出原件终检也失败：{after}").into()),
-            (result, Ok(())) => result,
-            (Ok(_), Err(error)) => Err(error),
+            (Ok(value), Ok(())) => {
+                if let Some(slot) = retained {
+                    *slot = Some(held);
+                }
+                Ok(value)
+            }
+            (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
         };
     }
     project(backend, frame, verification, checks)
@@ -101,7 +149,16 @@ fn verify_with<'a>(
 pub(in crate::recovery) fn hold_export(
     backend: &Path,
     frame: &Frame<'_>,
-) -> Result<Option<crate::recovery::clone::native::export::frozen::HeldPayloads>> {
+) -> Result<Option<HeldPayloads>> {
+    export_descriptor(frame)?
+        .map(|descriptor| HeldPayloads::for_restore(backend, descriptor, true))
+        .transpose()
+}
+
+#[cfg(windows)]
+pub(in crate::recovery) fn export_descriptor<'a>(
+    frame: &'a Frame<'_>,
+) -> Result<Option<&'a Value>> {
     if frame.target.is_some()
         && matches!(frame.sources, crate::cli::RestoreSources::Candidate(()))
         && let [receipt, sources, _, _, _] = frame.evidence.as_slice()
@@ -111,8 +168,7 @@ pub(in crate::recovery) fn hold_export(
             &sources.value["source_export"],
         )?
     {
-        use crate::recovery::clone::native::export::frozen::HeldPayloads;
-        return HeldPayloads::for_restore(backend, descriptor, true).map(Some);
+        return Ok(Some(descriptor));
     }
     Ok(None)
 }
@@ -306,6 +362,12 @@ mod tests {
         );
         assert!(direct_export(&export, old, &export).is_err());
         assert!(direct_export(&export, &export, old).is_err());
+        let mut drift = export.clone();
+        drift["generation_sha256"] = json!("a".repeat(64));
+        assert!(direct_export(&export, &drift, &export).is_err());
+        drift = export.clone();
+        drift["export"]["path"] = json!("another-export.json");
+        assert!(direct_export(&export, &export, &drift).is_err());
         export["identity_sha256"] = json!("0".repeat(64));
         assert!(direct_export(&export, &export, &export).is_err());
         Ok(())
