@@ -7,7 +7,9 @@ use std::{
 
 use serde_json::Value;
 
-use super::super::{guard::BackupInputs, resume_observations, tree};
+use super::super::{
+    guard::BackupInputs, resume_baseline::single_group::Proof, resume_observations, tree,
+};
 use crate::{Result, recovery::clone::native::digest::HashingIo};
 
 pub(in crate::recovery) struct HeldTree {
@@ -15,6 +17,7 @@ pub(in crate::recovery) struct HeldTree {
     snapshot: Value,
     inputs: BackupInputs,
     prepare: Option<super::HeldPrepareHistory>,
+    group: std::cell::OnceCell<Option<Proof>>,
     inventory: std::cell::OnceCell<super::inventory_history::HeldInventory>,
 }
 
@@ -45,6 +48,7 @@ impl HeldTree {
             snapshot,
             inputs: BackupInputs::open(target, directories, files)?,
             prepare: None,
+            group: std::cell::OnceCell::new(),
             inventory: std::cell::OnceCell::new(),
         };
         held.check_end(backend)?;
@@ -84,6 +88,39 @@ impl HeldTree {
         Ok(&self.snapshot)
     }
 
+    pub(super) fn verify_prepared(
+        &self,
+        backend: &Path,
+        target: &Path,
+        evidence: &Value,
+        descriptor: &Value,
+        source: super::HistorySource<'_>,
+    ) -> Result<()> {
+        use super::super::resume_baseline::prepared_with_history;
+        let full =
+            || prepared_with_history(backend, target, evidence, descriptor, source).map(drop);
+        let Some(history) = &self.prepare else {
+            return full();
+        };
+        if !matches!(source, super::HistorySource::Held { storage, history: supplied }
+            if std::ptr::eq(history, supplied) && storage == history.storage())
+        {
+            return Err("prepare 初始化树与已持有的存储历史不同".into());
+        }
+        match self.group.get() {
+            None => {
+                let tree = self.checkpoint(target)?;
+                let proof = Proof::open(backend, target, history, evidence, descriptor, tree)?;
+                self.checkpoint(target)?;
+                self.group
+                    .set(proof)
+                    .map_err(|_| "prepare 完整组重复登记".into())
+            }
+            Some(Some(proof)) => proof.checkpoint(backend, target, history, evidence, descriptor),
+            Some(None) => full(),
+        }
+    }
+
     // 调用方在检查前后均核对完整目标树成员，库存必须位于该树内。
     pub(super) fn verify_inventory(
         &self,
@@ -113,6 +150,15 @@ impl HeldTree {
             .inventory
             .get()
             .map_or(Ok(()), |proof| proof.check_end());
+        let group = match self.group.get() {
+            Some(Some(proof)) => proof.check_end(
+                self.prepare
+                    .as_ref()
+                    .ok_or("prepare 完整组缺少原存储历史")?,
+            ),
+            _ => Ok(()),
+        };
+        let prepare = super::super::execution::combine(prepare, group);
         let originals = super::super::execution::combine(prepare, inventory);
         super::super::execution::combine(self.check_tree_end(backend), originals)
     }

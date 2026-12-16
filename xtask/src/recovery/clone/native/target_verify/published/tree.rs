@@ -85,16 +85,23 @@ pub(super) fn initialized_snapshot(
     )?;
     let prepared_value = read(backend, &bound(backend, &prepared)?)?;
     let registration_value = read(backend, &bound(backend, &registration)?)?;
-    resume_baseline::prepared_with_history(
-        backend,
-        target,
-        &json!({
-            "descriptor":prepared,"registration":prepared_value["registration"],
-            "predecessor":prepared_value["predecessor"]
-        }),
-        &registration_value["request"],
-        source,
-    )?;
+    let evidence = json!({
+        "descriptor":prepared,"registration":prepared_value["registration"],
+        "predecessor":prepared_value["predecessor"]
+    });
+    let descriptor = &registration_value["request"];
+    let verify = || {
+        resume_baseline::prepared_with_history(backend, target, &evidence, descriptor, source)
+            .map(drop)
+    };
+    #[cfg(windows)]
+    let verify = || match held {
+        Some(tree) if owner.is_none() => {
+            tree.verify_prepared(backend, target, &evidence, descriptor, source)
+        }
+        _ => verify(),
+    };
+    verify()?;
     super::super::resume_observations::file_map(&value["files"])?;
     let scan = || super::super::tree::protected_snapshot(backend, target, owner);
     #[cfg(windows)]
