@@ -224,7 +224,7 @@ cargo xtask data performance-identities quota-reconcile --request <absolute-appr
 
 ### 恢复核验耗时
 
-框架维护者可在原有的 `cargo xtask check recovery runtime status` 或 `cargo xtask check recovery restore` 命令上附加 `--timings`。默认关闭。启用后，标准错误输出一条仅含固定阶段名称、调用数和耗时的 JSON 记录，标准输出和正式收据保持原格式。累计时间包含嵌套阶段，独占时间扣除已计入的子阶段。使用墙钟时间核对整个命令的实际耗时，避免把累计值相加作为总耗时。正式演练仍以已登记的起止时间计算 RTO。
+框架维护者可在原有的 `cargo xtask check recovery runtime status` 或 `cargo xtask check recovery restore` 命令上附加 `--timings`。默认关闭。启用后，标准错误输出一条仅含固定阶段名称、调用数和耗时的 JSON 记录，标准输出和正式收据保持原格式。每个阶段分别统计包含子调用的时间（`inclusive`）与扣除已计入子阶段的独占时间（`exclusive`）。两组字段都提供累计值（`_ns`）、每次调用的平均值（`_avg_ns`，向下取整）和最大值（`_max_ns`），单位为纳秒。未调用的阶段各项均为零。使用墙钟时间核对整个命令的实际耗时，避免把累计值相加作为总耗时。正式演练仍以已登记的起止时间计算 RTO。
 
 ### Cargo 工具来源核验
 

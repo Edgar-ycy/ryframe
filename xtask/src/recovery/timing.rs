@@ -28,6 +28,29 @@ struct Stats {
     calls: u64,
     inclusive_ns: u128,
     exclusive_ns: u128,
+    inclusive_max_ns: u128,
+    exclusive_max_ns: u128,
+    inclusive_avg_ns: u128,
+    exclusive_avg_ns: u128,
+}
+
+impl Stats {
+    fn record(&mut self, elapsed: Duration, exclusive: Duration) {
+        let elapsed = elapsed.as_nanos();
+        let exclusive = exclusive.as_nanos();
+        self.calls = self.calls.saturating_add(1);
+        self.inclusive_ns = self.inclusive_ns.saturating_add(elapsed);
+        self.exclusive_ns = self.exclusive_ns.saturating_add(exclusive);
+        self.inclusive_max_ns = self.inclusive_max_ns.max(elapsed);
+        self.exclusive_max_ns = self.exclusive_max_ns.max(exclusive);
+    }
+
+    fn summarize(&mut self) {
+        if let Some(calls) = std::num::NonZeroU128::new(u128::from(self.calls)) {
+            self.inclusive_avg_ns = self.inclusive_ns / calls;
+            self.exclusive_avg_ns = self.exclusive_ns / calls;
+        }
+    }
 }
 
 struct Window {
@@ -102,16 +125,20 @@ fn run<T>(
     let result = task();
     let window = STATE.with_borrow_mut(|state| state.active.take());
     drop(scope);
-    if let Some(window) = window {
+    if let Some(mut window) = window {
         #[derive(Serialize)]
         struct Report {
             kind: &'static str,
             wall_ns: u128,
             phases: BTreeMap<Phase, Stats>,
         }
+        let wall_ns = window.started.elapsed().as_nanos();
+        for stats in window.phases.values_mut() {
+            stats.summarize();
+        }
         let report = Report {
             kind: "ryframe_recovery_timing",
-            wall_ns: window.started.elapsed().as_nanos(),
+            wall_ns,
             phases: window.phases,
         };
         if let Ok(mut line) = serde_json::to_vec(&report) {
@@ -137,10 +164,11 @@ impl Drop for Span {
                 let nested = window.accounted.saturating_sub(self.prior);
                 let exclusive = elapsed.saturating_sub(nested);
                 window.accounted = window.accounted.saturating_add(exclusive);
-                let stats = window.phases.entry(self.phase).or_default();
-                stats.calls = stats.calls.saturating_add(1);
-                stats.inclusive_ns = stats.inclusive_ns.saturating_add(elapsed.as_nanos());
-                stats.exclusive_ns = stats.exclusive_ns.saturating_add(exclusive.as_nanos());
+                window
+                    .phases
+                    .entry(self.phase)
+                    .or_default()
+                    .record(elapsed, exclusive);
             }
         });
     }
@@ -161,6 +189,20 @@ pub(crate) fn measure<T>(phase: Phase, task: impl FnOnce() -> T) -> T {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn phase_maxima_and_means_use_individual_calls_and_distinct_time_bases() {
+        let mut stats = Stats::default();
+        stats.record(Duration::from_nanos(13), Duration::from_nanos(2));
+        stats.record(Duration::from_nanos(8), Duration::from_nanos(7));
+        stats.summarize();
+        assert_eq!(
+            (stats.calls, stats.inclusive_ns, stats.exclusive_ns),
+            (2, 21, 9)
+        );
+        assert_eq!((stats.inclusive_max_ns, stats.exclusive_max_ns), (13, 7));
+        assert_eq!((stats.inclusive_avg_ns, stats.exclusive_avg_ns), (10, 4));
+    }
 
     #[test]
     fn disabled_and_failed_output_preserve_the_original_result() {
@@ -204,6 +246,18 @@ mod tests {
         assert_eq!(phases["storage"]["calls"], 1);
         assert_eq!(phases["port"]["calls"], 2);
         assert_eq!(phases["export"]["calls"], 0);
+        for metric in ["inclusive", "exclusive"] {
+            let avg = format!("{metric}_avg_ns");
+            let max = format!("{metric}_max_ns");
+            let total = format!("{metric}_ns");
+            assert_eq!(phases["export"][&avg], 0);
+            assert_eq!(phases["export"][&max], 0);
+            assert_eq!(
+                phases["port"][&avg],
+                phases["port"][&total].as_u64().unwrap() / 2
+            );
+            assert_eq!(phases["inventory"][&max], phases["inventory"][&total]);
+        }
         assert_eq!(phases["status_close"]["calls"], 1);
         assert_eq!(phases["source_capture"]["calls"], 2);
         assert_eq!(phases["build_environment"]["calls"], 1);

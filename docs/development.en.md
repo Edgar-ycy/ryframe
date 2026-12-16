@@ -224,7 +224,7 @@ Reconcile only an existing unresolved intent with proof of prior session closure
 
 ### Recovery verification timing
 
-Framework maintainers can add `--timings` to the existing `cargo xtask check recovery runtime status` or `cargo xtask check recovery restore` command. Timing is off by default. When enabled, standard error receives one JSON record with fixed phase names, call counts, and durations. Standard output and formal receipts retain their original formats. Inclusive durations include nested phases, and exclusive durations subtract recorded child phases. Use wall-clock time for the entire command. Adding inclusive durations can double-count time. Formal drills still use their registered start and end times to calculate RTO.
+Framework maintainers can add `--timings` to the existing `cargo xtask check recovery runtime status` or `cargo xtask check recovery restore` command. Timing is off by default. When enabled, standard error receives one JSON record with fixed phase names, call counts, and durations. Standard output and formal receipts retain their original formats. For each phase, `inclusive` includes nested calls and `exclusive` subtracts recorded child phases. Both groups report the total (`_ns`), per-call mean (`_avg_ns`, rounded down) and maximum (`_max_ns`) in nanoseconds. All values are zero for phases with no calls. Use wall-clock time for the entire command. Adding inclusive durations can double-count time. Formal drills still use their registered start and end times to calculate RTO.
 
 ### Cargo tool source verification
 
