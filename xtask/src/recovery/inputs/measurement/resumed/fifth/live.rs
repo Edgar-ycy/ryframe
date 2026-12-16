@@ -63,19 +63,54 @@ impl Service {
     }
 }
 
-// 仅在已完成续传后的两像采集内构造。只保护事故签收中的首代监督器，
+// 仅在已完成续传后的观察内保护事故首代监督器、第五代 Redis 监督器和程序包。
 // 服务目录、所有收据、端口、配置和活体仍由完整的 live 路径逐次核验。
 #[cfg(windows)]
 pub(in crate::recovery) struct Monitor(std::sync::Arc<Inputs>);
 
 #[cfg(windows)]
 impl Monitor {
-    fn open(tool: &Value) -> Result<Self> {
-        let expected = document::binding_shape(tool, "测量首代监督器")?;
-        let inputs = Inputs::hold_file(&expected.path)?;
-        let actual = inputs.file_digest(&expected.path)?;
-        if actual.bytes != expected.bytes || actual.sha256 != expected.sha256 {
-            return Err("测量首代监督器原件与事故签收不同".into());
+    fn open(tool: &Value, launch: &Value, runtime: &Value) -> Result<Self> {
+        use crate::recovery::clone::native::cache::windows_tool;
+        let first = document::binding_shape(tool, "测量首代监督器")?;
+        let current = document::binding_shape(&launch["coordinator"], "测量第五代监督器")?;
+        let package = &launch["request"]["tool"];
+        windows_tool::validate(package)?;
+        let program = Path::new(document::text(&package["path"], "测量 Redis 程序")?);
+        let parent = program.parent().ok_or("测量 Redis 程序无父目录")?;
+        let process = Path::new(document::text(
+            &runtime["process"]["executable"],
+            "测量 Redis 进程",
+        )?);
+        if runtime["output"] != launch["output"]
+            || runtime["supervisor"]["executable"] != launch["coordinator"]["path"]
+            || runtime["redis"]["tool"] != *package
+            || runtime["redis"]["executable"] != package["path"]
+            || process != program
+        {
+            return Err("测量 Redis 进程、启动工具或目录未绑定第五代".into());
+        }
+        let libraries = package["dlls"]
+            .as_object()
+            .ok_or("测量 Redis DLL 清单缺失")?;
+        let paths = [first.path.clone(), current.path.clone(), program.to_owned()];
+        let inputs = Inputs::open(
+            paths
+                .into_iter()
+                .chain(libraries.keys().map(|name| parent.join(name))),
+        )?;
+        for expected in [first, current] {
+            let actual = inputs.file_digest(&expected.path)?;
+            if actual.bytes != expected.bytes || actual.sha256 != expected.sha256 {
+                return Err("测量监督器原件与签收不同".into());
+            }
+        }
+        for (path, expected) in std::iter::once((program.to_owned(), &package["sha256"]))
+            .chain(libraries.iter().map(|(name, sha)| (parent.join(name), sha)))
+        {
+            if expected.as_str() != Some(inputs.file_digest(&path)?.sha256.as_str()) {
+                return Err("测量 Redis 程序包与签收不同".into());
+            }
         }
         Ok(Self(std::sync::Arc::new(inputs)))
     }
@@ -106,8 +141,24 @@ impl Approved {
             &self.fifth().post_binding()["incident"],
             "第五代重启前的原事故签收",
         )?;
-        let monitor =
-            Monitor::open(&incident.value["observation"]["evidence"]["monitor_contract"]["tool"])?;
+        let redis = &self.generation.value["redis"];
+        let runtime = &redis["runtime"];
+        let (_, launch) = document::bound_file(backend, &runtime["launch"], "第五代缓存启动")?;
+        let (_, request) = document::bound_file(backend, &redis["request"], "第五代缓存请求")?;
+        if launch.path
+            != Path::new(document::text(&runtime["output"], "缓存运行目录")?)
+                .join("launch-request.json")
+            || launch.value["request"] != request.value
+        {
+            return Err("测量 Redis 启动文件和请求未绑定原代次".into());
+        }
+        let monitor = Monitor::open(
+            &incident.value["observation"]["evidence"]["monitor_contract"]["tool"],
+            &launch.value,
+            runtime,
+        )?;
+        request.assert_unchanged()?;
+        launch.assert_unchanged()?;
         incident.assert_unchanged()?;
         self.checkpoint()?;
         Ok(monitor)

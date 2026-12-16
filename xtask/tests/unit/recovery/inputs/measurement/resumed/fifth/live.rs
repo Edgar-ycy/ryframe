@@ -61,13 +61,43 @@ fn measurement_monitor_limits_digest_reuse_to_the_signed_file_and_observation() 
     let root = tempfile::tempdir()?;
     let path = root.path().join("monitor.exe");
     let other = root.path().join("runtime.json");
-    fs::write(&path, vec![7_u8; 1024 * 1024])?;
+    fs::write(&path, vec![7_u8; 8 * 1024 * 1024])?;
+    let coordinator = root.path().join("supervisor.exe");
+    let program = root.path().join("redis-server.exe");
+    let library = root.path().join("dep.dll");
+    fs::write(&coordinator, b"generation-five")?;
+    fs::write(&program, b"service")?;
+    fs::write(&library, b"library")?;
+    let signed = common::binding(&coordinator)?;
+    let package = json!({"platform":"windows","path":program.to_string_lossy().replace('\\',"/"),
+        "version":"Redis server v=7.4.11 bits=64","sha256":common::binding(&program)?["sha256"],
+        "dlls":{"dep.dll":common::binding(&library)?["sha256"]}});
+    let launch = json!({"coordinator":signed,"output":root.path(),"request":{"tool":package}});
+    let runtime = json!({"output":root.path(),"supervisor":{"executable":signed["path"]},
+        "process":{"executable":program},"redis":{"tool":package,"executable":package["path"]}});
     fs::write(&other, b"before")?;
     let descriptor = common::binding(&path)?;
     let mut changed = descriptor.clone();
     changed["bytes"] = json!(1);
-    assert!(Monitor::open(&changed).is_err());
-    let monitor = Monitor::open(&descriptor)?;
+    assert!(Monitor::open(&changed, &launch, &runtime).is_err());
+    for pointer in [
+        "/supervisor/executable",
+        "/output",
+        "/process/executable",
+        "/redis/tool/version",
+        "/redis/executable",
+    ] {
+        let mut wrong = runtime.clone();
+        *wrong.pointer_mut(pointer).unwrap() = json!("changed");
+        assert!(
+            Monitor::open(&descriptor, &launch, &wrong).is_err(),
+            "{pointer}"
+        );
+    }
+    let monitor = Monitor::open(&descriptor, &launch, &runtime)?;
+    for file in [&coordinator, &program, &library] {
+        assert!(fs::write(file, b"changed").is_err());
+    }
     let original = common::binding(&other)?;
     let read = || -> Result<()> {
         assert_eq!(common::binding(&path)?, descriptor);
@@ -79,11 +109,14 @@ fn measurement_monitor_limits_digest_reuse_to_the_signed_file_and_observation() 
     }
     let full = start.elapsed();
     let start = Instant::now();
-    for _ in 0..15 {
-        monitor.observe(read)?;
-    }
+    monitor.observe(|| {
+        for _ in 0..15 {
+            read()?;
+        }
+        Ok(())
+    })?;
     eprintln!(
-        "监督器 1 MiB 共 15 次，原路径 {full:?}，持有原件 {:?}",
+        "监督器 8 MiB 同一守卫共 15 次，原路径 {full:?}，持有原件 {:?}",
         start.elapsed()
     );
     assert!(fs::write(&path, b"changed").is_err());
@@ -109,8 +142,11 @@ fn measurement_monitor_limits_digest_reuse_to_the_signed_file_and_observation() 
     assert!(fs::write(&path, b"changed").is_err());
     fence.check()?;
     drop(fence);
-    fs::write(&path, vec![8_u8; 1024 * 1024])?;
-    assert!(Monitor::open(&descriptor).is_err());
+    fs::write(&library, b"changed")?;
+    assert!(Monitor::open(&descriptor, &launch, &runtime).is_err());
+    fs::write(&library, b"library")?;
+    fs::write(&path, vec![8_u8; 8 * 1024 * 1024])?;
+    assert!(Monitor::open(&descriptor, &launch, &runtime).is_err());
     assert_ne!(common::binding(&path)?, descriptor);
     Ok(())
 }
