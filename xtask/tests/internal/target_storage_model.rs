@@ -170,11 +170,22 @@ fn storage_transition_only_accepts_registered_complete_replacements() {
     assert!(generation::validate_transition(&expected, &actual, None, None).is_err());
     let changed = json!({"rustfs":{"identity":2},"redis":{"run_id":"unregistered"}});
     assert!(generation::validate_transition(&expected, &changed, Some(&runtime), None).is_err());
-    let before = json!({"configuration":"fixed", "source":{"head":"fixed"},"storage":expected});
+    let before = json!({
+        "configuration":"fixed", "configuration_sha256":"0".repeat(64),
+        "source":{"head":"fixed"}, "storage":expected
+    });
     let cache = json!({"redis":{"run_id":"new"}});
     let mut after = before.clone();
     after["storage"] = json!({"rustfs":{"identity":2},"redis":{"run_id":"new"}});
     generation::validate_complete(&before, &before, None, None).unwrap();
+    let mut drifted = before.clone();
+    drifted["configuration_sha256"] = json!("1".repeat(64));
+    assert_eq!(
+        generation::validate_complete(&before, &drifted, None, None)
+            .unwrap_err()
+            .to_string(),
+        "已登记存储恢复之外的目标源码、配置或资源代次发生变化"
+    );
     let mut cache_only = before.clone();
     cache_only["storage"]["redis"] = cache["redis"].clone();
     generation::validate_complete(&before, &cache_only, None, Some(&cache)).unwrap();

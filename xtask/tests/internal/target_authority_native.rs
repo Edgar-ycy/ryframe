@@ -252,8 +252,12 @@ fn authority_rejects_rebound_request_and_foreign_lineage_paths() {
 #[test]
 fn authority_rejects_modified_initialized_and_raw_target_request() {
     let fixture = Fixture::new();
-    fs::write(fixture.target.join("request.json"), b"{\"changed\":true}").unwrap();
+    let request = fixture.target.join("request.json");
+    let original = fs::read(&request).unwrap();
+    fs::write(&request, b"{\"changed\":true}").unwrap();
     assert!(fixture.validate().is_err());
+    fs::write(&request, original).unwrap();
+    fixture.validate().unwrap();
     fs::write(
         fixture.target.join("initialized.json"),
         b"{\"changed\":true}",
