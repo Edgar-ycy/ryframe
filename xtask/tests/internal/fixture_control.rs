@@ -888,3 +888,71 @@ fn create_directory_link(target: &Path, link: &Path) {
         .unwrap();
     assert!(status.success());
 }
+
+#[test]
+fn candidate_successor_requires_bound_inputs_write_and_real_origin_before_publication() {
+    let fixture = Fixture::new();
+    let failed = fixture.controlled_dir.join("restore-candidate.json");
+    fs::write(&failed, b"{}\n").unwrap();
+    let output = fixture.path("successor.json");
+    let root = fixture.path("candidate-next");
+    let args = words(&[
+        "--original-review",
+        &text(&fixture.input),
+        "--failed-output",
+        &text(&failed),
+        "--measurement-review",
+        &text(&fixture.input_two),
+        "--id",
+        "new",
+        "--candidate-root",
+        &text(&root),
+        "--api-port",
+        "38831",
+        "--worker-port",
+        "38832",
+        "--frontend-port",
+        "38833",
+        "--output",
+        &text(&output),
+        "--write",
+    ]);
+    let parse = |args| parse_control(command("review", Some("candidate-successor"), args));
+    let parsed = parse(args.clone()).unwrap();
+    assert!(parsed.writes());
+    assert!(
+        matches!(&parsed,FixtureControlCommand::Review(FixtureReviewCommand::CandidateSuccessor(value))
+        if value.ports==[38831,38832,38833] && value.candidate_root==root && value.output==output
+        && value.original_review==fixture.input && value.failed_output==failed && value.measurement_review==fixture.input_two)
+    );
+    assert!(FIXTURE_CONTROL_USAGE.contains("review candidate-successor"));
+    for index in (0..args.len()).step_by(2) {
+        let mut missing = args.clone();
+        missing.drain(index..(index + 2).min(args.len()));
+        assert!(parse(missing).is_err(), "{}", args[index]);
+    }
+    for extra in [
+        vec!["--write"],
+        vec!["--id", "next"],
+        vec!["--side", "seed"],
+        vec!["--redis-port", "6379"],
+    ] {
+        let mut invalid = args.clone();
+        invalid.extend(words(&extra));
+        assert!(parse(invalid).is_err());
+    }
+    for (flag, value) in [
+        ("--worker-port", "38831".to_owned()),
+        ("--output", text(&fixture.input)),
+        ("--candidate-root", text(&fixture.controlled_dir)),
+    ] {
+        let mut invalid = args.clone();
+        let pos = invalid.iter().position(|arg| arg == flag).unwrap();
+        invalid[pos + 1] = value;
+        assert!(parse(invalid).is_err());
+    }
+    let command = RecoveryCommand::FixtureControl(Box::new(parsed));
+    assert!(super::recovery::run(&command, &root_dir()).is_err());
+    assert!(!output.exists() && !root.exists());
+    assert_eq!(fs::read(&failed).unwrap(), b"{}\n");
+}
