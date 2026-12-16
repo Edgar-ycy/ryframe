@@ -30,7 +30,7 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureSuccessorCommand, CliError
         "arm-request" => arm(values),
         "arm-input" => arm_input(values),
         "close-expired" => close_expired(values),
-        "measurement-observe" => measurement_observe(values),
+        "measurement-observe" | "measurement-rebind" => measurement(operation, values),
         "dual-reconcile" => {
             let options = ParsedOptions::parse(values, &["--run-dir"])?;
             Ok(FixtureSuccessorCommand::DualReconcile {
@@ -74,21 +74,36 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureSuccessorCommand, CliError
     }
 }
 
-fn measurement_observe(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
-    let options = ParsedOptions::parse(
-        args,
-        &["--run-dir", "--plan", "--report", "--state", "--output"],
-    )?;
-    require_write(&options, "successor measurement-observe")?;
-    Ok(FixtureSuccessorCommand::MeasurementObserve(
-        FixtureSuccessorMeasurementObserve {
-            run_dir: options.path("--run-dir", LocalTestPathKind::ExistingDirectory)?,
-            plan: input(&options, "--plan")?,
-            report: input(&options, "--report")?,
-            state: input(&options, "--state")?,
-            output: output_file(options.require("--output")?, "--output")?,
+fn measurement(operation: &str, args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
+    let rebind = operation == "measurement-rebind";
+    let mut fields = vec!["--run-dir", "--plan", "--report", "--state", "--output"];
+    if rebind {
+        fields.push("--observation");
+    }
+    let options = ParsedOptions::parse(args, &fields)?;
+    require_write(
+        &options,
+        if rebind {
+            "successor measurement-rebind"
+        } else {
+            "successor measurement-observe"
         },
-    ))
+    )?;
+    let inputs = FixtureSuccessorMeasurementObserve {
+        run_dir: options.path("--run-dir", LocalTestPathKind::ExistingDirectory)?,
+        plan: input(&options, "--plan")?,
+        report: input(&options, "--report")?,
+        state: input(&options, "--state")?,
+        output: output_file(options.require("--output")?, "--output")?,
+    };
+    if rebind {
+        Ok(FixtureSuccessorCommand::MeasurementRebind {
+            inputs,
+            observation: input(&options, "--observation")?,
+        })
+    } else {
+        Ok(FixtureSuccessorCommand::MeasurementObserve(inputs))
+    }
 }
 
 fn close_expired(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
@@ -502,6 +517,35 @@ mod tests {
         let command = parse(&args).unwrap();
         assert!(command.writes());
         assert_eq!(command.operation(), "measurement-observe");
+        let mut rebind = args.to_vec();
+        rebind[0] = "measurement-rebind".into();
+        assert!(parse(&rebind).is_err());
+        let observation = fixture.path().join("observation.json");
+        std::fs::write(&observation, b"{}").unwrap();
+        rebind.splice(
+            11..11,
+            [
+                "--observation".into(),
+                observation.to_str().unwrap().to_owned(),
+            ],
+        );
+        let restore = parse(&rebind).unwrap();
+        assert_eq!(restore.operation(), "measurement-rebind");
+        assert!(restore.writes());
+        assert!(
+            matches!(&restore, FixtureSuccessorCommand::MeasurementRebind { observation: actual, .. } if actual == &observation)
+        );
+        for start in (1..rebind.len()).step_by(2) {
+            let mut missing = rebind.clone();
+            missing.drain(start..(start + 2).min(rebind.len()));
+            assert!(parse(&missing).is_err());
+        }
+        for flag in ["--retry", "--observation", "--state"] {
+            assert!(parse(&[rebind.clone(), vec![flag.into(), args[8].clone()]].concat()).is_err());
+        }
+        rebind[0] = "measurement-observe".into();
+        assert!(parse(&rebind).is_err());
+        rebind[0] = "measurement-rebind".into();
         assert_eq!(
             command,
             FixtureSuccessorCommand::MeasurementObserve(FixtureSuccessorMeasurementObserve {

@@ -151,9 +151,19 @@ pub(super) fn run(command: &FixtureControlCommand, root: &Path) -> Result<()> {
                 print_json(&successor::measurement_restart::run(root, options)?)
             }
             #[cfg(not(windows))]
-            FixtureSuccessorCommand::MeasurementObserve(_) => {
-                Err("测量副本接续只读观察当前仅支持 Windows".into())
+            FixtureSuccessorCommand::MeasurementObserve(_)
+            | FixtureSuccessorCommand::MeasurementRebind { .. } => {
+                Err("测量副本接续观察与标记恢复仅支持 Windows".into())
             }
+            #[cfg(windows)]
+            FixtureSuccessorCommand::MeasurementRebind {
+                inputs,
+                observation,
+            } => print_json(&successor::measurement_restart::rebind(
+                root,
+                inputs,
+                observation,
+            )?),
             FixtureSuccessorCommand::CloseExpired(options) => {
                 print_json(&successor::expired::run(root, options)?)
             }

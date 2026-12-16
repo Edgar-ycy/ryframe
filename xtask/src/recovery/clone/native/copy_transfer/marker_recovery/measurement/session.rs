@@ -95,7 +95,7 @@ pub(in crate::recovery) fn observe(
     combine(combine(result, lock.release()), control.check())
 }
 
-fn outputs(backend: &Path, directory: &Path, report: &Value) -> Result<PathBuf> {
+pub(super) fn outputs(backend: &Path, directory: &Path, report: &Value) -> Result<PathBuf> {
     let parent = document::binding_shape(report, "原观察绑定")?.path;
     if directory.parent() != parent.parent() {
         return Err("测量副本须在原观察同级创建两份独立的新观察目录".into());
@@ -109,7 +109,7 @@ fn outputs(backend: &Path, directory: &Path, report: &Value) -> Result<PathBuf> 
     Ok(mysql)
 }
 
-fn capture(
+pub(super) fn capture(
     backend: &Path,
     directory: &Path,
     mysql: &Path,
@@ -157,7 +157,7 @@ fn capture(
 }
 
 // 在申请 run.lock 前先用外层独立登记的原计划和当前账本排除错选目录。
-fn select(source: &Source<'_>) -> Result<Value> {
+pub(super) fn select(source: &Source<'_>) -> Result<Value> {
     let backend = source.backend;
     let run = source.run;
     let (_, plan) = document::bound_file(backend, source.plan, "测量目标计划")?;
@@ -187,7 +187,7 @@ fn select(source: &Source<'_>) -> Result<Value> {
 }
 
 // 历史写入清单只接受原目录成员。两次完整盘点之间由原参考锁保护全部实时访问。
-fn with_work<T>(
+pub(super) fn with_work<T>(
     backend: &Path,
     evidence: &Evidence<'_>,
     body: impl FnOnce(&Value, &OwnedWork) -> Result<T>,
@@ -220,7 +220,12 @@ fn checked<T>(check: &dyn Fn() -> Result<()>, body: impl FnOnce() -> Result<T>) 
     combine(body(), check())
 }
 
-fn registered(backend: &Path, run: &Path, evidence: &Evidence<'_>, plan: &Value) -> Result<Value> {
+pub(super) fn registered(
+    backend: &Path,
+    run: &Path,
+    evidence: &Evidence<'_>,
+    plan: &Value,
+) -> Result<Value> {
     let sources = &state::attempts(&evidence.state.value)?
         .last()
         .ok_or("缺少测量服务后继")?["sources"];
@@ -267,14 +272,14 @@ fn registered(backend: &Path, run: &Path, evidence: &Evidence<'_>, plan: &Value)
     Ok(services)
 }
 
-fn running(status: &Value) -> Result<()> {
+pub(super) fn running(status: &Value) -> Result<()> {
     if *status != json!({"rustfs":"running","redis":"running","termination":null}) {
         return Err("测量现场双服务未同时存活或含终止证据".into());
     }
     Ok(())
 }
 
-fn current(backend: &Path, services: &Value) -> Result<()> {
+pub(super) fn current(backend: &Path, services: &Value) -> Result<()> {
     let tree = &services["tree"];
     let runtime = &services["runtime"];
     let redis = Path::new(text(&runtime["output"], "后继缓存运行目录")?);

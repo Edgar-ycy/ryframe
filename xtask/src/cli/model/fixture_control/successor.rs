@@ -11,6 +11,10 @@ pub(crate) enum FixtureSuccessorCommand {
     ArmInput(FixtureSuccessorArmInput),
     CloseExpired(FixtureSuccessorCloseExpired),
     MeasurementObserve(FixtureSuccessorMeasurementObserve),
+    MeasurementRebind {
+        inputs: FixtureSuccessorMeasurementObserve,
+        observation: PathBuf,
+    },
     DualReconcile {
         run_dir: PathBuf,
         write: bool,
@@ -117,6 +121,7 @@ impl FixtureSuccessorCommand {
             Self::ArmInput(_) => "arm-input",
             Self::CloseExpired(_) => "close-expired",
             Self::MeasurementObserve(_) => "measurement-observe",
+            Self::MeasurementRebind { .. } => "measurement-rebind",
             Self::DualTerminal { .. } => "dual-terminal",
             Self::DualReconcile { .. } => "dual-reconcile",
             Self::DualRestart { .. } => "dual-restart",
@@ -130,7 +135,10 @@ impl FixtureSuccessorCommand {
             Self::Relationship(_) | Self::DualRestart { .. } => true,
             Self::GenerationRequest(options) => options.output.is_some(),
             Self::ArmRequest(options) => options.output.is_some(),
-            Self::ArmInput(_) | Self::CloseExpired(_) | Self::MeasurementObserve(_) => true,
+            Self::ArmInput(_)
+            | Self::CloseExpired(_)
+            | Self::MeasurementObserve(_)
+            | Self::MeasurementRebind { .. } => true,
         }
     }
 }

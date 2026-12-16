@@ -1,11 +1,15 @@
-//! 只读核对已中断的独立测量副本。只有原运行控制、服务和工作目录三锁均已正常释放才发布。
+//! 中断的独立测量副本只读观察与受限标记接续。只有原运行控制、服务和工作目录三锁均已正常释放才发布。
 use crate::{
     Result,
     cli::FixtureSuccessorMeasurementObserve,
     local_test_path::{LocalTestPathKind, validate_local_test_path},
     recovery::{
         clone::native::{
-            copy_transfer::observe_measurement_restart,
+            copy_transfer::{
+                MeasurementSource,
+                measurement_rebind::{self, PLAN, REPORT, STATE, receipt},
+                observe_measurement_restart,
+            },
             target_verify::{guard::Inputs, tree},
         },
         fixture_control::{git_root, portable_path},
@@ -20,11 +24,6 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-
-// 仅限这份正式目标、原中断观察和唯一已批准的双服务重启。后继登记不能覆盖本轮授权。
-const PLAN: &str = "3e0dc17b9fabb98f3779363bf1c3093ff39bb6d660cb452732e9ad9918cb951b";
-const REPORT: &str = "79b8369fef1642b7024368d327e876365570ec8103ffe9b9fb8e632d5eb2b772";
-const STATE: &str = "d02bbbe82c515da90e89f7b42d8e8ac0e3e3471b61a1ac1d6a76d03a853f9222";
 
 pub(in crate::recovery::fixture_control) fn run(
     backend: &Path,
@@ -231,44 +230,71 @@ impl Outputs {
     }
 }
 
-fn receipt(original: &Value, observed: &Value, summary: &Value, image: &Value) -> Result<Value> {
-    if observed["target_plan"] != original["target_plan"]
-        || observed["target_plan"]["sha256"] != PLAN
-        || observed["report"]["sha256"] != REPORT
-        || observed["state"]["sha256"] != STATE
-        || image["inventory"]["report"] != observed["report"]
-        || image["inventory"]["target_plan"] != observed["target_plan"]
-        || image["binding"] != *observed
-        || summary["binding_sha256"] != hash(observed)?
-        || summary["image_sha256"] != hash(image)?
-        || summary["inventory_sha256"] != hash(&image["inventory"])?
-        || summary["files_sha256"] != image["files_sha256"]
-        || summary["inventory_files_sha256"] != image["inventory"]["files_sha256"]
-        || summary["redis_sha256"] != hash(&image["redis"])?
-        || !matches!(
-            summary["redis_state"].as_str(),
-            Some("empty" | "registered_markers")
-        )
-        || summary["marker_write_authorized"] != false
-        || summary["databases"] != 4
-        || summary["buckets"] != 5
-        || summary["present"] != 39
-        || summary["absent"] != 217
-        || image["remote_writes"] != 0
-        || image["inventory"]["remote_writes"] != 0
-        || summary["remote_writes"] != 0
-        || summary["restore_qualified"] != false
-        || summary["measurement_qualified"] != false
-    {
-        return Err("测量接续观察范围、原始绑定或完整现场像摘要不一致".into());
+pub(in crate::recovery::fixture_control) fn rebind(
+    backend: &Path,
+    options: &FixtureSuccessorMeasurementObserve,
+    observation: &Path,
+) -> Result<Value> {
+    let root = git_root(backend, "测量标记协调根")?;
+    if root != portable_path(&backend.canonicalize()?) {
+        return Err("测量标记恢复必须从原协调 Git 根目录运行".into());
     }
-    Ok(json!({
-        "format_version":1,"kind":"measurement-restart-observation","status":"observed",
-        "runtime_registration":original["registration"],"binding":observed,
-        "summary":summary,"image":image,"remote_writes":0,"copy_complete":false,
-        "successor_authorized":false,"marker_write_authorized":false,"automatic_retry_permitted":false,
-        "restore_qualified":false,"measurement_qualified":false,
-    }))
+    let paths = Outputs::new(&root, &options.output, &options.report)?;
+    let selected = Selected::load(&root, options)?;
+    let signed = measurement_rebind::signed_observation(&selected.report.path, observation)?;
+    let (_, prior) = document::bound_file(&root, &signed, "原受管空像签收")?;
+    let held = Inputs::open([prior.path.clone()])?;
+    let original = json!({"registration":binding(&selected.registration),"target_plan":binding(&selected.plan)});
+    let control = portable_path(&root.join(".local-tests").canonicalize()?);
+    let source = MeasurementSource {
+        backend: &root,
+        run: &selected.run,
+        plan: &original["target_plan"],
+        report: &binding(&selected.report),
+        state: &binding(&selected.state),
+    };
+    let verify = || {
+        selected.verify(&root)?;
+        prior.assert_unchanged()?;
+        held.check()
+    };
+    let operation = with_observation_owner(&control, &original, verify, |checkpoint| {
+        paths.require_new(&root)?;
+        measurement_rebind::execute(&source, &signed, &paths.objects, &|| {
+            if checkpoint()? != original {
+                return Err("原测量副本运行控制发生变化".into());
+            }
+            super::output_value(&options.output, &root, "测量标记结果")?;
+            Ok(())
+        })
+    })?;
+    let value = json!({"format_version":1,"kind":"measurement-marker-close",
+        "runtime_registration":original["registration"],"target_plan":source.plan,
+        "report":source.report,"state":source.state,"observation":signed,"operation":operation,
+        "status":operation["status"],"remote_writes":operation["remote_writes"],
+        "copy_complete":false,"marker_write_authorized":false,"successor_authorized":false,
+        "automatic_retry_permitted":false,"restore_qualified":false,"measurement_qualified":false});
+    publish_verified(&options.output, &value, || {
+        verify()?;
+        measurement_rebind::verify_publication(
+            &root,
+            &selected.run,
+            &signed,
+            &paths.objects,
+            &operation,
+        )?;
+        Ok(true)
+    })?;
+    let saved = document::read(&options.output, &root, "测量标记最终签收")?;
+    if saved.value != value || saved.raw != document::canonical_bytes(&value)? {
+        return Err("测量标记外层签收不一致，保留现场，禁止重发".into());
+    }
+    Ok(
+        json!({"status":operation["status"],"receipt_sha256":saved.sha256(),
+        "remote_writes":operation["remote_writes"],"automatic_retry_permitted":false,
+        "marker_write_authorized":false,"successor_authorized":false,
+        "restore_qualified":false,"measurement_qualified":false}),
+    )
 }
 
 #[cfg(test)]

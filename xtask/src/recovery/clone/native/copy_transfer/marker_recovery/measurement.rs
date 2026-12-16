@@ -14,6 +14,7 @@ use std::path::Path;
 
 pub(in crate::recovery) mod input;
 pub(in crate::recovery) mod live;
+pub(in crate::recovery) mod rebind;
 pub(in crate::recovery) mod session;
 
 pub(in crate::recovery) struct Evidence<'a> {
@@ -67,9 +68,26 @@ impl Verified<'_> {
 
 // 原复制工作目录另有逐条 SQL 和对象意图，由完整盘点逐项核对。这里只拒绝标记操作及其残留。
 fn check_marker_intents(run: &Path, work: &Path) -> Result<()> {
+    check_marker_layout(run, work, None)
+}
+
+fn check_marker_layout(run: &Path, work: &Path, owned: Option<&Path>) -> Result<()> {
+    let fixed = run.join("target-cache-markers");
+    if owned.is_some_and(|path| path != fixed) {
+        return Err("标记操作不属于固定服务运行目录".into());
+    }
+    let mut found = false;
     for directory in [run, work, &run.join("lifecycle-0005")] {
         for entry in std::fs::read_dir(directory)? {
-            let name = entry?.file_name();
+            let entry = entry?;
+            let name = entry.file_name();
+            if owned.is_some() && directory == run && name == "target-cache-markers" {
+                if found || !entry.file_type()?.is_dir() || entry.path() != fixed {
+                    return Err("唯一标记操作目录发生变化".into());
+                }
+                found = true;
+                continue;
+            }
             let name = name
                 .to_str()
                 .ok_or("标记意图目录成员不是 UTF-8")?
@@ -91,6 +109,9 @@ fn check_marker_intents(run: &Path, work: &Path) -> Result<()> {
                 return Err("原服务或复制目录出现标记操作或未登记代次，保留现场，禁止重放".into());
             }
         }
+    }
+    if found != owned.is_some() {
+        return Err("唯一标记操作目录缺失".into());
     }
     Ok(())
 }

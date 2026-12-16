@@ -185,7 +185,7 @@ fn read_redis(
     })
 }
 
-fn read_markers(
+pub(super) fn read_markers(
     inputs: &StorageInputs<'_>,
     selected: &Value,
     expected: &Value,

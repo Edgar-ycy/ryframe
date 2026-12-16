@@ -264,6 +264,8 @@ cargo xtask check recovery inputs measurement-bindings --reference-plan <referen
 
 独立测量的原复制中断后，若同一 Windows 夹具的 Redis 和 RustFS 已按批准的事故流程重启，可用 `cargo xtask check recovery fixture successor measurement-observe --run-dir <service-run> --plan <target-plan> --report <report> --state <state> --output <output> --write` 复核。此入口仅接受本次登记的原目标计划、已封口观察报告和重启后服务账本，按各自的 SHA-256 核对。API、Worker 和前端必须仍处于原登记的未启动状态。选择原报告同级的新结果文件，工具独占核查四库、五桶中已确认的 39 个对象和其余 217 个键的缺席，并核对 Redis 命名空间和哨兵。已有标记写入意图、归属不明或现场漂移时停止，保留证据并先对账。
 
+仅在本次独立副本已签收完整空像后，可执行 `cargo xtask check recovery fixture successor measurement-rebind --run-dir <service-run> --plan <target-plan> --report <report> --state <state> --observation <observation> --output <output> --write`。使用原报告同级的已登记空像签收与全新结果文件。工具独占复核原件和现场，在同一连接确认命名空间和哨兵均为空后，仅原子恢复原归属键和哨兵。确认响应后同连接读回、重新认证并复核完整后像。保留服务目录中的 `target-cache-markers` 及全部证据，已有意图时仅只读对账，不重发。响应丢失、证据不全或终检失败时不得认定补写成功。只有三锁收口后发布的外层收据可证明本次操作完成，不授权继续复制、正式恢复或性能采样。
+
 `--write` 只发布本地收据和两个同级新目录 `<output>.observations`、`<output>.observations.mysql`，请一并保留。Redis 完整空像记为 `empty`，原两标记精确相符记为 `registered_markers`。两种结果均不授权补写标记、重放请求、接续复制或启动测量，原恢复计时及失败记录保持不变。
 
 已封口观察与当前实像一致，且有精确批准的 Windows 独立测量接续，仅可使用 `cargo xtask check recovery inputs continue-interrupted-copy --approval <approval.json> --approval-sha256 <sha256> --output <new-file> --write`。授权文件绑定签收观察和逐对象审查清单。控制器只对仍缺失的已批准对象发出条件创建请求，保留已存在对象、原失败、原计时和写入意图。检查点异常、同一账本已有写入意图或状态未确认时立即停止。完成后须逐项核验四库、五桶、Redis 和同代现场。发布的接续结果不授予产品恢复成功或测量资格。

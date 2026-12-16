@@ -20,6 +20,10 @@ pub(crate) mod verify_target_objects;
 pub(crate) use marker_recovery::MarkerRecovery;
 #[cfg(windows)]
 pub(in crate::recovery) use marker_recovery::measurement::session::observe as observe_measurement_restart;
+#[cfg(windows)]
+pub(in crate::recovery) use marker_recovery::measurement::{
+    input::Source as MeasurementSource, rebind as measurement_rebind,
+};
 pub(crate) use runner::Runner;
 pub(in crate::recovery) use target_port::IndependentTargetBinding;
 pub(crate) use target_port::ReferenceTarget;
