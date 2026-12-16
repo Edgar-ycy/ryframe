@@ -21,6 +21,8 @@ pub(crate) use marker_recovery::MarkerRecovery;
 #[cfg(windows)]
 pub(in crate::recovery) use marker_recovery::measurement::session::observe as observe_measurement_restart;
 #[cfg(windows)]
+pub(in crate::recovery) use marker_recovery::measurement::session::observe_running_services;
+#[cfg(windows)]
 pub(in crate::recovery) use marker_recovery::measurement::{
     input::Source as MeasurementSource, rebind as measurement_rebind,
 };

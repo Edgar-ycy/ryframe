@@ -300,9 +300,18 @@ impl ObservationState<'_> {
                     &scope,
                 )?;
                 let check_work = self.check_work;
+                #[cfg(windows)]
+                let generation = self
+                    .resume
+                    .as_ref()
+                    .and_then(|runtime| runtime.approved.generation);
                 let check = || {
                     #[cfg(windows)]
                     source.check()?;
+                    #[cfg(windows)]
+                    if let Some(generation) = generation {
+                        generation.live(backend)?;
+                    }
                     check_work()?;
                     snapshot.checkpoint()?;
                     target.checkpoint()

@@ -45,6 +45,57 @@ fn projection() -> (Value, Value, Value, Value, Vec<Value>) {
 }
 
 #[test]
+fn continuation_review_fifth_is_a_separate_strict_range() -> Result<()> {
+    let (mut review, registration, state, index, tasks) = projection();
+    assert!(reviewed_range(&review).is_err());
+    review["format_version"] = json!(2);
+    for name in [
+        "automatic_retry_permitted",
+        "measurement_qualified",
+        "restore_qualified",
+        "successor_authorized",
+    ] {
+        review[name] = json!(false);
+    }
+    for name in [
+        "current",
+        "current_generation_sha256",
+        "current_image_sha256",
+        "current_state",
+        "directory",
+        "marker_close",
+        "pending_count",
+        "pending_sha256",
+        "reference_plan",
+        "registration",
+        "source_export_sha256",
+        "source_scope",
+    ] {
+        review[name] = json!("present");
+    }
+    let check =
+        |v: &Value| validate_review(v, &registration, &state, &json!("seed"), &index, &tasks);
+    assert!(check(&review).is_err());
+    check(&reviewed_range(&review)?)?;
+    for (key, value) in [
+        ("current_state", Value::Null),
+        ("successor_authorized", json!(true)),
+        ("automatic_retry_permitted", json!(true)),
+        ("format_version", json!(1)),
+    ] {
+        let mut bad = review.clone();
+        bad[key] = value;
+        assert!(reviewed_range(&bad).is_err());
+    }
+    review["unknown"] = json!(true);
+    assert!(check(&reviewed_range(&review)?).is_err());
+    review.as_object_mut().unwrap().remove("unknown");
+    review["pending"][0]["ordinal"] = json!(39);
+    assert!(check(&reviewed_range(&review)?).is_err());
+    Ok(())
+}
+
+#[test]
 fn continuation_review_requires_same_report_generation_and_explicit_non_execution() -> Result<()> {
     let (review, registration, state, index, tasks) = projection();
     let check = |value: &Value| {

@@ -59,6 +59,9 @@ impl<'a> IndependentB1Receipt<'a> {
             &intent["source_state"],
             &source_history,
         );
+        #[cfg(windows)]
+        crate::recovery::inputs::measurement::resumed::check_arm(&recorded.intent, &expected)?;
+        #[cfg(not(windows))]
         if *intent != expected {
             return Err("独立 B1 ARM 意图与当前源历史、目标初始化或存储账本不同".into());
         }

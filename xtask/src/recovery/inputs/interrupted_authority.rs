@@ -96,14 +96,22 @@ pub(super) fn run(
     };
     verify()?;
     let report_sha = report.sha256();
-    let data = reference_workflow::continue_interrupted(
+    let data = crate::recovery::inputs::measurement::resumed::with_approval(
         backend,
-        &input,
-        &report,
-        &report_sha,
+        &approval,
         &review,
-        &output_evidence,
-        &check,
+        &report,
+        |generation| {
+            reference_workflow::continue_interrupted(
+                backend,
+                &input,
+                (&report, &report_sha),
+                &review,
+                (&approval, generation),
+                &output_evidence,
+                &check,
+            )
+        },
     )?;
     verify()?;
     let result = json!({

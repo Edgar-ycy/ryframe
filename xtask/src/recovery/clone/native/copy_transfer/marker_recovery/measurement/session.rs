@@ -272,6 +272,17 @@ pub(super) fn registered(
     Ok(services)
 }
 
+/// 只读复验已登记的双服务，调用方持有原控制、运行和参考目录锁。
+pub(in crate::recovery) fn observe_running_services(
+    backend: &Path,
+    services: &Value,
+) -> Result<()> {
+    checked(&|| current(backend, services), || {
+        let status = query::dispatch(backend, "service-observe", &json!({"services":services}))?;
+        running(&status)
+    })
+}
+
 pub(super) fn running(status: &Value) -> Result<()> {
     if *status != json!({"rustfs":"running","redis":"running","termination":null}) {
         return Err("测量现场双服务未同时存活或含终止证据".into());

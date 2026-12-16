@@ -2,6 +2,10 @@
 #[cfg(windows)]
 use super::Document;
 use super::Result;
+#[cfg(windows)]
+use crate::recovery::inputs::measurement::resumed::fifth::approved::{
+    Approved as Generation, PINS,
+};
 use serde_json::Value;
 #[cfg(windows)]
 use std::path::Path;
@@ -37,18 +41,21 @@ use std::{cell::Cell, sync::Mutex};
 pub(in crate::recovery) fn continue_interrupted(
     backend: &Path,
     input: &Document,
-    report: &Document,
-    report_sha256: &str,
+    observed: (&Document, &str),
     review: &Document,
+    authority: (&Document, Option<&Generation>),
     evidence_dir: &Path,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<Value> {
     {
         check()?;
+        let (report, report_sha256) = observed;
         let approved = Approved {
             report,
             report_sha256,
             review,
+            authority: authority.0,
+            generation: authority.1,
         };
         if report.sha256() != report_sha256
             || report.value["request"] != document::binding(input)
@@ -90,6 +97,8 @@ pub(super) struct Approved<'a> {
     report: &'a Document,
     report_sha256: &'a str,
     review: &'a Document,
+    authority: &'a Document,
+    pub(super) generation: Option<&'a Generation>,
 }
 
 #[cfg(windows)]
@@ -120,6 +129,7 @@ impl Runtime<'_> {
             manifest: snapshot.manifest(),
             plan: snapshot.target(),
         };
+        super::continuation_review::absent(path(&snapshot.plan()["work_dir"])?)?;
         let full = || {
             (self.check)()?;
             check()?;
@@ -191,8 +201,24 @@ impl Runtime<'_> {
         let ledger = path(&plan.registration()["directory"])?;
         let remaining = plan.remaining(ledger, plan.registration())?;
         let proof = review_files(state, &self.approved.review.value)?;
+        let review = &self.approved.review.value;
+        let scoped;
+        let scope_review = if let Some(generation) = self.approved.generation {
+            generation.fifth().verify_approval(
+                Some(&PINS),
+                self.approved.authority,
+                self.approved.report,
+                self.approved.review,
+                plan.registration(),
+                &ordered,
+            )?;
+            scoped = reviewed_range(review)?;
+            &scoped
+        } else {
+            review
+        };
         validate_review(
-            &self.approved.review.value,
+            scope_review,
             plan.registration(),
             &image.summary,
             &snapshot.plan()["source"]["scope_id"],
@@ -398,6 +424,50 @@ fn review_files(state: &ObservationState<'_>, review: &Value) -> Result<ReviewFi
     let held = Inputs::open(paths)?;
     index.assert_unchanged()?;
     Ok(ReviewFiles { held, index })
+}
+
+// 原始 v2 字节和独立批准已单独验证，提取共有字段复用旧版的 SQL 和逐对象核对。
+#[cfg(any(windows, test))]
+fn reviewed_range(review: &Value) -> Result<Value> {
+    let mut range = review.clone();
+    if range["format_version"] != 2
+        || [
+            "automatic_retry_permitted",
+            "measurement_qualified",
+            "restore_qualified",
+            "successor_authorized",
+        ]
+        .iter()
+        .any(|&name| range[name] != false)
+    {
+        return Err("第五代审阅版本或权限不符".into());
+    }
+    let fields = range.as_object_mut().ok_or("缺少第五代审阅")?;
+    for key in [
+        "automatic_retry_permitted",
+        "current",
+        "current_generation_sha256",
+        "current_image_sha256",
+        "current_state",
+        "directory",
+        "marker_close",
+        "measurement_qualified",
+        "pending_count",
+        "pending_sha256",
+        "reference_plan",
+        "registration",
+        "restore_qualified",
+        "source_export_sha256",
+        "source_scope",
+        "successor_authorized",
+    ] {
+        fields
+            .remove(key)
+            .filter(|v| !v.is_null())
+            .ok_or("第五代审阅缺少必需绑定")?;
+    }
+    range["format_version"] = json!(1);
+    Ok(range)
 }
 
 #[cfg(any(windows, test))]

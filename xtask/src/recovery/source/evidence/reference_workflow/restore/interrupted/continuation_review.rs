@@ -168,7 +168,7 @@ impl ReviewScope {
     }
 }
 
-fn absent(work: &Path) -> Result<()> {
+pub(super) fn absent(work: &Path) -> Result<()> {
     match fs::symlink_metadata(work.with_added_extension("continuation")) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.into()),
