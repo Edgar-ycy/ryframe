@@ -95,6 +95,39 @@ pub(super) fn run(command: &FixtureControlCommand, root: &Path) -> Result<()> {
             FixtureSuccessorCommand::ArmInput(options) => {
                 print_json(&successor::arm_input::run(root, options)?)
             }
+            FixtureSuccessorCommand::DualReconcile { run_dir, write } => {
+                #[cfg(windows)]
+                {
+                    print_json(&successor::dual_restart::reconcile(root, run_dir, *write)?)
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = (run_dir, write);
+                    Err("双服务和解仅支持原 Windows 主机".into())
+                }
+            }
+            FixtureSuccessorCommand::DualRestart {
+                run_dir,
+                registration,
+                request,
+                evidence,
+            } => {
+                #[cfg(windows)]
+                {
+                    print_json(&successor::dual_restart::restart(
+                        root,
+                        run_dir,
+                        registration,
+                        request,
+                        evidence,
+                    )?)
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = (run_dir, registration, request, evidence);
+                    Err("双服务接续仅支持原 Windows 主机".into())
+                }
+            }
             FixtureSuccessorCommand::DualTerminal {
                 run_dir,
                 registration,

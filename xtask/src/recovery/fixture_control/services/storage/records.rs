@@ -1,5 +1,5 @@
 //! 历史 actor 只核验原授权与实际收据，不要求旧锁或启动阶段仍在运行。
-use super::binding::export_successor;
+use super::binding::{dual_successor, export_successor};
 use super::*;
 use crate::recovery::clone::native::lifecycle::{manifest, state};
 use std::collections::BTreeSet;
@@ -66,7 +66,10 @@ fn authorization(backend: &Path, run: &Path, attempt: &Value, actor: &actor::Act
         .as_u64()
         .ok_or("历史 RustFS 阶段编号无效")?;
     let manifest = document::read(&run.join("manifest.json"))?;
-    let successor = manifest["kind"] == export_successor::KIND;
+    let successor = matches!(
+        manifest["kind"].as_str(),
+        Some(export_successor::KIND | dual_successor::KIND)
+    );
     check(
         number == 1
             && actor.number == number
@@ -183,12 +186,23 @@ fn snapshots(
         "历史 RustFS 工具字节不同于原授权",
     )?;
     expected.push(common::binding(executable)?);
-    let export_owner = if manifest["kind"] == export_successor::KIND {
+    let dual = manifest["kind"] == dual_successor::KIND;
+    let parent_owner = if manifest["kind"] == export_successor::KIND || dual {
         let run = actor.output.parent().ok_or("后继输出无父目录")?;
-        for path in export_successor::originals(backend, run, manifest, attempt, &actor.request)? {
+        let (inputs, original) = if dual {
+            (
+                dual_successor::originals(backend, run, manifest, attempt, &actor.request)?,
+                dual_successor::owner_binding(run, owner)?,
+            )
+        } else {
+            (
+                export_successor::originals(backend, run, manifest, attempt, &actor.request)?,
+                export_successor::owner_binding(run, owner)?,
+            )
+        };
+        for path in inputs {
             expected.push(common::binding(&path)?);
         }
-        let original = export_successor::owner_binding(run, owner)?;
         expected.push(original.clone());
         Some(original)
     } else {
@@ -211,7 +225,7 @@ fn snapshots(
             .filter(|snapshot| snapshot["binding"] == normalized)
             .collect::<Vec<_>>();
         check(matches.len() == 1, "历史 actor 原授权输入缺失或重复")?;
-        if descriptor != &actor.owner_binding && Some(descriptor) != export_owner.as_ref() {
+        if descriptor != &actor.owner_binding && Some(descriptor) != parent_owner.as_ref() {
             binding::verify_snapshot(matches[0])?;
         }
     }

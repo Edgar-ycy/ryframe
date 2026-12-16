@@ -11,6 +11,10 @@ pub(crate) fn storage_run(
     storage::load_owned(backend, descriptor, owner)
 }
 
+#[cfg(windows)]
+pub(in crate::recovery) mod dual_history;
+#[cfg(windows)]
+mod dual_projection;
 mod environment;
 mod failure;
 pub(crate) mod initialize;

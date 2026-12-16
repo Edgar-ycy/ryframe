@@ -198,6 +198,10 @@ Windows 在候选导出和独立备份各自的 STOP 锁内持有 Redis、其依
 
 若原 Windows 直建候选 r4 的 RustFS 和 Redis 已分别接续一次，随后两项服务均中断，可用 `cargo xtask check recovery fixture successor dual-terminal --run-dir <service-run> --registration <candidate-workspace/registration.json>` 只读核对同一导出下的两份监督终态。传入原服务账本目录与原候选初始化登记。工具逐项复核原代次、失败与退出收据、完整成员、端口和日志，只显示状态、摘要及计数。仅当原 RustFS 成员收据的摘要与该事故一致、监督器已确认关闭，且可证明原进程已退出时，才接受 PID 已被其他进程复用。目录、身份或绑定变化时停止核对。命令不接受 `--write`，不生成文件，不启动服务，也不授予重启权限。
 
+完成原目录、数据和退出证据核对后，可在原协调工作区用 `cargo xtask check recovery fixture successor dual-restart --run-dir <service-run> --registration <candidate-workspace/registration.json> --request <request.json> --terminal-sha256 <evidence_sha256> --write` 为已签收的 r4next 候选登记一次双服务后继。传入上一步的终态摘要。工具持有原服务锁和独立子账本锁，先重新核对两份终态、原始配置与后继请求，再启动原目录的 RustFS 和 Redis。它检查来源、旧候选及新候选的缓存范围和哨兵均为空，不写缓存标记或业务数据。子账本已有输出时禁止再次启动。各项终检及独立签收通过后，仍须核对实际资源和当前代次，才能进入后续步骤。若启动失败、结果不明或缺少签收，请保留全部输出并先只读核对。
+
+仅对 r4next 中已签收 RustFS 就绪、外层登记失败且尚无 Redis 意图的原阶段，运行 `cargo xtask check recovery fixture successor dual-reconcile --run-dir <service-run>` 只读核对原件、控制器退出和在线代次。核对通过后，在同一命令末尾加 `--write`，持双锁只启动一次 Redis，核对三侧空状态并另行签收。保留原失败记录，不写归属标记。已有意图或未签收时禁止重试。
+
 | 阶段 | 操作与输出 |
 | --- | --- |
 | `dataset` | Rust 先核对源库归属、已登记 API 和普通租户为空，再通过受管原生子进程按计划时限建立套餐、十个租户、业务记录和关联对象。保存逐条创建证据与 `dataset/result.json`，阶段失败收据保留在 `dataset.json`。已有阶段证据时拒绝重放。 |

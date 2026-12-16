@@ -12,6 +12,9 @@ use crate::{
 
 use super::output_value;
 #[cfg(windows)]
+#[path = "successor/dual_restart.rs"]
+pub(in crate::recovery) mod dual_restart;
+#[cfg(windows)]
 #[path = "successor/dual_terminal.rs"]
 pub(in crate::recovery) mod dual_terminal;
 #[path = "successor/expired.rs"]

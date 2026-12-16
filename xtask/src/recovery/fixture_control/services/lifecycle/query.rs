@@ -9,12 +9,24 @@ pub(in crate::recovery) use export_lineage::{verify_history, verify_lineage};
 #[path = "export_storage.rs"]
 mod export_storage;
 #[cfg(windows)]
-pub(in crate::recovery) use export_storage::{start_export_storage, verify_export_storage};
+pub(in crate::recovery) use export_storage::{
+    check_dual_storage, start_dual_storage, start_export_storage, verify_dual_storage,
+    verify_export_storage,
+};
 #[cfg(windows)]
 #[path = "export_window.rs"]
 mod export_window;
 #[cfg(windows)]
 pub(in crate::recovery) use export_window::ExportWindow;
+
+#[cfg(windows)]
+pub(in crate::recovery) fn dual_storage_history(
+    backend: &Path,
+    run: &Path,
+    attempt: &Value,
+) -> Result<()> {
+    super::super::storage::records::load(backend, run, attempt).map(|_| ())
+}
 
 pub(crate) fn dispatch(backend: &Path, operation: &str, args: &Value) -> Result<Value> {
     match operation {

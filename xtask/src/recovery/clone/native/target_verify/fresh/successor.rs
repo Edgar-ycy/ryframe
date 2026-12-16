@@ -141,7 +141,7 @@ impl Admission {
             return Err("后继审阅规范摘要不符".into());
         }
         let original = original_request(backend, &verified, &review)?;
-        let (selected, cache) = current(backend, run, &original, false)?;
+        let (selected, cache) = current(backend, run, descriptor, req, &original, false)?;
         Ok(Self {
             backend: backend.to_owned(),
             target: workspace.join("target"),
@@ -205,7 +205,8 @@ impl Admission {
         if run != self.verified.service_run() {
             return Err("后继服务账本变化".into());
         }
-        let (selected, cache) = current(backend, run, &self.original, live)?;
+        let (selected, cache) =
+            current(backend, run, &self.descriptor, value, &self.original, live)?;
         require_generation(&self.selected, &self.cache, &selected, &cache)?;
         Ok((selected, Some(cache)))
     }
@@ -220,6 +221,15 @@ impl Admission {
             || original_request(&self.backend, &verified, &self.review)? != self.original
         {
             return Err("后继请求、原事故证据或运行环境在准备期间变化".into());
+        }
+        #[cfg(windows)]
+        if super::dual_history::applies(verified.request()) {
+            self.storage(
+                &self.backend,
+                verified.request(),
+                verified.service_run(),
+                false,
+            )?;
         }
         Ok(())
     }
@@ -328,7 +338,20 @@ fn require_generation(
     Ok(())
 }
 
-fn current(backend: &Path, run: &Path, original: &Value, live: bool) -> Result<(Selected, Value)> {
+fn current(
+    backend: &Path,
+    run: &Path,
+    descriptor: &Value,
+    request: &Value,
+    original: &Value,
+    live: bool,
+) -> Result<(Selected, Value)> {
+    #[cfg(windows)]
+    if super::dual_history::applies(request) {
+        return super::dual_projection::select(backend, run, descriptor, request, original, live);
+    }
+    #[cfg(not(windows))]
+    let _ = (descriptor, request);
     match candidate_storage::select_current(backend, run, original, live)? {
         Some((selected, Some(cache))) if selected.runtime.is_some() => Ok((selected, cache)),
         _ => Err("后继必须同时绑定原 RustFS 与 Redis 接续".into()),

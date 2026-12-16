@@ -10,6 +10,16 @@ pub(crate) enum FixtureSuccessorCommand {
     ArmRequest(FixtureSuccessorArm),
     ArmInput(FixtureSuccessorArmInput),
     CloseExpired(FixtureSuccessorCloseExpired),
+    DualReconcile {
+        run_dir: PathBuf,
+        write: bool,
+    },
+    DualRestart {
+        run_dir: PathBuf,
+        registration: PathBuf,
+        request: PathBuf,
+        evidence: String,
+    },
     DualTerminal {
         run_dir: PathBuf,
         registration: PathBuf,
@@ -97,13 +107,16 @@ impl FixtureSuccessorCommand {
             Self::ArmInput(_) => "arm-input",
             Self::CloseExpired(_) => "close-expired",
             Self::DualTerminal { .. } => "dual-terminal",
+            Self::DualReconcile { .. } => "dual-reconcile",
+            Self::DualRestart { .. } => "dual-restart",
         }
     }
 
     pub(crate) const fn writes(&self) -> bool {
         match self {
+            Self::DualReconcile { write, .. } => *write,
             Self::Help | Self::DualTerminal { .. } => false,
-            Self::Relationship(_) => true,
+            Self::Relationship(_) | Self::DualRestart { .. } => true,
             Self::GenerationRequest(options) => options.output.is_some(),
             Self::ArmRequest(options) => options.output.is_some(),
             Self::ArmInput(_) | Self::CloseExpired(_) => true,

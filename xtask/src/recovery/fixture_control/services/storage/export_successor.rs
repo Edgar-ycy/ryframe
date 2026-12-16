@@ -162,6 +162,10 @@ fn failure(state: &Value, failure: &Value, controller: &Value) -> Result<()> {
 // 历史读取按 RunLock 的原始编码重建导出锁描述符，不要求锁文件仍在。
 pub(in super::super) fn owner_binding(run: &Path, owner: &Value) -> Result<Value> {
     let (_, export) = roots(run)?;
+    parent_binding(run, export, owner)
+}
+
+pub(super) fn parent_binding(run: &Path, export: &Path, owner: &Value) -> Result<Value> {
     check(
         owner["manifest_sha256"] == state::manifest_binding(run)?["sha256"],
         "后继锁未绑定本次清单",
