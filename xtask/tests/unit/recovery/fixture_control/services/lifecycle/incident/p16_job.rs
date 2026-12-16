@@ -48,7 +48,7 @@ fn measurement_incident_keeps_unknown_cleanup_and_rejects_foreign_failure() {
     let mut changed = actor.clone();
     changed["outcome"] = json!("closed");
     assert!(!ok(&failed, &changed, &diagnostic));
-    let mut change = diagnostic.clone();
+    let mut change = diagnostic;
     change["cleanup"] = json!({"category":"io","os_code":1450});
     assert!(!ok(&failed, &actor, &change));
     assert!(!applies(&json!({"scope_id":"other"}), &failed));
@@ -140,7 +140,7 @@ fn measurement_incident_live_handle_must_be_strictly_later_than_the_signed_membe
     let current = identity::current()?;
     assert!(require_retired(&current).is_err());
     let born = text(&current, "started")?.parse::<u64>()?;
-    let mut older = current.clone();
+    let mut older = current;
     older["started"] = json!((born - 1).to_string());
     require_retired(&older)?;
     older["started"] = json!((born + 1).to_string());

@@ -21,7 +21,7 @@ fn successor_claim_requires_the_original_review_scope_and_complete_shared_export
         *changed.pointer_mut(field).unwrap() = json!("other");
         assert!(!matches_relation(&target, &changed, &result, None));
     }
-    let mut other = export.clone();
+    let mut other = export;
     other["source_generation"]["sha256"] = json!("other");
     assert!(!matches_relation(&target, &relation, &result, Some(&other)));
     let mut previous = target;

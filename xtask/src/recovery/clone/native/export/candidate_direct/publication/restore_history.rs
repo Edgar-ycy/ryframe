@@ -511,7 +511,7 @@ mod tests {
                 "{path}"
             );
         }
-        let mut changed = export.clone();
+        let mut changed = export;
         changed["sha256"] = json!("d".repeat(64));
         let mut wrong = terminal;
         wrong["source_export"] = changed.clone();

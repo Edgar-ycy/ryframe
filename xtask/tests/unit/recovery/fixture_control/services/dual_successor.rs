@@ -68,7 +68,7 @@ fn dual_successor_does_not_accept_self_consistent_foreign_inputs() -> Result<()>
     foreign["scope_id"] = json!("foreign");
     base["scope_id"] = json!("foreign");
     assert!(contract(&foreign, &base, &attempt).is_err());
-    foreign = child.clone();
+    foreign = child;
     foreign["permission"] = json!(true);
     assert!(contract(&foreign, &parent, &attempt).is_err());
     Ok(())

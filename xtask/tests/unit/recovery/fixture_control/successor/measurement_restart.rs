@@ -96,9 +96,9 @@ fn measurement_receipt_binds_originals_inventory_and_image_without_authorizing_w
         mismatch[field] = Value::Null;
         assert!(receipt(&original, &observed, &mismatch, &image).is_err());
     }
-    let mut wrong = image.clone();
+    let mut wrong = image;
     wrong["inventory"]["remote_writes"] = json!(1);
-    let mut altered = summary.clone();
+    let mut altered = summary;
     altered["image_sha256"] = json!(hash(&wrong).unwrap());
     altered["inventory_sha256"] = json!(hash(&wrong["inventory"]).unwrap());
     assert!(receipt(&original, &observed, &altered, &wrong).is_err());

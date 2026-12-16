@@ -119,7 +119,7 @@ fn dual_terminal_requires_original_closed_monitor_and_distinct_members() -> Resu
             "{field}"
         );
     }
-    let mut altered = diagnostic.clone();
+    let mut altered = diagnostic;
     altered["cleanup"] = json!({"category":"unknown"});
     assert!(require_storage_exit(&tree, &stopped, &failure, &altered).is_err());
     Ok(())
