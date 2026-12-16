@@ -18,13 +18,16 @@ use crate::{
 pub(super) fn verify(
     source_backend: &Path,
     inputs: &mut Inputs,
-    authority: &Value,
-    runtime: &Value,
+    verified: &super::Verified,
     reference: &Value,
     lineage: &Value,
     mut checkpoint: impl FnMut() -> Result<()>,
+    diagnostic: &mut super::verify_existing::Diagnostic,
 ) -> Result<Value> {
+    let super::Verified { authority, runtime } = verified;
+    diagnostic.stage = super::verify_existing::Stage::Lineage;
     super::lineage::validate_for_live(lineage)?;
+    diagnostic.stage = super::verify_existing::Stage::Live;
     let target = &authority["target"];
     let api = registered_api(target, runtime)?;
     let identity = &runtime["processes"]["api"]["identity"];
@@ -48,24 +51,25 @@ pub(super) fn verify(
     };
     check_live()?;
     crate::http_session::install_crypto_provider()?;
-    let verified = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?
-        .block_on(existing::verify_at(
-            target,
-            tenants,
-            &catalog,
-            &password,
-            existing::Options {
-                network: 19,
-                request_interval_ms,
-                collect_subjects: false,
-            },
-            &mut check_live,
-        ));
-    let after = check_live();
-    let counts = verified?;
-    after?;
+    let observed = (|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(existing::verify_at(
+                target,
+                tenants,
+                &catalog,
+                &password,
+                existing::Options {
+                    network: 19,
+                    request_interval_ms,
+                    collect_subjects: false,
+                },
+                &mut check_live,
+            ))
+    })();
+    let counts = diagnostic.finish_live(observed, check_live())?;
+    diagnostic.stage = super::verify_existing::Stage::Receipt;
     receipt(target, lineage, counts)
 }
 

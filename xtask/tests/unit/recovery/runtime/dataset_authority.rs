@@ -1,5 +1,56 @@
 use super::*;
 
+#[test]
+fn existing_verification_preserves_the_first_failure_and_both_terminal_checks() {
+    use super::verify_existing::{Diagnostic, Stage};
+    for (live, lock, suffix) in [
+        (true, true, "none"),
+        (false, true, "live"),
+        (true, false, "lock"),
+        (false, false, "live+lock"),
+    ] {
+        let mut diagnostic = Diagnostic::default();
+        diagnostic.stage = Stage::Live;
+        let observed: Result<()> = Err("private-response".into());
+        let checked = diagnostic.finish_live(observed, check(live, "private-listener"));
+        let error = diagnostic
+            .finish_lock(checked, check(lock, "private-guard"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("private-response"));
+        assert_eq!(error.contains("private-listener"), !live);
+        assert_eq!(error.contains("private-guard"), !lock);
+        assert_eq!(
+            diagnostic.marker(),
+            format!("RYFRAME_RESTORE_DATASET_V1 live {suffix}")
+        );
+    }
+}
+
+#[test]
+fn existing_verification_cannot_publish_success_after_a_failed_checkpoint() {
+    use super::verify_existing::{Diagnostic, Stage};
+    let mut diagnostic = Diagnostic::default();
+    assert_eq!(diagnostic.marker(), "RYFRAME_RESTORE_DATASET_V1 input none");
+    diagnostic.stage = Stage::Live;
+    let result = diagnostic.finish_live(Ok(7), Err("changed configuration".into()));
+    assert!(diagnostic.finish_lock(result, Ok(())).is_err());
+    assert_eq!(diagnostic.marker(), "RYFRAME_RESTORE_DATASET_V1 live live");
+
+    let mut diagnostic = Diagnostic::default();
+    let result = diagnostic.finish_live(Ok(7), Ok(()));
+    assert!(
+        diagnostic
+            .finish_lock(result, Err("lost lock".into()))
+            .is_err()
+    );
+    assert_eq!(diagnostic.marker(), "RYFRAME_RESTORE_DATASET_V1 lock lock");
+
+    let mut diagnostic = Diagnostic::default();
+    let result = diagnostic.finish_live(Ok(7), Ok(()));
+    assert_eq!(diagnostic.finish_lock(result, Ok(())).unwrap(), 7);
+}
+
 fn fixture() -> tempfile::TempDir {
     let base = crate::workspace::root_dir().join(".local-tests");
     std::fs::create_dir_all(&base).unwrap();

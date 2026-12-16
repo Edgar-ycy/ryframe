@@ -207,7 +207,7 @@ impl Window {
     }
 }
 
-fn finish<T>(result: Result<T>, checked: Result<()>) -> Result<T> {
+pub(super) fn finish<T>(result: Result<T>, checked: Result<()>) -> Result<T> {
     match (result, checked) {
         (Ok(value), Ok(())) => Ok(value),
         (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),

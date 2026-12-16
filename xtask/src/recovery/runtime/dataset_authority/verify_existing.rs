@@ -21,11 +21,66 @@ use crate::{
 const MARKER: &str = "__restore-dataset-verify-existing";
 const LIMIT: u64 = 16 * 1024;
 
+// 只把固定阶段和两道终检的状态交给浏览器。原始错误可能包含路径或 HTTP 正文。
+#[derive(Default, Clone, Copy)]
+pub(super) enum Stage {
+    #[default]
+    Input,
+    Lock,
+    Authority,
+    Lineage,
+    Live,
+    Receipt,
+    Output,
+}
+
+#[derive(Default)]
+pub(super) struct Diagnostic {
+    pub(super) stage: Stage,
+    live_failed: bool,
+    lock_failed: bool,
+}
+
+impl Diagnostic {
+    pub(super) fn marker(&self) -> String {
+        let stage = match self.stage {
+            Stage::Input => "input",
+            Stage::Lock => "lock",
+            Stage::Authority => "authority",
+            Stage::Lineage => "lineage",
+            Stage::Live => "live",
+            Stage::Receipt => "receipt",
+            Stage::Output => "output",
+        };
+        let post = match (self.live_failed, self.lock_failed) {
+            (false, false) => "none",
+            (true, false) => "live",
+            (false, true) => "lock",
+            (true, true) => "live+lock",
+        };
+        format!("RYFRAME_RESTORE_DATASET_V1 {stage} {post}")
+    }
+
+    pub(super) fn finish_live<T>(&mut self, result: Result<T>, after: Result<()>) -> Result<T> {
+        self.live_failed = after.is_err();
+        super::reads::finish(result, after)
+    }
+
+    pub(super) fn finish_lock<T>(&mut self, result: Result<T>, after: Result<()>) -> Result<T> {
+        self.lock_failed = after.is_err();
+        if result.is_ok() && self.lock_failed {
+            self.stage = Stage::Lock;
+        }
+        super::reads::finish(result, after)
+    }
+}
+
 pub(crate) fn run_hidden_if_requested() -> Option<i32> {
     let mut arguments = std::env::args_os().skip(1);
     if arguments.next().is_none_or(|argument| argument != MARKER) {
         return None;
     }
+    let mut diagnostic = Diagnostic::default();
     let result = (|| {
         check(arguments.next().is_none(), "已有数据核验只接受标准输入")?;
         let mut bytes = Vec::new();
@@ -35,7 +90,8 @@ pub(crate) fn run_hidden_if_requested() -> Option<i32> {
             .read_to_end(&mut bytes)?;
         check(bytes.len() as u64 <= LIMIT, "已有数据核验请求超过限制")?;
         let input = strict::parse_fragment(std::str::from_utf8(&bytes)?, "已有数据核验请求")?;
-        let value = execute(input)?;
+        let value = execute(input, &mut diagnostic)?;
+        diagnostic.stage = Stage::Output;
         let mut stdout = std::io::stdout().lock();
         serde_json::to_writer(&mut stdout, &value)?;
         stdout.write_all(b"\n")?;
@@ -44,14 +100,12 @@ pub(crate) fn run_hidden_if_requested() -> Option<i32> {
     Some(if result.is_ok() {
         0
     } else {
-        eprintln!(
-            "恢复已有数据核验失败。登录或注销可能已发生，请保留原输入、运行代次和失败现场，禁止自动重放。"
-        );
+        eprintln!("{}", diagnostic.marker());
         1
     })
 }
 
-fn execute(input: Value) -> Result<Value> {
+fn execute(input: Value, diagnostic: &mut Diagnostic) -> Result<Value> {
     strict::exact(
         &input,
         &["format_version", "kind", "write", "authority"],
@@ -72,6 +126,7 @@ fn execute(input: Value) -> Result<Value> {
         &directory.join(REGISTRATION_GUARD),
         LocalTestPathKind::ExistingFile,
     )?;
+    diagnostic.stage = Stage::Lock;
     let guard = ProcessGuard::acquire_named(&directory, REGISTRATION_GUARD)?;
     let checkpoint = || {
         guard.check()?;
@@ -84,24 +139,30 @@ fn execute(input: Value) -> Result<Value> {
         "runtime_receipt": expected["runtime"]["path"],
         "target_plan": expected["target_plan"]["path"]
     });
+    diagnostic.stage = Stage::Authority;
     let result = authorized(&arguments, |backend, inputs, verified| {
         require_authority(expected.clone(), &verified.authority)?;
+        diagnostic.stage = Stage::Lineage;
         let lineage = inputs.bound(&verified.authority["dataset_lineage"])?;
         let (source_backend, reference) =
             super::lineage::reference(backend, inputs, &lineage.value)?;
+        diagnostic.stage = Stage::Lock;
         checkpoint()?;
-        live::verify(
+        diagnostic.stage = Stage::Live;
+        let value = live::verify(
             &source_backend,
             inputs,
-            &verified.authority,
-            &verified.runtime,
+            &verified,
             &reference.value,
             &lineage.value,
             checkpoint,
-        )
+            diagnostic,
+        )?;
+        // 业务核验之后 authorized 仍会检查完整输入集合。
+        diagnostic.stage = Stage::Authority;
+        Ok(value)
     });
-    checkpoint()?;
-    result
+    diagnostic.finish_lock(result, checkpoint())
 }
 
 fn require_no_owner(directory: &Path) -> Result<()> {
