@@ -25,7 +25,8 @@ pub(in crate::recovery) fn observe_interrupted(
     input: &Document,
     directory: &Path,
     check: &dyn Fn() -> Result<()>,
-) -> Result<Value> {
+    finalize: impl FnOnce(&Value, &dyn Fn() -> Result<()>) -> Result<()>,
+) -> Result<()> {
     let stage = Cell::new("原终态和意图原件");
     let result = (|| {
         let original = Original::read(backend, &input.value, directory)?;
@@ -99,13 +100,12 @@ pub(in crate::recovery) fn observe_interrupted(
         drop(claim);
         original.check(false)?;
         check()?;
-        Ok(
-            json!({"failed":document::binding(&original.failed),"writes":original.writes,
+        let report = json!({"failed":document::binding(&original.failed),"writes":original.writes,
             "bindings":snapshot.bindings(),"before":failed["resource_images"]["before"],
-            "manifest":document::binding(snapshot.manifest()),"observed":observed}),
-        )
+            "manifest":document::binding(snapshot.manifest()),"observed":observed});
+        Ok((report, original))
     })();
-    result.map_err(|error: Box<dyn std::error::Error>| {
+    let (report, original) = result.map_err(|error: Box<dyn std::error::Error>| {
         let detail = if let Some(io) = error.downcast_ref::<std::io::Error>() {
             format!("{:?}", io.kind())
         } else {
@@ -142,7 +142,14 @@ pub(in crate::recovery) fn observe_interrupted(
             }
             .to_owned()
         };
-        format!("中断复制观察拒绝发布；{}；{detail}", stage.get()).into()
+        format!("中断复制观察拒绝发布；{}；{detail}", stage.get())
+    })?;
+    // 退出短期锁后仍持有原件，发布的前后边界均须确认没有新的占有者。
+    finalize(&report, &|| {
+        check()?;
+        original
+            .check(false)
+            .map_err(|_| "中断观察发布期间原件变化或工作目录重新上锁".into())
     })
 }
 

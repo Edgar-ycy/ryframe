@@ -98,12 +98,13 @@ impl<'a> Observation<'a> {
             }
         }
         file.assert_unchanged()?;
+        let diagnostic = unresolved_observation(count, missing.is_some())?;
         let observed = Image {
             backend: self.backend,
             root: directory.to_owned(),
             proof: json!({"resource_image":descriptor,"absent":missing,"files_sha256":files_sha256}),
             summary: json!({"present":count,"missing":tasks.len()-count,"without_intent":217,
-                "original_unresolved":1,"object_39":if count==38{"absent"}else{"present_verified"},
+                "original_unresolved":1,"object_39_diagnostic":diagnostic,"object_39":if count==38{"absent"}else{"present_verified"},
                 "image_sha256":plan_hash(actual)?,"generation_sha256":plan_hash(&self.target.initialized()["generation"])?}),
         };
         observed.check()?;
@@ -154,6 +155,21 @@ impl<'a> Observation<'a> {
     }
 }
 
+// 原 HTTP 分类来自绑定的终止日志。两次 HEAD 只描述当前现场，不能反推原写入结果。
+fn unresolved_observation(count: usize, absence_proved: bool) -> Result<Value> {
+    let heads = match (count, absence_proved) {
+        (38, true) => json!([404, 404]),
+        (39, false) => Value::Null,
+        _ => return Err("第 39 项观察与缺失证明不符".into()),
+    };
+    Ok(
+        json!({"original_http_status":200,"original_http_source":"terminal_log_classification",
+        "original_outcome":"needs_reconciliation","current_absent_head_statuses":heads,
+        "absence_after_success_response":absence_proved,"original_write_result_inferred":false,
+        "automatic_retry_permitted":false}),
+    )
+}
+
 fn prefix_manifest(manifest: &Value, mut left: usize) -> Result<Value> {
     let mut rows = manifest["objects"].clone();
     for row in rows.as_array_mut().ok_or("备份桶清单无效")? {
@@ -199,6 +215,27 @@ fn prefix_count(actual: &Value, expected: &Value, tasks: &[Value], scope: &str) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interrupted_observation_keeps_original_response_separate_from_current_absence() -> Result<()>
+    {
+        let missing = unresolved_observation(38, true)?;
+        let present = unresolved_observation(39, false)?;
+        for state in [&missing, &present] {
+            assert_eq!(state["original_http_status"], 200);
+            assert_eq!(state["original_http_source"], "terminal_log_classification");
+            assert_eq!(state["original_outcome"], "needs_reconciliation");
+            assert_eq!(state["original_write_result_inferred"], false);
+            assert_eq!(state["automatic_retry_permitted"], false);
+        }
+        assert_eq!(missing["current_absent_head_statuses"], json!([404, 404]));
+        assert_eq!(missing["absence_after_success_response"], true);
+        assert_eq!(present["current_absent_head_statuses"], Value::Null);
+        assert_eq!(present["absence_after_success_response"], false);
+        assert!(unresolved_observation(38, false).is_err());
+        assert!(unresolved_observation(39, true).is_err());
+        Ok(())
+    }
+
     #[test]
     fn interrupted_projection_requires_exact_prefix_and_unchanged_sibling_resources() -> Result<()>
     {
