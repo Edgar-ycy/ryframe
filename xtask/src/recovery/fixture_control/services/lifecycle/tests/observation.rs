@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 
 struct Observer {
     fixture: Fixture,
+    released_ports: [u16; 2],
     responses: VecDeque<&'static str>,
     clock: Duration,
     cache: &'static str,
@@ -20,15 +21,16 @@ impl Observer {
             fixture.services["tree"][role]["executable"] = json!(std::env::current_exe().unwrap());
         }
         let ports = [reserve_observation_port(), reserve_observation_port()];
-        for (key, port) in ["api_url", "console_url"].into_iter().zip(&ports) {
-            fixture.services["requests"]["rustfs"][key] = json!(format!(
-                "http://127.0.0.1:{}",
-                port.local_addr().unwrap().port()
-            ));
+        let released_ports = ports
+            .each_ref()
+            .map(|port| port.local_addr().unwrap().port());
+        for (key, port) in ["api_url", "console_url"].into_iter().zip(released_ports) {
+            fixture.services["requests"]["rustfs"][key] = json!(format!("http://127.0.0.1:{port}"));
         }
         ports.into_iter().for_each(release);
         Self {
             fixture,
+            released_ports,
             responses: VecDeque::new(),
             clock: Duration::ZERO,
             cache: "stopped",
@@ -39,6 +41,12 @@ impl Observer {
         }
     }
     fn observe(&mut self) -> Result<Value> {
+        // Linux 上并发派生的子进程也可能短暂继承上一次正式试绑的监听。
+        // 只读确认夹具已交还的端口，不等待反例正持有的监听，不重试正式观察。
+        #[cfg(target_os = "linux")]
+        self.released_ports
+            .into_iter()
+            .for_each(crate::recovery_ports::wait_for_release);
         let backend = self.fixture.backend.clone();
         let services = self.fixture.services.clone();
         observe(self, &backend, &services)
@@ -61,10 +69,20 @@ impl Runtime for Observer {
         self.events.push((operation.into(), args.clone()));
         match operation {
             "cache-status" => Ok(json!({"state":self.cache})),
-            "cache-external-termination" => self
-                .cache_external
-                .clone()
-                .ok_or_else(|| model::error("Redis 外部终止证据未知")),
+            "cache-external-termination" => {
+                let proof = self
+                    .cache_external
+                    .clone()
+                    .ok_or_else(|| model::error("Redis 外部终止证据未知"))?;
+                // 有外部终止证据时，同一次观察会再次试绑两端口。
+                #[cfg(target_os = "linux")]
+                if !proof.is_null() {
+                    self.released_ports
+                        .into_iter()
+                        .for_each(crate::recovery_ports::wait_for_release);
+                }
+                Ok(proof)
+            }
             "storage-running" => Ok(json!(self.running)),
             "members-wait" if self.members_fail => Err(model::error("成员关闭证明无效")),
             "members-wait" => Ok(Value::Null),
@@ -257,9 +275,10 @@ fn stopped_receipt_requires_complete_members_and_closed_ports() {
     runtime.members_fail = true;
     assert!(runtime.observe().is_err());
     runtime.members_fail = false;
-    for key in ["api_url", "console_url"] {
+    for (index, key) in ["api_url", "console_url"].into_iter().enumerate() {
         let listener = reserve_observation_port();
         let port = listener.local_addr().unwrap().port();
+        assert!(!runtime.released_ports.contains(&port));
         runtime.fixture.services["requests"]["rustfs"][key] =
             json!(format!("http://127.0.0.1:{port}"));
         let error = runtime.observe().unwrap_err().to_string();
@@ -268,6 +287,7 @@ fn stopped_receipt_requires_complete_members_and_closed_ports() {
             "{error}"
         );
         release(listener);
+        runtime.released_ports[index] = port;
         assert_eq!(runtime.observe().unwrap()["rustfs"], "stopped");
     }
 }

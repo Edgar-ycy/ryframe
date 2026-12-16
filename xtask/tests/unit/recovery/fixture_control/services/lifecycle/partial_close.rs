@@ -3,6 +3,8 @@ use super::*;
 
 struct PartialRuntime {
     inner: FakeRuntime,
+    #[cfg(target_os = "linux")]
+    released_ports: [u16; 2],
     stopped: bool,
     changed_identity: bool,
     lose_stop_response: bool,
@@ -24,6 +26,10 @@ impl PartialRuntime {
             .each_ref()
             .map(|socket| format!("http://{}", socket.local_addr().unwrap()));
         let inner = registration_tests::frozen_at(&api, &console);
+        #[cfg(target_os = "linux")]
+        let released_ports = ports
+            .each_ref()
+            .map(|socket| socket.local_addr().unwrap().port());
         ports.into_iter().for_each(crate::recovery_ports::release);
         let mut ledger = inner.fixture.state();
         fs::remove_file(Path::new(
@@ -85,6 +91,8 @@ impl PartialRuntime {
         }
         Self {
             inner,
+            #[cfg(target_os = "linux")]
+            released_ports,
             stopped: false,
             changed_identity: false,
             lose_stop_response: false,
@@ -225,6 +233,13 @@ impl Runtime for PartialRuntime {
         if operation == "members-wait" || operation == "completion" {
             check(self.stopped, "夹具监督树尚未停止")?;
             let descriptor = completion(&args["tree"], &self.inner.fixture.run)?;
+            // 每次核对部分关闭都会重新试绑，先确认上一次的监听已释放。
+            #[cfg(target_os = "linux")]
+            if operation == "members-wait" {
+                self.released_ports
+                    .into_iter()
+                    .for_each(crate::recovery_ports::wait_for_release);
+            }
             return Ok(if operation == "completion" {
                 descriptor
             } else {
