@@ -66,6 +66,9 @@ pub(super) fn run(command: &FixtureControlCommand, root: &Path) -> Result<()> {
             FixtureEnvironmentCommand::Plan(inputs) => {
                 print_json(&environment::run_plan(root, inputs)?)
             }
+            FixtureEnvironmentCommand::PrepareSuccessorRuntime(options) => {
+                print_json(&environment::prepare::runtime::run(root, options)?)
+            }
             FixtureEnvironmentCommand::PrepareSuccessor(options) => {
                 print_json(&environment::prepare::successor::run(root, options)?)
             }
