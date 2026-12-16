@@ -1,6 +1,27 @@
 use super::*;
 use serde_json::json;
 
+#[cfg(windows)]
+#[test]
+fn successor_maintenance_checkpoint_requires_the_locked_unbridged_recovery_scope() -> Result<()> {
+    use crate::recovery::clone::native::lifecycle::lock::ProcessGuard;
+
+    let temp = tempfile::tempdir()?;
+    let run = temp.path();
+    let target = json!({"target":{"scope_id":"fixture-candidate-v1p14r4next"}});
+    let check = || require_held(run, &target, &[], false);
+    assert!(check().is_err());
+    let owner = ProcessGuard::acquire(run)?;
+    check()?;
+    assert!(require_held(run, &target, &[], true).is_err());
+    assert!(require_held(run, &target, &[json!({"path":"bridge"})], false).is_err());
+    let previous = json!({"target":{"scope_id":"fixture-candidate-v1p14r4"}});
+    assert!(require_held(run, &previous, &[], false).is_err());
+    drop(owner);
+    assert!(check().is_err());
+    Ok(())
+}
+
 #[test]
 fn successor_arm_target_matches_the_exact_signed_scope() {
     let relation = json!({"review":{"path":"review"},"target":{"scope_id":"next","sentinel_key":"next:sentinel"}});
