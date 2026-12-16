@@ -24,9 +24,14 @@ use super::{
 
 #[path = "request_candidate.rs"]
 mod candidate;
+#[path = "request_successor.rs"]
+mod successor;
 pub(in crate::recovery) use candidate::{CandidateConfiguration, candidate_configuration};
 
 pub(super) fn run(backend: &Path, command: &FixtureRequestCommand) -> Result<Value> {
+    if let FixtureRequestCommand::Successor(options) = command {
+        return successor::run(backend, options);
+    }
     let FixtureRequestCommand::Publish(options) = command else {
         return Err("request 帮助不能签发请求".into());
     };
@@ -291,8 +296,41 @@ impl Product {
     }
 
     fn request(&self, id: &str, side: &str, storage: &Value) -> Result<Value> {
-        let review = &self.prepared.review;
         let plan = &self.prepared.receipt["plan"];
+        RequestFields {
+            review: &self.prepared.review,
+            review_binding: &plan["review"],
+            sources: plan,
+            configuration: &self.configuration,
+            configuration_sha256: &self.configuration_sha256,
+            databases: &self.databases,
+            execution: &self.execution,
+            settings: &self.settings,
+        }
+        .render(id, side, storage, None)
+    }
+}
+
+// 两条路径仅共用已核验字段的投影，不互相构造对方的准入凭据。
+struct RequestFields<'a> {
+    review: &'a Value,
+    review_binding: &'a Value,
+    sources: &'a Value,
+    configuration: &'a Path,
+    configuration_sha256: &'a str,
+    databases: &'a [Value],
+    execution: &'a Path,
+    settings: &'a Value,
+}
+impl RequestFields<'_> {
+    fn render(
+        &self,
+        id: &str,
+        side: &str,
+        storage: &Value,
+        successor: Option<(&Value, &Value)>,
+    ) -> Result<Value> {
+        let review = self.review;
         let selected = &review["scopes"][side];
         let scope = document::text(&selected["scope_id"], "目标 scope")?;
         let tool = &review["tools"]["rustfs"];
@@ -303,13 +341,18 @@ impl Product {
         }
         let credentials = &self.settings["object_storage"];
         let mysql = &review["tools"]["mysql"];
-        Ok(json!({
-            "format_version":1, "kind":"devex-clone-fresh-target", "id":id,
-            "review":plan["review"], "side":side,
+        let (version, kind) = if successor.is_some() {
+            (2, "devex-clone-fresh-target-successor")
+        } else {
+            (1, "devex-clone-fresh-target")
+        };
+        let mut value = json!({
+            "format_version":version, "kind":kind, "id":id,
+            "review":self.review_binding, "side":side,
             "target":{"scope_id":scope,"s3":{"endpoint":selected["objects"]["endpoint"],
                 "region":selected["objects"]["region"],"access_key":credentials["access_key"],
                 "secret_key":credentials["secret_key"]},"databases":self.databases},
-            "maintenance_build":plan["maintenance_build"],
+            "maintenance_build":self.sources["maintenance_build"],
             "configuration_sha256":self.configuration_sha256,"config_dir":self.configuration,
             "tools":{"mysql":{"path":mysql["path"],"sha256":mysql["sha256"]}},
             "storage":storage,
@@ -318,8 +361,16 @@ impl Product {
                 "credential_version":self.settings["reset"]["credential_version"],
                 "sentinel_key":format!("ryframe:devex-fresh:{scope}:sentinel"),
                 "sentinel_value":format!("devex-fresh:{id}")},
-            "execution_backend":{"execution_source":plan["execution_source"],"path":self.execution},
-        }))
+            "execution_backend":{"execution_source":self.sources["execution_source"],"path":self.execution},
+        });
+        if let Some((relationship, runtime)) = successor {
+            if side != "candidate" {
+                return Err("后继请求只能选择候选侧".into());
+            }
+            value["candidate_relationship"] = relationship.clone();
+            value["successor_runtime"] = runtime.clone();
+        }
+        Ok(value)
     }
 }
 

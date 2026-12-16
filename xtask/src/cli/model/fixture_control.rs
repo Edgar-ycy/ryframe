@@ -47,6 +47,7 @@ pub(crate) const FIXTURE_CONTROL_USAGE: &str = concat!(
     "  environment rotate-secrets --fixture <文件> --output <新目录> [--credential administrator|jwt] [--secrets-dir <目录>] --write\n",
     "  environment bootstrap-secrets --source-fixture <文件> --source-secrets <目录> --fixture <文件> --write\n",
     "  review --template <文件> --execution-source <文件> --future-root <新目录> --id <ID> --api-port <端口> --worker-port <端口> --frontend-port <端口> --rustfs-api-port <端口> --rustfs-console-port <端口> --redis-port <端口> --output <新文件> --write\n",
+    "  request successor --relationship <原关系> --relationship-bytes <字节数> --relationship-sha256 <摘要> --successor-runtime <运行环境收据> --successor-runtime-bytes <字节数> --successor-runtime-sha256 <摘要> --id <ID> --output <新同级目录> --write\n",
     "  request --environment <文件> --service-run <目录> --id <ID> --side seed|base|candidate [--candidate-relationship <文件>] --output <新文件> --write\n",
     "  review candidate <与 review 相同的选项>\n",
     "  review candidate-successor --original-review <原审阅> --failed-output <原外部复制失败收据> --measurement-review <测量审阅> --id <ID> --candidate-root <新目录> --api-port <端口> --worker-port <端口> --frontend-port <端口> --output <新文件> --write\n",
