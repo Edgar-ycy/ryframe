@@ -44,7 +44,12 @@ pub(in crate::recovery::fixture_control) fn run(
         output_value(output, backend, "arm-request 输出")?;
     }
     let successor = file_binding(backend, &options.successor, "arm 审阅关系")?;
-    if direct::recognizes(backend, &successor)? {
+    if direct::recognizes(
+        backend,
+        &successor,
+        options.verification.is_some(),
+        options.mode,
+    )? {
         let window = Window::direct()?;
         return window.finish(run_direct(backend, options, &successor));
     }
@@ -59,6 +64,8 @@ pub(in crate::recovery::fixture_control) fn run(
 
 fn summary(request: &Value, side: &str, written: bool) -> Result<Value> {
     let status = match (request["kind"].as_str(), written) {
+        (Some(direct::SUCCESSOR_KIND), true) => "candidate_successor_arm_request_published",
+        (Some(direct::SUCCESSOR_KIND), false) => "candidate_successor_arm_request_planned",
         (Some(INDEPENDENT_B1_KIND), true) => "independent_b1_arm_request_published",
         (Some(INDEPENDENT_B1_KIND), false) => "independent_b1_arm_request_planned",
         (Some(CANDIDATE_KIND), true) => "candidate_recovery_arm_request_published",
@@ -165,7 +172,12 @@ fn run_direct(
     validate_options(options)?;
     let mode = direct::Mode::from_options(options.mode)?;
     let export = file_binding(backend, &options.source_export_result, "arm 原候选导出结果")?;
-    let source = direct::Source::read(backend, relationship, &export, None)?;
+    let verification = options
+        .verification
+        .as_deref()
+        .map(|path| file_binding(backend, path, "后继原复验"))
+        .transpose()?;
+    let source = direct::Source::read(backend, relationship, &export, None, verification.as_ref())?;
     let first = build_direct(backend, options, relationship, &source, mode)?;
     if let Some(output) = options.output.as_deref() {
         publish::publish_verified(output, &first.request, || {
@@ -216,7 +228,7 @@ fn build_direct(
         require_disjoint_paths(output, &copy)?;
     }
     source.check(backend)?;
-    let request = json!({
+    let mut request = json!({
         "format_version":1, "kind":mode.kind(), "id":options.id,
         "direct_relationship":relationship, "source_export":source.identity,
         "initialized":target.initialized, "target_registration":target.registration,
@@ -226,6 +238,11 @@ fn build_direct(
         "independent_b1_review":review.binding,
         "independent_b1_collision_projection":review.collision_projection,
     });
+    if let Some(next) = &source.successor {
+        request["format_version"] = json!(2);
+        request["kind"] = json!(direct::SUCCESSOR_KIND);
+        request["verification"] = next.verification.clone();
+    }
     Ok(Observation {
         request,
         export_identity: source.identity.clone(),

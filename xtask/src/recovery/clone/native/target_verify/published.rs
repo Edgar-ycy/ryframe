@@ -212,6 +212,23 @@ pub(in crate::recovery) fn observe_arm_history<T>(
     observe_unlocked_history(backend, filename, observe)
 }
 
+pub(super) fn observe_successor_arm_history<T>(
+    backend: &Path,
+    filename: &Path,
+    proof: &super::fresh::successor::Admission,
+    observe: impl FnOnce(Value, Value) -> Result<T>,
+) -> Result<T> {
+    history(
+        backend,
+        filename,
+        None,
+        HistorySource::Successor(proof),
+        #[cfg(windows)]
+        None,
+        observe,
+    )
+}
+
 fn history<T>(
     backend: &Path,
     filename: &Path,

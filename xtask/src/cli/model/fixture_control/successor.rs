@@ -60,6 +60,7 @@ pub(crate) struct FixtureSuccessorGeneration {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FixtureSuccessorArm {
     pub(crate) successor: PathBuf,
+    pub(crate) verification: Option<PathBuf>,
     pub(crate) source_export_result: PathBuf,
     pub(crate) workspace: PathBuf,
     pub(crate) id: String,

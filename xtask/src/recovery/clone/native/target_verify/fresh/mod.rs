@@ -25,6 +25,7 @@ mod resume_prepare;
 pub(crate) mod selection;
 mod snapshot;
 pub(super) mod successor;
+pub(in crate::recovery) use successor::observe_arm as observe_successor_arm;
 pub(crate) mod verify;
 pub(crate) use prepare::{prepare, resume as resume_prepare};
 

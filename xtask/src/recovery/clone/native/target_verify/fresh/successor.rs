@@ -225,6 +225,81 @@ impl Admission {
     }
 }
 
+/// 静态读取复核同代历史。只有 ARM 已持有共享存储锁时才取实时观察。
+pub(in crate::recovery) fn observe_arm<T>(
+    backend: &Path,
+    workspace: &Path,
+    relation: &Value,
+    observation: &Path,
+    bridges: &[Value],
+    live: bool,
+    observe: impl FnOnce(&Value, &Value) -> Result<T>,
+) -> Result<T> {
+    use super::super::super::{bridge::scope::Scope, export::transport::SystemTransport};
+    use super::super::{
+        authority::generation::PortWindow, execution::combine, published, storage::StorageInputs,
+    };
+    let reg = super::registration::Registration::load(backend, workspace)?;
+    let proof = Admission::registered(&reg, false)?.ok_or("后继 ARM 仅允许签收的第二版请求")?;
+    if proof.verified.relation() != relation {
+        return Err("后继 ARM 签收关系不同".into());
+    }
+    proof.observation(observation)?;
+    let snapshot =
+        || super::snapshot::verify(backend, workspace, &reg.target, &reg.binding, "initialized");
+    let before = snapshot()?;
+    let result = published::observe_successor_arm_history(
+        backend,
+        &reg.target.join("initialized.json"),
+        &proof,
+        |initialized, request| {
+            let check = || -> Result<()> {
+                proof.registration(backend, &reg.target, &reg.value, &request, &reg.storage)?;
+                if initialized["generation"]["storage"] != proof.selected.value {
+                    return Err("后继 ARM 初始化与双后继存储代次不同".into());
+                }
+                if live {
+                    let env = super::environment::registered(&reg, &request)?;
+                    let scope = Scope::load(backend, bridges, &[])?;
+                    let resources = super::resources::Resources {
+                        inputs: StorageInputs {
+                            backend,
+                            request: &request,
+                            environment: &env,
+                            observation_dir: &reg.target,
+                        },
+                        transport: &SystemTransport,
+                        scope: &scope,
+                        run: Some(&reg.storage),
+                    };
+                    let observed = resources.observe(None, false, PortWindow::Closed, Some(&proof));
+                    let (generation, _, _) = combine(observed, scope.assert_unchanged())?;
+                    if generation != initialized["generation"] {
+                        return Err("后继 ARM 当前受管代次与初始化不一致".into());
+                    }
+                } else {
+                    proof.storage(backend, &request, &reg.storage, false)?;
+                }
+                Ok(())
+            };
+            check()?;
+            let result = observe(&initialized, &request);
+            combine(result, check())
+        },
+    );
+    let result = combine(result, proof.finish());
+    combine(
+        result,
+        (|| {
+            reg.check(true)?;
+            if snapshot()? != before {
+                return Err("后继 ARM 初始化释放快照变化".into());
+            }
+            Ok(())
+        })(),
+    )
+}
+
 fn require_published_members(directory: &Path) -> Result<()> {
     let mut names = std::fs::read_dir(directory)?
         .map(|entry| entry.map(|value| value.file_name()))

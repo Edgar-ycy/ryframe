@@ -70,6 +70,75 @@ pub(in crate::recovery) fn validate_candidate_recovery(
     validate_for(backend, request, "candidate", held, Kind::CandidateRecovery)
 }
 
+pub(in crate::recovery) fn validate_successor(
+    backend: &Path,
+    request: Document,
+    held: Option<&HeldTargetSource>,
+) -> Result<TargetRequest> {
+    let descriptor = super::document::binding(&request);
+    let verified =
+        crate::recovery::fixture_control::request::successor::read(backend, &descriptor, false)?;
+    if verified.request() != &request.value {
+        return Err("后继目标请求与签收原件不同".into());
+    }
+    let value = &request.value;
+    clone_name(text(&value["id"], "后继目标 ID")?)?;
+    let mut review = value["review"].clone();
+    review
+        .as_object_mut()
+        .ok_or("后继审阅绑定无效")?
+        .remove("canonical_sha256");
+    let (_, review) = super::document::bound_file(backend, &review, "后继原审阅")?;
+    let selected = review.value["scopes"]["candidate"].clone();
+    let (execution, execution_binding) =
+        execution_backend(backend, value.get("execution_backend"), held)?;
+    if execution != Path::new(text(&selected["backend_dir"], "后继执行根")?) {
+        return Err("后继请求执行来源不符".into());
+    }
+    review.assert_unchanged()?;
+    request.assert_unchanged()?;
+    Ok(TargetRequest {
+        document: request,
+        selected,
+        execution,
+        execution_binding,
+    })
+}
+
+pub(in crate::recovery) fn verify_successor_inventory(
+    backend: &Path,
+    verification: &Value,
+    initialized_binding: &Value,
+    initialized: &Value,
+    request: &Value,
+) -> Result<()> {
+    use crate::recovery::clone::native::{
+        resources::common, target_verify::evidence_protocol::inventory_history,
+    };
+    let path = common::bound_file(backend, verification, "后继复验")?;
+    let observation = path.parent().ok_or("后继复验缺少观察目录")?;
+    let check = || -> Result<()> {
+        for name in ["failure.json", "initialize.lock"] {
+            match std::fs::symlink_metadata(observation.join(name)) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                Err(error) => return Err(error.into()),
+                Ok(_) => return Err("后继复验已失败或仍在进行".into()),
+            }
+        }
+        common::bound_file(backend, verification, "后继复验")?;
+        Ok(())
+    };
+    check()?;
+    let fresh = super::fresh::validate(backend, &path, initialized_binding, initialized, request)?;
+    if fresh.binding != *verification {
+        return Err("后继原复验绑定变化".into());
+    }
+    let input = serde_json::json!({"initial":{"receipt":fresh.inventory,"observations":initialized["inventory"]["observations"]},
+        "request":request,"resumed":false,"inventory_directory":observation.join("inventory")});
+    inventory_history::verify(backend, observation, &input)?;
+    check()
+}
+
 fn validate_for(
     backend: &Path,
     request: Document,

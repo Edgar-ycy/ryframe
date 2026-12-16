@@ -72,7 +72,13 @@ impl<'a> IndependentB1Receipt<'a> {
             common::read_bound(backend, &observed.target.registration, "独立 B1 目标登记")?;
         let (_, target_request) =
             document::bound_file(backend, &registration["request"], "独立 B1 目标请求")?;
-        let target_request = if bound.is_candidate() {
+        let target_request = if bound.request.value["kind"] == super::direct::SUCCESSOR_KIND {
+            crate::recovery::inputs::target::validate_successor(
+                backend,
+                target_request,
+                checks.source,
+            )?
+        } else if bound.is_candidate() {
             validate_candidate_recovery(backend, target_request, checks.source)?
         } else {
             validate_b1_measurement(backend, target_request, checks.source)?

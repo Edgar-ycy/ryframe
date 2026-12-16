@@ -126,6 +126,7 @@ impl Source {
                 &request["direct_relationship"],
                 &request["source_export"]["result"],
                 held,
+                request.get("verification"),
             )?;
             source.verify_request(request)?;
             return Ok(Self::Direct(Box::new(source)));
@@ -515,17 +516,22 @@ impl Registration {
 }
 
 fn validate_request(value: &Value) -> Result<()> {
-    if value["format_version"] != 1 {
-        return Err("独立 B1 ARM 消费只接受该用途的版本 1 请求".into());
+    let version = if value["kind"] == direct::SUCCESSOR_KIND {
+        2
+    } else {
+        1
+    };
+    if value["format_version"] != version {
+        return Err("独立 B1 ARM 请求的版本与用途不一致".into());
     }
     match value["kind"].as_str() {
         Some(INDEPENDENT_B1_KIND | CANDIDATE_KIND) => {
             native::exact(value, REQUEST_FIELDS, "独立 B1 ARM 请求")?;
         }
-        Some(direct::FUNCTIONAL_KIND | direct::MEASUREMENT_KIND) => {
+        Some(direct::FUNCTIONAL_KIND | direct::MEASUREMENT_KIND | direct::SUCCESSOR_KIND) => {
             direct::validate_request(value)?
         }
-        _ => return Err("独立 B1 ARM 消费只接受该用途的版本 1 请求".into()),
+        _ => return Err("独立 B1 ARM 请求类型无效".into()),
     }
     input::name(native::text(&value["id"], "独立 B1 ARM 请求 ID")?)?;
     Ok(())
@@ -593,7 +599,7 @@ fn publish(backend: &Path, file: &Path, value: &Value) -> Result<Document> {
     Ok(saved)
 }
 
-fn finish<T>(result: Result<T>, checked: Result<()>) -> Result<T> {
+pub(super) fn finish<T>(result: Result<T>, checked: Result<()>) -> Result<T> {
     match (result, checked) {
         (Ok(value), Ok(())) => Ok(value),
         (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),

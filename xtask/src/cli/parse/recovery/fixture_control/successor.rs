@@ -173,6 +173,7 @@ fn arm(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
             "--successor",
             "--source-export-result",
             "--workspace",
+            "--verification",
             "--id",
             "--side",
             "--copy-directory",
@@ -191,7 +192,15 @@ fn arm(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
         (false, false) => FixtureArmMode::Historical,
     };
     let output = paired_output(&options, "successor arm-request")?;
+    let verification = options
+        .optional("--verification")
+        .map(|_| input(&options, "--verification"))
+        .transpose()?;
+    if verification.is_some() && mode != FixtureArmMode::CandidateRecovery {
+        return Err(CliError::new("--verification 仅用于正式候选后继"));
+    }
     Ok(FixtureSuccessorCommand::ArmRequest(FixtureSuccessorArm {
+        verification,
         successor: input(&options, "--successor")?,
         source_export_result: input(&options, "--source-export-result")?,
         workspace: options.path("--workspace", LocalTestPathKind::ExistingDirectory)?,
@@ -237,6 +246,45 @@ fn input(options: &ParsedOptions, name: &str) -> Result<std::path::PathBuf, CliE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn successor_arm_cli_verification_is_explicit_and_candidate_only() {
+        let local = crate::workspace::root_dir().join(".local-tests");
+        std::fs::create_dir_all(&local).unwrap();
+        let fixture = tempfile::tempdir_in(local).unwrap();
+        let root = fixture.path();
+        let file = root.join("verify.json");
+        let copy = root.join("copy");
+        std::fs::write(&file, b"{}").unwrap();
+        let input = file.to_str().unwrap();
+        let mut args = [
+            "arm-request",
+            "--candidate-recovery",
+            "--side",
+            "candidate",
+            "--successor",
+            input,
+            "--source-export-result",
+            input,
+            "--workspace",
+            root.to_str().unwrap(),
+            "--id",
+            "new-arm",
+            "--copy-directory",
+            copy.to_str().unwrap(),
+            "--verification",
+            input,
+        ]
+        .map(str::to_owned);
+        let FixtureSuccessorCommand::ArmRequest(options) = parse(&args).unwrap() else {
+            panic!("应为 ARM 请求")
+        };
+        assert_eq!(options.verification.as_deref(), Some(file.as_path()));
+        assert!(parse(&[args.to_vec(), args[14..].to_vec()].concat()).is_err());
+        args[1] = "--independent-b1".into();
+        assert!(parse(&args).is_err());
+        assert!(!copy.exists());
+    }
 
     #[test]
     fn close_expired_accepts_only_the_original_registration_and_new_output() {

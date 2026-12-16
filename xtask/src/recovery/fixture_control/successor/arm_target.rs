@@ -6,6 +6,8 @@ mod held;
 #[path = "arm_target/projection.rs"]
 pub(in crate::recovery) mod projection;
 use super::{arm::file_binding, arm_input::direct};
+#[path = "arm_target/successor.rs"]
+mod successor;
 use crate::{
     Result,
     cli::CloneSide,
@@ -114,6 +116,12 @@ pub(super) fn observe_direct(
     #[cfg(windows)] protected: Option<&projection::Projection>,
 ) -> Result<(Target, IndependentB1Review)> {
     let bridges = document::array(source.bridges(), "直建 ARM 原构建桥接")?;
+    if let Some(next) = &source.successor {
+        if mode != direct::Mode::Functional {
+            return Err("后继 ARM 不能用于独立测量".into());
+        }
+        return successor::observe(backend, workspace, source, next, live);
+    }
     let (target, review) = observe_target(
         backend,
         workspace,

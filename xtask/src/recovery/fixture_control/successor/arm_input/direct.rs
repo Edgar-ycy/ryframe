@@ -27,6 +27,8 @@ pub(in super::super) const FUNCTIONAL_KIND: &str = "ryframe-candidate-direct-rec
 pub(in super::super) const MEASUREMENT_KIND: &str =
     "ryframe-candidate-direct-measurement-arm-input";
 const RELATIONSHIP_KIND: &str = "ryframe-candidate-direct-relationship";
+const SUCCESSOR_RELATION: &str = "ryframe-candidate-successor-relationship";
+pub(in super::super) const SUCCESSOR_KIND: &str = "ryframe-candidate-successor-recovery-arm-input";
 const FIELDS: &[&str] = &[
     "format_version",
     "kind",
@@ -60,7 +62,7 @@ impl Mode {
 
     pub(super) fn from_request(request: &Value) -> Option<Self> {
         match request["kind"].as_str() {
-            Some(FUNCTIONAL_KIND) => Some(Self::Functional),
+            Some(FUNCTIONAL_KIND | SUCCESSOR_KIND) => Some(Self::Functional),
             Some(MEASUREMENT_KIND) => Some(Self::Measurement),
             _ => None,
         }
@@ -74,17 +76,49 @@ impl Mode {
     }
 }
 
-pub(in super::super) fn recognizes(backend: &Path, descriptor: &Value) -> Result<bool> {
+pub(in super::super) fn recognizes(
+    backend: &Path,
+    descriptor: &Value,
+    verification: bool,
+    mode: FixtureArmMode,
+) -> Result<bool> {
     let relationship = common::read_bound(backend, descriptor, "ARM 审阅关系")?;
+    classify(&relationship, verification, mode)
+}
+
+fn classify(relationship: &Value, verification: bool, mode: FixtureArmMode) -> Result<bool> {
+    if relationship["kind"] == SUCCESSOR_RELATION {
+        if relationship["format_version"] != 2
+            || !verification
+            || mode != FixtureArmMode::CandidateRecovery
+        {
+            return Err("后继 ARM 必须使用 v2 正式候选关系和 --verification".into());
+        }
+        return Ok(true);
+    }
+    if verification {
+        return Err("仅 v2 正式候选后继接受 --verification".into());
+    }
     Ok(relationship["kind"] == RELATIONSHIP_KIND)
 }
 
 pub(super) fn validate_request(value: &Value) -> Result<()> {
+    if value["kind"] == SUCCESSOR_KIND {
+        let mut fields = FIELDS.to_vec();
+        fields.push("verification");
+        native::exact(value, &fields, "后继 ARM 请求")?;
+        let file = document::binding_shape(&value["verification"], "后继 ARM 原复验")?;
+        if file.path.file_name().and_then(|name| name.to_str()) != Some("verify.json") {
+            return Err("后继 ARM 必须绑定原 verify.json".into());
+        }
+        return Ok(());
+    }
     native::exact(value, FIELDS, "直建候选 ARM 请求")?;
     Ok(())
 }
 
 pub(in super::super) struct Source {
+    pub(in super::super) successor: Option<Successor>,
     pub(in super::super) identity: Value,
     pub(in super::super) state: Value,
     pub(in super::super) request: Value,
@@ -95,12 +129,18 @@ pub(in super::super) struct Source {
     binding: Value,
 }
 
+pub(in super::super) struct Successor {
+    pub(in super::super) relation: Value,
+    pub(in super::super) verification: Value,
+}
+
 impl Source {
     pub(in super::super) fn read(
         backend: &Path,
         binding: &Value,
         result: &Value,
         held: Option<&HeldPayloads>,
+        verification: Option<&Value>,
     ) -> Result<Self> {
         let result_path = common::bound_file(backend, result, "直建 ARM 原导出发布")?;
         let run = result_path
@@ -112,12 +152,35 @@ impl Source {
         let directory = json!({"path":run,"device":device,"inode":inode});
         let state = common::binding(&run.join("state.json"))?;
         let published = candidate_direct::read_published_with_payloads(backend, result, held)?;
-        let relation = relationship::direct_bound(backend, binding, &published)?;
+        let successor = verification
+            .map(|proof| -> Result<Successor> {
+                let relation = relationship::read_successor(backend, binding)?;
+                if relation["source_export"] != published.identity {
+                    return Err("后继 ARM 未绑定原 STOP 与唯一导出".into());
+                }
+                Ok(Successor {
+                    relation,
+                    verification: proof.clone(),
+                })
+            })
+            .transpose()?;
+        let original = successor
+            .as_ref()
+            .map_or(binding, |s| &s.relation["original_relationship"]);
+        let relation = relationship::direct_bound(backend, original, &published)?;
         if relation["kind"] != RELATIONSHIP_KIND || relation["source_export"] != published.identity
         {
             return Err("直建 ARM 关系与原候选唯一导出不同".into());
         }
         let mut paths = vec![result_path];
+        if let Some(next) = &successor {
+            paths.push(common::bound_file(backend, original, "后继原直建关系")?);
+            paths.push(common::bound_file(
+                backend,
+                &next.verification,
+                "后继原复验",
+            )?);
+        }
         for descriptor in [
             binding,
             &state,
@@ -128,6 +191,7 @@ impl Source {
             paths.push(common::bound_file(backend, descriptor, "直建 ARM 原件")?);
         }
         let source = Self {
+            successor,
             identity: published.identity,
             state,
             request: published.request,
@@ -143,6 +207,14 @@ impl Source {
 
     pub(in super::super) fn check(&self, backend: &Path) -> Result<()> {
         self.inputs.check()?;
+        if let Some(next) = &self.successor {
+            common::bound_file(
+                backend,
+                &next.relation["original_relationship"],
+                "后继原直建关系",
+            )?;
+            common::bound_file(backend, &next.verification, "后继原复验")?;
+        }
         for descriptor in [
             &self.binding,
             &self.state,
@@ -163,6 +235,10 @@ impl Source {
 
     pub(in super::super) fn bridges(&self) -> &Value {
         &self.relation["build_bridges"]
+    }
+
+    pub(in super::super) fn binding(&self) -> &Value {
+        &self.binding
     }
 
     pub(super) fn run(&self) -> &Path {
@@ -229,6 +305,14 @@ impl Source {
             output,
             self.run.parent().ok_or("直建 ARM 缺少原 seed 目录")?,
         )?;
+        if let Some(next) = &self.successor {
+            let path = value_path(&next.verification["path"])?;
+            require_disjoint_paths(output, path.parent().ok_or("后继核验缺少目录")?)?;
+            return crate::recovery::fixture_control::request::successor::disjoint(
+                &next.relation,
+                output,
+            );
+        }
         let projection = &self.relation["collision_projection"];
         for role in ["seed", "candidate"] {
             protect_paths(
@@ -267,6 +351,51 @@ fn verify_binding(request: &Value, identity: &Value, bridges: &Value) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn successor_arm_requires_candidate_and_original_verification() {
+        let old = json!({"kind":RELATIONSHIP_KIND,"format_version":1});
+        let next = json!({"kind":SUCCESSOR_RELATION,"format_version":2});
+        let mode = FixtureArmMode::CandidateRecovery;
+        assert!(classify(&old, false, mode).unwrap());
+        assert!(classify(&old, true, mode).is_err());
+        assert!(classify(&next, true, mode).unwrap());
+        assert!(classify(&next, false, mode).is_err());
+        assert!(classify(&next, true, FixtureArmMode::B1Measurement).is_err());
+        assert!(classify(&next, true, FixtureArmMode::Historical).is_err());
+        let mut mixed = next;
+        mixed["format_version"] = json!(1);
+        assert!(classify(&mixed, true, mode).is_err());
+    }
+
+    #[test]
+    fn successor_arm_rejects_missing_misplaced_or_substituted_verification() -> Result<()> {
+        let local = crate::workspace::root_dir().join(".local-tests");
+        fs::create_dir_all(&local)?;
+        let dir = tempfile::tempdir_in(local)?;
+        let file = dir.path().join("verify.json");
+        fs::write(&file, b"{}")?;
+        let mut value = Value::Object(FIELDS.iter().map(|k| ((*k).into(), Value::Null)).collect());
+        value["id"] = json!("new-arm");
+        value["kind"] = json!(SUCCESSOR_KIND);
+        value["format_version"] = json!(2);
+        assert!(super::super::validate_request(&value).is_err());
+        let descriptor = common::binding(&file)?;
+        value["verification"] = descriptor.clone();
+        super::super::validate_request(&value)?;
+        let backend = crate::workspace::root_dir();
+        common::bound_file(&backend, &descriptor, "原复验")?;
+        fs::write(&file, b"[]")?;
+        assert!(common::bound_file(&backend, &descriptor, "原复验").is_err());
+        value["verification"]["path"] = json!(dir.path().join("other.json"));
+        assert!(super::super::validate_request(&value).is_err());
+        value["verification"] = descriptor;
+        value["format_version"] = json!(1);
+        assert!(super::super::validate_request(&value).is_err());
+        value["kind"] = json!(FUNCTIONAL_KIND);
+        assert!(super::super::validate_request(&value).is_err());
+        Ok(())
+    }
 
     #[test]
     fn direct_arm_binds_exact_stop_and_export_without_historical_fields() {
