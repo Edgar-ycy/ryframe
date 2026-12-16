@@ -240,14 +240,8 @@ fn invalid_activation_is_unknown_and_ordinary_authority_cannot_publish() {
     fixture.context.data.borrow_mut().bad_ordinary = false;
     execute(&mut fixture, "verify", &mut |_| Ok(())).unwrap();
 }
-#[test]
-fn template_department_mismatch_prevents_verification_publication() {
-    let mut fixture = Fixture::new();
-    apply(&mut fixture);
-    fixture.context.data.borrow_mut().different_template = true;
-    assert!(execute(&mut fixture, "verify", &mut |_| Ok(())).is_err());
-    assert_eq!(fixture.ledger()["status"], "verifying");
-}
+#[path = "templates.rs"]
+mod templates;
 #[test]
 fn every_publication_boundary_recovers_without_remote_sessions() {
     for boundary in [

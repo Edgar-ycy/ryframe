@@ -1,10 +1,11 @@
 use super::{
     evidence,
-    plan::{array, text},
+    plan::{array, measurement_runtime, text},
     run_lock, state,
 };
 use crate::{
     Result,
+    devex::import_samples::template_receipt,
     recovery::clone::native::{digest, json as document},
 };
 use serde_json::{Value, json};
@@ -132,6 +133,7 @@ pub(super) fn validate(value: &Value, plan: &Value, state: &Value, root: &Path) 
         )?;
         let path = Path::new(text(item, "path")?);
         let department = text(item, "department_path")?;
+        let digest = text(item, "template_sha256")?;
         let prefix = format!("template-{}-", text(group, "slot")?);
         let id = path
             .file_name()
@@ -149,15 +151,20 @@ pub(super) fn validate(value: &Value, plan: &Value, state: &Value, root: &Path) 
             || path.parent() != Some(root)
             || item["tenant_slot"] != group["slot"]
             || item["department_sha256"] != evidence::hash(department)
-            || evidence::hash(evidence::regular(path)?.ok_or("身份模板实物缺失")?)
-                != text(item, "template_sha256")?
+            || evidence::hash(evidence::regular(path)?.ok_or("身份模板实物缺失")?) != digest
             || !paths.insert(path)
         {
             return Err("身份模板未绑定当前根目录、租户、部门或实物摘要".into());
         }
+        let observed = template_receipt(path, digest)?;
+        if observed.department_path != department
+            || item["department_sha256"] != observed.department_sha256
+        {
+            return Err("身份模板中的真实部门路径或摘要与租户收据不同".into());
+        }
         departments.insert(department);
     }
-    if departments.len() != 1 {
+    if departments.len() != 1 && !measurement_runtime(&plan["environment"])? {
         return Err("十租户模板的完整部门路径不同".into());
     }
     Ok(())

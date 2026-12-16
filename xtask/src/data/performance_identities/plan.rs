@@ -208,15 +208,28 @@ fn validate_sources(environment: &Value, backend: &Path) -> Result<()> {
     Ok(())
 }
 
+/// 只有已绑定的独立测量运行能采用逐租户部门路径，普通恢复仍沿用配对口径。
+pub(super) fn measurement_runtime(environment: &Value) -> Result<bool> {
+    let runtime = &environment["runtime"];
+    let Some(binding) = runtime.get("restore_receipt") else {
+        return Ok(false);
+    };
+    let backend = Path::new(text(environment, "backend_dir")?);
+    let directory = Path::new(text(runtime, "directory")?);
+    validate_local_test_path(directory, backend, LocalTestPathKind::ExistingDirectory)?;
+    validate_restore(environment, backend, directory, binding)
+}
+
 fn validate_restore(
     environment: &Value,
     backend: &Path,
     directory: &Path,
     binding: &Value,
-) -> Result<()> {
+) -> Result<bool> {
     use crate::recovery::{
-        clone::native::resources::common, inputs::document as evidence,
-        runtime::performance::validate_identity_receipt,
+        clone::native::resources::common,
+        inputs::document as evidence,
+        runtime::performance::{MEASUREMENT_RUNTIME, validate_identity_receipt},
     };
 
     let (_, receipt) = evidence::bound_file(backend, binding, "独立测量恢复运行收据")?;
@@ -253,7 +266,8 @@ fn validate_restore(
         return Err("独立测量 API 进程收据摘要、角色、范围或创建身份不一致".into());
     }
     api.assert_unchanged()?;
-    receipt.assert_unchanged()
+    receipt.assert_unchanged()?;
+    Ok(receipt.value["kind"] == MEASUREMENT_RUNTIME)
 }
 
 fn group(

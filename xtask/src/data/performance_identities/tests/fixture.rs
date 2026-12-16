@@ -85,7 +85,8 @@ pub(crate) struct FakeData {
     pub(crate) bad_activated_password_flag: bool,
     pub(crate) creation_response_password_flag: Option<bool>,
     pub(crate) detail_response_password_flag: Option<bool>,
-    pub(crate) different_template: bool,
+    pub(crate) tenant_templates: bool,
+    pub(crate) misreport_department: bool,
 }
 impl FakeData {
     fn observe_user(
@@ -183,15 +184,24 @@ impl IdentitySession for FakeSession {
         self.respond(step).map(|data| json!({"data":data}))
     }
     async fn template(&mut self, path: &Path) -> Result<Value> {
-        fs::write(path, b"isolated-template").unwrap();
-        let department =
-            if self.data.borrow().different_template && self.group["slot"] == "tenant-02" {
-                "不同部门"
-            } else {
-                "总部/业务部"
-            };
+        let data = self.data.borrow();
+        let mut department = if data.tenant_templates {
+            format!("总部/{}", plan::text(&self.group, "slot")?)
+        } else {
+            "总部/业务部".to_owned()
+        };
+        let digest = crate::import_samples_fixture::template(
+            path,
+            &department,
+            &crate::devex::import_samples::HEADERS,
+            None,
+        );
+        if data.misreport_department && self.group["slot"] == "tenant-02" {
+            department = "不同部门".into();
+        }
         Ok(
-            json!({"template_sha256":evidence::hash("isolated-template"),"department_path":department,"department_sha256":evidence::hash(department)}),
+            json!({"template_sha256":digest, "department_path":department,
+            "department_sha256":evidence::hash(&department)}),
         )
     }
     async fn template_data(&mut self) -> Result<Value> {
