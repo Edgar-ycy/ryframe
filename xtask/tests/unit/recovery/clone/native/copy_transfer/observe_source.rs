@@ -642,23 +642,76 @@ fn failed_head_batch_drains_and_never_launches_the_next_batch() {
     assert_eq!(fixture.proof("failure.json")["stage"], "heads");
 }
 
-#[test]
-fn changed_source_proof_during_parallel_heads_blocks_publication() {
-    let fixture = Fixture::new(9);
-    let schema = fixture.work.join("schema-after.json");
-    fs::write(&schema, b"{}\n").unwrap();
-    let original = digest::file(&schema).unwrap();
-    let frozen = FrozenExport {
+fn frozen_proof(path: &Path) -> FrozenExport {
+    let original = digest::file(path).unwrap();
+    FrozenExport {
         request: Value::Null,
         generation: Value::Null,
         inventory: Value::Null,
         captures: BTreeMap::new().into(),
         proof_files: ProofFiles::new(json!({
-            (manifest::path_text(&schema, "测试源证明").unwrap()):
+            (manifest::path_text(path, "测试源证明").unwrap()):
                 {"bytes":original.bytes,"sha256":original.sha256}
         }))
         .into(),
-    };
+    }
+}
+
+#[test]
+fn frozen_proofs_reject_changed_get_diagnostic() -> Result<()> {
+    let fixture = Fixture::new(1);
+    let object = fixture.work.join("objects/item-0");
+    fs::create_dir_all(&object)?;
+    let diagnostic = object.join("get.diagnostic.json");
+    fs::write(&diagnostic, br#"{"returned":true}"#)?;
+    let frozen = frozen_proof(&diagnostic);
+    let check = || frozen.check_proofs(fixture.root.path(), &fixture.export);
+    check()?;
+    fs::write(diagnostic, b"{}")?;
+    assert!(
+        check()
+            .unwrap_err()
+            .to_string()
+            .contains("原导出小型证明在来源观察窗口内变化")
+    );
+    Ok(())
+}
+
+#[test]
+fn frozen_proofs_reject_linked_generation_and_dangling_failure_marker() -> Result<()> {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
+
+    let fixture = Fixture::new(1);
+    let generation = fixture.work.join("generation-before.json");
+    let original = fixture.work.join("original.json");
+    fs::write(&generation, b"{}")?;
+    let frozen = frozen_proof(&generation);
+    let check = || frozen.check_proofs(fixture.root.path(), &fixture.export);
+    check()?;
+    fs::rename(&generation, &original)?;
+    symlink(&original, &generation)?;
+    assert_eq!(fs::read(&generation)?, b"{}");
+    assert!(check().is_err());
+    fs::remove_file(&generation)?;
+    fs::rename(&original, &generation)?;
+    check()?;
+    let marker = fixture.work.join("failure.json");
+    symlink(&original, &marker)?;
+    assert!(marker.is_symlink());
+    assert!(!marker.try_exists()?);
+    assert!(check().unwrap_err().to_string().contains("失败标记"));
+    Ok(())
+}
+
+#[test]
+fn changed_source_proof_during_parallel_heads_blocks_publication() {
+    let fixture = Fixture::new(9);
+    let schema = fixture.work.join("schema-after.json");
+    fs::write(&schema, b"{}\n").unwrap();
+    let frozen = frozen_proof(&schema);
     let verify_proofs = || frozen.check_proofs(fixture.root.path(), &fixture.export);
     verify_proofs().unwrap();
     let changed = b"{\"schema\":\"private-proof-marker\"}\n";
