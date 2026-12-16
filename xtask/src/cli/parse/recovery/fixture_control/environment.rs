@@ -1,7 +1,7 @@
 use crate::{
     cli::{
         CliError, FixtureEnvironmentCommand, FixtureEnvironmentInputs, FixtureFileOutput,
-        FixtureSecretCredential,
+        FixtureSecretCredential, SuccessorEnvironment,
     },
     local_test_path::LocalTestPathKind,
 };
@@ -28,6 +28,31 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureEnvironmentCommand, CliErr
     match operation.as_str() {
         "plan" => parse_plan(values),
         "prepare" => parse_prepare(values),
+        "prepare-successor" => {
+            let options = ParsedOptions::parse(
+                values,
+                &[
+                    "--review",
+                    "--execution-source",
+                    "--maintenance-build",
+                    "--secrets-dir",
+                    "--output",
+                ],
+            )?;
+            require_write(&options, "environment prepare-successor")?;
+            Ok(FixtureEnvironmentCommand::PrepareSuccessor(
+                SuccessorEnvironment {
+                    review: options.path("--review", LocalTestPathKind::ExistingFile)?,
+                    execution_source: options
+                        .path("--execution-source", LocalTestPathKind::ExistingFile)?,
+                    maintenance_build: options
+                        .path("--maintenance-build", LocalTestPathKind::ExistingFile)?,
+                    secrets_dir: options
+                        .path("--secrets-dir", LocalTestPathKind::ExistingDirectory)?,
+                    output: new_directory(options.require("--output")?, "--output")?,
+                },
+            ))
+        }
         "review" => parse_review(values),
         "measurement-secrets" => {
             let options = ParsedOptions::parse(

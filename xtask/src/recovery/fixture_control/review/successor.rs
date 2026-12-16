@@ -171,7 +171,12 @@ fn comparison_path(path: &Path) -> Result<PathBuf> {
     Ok(PathBuf::from(value))
 }
 
-fn check_root(execution: &Path, root: &Path, original: &Value, measurement: &Value) -> Result<()> {
+pub(in crate::recovery::fixture_control) fn check_root(
+    execution: &Path,
+    root: &Path,
+    original: &Value,
+    measurement: &Value,
+) -> Result<()> {
     let leaf = root
         .file_name()
         .and_then(|n| n.to_str())
@@ -213,7 +218,7 @@ fn check_root(execution: &Path, root: &Path, original: &Value, measurement: &Val
     Ok(())
 }
 
-fn disjoint_output(
+pub(in crate::recovery::fixture_control) fn disjoint_output(
     output: &Path,
     old_work: &Path,
     original: &Value,

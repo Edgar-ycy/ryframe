@@ -33,7 +33,7 @@ pub(crate) mod reconciled;
 #[path = "review/successor.rs"]
 pub(crate) mod successor;
 #[path = "review/successor_origin.rs"]
-mod successor_origin;
+pub(super) mod successor_origin;
 
 pub(super) fn run(command: &FixtureReviewCommand, backend: &Path) -> Result<()> {
     if let FixtureReviewCommand::CandidateSuccessor(options) = command {
