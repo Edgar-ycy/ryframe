@@ -258,6 +258,10 @@ cargo xtask check recovery inputs measurement-bindings --reference-plan <referen
 
 独立测量复制在写入结果未确认时，由维护者使用原失败收据、运行登记和原控制器结束证据，登记受管事故观察请求。执行 `cargo xtask check recovery inputs observe-interrupted-copy --request <请求> --output <新文件> --write`。--write 仅发布新的本地观察。入口独占原恢复范围，复核四库、五桶内已写入的对象、待核对对象、Redis 和同一运行代次。观察首尾不一致即拒绝。原复制失败、产品登记和计时原样保留，任何复制接续或业务启动仍须另行满足各自的验收条件。
 
+独立测量的原复制中断后，若同一 Windows 夹具的 Redis 和 RustFS 已按批准的事故流程重启，可用 `cargo xtask check recovery fixture successor measurement-observe --run-dir <service-run> --plan <target-plan> --report <report> --state <state> --output <output> --write` 复核。此入口仅接受本次登记的原目标计划、已封口观察报告和重启后服务账本，按各自的 SHA-256 核对。API、Worker 和前端必须仍处于原登记的未启动状态。选择原报告同级的新结果文件，工具独占核查四库、五桶中已确认的 39 个对象和其余 217 个键的缺席，并核对 Redis 命名空间和哨兵。已有标记写入意图、归属不明或现场漂移时停止，保留证据并先对账。
+
+`--write` 只发布本地收据和两个同级新目录 `<output>.observations`、`<output>.observations.mysql`，请一并保留。Redis 完整空像记为 `empty`，原两标记精确相符记为 `registered_markers`。两种结果均不授权补写标记、重放请求、接续复制或启动测量，原恢复计时及失败记录保持不变。
+
 已封口观察与当前实像一致，且有精确批准的 Windows 独立测量接续，仅可使用 `cargo xtask check recovery inputs continue-interrupted-copy --approval <approval.json> --approval-sha256 <sha256> --output <new-file> --write`。授权文件绑定签收观察和逐对象审查清单。控制器只对仍缺失的已批准对象发出条件创建请求，保留已存在对象、原失败、原计时和写入意图。检查点异常、同一账本已有写入意图或状态未确认时立即停止。完成后须逐项核验四库、五桶、Redis 和同代现场。发布的接续结果不授予产品恢复成功或测量资格。
 
 若独立 B1 测量副本已完整复制、产品因超时记录为 `failed`，仅在独立核验并签收 `b1-measurement-data-source` 后，才可将该原件的绝对路径同时用作 `cargo xtask check recovery runtime start` 和 `cargo xtask check recovery runtime bind` 的 `--bindings`。两步沿用原登记和构建，均需 `--write`。启动权威 `b1-measurement-runtime-authority` 和运行收据 `b1-measurement-runtime` 均保留 `restore_qualified=false`，以 `measurement_sha256` 绑定独立实证，不填 `data_verified_at`。身份准备的 `restore_receipt` 与采样的 `provenance.runtime_receipt` 必须指向同一份运行收据。此路径仅供独立测量，保留原失败记录与计时，不能用于普通恢复验证、业务或监控验收、RPO 或 RTO 达标证明。

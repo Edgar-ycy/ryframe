@@ -22,6 +22,9 @@ mod expired_product;
 mod expired_registry;
 #[path = "successor/measurement.rs"]
 pub(crate) mod measurement;
+#[cfg(windows)]
+#[path = "successor/measurement_restart.rs"]
+pub(super) mod measurement_restart;
 
 #[path = "successor/arm.rs"]
 pub(super) mod arm;

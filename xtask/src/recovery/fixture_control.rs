@@ -113,6 +113,14 @@ pub(super) fn run(command: &FixtureControlCommand, root: &Path) -> Result<()> {
                     Err("双服务终态核对仅支持原 Windows 主机".into())
                 }
             }
+            #[cfg(windows)]
+            FixtureSuccessorCommand::MeasurementObserve(options) => {
+                print_json(&successor::measurement_restart::run(root, options)?)
+            }
+            #[cfg(not(windows))]
+            FixtureSuccessorCommand::MeasurementObserve(_) => {
+                Err("测量副本接续只读观察当前仅支持 Windows".into())
+            }
             FixtureSuccessorCommand::CloseExpired(options) => {
                 print_json(&successor::expired::run(root, options)?)
             }

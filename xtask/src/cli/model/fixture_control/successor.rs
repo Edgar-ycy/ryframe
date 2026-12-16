@@ -10,10 +10,20 @@ pub(crate) enum FixtureSuccessorCommand {
     ArmRequest(FixtureSuccessorArm),
     ArmInput(FixtureSuccessorArmInput),
     CloseExpired(FixtureSuccessorCloseExpired),
+    MeasurementObserve(FixtureSuccessorMeasurementObserve),
     DualTerminal {
         run_dir: PathBuf,
         registration: PathBuf,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FixtureSuccessorMeasurementObserve {
+    pub(crate) run_dir: PathBuf,
+    pub(crate) plan: PathBuf,
+    pub(crate) report: PathBuf,
+    pub(crate) state: PathBuf,
+    pub(crate) output: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +106,7 @@ impl FixtureSuccessorCommand {
             Self::ArmRequest(_) => "arm-request",
             Self::ArmInput(_) => "arm-input",
             Self::CloseExpired(_) => "close-expired",
+            Self::MeasurementObserve(_) => "measurement-observe",
             Self::DualTerminal { .. } => "dual-terminal",
         }
     }
@@ -106,7 +117,7 @@ impl FixtureSuccessorCommand {
             Self::Relationship(_) => true,
             Self::GenerationRequest(options) => options.output.is_some(),
             Self::ArmRequest(options) => options.output.is_some(),
-            Self::ArmInput(_) | Self::CloseExpired(_) => true,
+            Self::ArmInput(_) | Self::CloseExpired(_) | Self::MeasurementObserve(_) => true,
         }
     }
 }

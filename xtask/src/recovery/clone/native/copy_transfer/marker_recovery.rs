@@ -24,6 +24,8 @@ use super::target_port::Target;
 use crate::Result;
 
 mod authority;
+#[cfg(windows)]
+pub(in crate::recovery) mod measurement;
 mod receipts;
 use authority::{Recovery, Stage};
 use receipts::Receipts;

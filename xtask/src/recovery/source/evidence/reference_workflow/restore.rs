@@ -47,8 +47,13 @@ pub(in crate::recovery) use interrupted::continue_interrupted;
 pub(in crate::recovery) use interrupted::observe_interrupted;
 #[path = "restore/inputs.rs"]
 mod inputs;
+#[cfg(windows)]
+#[path = "restore/measurement_inventory.rs"]
+mod measurement_inventory;
+#[cfg(windows)]
+pub(in crate::recovery) use measurement_inventory::verify_measurement_inventory;
 #[path = "restore/object_images.rs"]
-mod object_images;
+pub(in crate::recovery) mod object_images;
 #[path = "restore/object_write.rs"]
 mod object_write;
 #[path = "restore/writes.rs"]
@@ -60,7 +65,7 @@ pub(in crate::recovery) use completed::CompletedIndependentRestore;
 use inputs::Snapshot;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Phase {
+pub(in crate::recovery) enum Phase {
     Before,
     After,
     FailureAfter,

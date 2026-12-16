@@ -43,7 +43,7 @@ fn manifest_utc_text(value: UtcOrderKey) -> Result<String> {
     Ok(format!("{datetime}Z"))
 }
 
-pub(super) fn resources(args: &Value) -> Result<Value> {
+pub(in crate::recovery) fn resources(args: &Value) -> Result<Value> {
     exact(args, &["plan", "root", "manifest"])?;
     let plan = &args["plan"];
     let manifest = &args["manifest"];

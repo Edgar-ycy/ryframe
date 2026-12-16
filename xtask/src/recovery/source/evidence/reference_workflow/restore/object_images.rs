@@ -27,22 +27,22 @@ use crate::{
     },
 };
 
-pub(super) struct Observe<'a> {
-    pub(super) storage: &'a StorageInputs<'a>,
-    pub(super) configuration_root: &'a Path,
-    pub(super) configuration: &'a Value,
-    pub(super) directory: &'a Path,
-    pub(super) scope: &'a str,
-    pub(super) endpoint: &'a str,
-    pub(super) region: &'a str,
-    pub(super) manifest: &'a Value,
-    pub(super) expected: &'a Value,
-    pub(super) plan_sha256: &'a str,
-    pub(super) generation_sha256: &'a str,
+pub(in crate::recovery) struct Observe<'a> {
+    pub(in crate::recovery) storage: &'a StorageInputs<'a>,
+    pub(in crate::recovery) configuration_root: &'a Path,
+    pub(in crate::recovery) configuration: &'a Value,
+    pub(in crate::recovery) directory: &'a Path,
+    pub(in crate::recovery) scope: &'a str,
+    pub(in crate::recovery) endpoint: &'a str,
+    pub(in crate::recovery) region: &'a str,
+    pub(in crate::recovery) manifest: &'a Value,
+    pub(in crate::recovery) expected: &'a Value,
+    pub(in crate::recovery) plan_sha256: &'a str,
+    pub(in crate::recovery) generation_sha256: &'a str,
 }
 
 /// 目录由父控制器创建，checkpoint 必须可供原生最终 HEAD 的各个线程使用。
-pub(super) fn capture<T: Transport + Sync>(
+pub(in crate::recovery) fn capture<T: Transport + Sync>(
     request: &Observe<'_>,
     phase: Phase,
     transport: &T,

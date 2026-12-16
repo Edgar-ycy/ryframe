@@ -13,17 +13,23 @@ mod dataset;
 pub(in crate::recovery) use dataset::DatasetProof;
 mod files;
 mod local;
+#[cfg(windows)]
+pub(in crate::recovery) use local::OwnedWork;
 mod model;
+#[cfg(windows)]
+pub(in crate::recovery) use model::resources as restore_resources;
 mod plan;
 pub(in crate::recovery) mod proof;
 mod protocol;
 pub(crate) mod readonly;
 mod receipts;
 mod restore;
-#[cfg(windows)]
-pub(in crate::recovery) use restore::continue_interrupted;
 pub(in crate::recovery) use restore::observe_interrupted;
 pub(in crate::recovery) use restore::{CompletedIndependentRestore, with_begun_independent_target};
+#[cfg(windows)]
+pub(in crate::recovery) use restore::{Phase as ObjectPhase, object_images};
+#[cfg(windows)]
+pub(in crate::recovery) use restore::{continue_interrupted, verify_measurement_inventory};
 #[cfg(test)]
 #[path = "../../../../../tests/unit/recovery/source/evidence/reference_workflow/tests.rs"]
 mod tests;
