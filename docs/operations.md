@@ -234,6 +234,8 @@ cargo xtask check recovery inputs measurement-bindings --reference-plan <referen
 
 工具独占运行登记和目标存储，在同一代次前后核对产品时钟及失败记录，分别实查四库、十个业务租户和原十万条数据、五桶 256 个对象的内容与摘要、Redis 归属和状态。在输出旁保留 `<measurement-bindings>.observations`。观察失败保留原件，禁止覆盖、自动重放或采用不完整的输出。签收仅供测量使用，不写入远端、不改变产品失败状态，不能用于正式恢复成功、RPO 或 RTO。
 
+独立测量复制在写入结果未确认时，由维护者使用原失败收据、运行登记和原控制器结束证据，登记受管事故观察请求。执行 `cargo xtask check recovery inputs observe-interrupted-copy --request <请求> --output <新文件> --write`。--write 仅发布新的本地观察。入口独占原恢复范围，复核四库、五桶内已写入的对象、待核对对象、Redis 和同一运行代次。观察首尾不一致即拒绝。原复制失败、产品登记和计时原样保留，任何复制接续或业务启动仍须另行满足各自的验收条件。
+
 若独立 B1 测量副本已完整复制、产品因超时记录为 `failed`，仅在独立核验并签收 `b1-measurement-data-source` 后，才可将该原件的绝对路径同时用作 `cargo xtask check recovery runtime start` 和 `cargo xtask check recovery runtime bind` 的 `--bindings`。两步沿用原登记和构建，均需 `--write`。启动权威 `b1-measurement-runtime-authority` 和运行收据 `b1-measurement-runtime` 均保留 `restore_qualified=false`，以 `measurement_sha256` 绑定独立实证，不填 `data_verified_at`。身份准备的 `restore_receipt` 与采样的 `provenance.runtime_receipt` 必须指向同一份运行收据。此路径仅供独立测量，保留原失败记录与计时，不能用于普通恢复验证、业务或监控验收、RPO 或 RTO 达标证明。
 
 仅用于维护验收。使用已启动的独立 B1 测量副本，在协调树的私有验收目录中登记请求文件。Windows 上文件所有者必须是当前用户的 SID，访问控制列表不能为空，且每项都必须是仅授予该 SID `FULL_CONTROL` 的允许项。Unix 上文件必须归当前用户所有，权限为 `0600`。

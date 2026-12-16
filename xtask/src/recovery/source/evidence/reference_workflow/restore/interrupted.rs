@@ -1,0 +1,303 @@
+//! 中断外部复制只读观察。旧工作目录只允许原属短期协调锁，所有采集使用新目录。
+use super::{
+    ReferenceTarget, Result, Scope, Storage,
+    begin::{ApplySnapshot, PendingApply},
+    combine,
+    completed::observations,
+    document, expected_images,
+    images::Observation,
+    inputs::RegisteredSelection,
+    native, path,
+};
+use crate::recovery::{
+    inputs::{document::Document, target},
+    runtime::restore_guard::with_independent_entry,
+};
+use native::resources::common;
+use serde_json::{Value, json};
+use std::{cell::Cell, path::Path, sync::Mutex};
+#[path = "interrupted/original.rs"]
+mod original;
+use original::Original;
+
+pub(in crate::recovery) fn observe_interrupted(
+    backend: &Path,
+    input: &Document,
+    directory: &Path,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<Value> {
+    let stage = Cell::new("原终态和意图原件");
+    let result = (|| {
+        let original = Original::read(backend, &input.value, directory)?;
+        stage.set("原运行登记和开始交接");
+        let request = &original.request;
+        let selection = RegisteredSelection::read(backend, request)?;
+        let pending = PendingApply::read(backend, request, selection)?;
+        check()?;
+        original.check(false)?;
+        stage.set("短期工作目录锁");
+        let claim = pending.claim(backend)?;
+        original.check(true)?;
+        stage.set("独立目标、原备份和运行登记投影");
+        #[cfg(windows)]
+        let mut retained = None;
+        let snapshot = pending.verify(
+            backend,
+            request,
+            &claim,
+            #[cfg(windows)]
+            Some(&mut retained),
+        )?;
+        stage.set("测量审阅和执行根");
+        let request_file = snapshot.target_request();
+        let selected =
+            target::validate_b1_measurement(backend, request_file.document.clone(), None)?;
+        let failed = &original.failed.value;
+        if selected.execution != original.execution
+            || selected.execution != request_file.execution
+            || selected.selected != request_file.selected
+            || document::object(&snapshot.bindings(), "原登记")?
+                .iter()
+                .any(|(name, binding)| failed.get(name) != Some(binding))
+        {
+            return Err("测量目标或开始收据错配".into());
+        }
+        let work = path(&snapshot.plan()["work_dir"])?;
+        let owner = |selected: &Path, plan: &Value| claim.check(selected, plan);
+        let check_work = || owner(work, snapshot.plan());
+        let state = ObservationState {
+            backend,
+            directory,
+            original: &original,
+            snapshot: &snapshot,
+            check_work: &check_work,
+        };
+        stage.set("原运行控制锁及零角色登记");
+        let observed = with_independent_entry(
+            backend,
+            &snapshot.registration().path,
+            &document::binding(snapshot.target()),
+            &owner,
+            #[cfg(windows)]
+            retained.as_ref(),
+            |runtime, checkpoint, _| {
+                snapshot.check_runtime(runtime)?;
+                check()?;
+                let result = state.observe(&stage, &|| {
+                    snapshot.check_runtime(&checkpoint(Default::default())?)
+                });
+                if result.is_ok() {
+                    stage.set("运行控制锁后验和零角色登记");
+                }
+                result
+            },
+        )?;
+        stage.set("原始绑定与控制器退出后验");
+        snapshot.check_final(backend, request, &claim)?;
+        check_work()?;
+        original.check(true)?;
+        drop(claim);
+        original.check(false)?;
+        check()?;
+        Ok(
+            json!({"failed":document::binding(&original.failed),"writes":original.writes,
+            "bindings":snapshot.bindings(),"before":failed["resource_images"]["before"],
+            "manifest":document::binding(snapshot.manifest()),"observed":observed}),
+        )
+    })();
+    result.map_err(|error: Box<dyn std::error::Error>| {
+        let detail = if let Some(io) = error.downcast_ref::<std::io::Error>() {
+            format!("{:?}", io.kind())
+        } else {
+            match error.to_string().as_str() {
+                "fresh target 运行目录或三端口不再保持登记的零进程状态" => {
+                    "三端口或运行目录变化"
+                }
+                "fresh target 运行目录已出现 lifecycle、launch、进程树或未知文件" => {
+                    "运行目录非空"
+                }
+                "恢复运行目录在三端口核验期间偏离原登记" => "运行目录身份变化",
+                "恢复运行私有环境与登记角色配置不同" | "fresh target 配置不属于其原执行树" => {
+                    "登记配置绑定变化"
+                }
+                "明确测试端口已有监听，不能声明生产者停止" => {
+                    "已登记角色端口被占用"
+                }
+                "Windows TCP 表存在未知状态，无法确认端口关闭"
+                | "目标监听表返回非监听或无效端口；保留现场" => {
+                    "TCP 表状态无效"
+                }
+                "独立 B1 正式目标计划与当前完整来源、ownership 或产品计划不同" => {
+                    "目标计划和完整投影漂移"
+                }
+                "目标输入的内核身份、链接数量或文件内容发生变化" => {
+                    "持有的原件身份变化"
+                }
+                "目标保护输入的文件摘要发生变化" => "持有的原件摘要变化",
+                "对象范围既非前 38 项也非前 39 项，保留观察并停止" => {
+                    "对象前缀未能确认"
+                }
+                "中断观察四库、Redis 或对象规模不符" => "数据库、Redis 或规模漂移",
+                _ => "原件、归属或现场核验失败",
+            }
+            .to_owned()
+        };
+        format!("中断复制观察拒绝发布；{}；{detail}", stage.get()).into()
+    })
+}
+
+struct ObservationState<'a> {
+    backend: &'a Path,
+    directory: &'a Path,
+    original: &'a Original,
+    snapshot: &'a ApplySnapshot,
+    check_work: &'a (dyn Fn() -> Result<()> + Sync),
+}
+
+impl ObservationState<'_> {
+    fn observe(
+        &self,
+        stage: &Cell<&'static str>,
+        runtime: &dyn Fn() -> Result<()>,
+    ) -> Result<Value> {
+        let backend = self.backend;
+        let snapshot = self.snapshot;
+        let work = path(&snapshot.plan()["work_dir"])?;
+        let binding = snapshot.binding();
+        stage.set("维护构建和源存储锁");
+        let scope = Scope::load(backend, snapshot.build_bridges(), &[])?;
+        #[cfg(windows)]
+        let source = {
+            use native::{
+                cache::handoff::locks::registered_target, export::candidate_direct::RestoreHistory,
+            };
+            let target = registered_target(backend, &binding.registration, &binding.generation)?;
+            RestoreHistory::claim_independent_source(backend, work, &target, snapshot.candidate())?
+                .ok_or("测量副本必须锁定独立的正式原来源")?
+        };
+        let result = (|| {
+            stage.set("原目标存储锁");
+            let storage = Storage::acquire_independent_target(
+                backend,
+                work,
+                &binding.registration,
+                &binding.generation,
+            )?;
+            let result = (|| {
+                self.original.check(true)?;
+                (self.check_work)()?;
+                common::ensure_new_directory(backend, self.directory, "中断观察唯一输出")?;
+                stage.set("目标代次、服务与角色停机");
+                let target = ReferenceTarget::open_independent(
+                    backend,
+                    binding.clone(),
+                    &storage,
+                    self.directory,
+                    &scope,
+                )?;
+                let check = || {
+                    #[cfg(windows)]
+                    source.check()?;
+                    (self.check_work)()?;
+                    snapshot.checkpoint()?;
+                    target.checkpoint()
+                };
+                let result = self.collect(&target, &scope, stage, runtime, &check);
+                if result.is_ok() {
+                    stage.set("观察窗口末端存储和原件");
+                }
+                combine(result, check())
+            })();
+            let result = combine(result, self.original.check(true));
+            storage.finish(combine(result, scope.assert_unchanged()))
+        })();
+        #[cfg(windows)]
+        let result = source.finish(result);
+        result
+    }
+
+    fn collect(
+        &self,
+        target: &ReferenceTarget<'_>,
+        scope: &Scope,
+        stage: &Cell<&'static str>,
+        runtime: &dyn Fn() -> Result<()>,
+        check: &(dyn Fn() -> Result<()> + Sync),
+    ) -> Result<Value> {
+        stage.set("原前像、四库和备份");
+        let snapshot = self.snapshot;
+        let (before, after) = expected_images::expected_images(
+            snapshot.plan(),
+            &snapshot.manifest().value,
+            target.initialized(),
+        )?;
+        let file = observations::read_image(
+            self.backend,
+            path(&snapshot.plan()["work_dir"])?,
+            "before",
+            &self.original.failed.value["resource_images"]["before"],
+            snapshot.target(),
+        )?;
+        let original = || {
+            observations::check_image(
+                self.backend,
+                &file,
+                &before,
+                target.initialized_directory(),
+                &snapshot.target_request().document.value,
+                None,
+            )
+        };
+        original()?;
+        let task_list = super::model::resources(
+            &json!({"plan":snapshot.plan(),"root":snapshot.root(),"manifest":snapshot.manifest().value}),
+        )?;
+        let tasks = document::array(&task_list, "测量恢复任务")?;
+        if tasks.len() != 260
+            || tasks[..4].iter().any(|row| row["kind"] != "database")
+            || tasks[4..].iter().any(|row| row["kind"] != "object")
+        {
+            return Err("原备份未覆盖四库和全部对象".into());
+        }
+        let observation = Observation {
+            backend: self.backend,
+            target,
+            scope,
+            reference: snapshot.plan(),
+            manifest: snapshot.manifest(),
+            plan: snapshot.target(),
+        };
+        let mutex = Mutex::new(());
+        let serial = || {
+            let _guard = mutex.lock().map_err(|_| "观察检查点中断")?;
+            check()
+        };
+        let capture = |name: &str, label| {
+            stage.set("观察前停机登记和原服务");
+            runtime()?;
+            target.check()?;
+            stage.set(label);
+            let result = observation.interrupted(
+                &self.directory.join(name),
+                &after,
+                &tasks[4..],
+                &serial,
+            )?;
+            stage.set("观察后服务和停机登记");
+            target.check()?;
+            runtime()?;
+            Ok::<_, Box<dyn std::error::Error>>(result)
+        };
+        let first = capture("first", "首次四库、五桶、对象与 Redis 观察")?;
+        let last = capture("last", "末次四库、五桶、对象与 Redis 观察")?;
+        stage.set("首尾观察对照");
+        first.check()?;
+        last.check()?;
+        file.assert_unchanged()?;
+        original()?;
+        if first.summary != last.summary {
+            return Err("现场首尾变化".into());
+        }
+        Ok(json!({"first":first.proof,"last":last.proof,"state":first.summary}))
+    }
+}

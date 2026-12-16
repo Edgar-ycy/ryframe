@@ -22,6 +22,7 @@ pub(in crate::recovery) mod domain;
 pub(crate) use domain::canonical_endpoint;
 mod fresh;
 pub(in crate::recovery) mod independent_b1;
+mod interrupted;
 pub(in crate::recovery) mod inventory;
 pub(in crate::recovery) mod measurement;
 pub(crate) mod product;
@@ -52,7 +53,7 @@ pub(in crate::recovery) struct RestoreChecks<'a> {
 #[path = "../../../tests/internal/recovery_inputs_backup.rs"]
 mod backup_tests;
 
-pub(crate) const USAGE: &str = "cargo xtask check recovery inputs reference --arm-input <文件> --fresh-target-verify <文件> --side <base|candidate> --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs reference --independent-b1 --arm-input <原结果文件> --side candidate --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs reference --candidate-backup [--candidate-relationship <直建导出必填的关系收据，历史导出禁用>] --source-export-result <正式导出结果> --source-generation <同代停止结果> --inventory <原始库存> --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs product --reference-plan <文件> --backup-receipt <文件> (--comparison-sources <文件> | --candidate-sources <文件>) --arm-input <文件> --fresh-target-verify <文件> --side <base|candidate> --id <ID> --fault-at <UTC Z 时间> [--output <新文件> --write]\n  cargo xtask check recovery inputs bindings --reference-plan <文件> --target-plan <文件> --backup-receipt <文件> --record <文件> [--output <新文件> --write]\n  cargo xtask check recovery inputs measurement-bindings --reference-plan <reference-plan> --target-plan <target-plan> --backup-receipt <backup-receipt> --runtime-registration <runtime-registration> --output <measurement-bindings> --write";
+pub(crate) const USAGE: &str = "cargo xtask check recovery inputs observe-interrupted-copy --request <文件> --output <新文件> --write\n  cargo xtask check recovery inputs reference --arm-input <文件> --fresh-target-verify <文件> --side <base|candidate> --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs reference --independent-b1 --arm-input <原结果文件> --side candidate --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs reference --candidate-backup [--candidate-relationship <直建导出必填的关系收据，历史导出禁用>] --source-export-result <正式导出结果> --source-generation <同代停止结果> --inventory <原始库存> --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs product --reference-plan <文件> --backup-receipt <文件> (--comparison-sources <文件> | --candidate-sources <文件>) --arm-input <文件> --fresh-target-verify <文件> --side <base|candidate> --id <ID> --fault-at <UTC Z 时间> [--output <新文件> --write]\n  cargo xtask check recovery inputs bindings --reference-plan <文件> --target-plan <文件> --backup-receipt <文件> --record <文件> [--output <新文件> --write]\n  cargo xtask check recovery inputs measurement-bindings --reference-plan <reference-plan> --target-plan <target-plan> --backup-receipt <backup-receipt> --runtime-registration <runtime-registration> --output <measurement-bindings> --write";
 
 pub(crate) fn run(command: &RecoveryInputsCommand, root: &Path) -> Result<()> {
     let (operation, output, value) = match command {
@@ -87,6 +88,9 @@ pub(crate) fn run(command: &RecoveryInputsCommand, root: &Path) -> Result<()> {
                 .map(|value| value.output.as_path()),
             product::build(root, options)?,
         ),
+        RecoveryInputsCommand::ObserveInterruptedCopy { request, output } => {
+            return interrupted::run(root, request, output);
+        }
         RecoveryInputsCommand::Bindings(options) => (
             "bindings",
             options
@@ -115,6 +119,7 @@ fn rebuild(command: &RecoveryInputsCommand, root: &Path) -> Result<Value> {
             backup_reference::build(root, options)
         }
         RecoveryInputsCommand::Product(options) => product::build(root, options),
+        RecoveryInputsCommand::ObserveInterruptedCopy { .. } => Err("禁止自动重放中断观察".into()),
         RecoveryInputsCommand::Bindings(options) => bindings::build(root, options),
     }
 }

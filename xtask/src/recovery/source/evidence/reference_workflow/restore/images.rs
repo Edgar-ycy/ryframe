@@ -1,6 +1,9 @@
 //! 在同一目标窗口采集、复核并发布数据库、对象和 Redis 的整体像。
 use std::path::{Path, PathBuf};
 
+#[path = "images/interrupted.rs"]
+mod interrupted;
+
 use serde_json::{Map, Value, json};
 
 use super::{Execution, Phase, combine, database_images, native, object_images, text};

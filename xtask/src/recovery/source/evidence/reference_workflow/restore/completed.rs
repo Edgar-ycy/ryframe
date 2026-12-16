@@ -19,7 +19,7 @@ use crate::{
 };
 
 #[path = "completed/observations.rs"]
-mod observations;
+pub(super) mod observations;
 use observations::{ObjectPlan, check_image, read_image};
 
 const BINDINGS: [&str; 6] = [

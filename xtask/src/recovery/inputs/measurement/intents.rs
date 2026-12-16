@@ -34,6 +34,66 @@ pub(super) fn verify(
     backup_root: &Path,
     execution_root: &Path,
 ) -> Result<Value> {
+    inspect(
+        backend,
+        plan,
+        manifest,
+        backup_root,
+        execution_root,
+        Mode::Complete,
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::recovery) struct InterruptedBindings<'a> {
+    pub(in crate::recovery) failed: &'a Value,
+    pub(in crate::recovery) reconciliation_intent: &'a Value,
+    pub(in crate::recovery) reconciliation_diagnostic: &'a Value,
+}
+
+pub(in crate::recovery) fn interrupted(
+    backend: &Path,
+    plan: &Value,
+    manifest: &Value,
+    backup_root: &Path,
+    execution_root: &Path,
+    bindings: InterruptedBindings<'_>,
+) -> Result<Value> {
+    inspect(
+        backend,
+        plan,
+        manifest,
+        backup_root,
+        execution_root,
+        Mode::Interrupted(bindings),
+    )
+}
+
+const INTERRUPTED_COUNT: usize = 39;
+
+#[derive(Clone, Copy)]
+enum Mode<'a> {
+    Complete,
+    Interrupted(InterruptedBindings<'a>),
+}
+
+impl Mode<'_> {
+    fn count(self) -> usize {
+        match self {
+            Self::Complete => OBJECTS,
+            Self::Interrupted(_) => INTERRUPTED_COUNT,
+        }
+    }
+}
+
+fn inspect(
+    backend: &Path,
+    plan: &Value,
+    manifest: &Value,
+    backup_root: &Path,
+    execution_root: &Path,
+    mode: Mode<'_>,
+) -> Result<Value> {
     inventory::validate(plan, manifest)?;
     let scope = text(&plan["target"]["scope_id"], "测量范围")?;
     common::scope_id(scope)?;
@@ -49,15 +109,54 @@ pub(super) fn verify(
         "测量工作目录",
     )?;
     let directory = Inputs::directory(&work)?;
-    let receipt = document::read(&work.join("restore-candidate.json"), backend, "外部复制")?;
+    let path = work.join("restore-candidate.json");
+    let receipt_guard = if matches!(mode, Mode::Interrupted(_)) {
+        common::common_file(backend, &path, "原失败收据")?;
+        Some(Inputs::open([path.clone()])?)
+    } else {
+        None
+    };
+    let receipt = document::read(&path, backend, "外部复制")?;
     let completed = &receipt.value;
-    if completed["command"] != "restore"
-        || completed["status"] != "completed"
+    let terminal = match mode {
+        Mode::Complete => {
+            completed["status"] == "completed"
+                && completed["result"]["status"] == "external_copy_completed"
+        }
+        Mode::Interrupted(bindings) => {
+            require_bound(backend, &receipt, bindings.failed)?;
+            document::exact(
+                completed,
+                &[
+                    "backup_receipt",
+                    "begin_receipt",
+                    "command",
+                    "completed_at",
+                    "failure",
+                    "plan_sha256",
+                    "record",
+                    "resource_images",
+                    "runtime_registration",
+                    "started_at",
+                    "status",
+                    "target_plan",
+                    "target_side",
+                ],
+                "中断收据",
+            )?;
+            document::exact(&completed["resource_images"], &["before"], "中断前像")?;
+            document::binding_shape(&completed["resource_images"]["before"], "原始前像")?;
+            completed["status"] == "failed"
+                && completed["failure"]
+                    == json!({"error_type":"ReferenceRestoreFailure","message":"参考恢复未完成；保留原输入、写入诊断和资源像，禁止覆盖或自动重放"})
+        }
+    };
+    if !terminal
+        || completed["command"] != "restore"
         || completed["target_side"] != "candidate"
-        || completed["result"]["status"] != "external_copy_completed"
         || completed["plan_sha256"] != digest::plan_hash(plan)?
     {
-        return Err("必须绑定同一计划的已完成独立外部复制".into());
+        return Err("必须绑定同一计划和指定外部复制终态".into());
     }
     let record = document::binding_shape(&completed["record"], "原运行记录")?;
     let running = record
@@ -68,22 +167,41 @@ pub(super) fn verify(
     if record.path.parent() != Some(work.as_path()) {
         return Err("原运行记录越界".into());
     }
-    let names = members(&work, running)?;
+    let names = members(&work, running, mode)?;
+    let running_record = if matches!(mode, Mode::Interrupted(_)) {
+        Some(document::bound_file(backend, &completed["record"], "原运行记录")?.1)
+    } else {
+        None
+    };
     let held = Inputs::open(names.iter().map(|name| work.join(name)))?;
-    let mut expected = expected(backend, plan, manifest, backup_root, execution_root)?;
-    let bindings = pair_all(backend, &work, &names, &mut expected)?;
+    let (mut expected, order) = expected(backend, plan, manifest, backup_root, execution_root)?;
+    let interrupted = match mode {
+        Mode::Interrupted(bindings) => Some((restrict_prefix(&mut expected, &order)?, bindings)),
+        Mode::Complete => None,
+    };
+    let bindings = pair_all(backend, &work, &names, &mut expected, interrupted)?;
     held.check()?;
     directory.check()?;
     receipt.assert_unchanged()?;
-    if members(&work, running)? != names {
+    if let Some(guard) = receipt_guard {
+        guard.check()?;
+    }
+    if let Some(record) = running_record {
+        record.assert_unchanged()?;
+    }
+    if members(&work, running, mode)? != names {
         return Err("测量写入现场成员变化".into());
     }
-    Ok(
-        json!({"databases":DATABASES,"objects":OBJECTS,"execution_root_sha256":document::hash(&json!(execution_root))?,"bindings":bindings}),
-    )
+    let mut summary = json!({"databases":DATABASES,"objects":mode.count(),"execution_root_sha256":document::hash(&json!(execution_root))?,"bindings":bindings});
+    if matches!(mode, Mode::Interrupted(_)) {
+        summary["created_unverified"] = json!(INTERRUPTED_COUNT - 1);
+        summary["needs_reconciliation"] = json!(1);
+        summary["without_intent"] = json!(OBJECTS - INTERRUPTED_COUNT);
+    }
+    Ok(summary)
 }
 
-fn members(work: &Path, running: &str) -> Result<BTreeSet<String>> {
+fn members(work: &Path, running: &str, mode: Mode<'_>) -> Result<BTreeSet<String>> {
     let mut names = BTreeSet::new();
     let mut fixed = BTreeSet::from(["reference-owner.json", "restore-candidate.json", running]);
     let mut directories = BTreeSet::from([
@@ -91,6 +209,9 @@ fn members(work: &Path, running: &str) -> Result<BTreeSet<String>> {
         "restore-candidate-before",
         "restore-candidate-after",
     ]);
+    if matches!(mode, Mode::Interrupted(_)) {
+        directories.remove("restore-candidate-after");
+    }
     for entry in fs::read_dir(work)? {
         let entry = entry?;
         let name = entry
@@ -114,13 +235,15 @@ fn members(work: &Path, running: &str) -> Result<BTreeSet<String>> {
             return Err("写入证据名称重复".into());
         }
     }
-    if !fixed.is_empty() || !directories.is_empty() || names.len() != 2 * (DATABASES + OBJECTS) {
+    if !fixed.is_empty() || !directories.is_empty() || names.len() != 2 * (DATABASES + mode.count())
+    {
         return Err("外部写入证据缺失或存在额外文件".into());
     }
     Ok(names)
 }
 
-type Expected = BTreeMap<(String, String), Value>;
+type Key = (String, String);
+type Expected = BTreeMap<Key, Value>;
 
 fn expected(
     backend: &Path,
@@ -128,7 +251,8 @@ fn expected(
     manifest: &Value,
     root: &Path,
     execution: &Path,
-) -> Result<Expected> {
+) -> Result<(Expected, Vec<Key>)> {
+    let mut order = Vec::new();
     let root = common::local_directory(backend, root, "正式备份根")?;
     let mut artifacts = BTreeMap::new();
     for row in array(&manifest["artifacts"], "备份产物")? {
@@ -170,7 +294,9 @@ fn expected(
             "target_database":db["database"],"target_server_uuid":uuid,"relative":relative,"tables":tables,
             "artifact":artifact(&relative,&format!("db:{key}"))?,"mysql":plan["tools"]["mysql"],
             "arguments":mysql_client_arguments(db)?,"execution_root":execution,"automatic_retry_permitted":false,"output_policy":"status_only"});
-        result.insert((String::new(), key.to_owned()), value);
+        let id = (String::new(), key.to_owned());
+        order.push(id.clone());
+        result.insert(id, value);
     }
     if databases.len() != DATABASES || result.len() != DATABASES {
         return Err("测量必须覆盖四个数据库".into());
@@ -214,7 +340,9 @@ fn expected(
             let value = json!({"format_version":1,"kind":"ryframe-native-s3-put-if-absent-intent","transport":"rust-s3-sigv4",
                 "scope_id":scope,"endpoint":s3["endpoint"],"region":s3["region"],"bucket":name,"key":key,
                 "source":file["path"],"expected":{"bytes":file["bytes"],"sha256":file["sha256"]},"metadata":metadata});
-            if result.insert((name.to_owned(), key), value).is_some() {
+            let id = (name.to_owned(), key);
+            order.push(id.clone());
+            if result.insert(id, value).is_some() {
                 return Err("目标对象重复".into());
             }
         }
@@ -223,7 +351,18 @@ fn expected(
     if result.len() != DATABASES + OBJECTS {
         return Err("测量对象必须恰好为 256 个".into());
     }
-    Ok(result)
+    Ok((result, order))
+}
+
+fn restrict_prefix<'a>(expected: &mut Expected, order: &'a [Key]) -> Result<&'a [Key]> {
+    if order.len() != DATABASES + OBJECTS || expected.len() != order.len() {
+        return Err("原写入清单不完整".into());
+    }
+    let (prefix, absent) = order.split_at(DATABASES + INTERRUPTED_COUNT);
+    for key in absent {
+        expected.remove(key).ok_or("原写入任务次序有重复")?;
+    }
+    Ok(prefix)
 }
 
 fn target_key(scope: &str, bucket: &Value, source: &str) -> Result<String> {
@@ -240,6 +379,7 @@ fn pair_all(
     work: &Path,
     names: &BTreeSet<String>,
     expected: &mut Expected,
+    prefix: Option<(&[Key], InterruptedBindings<'_>)>,
 ) -> Result<Vec<Value>> {
     let mut tokens = BTreeSet::new();
     let mut bindings = Vec::new();
@@ -276,6 +416,13 @@ fn pair_all(
                 "intent":{"path":paths::path_text(&intent.path,"SQL 写入意图")?,"bytes":intent.raw.len(),"sha256":intent.sha256()},
                 "returncode":0,"error_type":null,"status":"exited_zero","remote_write_may_have_occurred":true,
                 "automatic_retry_permitted":false,"output_policy":"status_only"})
+        } else if let Some((order, bindings)) = prefix
+            && order.last() == Some(&key)
+        {
+            require_bound(backend, &intent, bindings.reconciliation_intent)?;
+            require_bound(backend, &diagnostic, bindings.reconciliation_diagnostic)?;
+            json!({"format_version":1,"request_file":intent.path,"outcome":"needs_reconciliation",
+                "returncode":null,"error_type":"PostWriteBindingChanged","remote_write_may_have_occurred":true,"automatic_retry_permitted":false})
         } else {
             json!({"format_version":1,"request_file":intent.path,"outcome":"created_unverified",
                 "returncode":null,"error_type":null,"remote_write_may_have_occurred":true,"automatic_retry_permitted":false})
@@ -283,13 +430,35 @@ fn pair_all(
         if diagnostic.value != terminal {
             return Err("外部写入缺少同一意图的明确终态，禁止自动重放".into());
         }
-        bindings
-            .push(json!({"intent_sha256":intent.sha256(),"diagnostic_sha256":diagnostic.sha256()}));
+        let ordinal = match prefix {
+            Some((order, _)) => order
+                .iter()
+                .position(|current| current == &key)
+                .ok_or("写入位置越过原中断点")?,
+            None => bindings.len(),
+        };
+        bindings.push((
+            ordinal,
+            json!({"intent_sha256":intent.sha256(),"diagnostic_sha256":diagnostic.sha256()}),
+        ));
     }
     if !expected.is_empty() || names.len() != bindings.len() * 2 {
         return Err("写入配对未完整覆盖计划或存在孤立诊断".into());
     }
-    Ok(bindings)
+    bindings.sort_unstable_by_key(|(ordinal, _)| *ordinal);
+    Ok(bindings.into_iter().map(|(_, value)| value).collect())
+}
+
+fn require_bound(backend: &Path, file: &document::Document, descriptor: &Value) -> Result<()> {
+    let original = document::binding_shape(descriptor, "中断原件")?;
+    if original.path != file.path
+        || original.bytes != file.raw.len() as u64
+        || original.sha256 != file.sha256()
+        || !crate::local_test_path::same_local_test_file(backend, &original.path, &file.path)?
+    {
+        return Err("中断原件与本次工作目录中的证据不匹配".into());
+    }
+    Ok(())
 }
 
 fn parse_name(name: &str) -> Result<(&str, Option<&str>, uuid::Uuid)> {
@@ -320,6 +489,45 @@ fn parse_name(name: &str) -> Result<(&str, Option<&str>, uuid::Uuid)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measurement_intents_interrupted_requires_same_path_bytes_and_digest() -> Result<()> {
+        let backend = tempfile::tempdir_in(crate::workspace::root_dir())?;
+        let dir = backend.path().join(".local-tests/proofs");
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("intent.json");
+        let other = dir.join("other.json");
+        fs::write(&path, b"{}")?;
+        fs::write(&other, b"{}")?;
+        let file = document::read(&path, backend.path(), "测试意图")?;
+        let bound = document::binding(&file);
+        require_bound(backend.path(), &file, &bound)?;
+        for (field, wrong) in [
+            ("path", json!(other)),
+            ("bytes", json!(3)),
+            ("sha256", json!("0".repeat(64))),
+        ] {
+            let mut changed = bound.clone();
+            changed[field] = wrong;
+            assert!(require_bound(backend.path(), &file, &changed).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn measurement_intents_interrupted_keeps_only_the_exact_index_prefix() -> Result<()> {
+        let order: Vec<_> = (0..DATABASES)
+            .map(|i| (String::new(), format!("db-{i}")))
+            .chain((0..OBJECTS).map(|i| ("uploads".to_string(), format!("dst/{i}"))))
+            .collect();
+        let mut expected: Expected = order.iter().cloned().map(|k| (k, Value::Null)).collect();
+        let prefix = restrict_prefix(&mut expected, &order)?;
+        assert_eq!(expected.len(), 43);
+        assert_eq!(prefix.last(), Some(&("uploads".into(), "dst/38".into())));
+        assert!(prefix.iter().all(|item| expected.contains_key(item)));
+        assert!(!expected.contains_key(&("uploads".into(), "dst/39".into())));
+        Ok(())
+    }
 
     #[test]
     fn measurement_intents_require_exact_scope_and_filenames() -> Result<()> {
@@ -374,7 +582,7 @@ mod tests {
             format!("{sql}.diagnostic.json"),
         ]);
         let check = |files: &BTreeSet<String>| {
-            pair_all(backend.path(), &work, files, &mut expected.clone())
+            pair_all(backend.path(), &work, files, &mut expected.clone(), None)
         };
         fs::write(&exit, serde_json::to_vec(&success)?)?;
         fs::write(&put, serde_json::to_vec(&created)?)?;

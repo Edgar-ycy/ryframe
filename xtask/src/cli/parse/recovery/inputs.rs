@@ -43,6 +43,28 @@ pub(super) fn parse(args: &[String]) -> Result<RecoveryInputsCommand, CliError> 
     if matches!(operation.as_str(), "--help" | "-h") && values.is_empty() {
         return Ok(RecoveryInputsCommand::Help);
     }
+    if operation == "observe-interrupted-copy" {
+        if matches!(values, [help] if matches!(help.as_str(), "--help" | "-h")) {
+            return Ok(RecoveryInputsCommand::Help);
+        }
+        let [source, request, target, output, write] = values else {
+            return Err(CliError::new(
+                "观察中断复制需要 --request <文件> --output <新文件> --write",
+            ));
+        };
+        if source != "--request"
+            || target != "--output"
+            || write != "--write"
+            || !valid_value(request)
+            || !valid_value(output)
+        {
+            return Err(CliError::new("中断观察只接受请求和唯一新本地输出"));
+        }
+        return Ok(RecoveryInputsCommand::ObserveInterruptedCopy {
+            request: input(&mut Some(PathBuf::from(request)), "--request")?,
+            output: output_path(PathBuf::from(output))?,
+        });
+    }
     if !["reference", "product", "bindings", "measurement-bindings"].contains(&operation.as_str()) {
         return Err(CliError::new(format!(
             "未知 recovery inputs 子操作：{operation}"

@@ -40,6 +40,9 @@ mod expected_images;
 mod images;
 #[path = "restore/independent.rs"]
 mod independent;
+#[path = "restore/interrupted.rs"]
+mod interrupted;
+pub(in crate::recovery) use interrupted::observe_interrupted;
 #[path = "restore/inputs.rs"]
 mod inputs;
 #[path = "restore/object_images.rs"]
