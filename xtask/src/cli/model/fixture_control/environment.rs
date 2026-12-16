@@ -20,6 +20,7 @@ pub(crate) enum FixtureSecretCredential {
 pub(crate) enum FixtureEnvironmentCommand {
     Help,
     Plan(FixtureEnvironmentInputs),
+    PrepareSuccessor(SuccessorEnvironment),
     Prepare {
         inputs: FixtureEnvironmentInputs,
         output: PathBuf,
@@ -52,6 +53,7 @@ impl FixtureEnvironmentCommand {
         match self {
             Self::Help => "help",
             Self::Plan(_) => "plan",
+            Self::PrepareSuccessor(_) => "prepare-successor",
             Self::Prepare { .. } => "prepare",
             Self::Review { .. } => "review",
             Self::MeasurementSecrets { .. } => "measurement-secrets",
@@ -63,4 +65,13 @@ impl FixtureEnvironmentCommand {
     pub(crate) const fn writes(&self) -> bool {
         !matches!(self, Self::Help | Self::Plan(_))
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SuccessorEnvironment {
+    pub(crate) review: PathBuf,
+    pub(crate) execution_source: PathBuf,
+    pub(crate) maintenance_build: PathBuf,
+    pub(crate) secrets_dir: PathBuf,
+    pub(crate) output: PathBuf,
 }

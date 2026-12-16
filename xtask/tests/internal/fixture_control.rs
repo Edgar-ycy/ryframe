@@ -956,3 +956,51 @@ fn candidate_successor_requires_bound_inputs_write_and_real_origin_before_public
     assert!(!output.exists() && !root.exists());
     assert_eq!(fs::read(&failed).unwrap(), b"{}\n");
 }
+
+#[test]
+fn successor_configuration_requires_explicit_originals_and_refuses_unbound_input() {
+    let fixture = Fixture::new();
+    let output = fixture.path("successor-environment");
+    let args = words(&[
+        "--review",
+        &text(&fixture.input),
+        "--execution-source",
+        &text(&fixture.input_two),
+        "--maintenance-build",
+        &text(&fixture.input_two),
+        "--secrets-dir",
+        &text(&fixture.controlled_dir),
+        "--output",
+        &text(&output),
+        "--write",
+    ]);
+    let parse = |args| parse_control(command("environment", Some("prepare-successor"), args));
+    let parsed = parse(args.clone()).unwrap();
+    assert!(parsed.writes());
+    assert!(
+        matches!(&parsed,FixtureControlCommand::Environment(FixtureEnvironmentCommand::PrepareSuccessor(value))
+        if value.review==fixture.input && value.execution_source==fixture.input_two && value.maintenance_build==fixture.input_two && value.secrets_dir==fixture.controlled_dir && value.output==output)
+    );
+    assert!(FIXTURE_CONTROL_USAGE.contains("environment prepare-successor"));
+    for index in (0..args.len()).step_by(2) {
+        let mut missing = args.clone();
+        missing.drain(index..(index + 2).min(args.len()));
+        assert!(parse(missing).is_err(), "{}", args[index]);
+    }
+    for extra in [
+        vec!["--write"],
+        vec!["--side", "seed"],
+        vec!["--mysql-client", &text(&fixture.input)],
+        vec!["--review", &text(&fixture.input_two)],
+    ] {
+        let mut invalid = args.clone();
+        invalid.extend(words(&extra));
+        assert!(parse(invalid).is_err());
+    }
+    let mut reuse = args;
+    reuse[9] = text(&fixture.controlled_dir);
+    assert!(parse(reuse).is_err());
+    let command = RecoveryCommand::FixtureControl(Box::new(parsed));
+    assert!(super::recovery::run(&command, &root_dir()).is_err());
+    assert!(!output.exists());
+}

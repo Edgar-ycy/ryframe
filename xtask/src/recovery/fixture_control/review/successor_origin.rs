@@ -26,20 +26,21 @@ use crate::{
     },
 };
 
-pub(super) struct VerifiedOrigin {
-    pub(super) original: Value,
-    pub(super) measurement: Value,
-    pub(super) original_review: Value,
-    pub(super) measurement_review: Value,
-    pub(super) failed_output: Value,
-    pub(super) old_work: PathBuf,
+pub(in crate::recovery::fixture_control) struct VerifiedOrigin {
+    pub(in crate::recovery::fixture_control) original: Value,
+    pub(in crate::recovery::fixture_control) measurement: Value,
+    pub(in crate::recovery::fixture_control) original_review: Value,
+    pub(in crate::recovery::fixture_control) measurement_review: Value,
+    pub(in crate::recovery::fixture_control) failed_output: Value,
+    pub(in crate::recovery::fixture_control) old_work: PathBuf,
+    pub(in crate::recovery::fixture_control) relation: Value,
     originals: Inputs,
     directory: Inputs,
     members: BTreeSet<PathBuf>,
 }
 
 impl VerifiedOrigin {
-    pub(super) fn check(&self) -> Result<()> {
+    pub(in crate::recovery::fixture_control) fn check(&self) -> Result<()> {
         self.directory.check()?;
         check_finished_work(&self.old_work)?;
         if diagnostic_paths(&self.old_work)? != self.members {
@@ -49,7 +50,7 @@ impl VerifiedOrigin {
     }
 }
 
-pub(super) fn verify(
+pub(in crate::recovery::fixture_control) fn verify(
     backend: &Path,
     original_review: &Path,
     failed_output: &Path,
@@ -72,7 +73,7 @@ pub(super) fn verify(
     check_failure(&failed)?;
     let mut files = Vec::new();
     let candidate = &original.value["scopes"]["candidate"];
-    let expected = check_origin(backend, &original, &failed, &old_work, &mut files)?;
+    let (expected, relation) = check_origin(backend, &original, &failed, &old_work, &mut files)?;
     let members = diagnostic_paths(&old_work)?;
     check_intents(backend, candidate, &members, &expected, &mut files)?;
     files.extend([original.clone(), measurement.clone(), failed.clone()]);
@@ -86,6 +87,7 @@ pub(super) fn verify(
         failed_output: document::binding(&failed),
         original: original.value,
         measurement: measurement.value,
+        relation,
         old_work,
         originals,
         directory,
@@ -132,7 +134,7 @@ fn check_origin(
     failed: &Document,
     work: &Path,
     files: &mut Vec<Document>,
-) -> Result<Vec<ObjectKey>> {
+) -> Result<(Vec<ObjectKey>, Value)> {
     let failure = &failed.value;
     let target = bound(backend, &failure["target_plan"], "原目标计划")?;
     let running = bound(backend, &failure["record"], "原 Running")?;
@@ -186,6 +188,7 @@ fn check_origin(
         return Err("原 STOP、种子、正式备份或旧候选没有绑定同一份审阅".into());
     }
     let expected = ordered_object_keys(backend, &backup, plan, &original.value, files)?;
+    let original_relation = relation.value.clone();
     files.extend([
         target,
         running,
@@ -201,7 +204,7 @@ fn check_origin(
         arm_request,
         relation,
     ]);
-    Ok(expected)
+    Ok((expected, original_relation))
 }
 
 type ObjectKey = (String, String);

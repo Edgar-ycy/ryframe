@@ -39,6 +39,7 @@ pub(crate) const FIXTURE_CONTROL_USAGE: &str = concat!(
     "  retention historical-expired --runtime-dir <目录> --tenant tenant-xxxxxxxx --migration <正 i64> --plan-sha256 <SHA256> --write\n",
     "  retention export-backup --runtime-dir <目录> --tenant tenant-xxxxxxxx --migration <正 i64> --write\n",
     "  environment plan --review <文件> --execution-source <文件> --maintenance-build <文件> [--side seed|base|candidate]\n",
+    "  environment prepare-successor --review <后继审阅> --execution-source <原发布> --maintenance-build <原构建收据> --secrets-dir <原私有目录> --output <新同级目录> --write\n",
     "  environment prepare --review <文件> --execution-source <文件> --maintenance-build <文件> [--side seed|base|candidate] --output <新目录> [--secrets-dir <目录>] --write\n",
     "  environment review --review <文件> --output <新文件> --write\n",
     "  environment measurement-secrets --execution-source <文件> --mysql-client <独立客户端> --output <新目录> --write\n",

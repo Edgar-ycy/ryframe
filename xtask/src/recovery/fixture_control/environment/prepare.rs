@@ -17,6 +17,8 @@ use std::{
 mod files;
 #[path = "prepare/render.rs"]
 mod render;
+#[path = "prepare/successor.rs"]
+pub(in crate::recovery::fixture_control) mod successor;
 
 pub(in crate::recovery::fixture_control) fn run(
     root: &Path,
