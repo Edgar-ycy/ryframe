@@ -136,3 +136,108 @@ fn close_rejects_external_termination_without_inventing_normal_shutdown() {
             .any(|event| event == "tree-stop" || event == "cache-stop")
     );
 }
+
+struct FailedPublication {
+    inner: FakeRuntime,
+    output: PathBuf,
+    started: Option<(Value, Value)>,
+    lose_stop_ack: bool,
+}
+
+impl Runtime for FailedPublication {
+    fn now(&self) -> Duration {
+        self.inner.now()
+    }
+
+    fn pause(&mut self, delay: Duration) {
+        self.inner.pause(delay);
+    }
+
+    fn call(&mut self, operation: &str, args: Value) -> Result<Value> {
+        match operation {
+            "cache-start" => {
+                let runtime = self.inner.call(operation, args.clone())?;
+                self.started = Some((args, runtime.clone()));
+                Ok(runtime)
+            }
+            "observe" if self.output.join("restart.json").is_file() => {
+                Err(model::error("模拟发布前服务观察失败"))
+            }
+            "cache-stop" => {
+                let (start, runtime) = self.started.as_ref().unwrap();
+                let backend = &self.inner.fixture.backend;
+                primitive::validate(backend, operation, &args)?;
+                for key in ["context", "running", "private", "request"] {
+                    assert_eq!(args[key], start[key]);
+                }
+                assert_eq!(&args["runtime"], runtime);
+                assert_ne!(args["runtime"], self.inner.fixture.services["runtime"]);
+                assert_eq!(
+                    args["output"],
+                    json!(self.output.join("failed-start-cleanup"))
+                );
+                let context = &args["context"];
+                context::guarded(backend, context, Some(&args["running"]))?;
+                let stale = &context["sources"]["state_before"];
+                assert!(context::guarded(backend, context, Some(stale)).is_err());
+                let result = self.inner.call(operation, args)?;
+                if self.lose_stop_ack {
+                    return Err(model::error("模拟 Redis 停止回执失响"));
+                }
+                Ok(result)
+            }
+            _ => self.inner.call(operation, args),
+        }
+    }
+}
+
+#[test]
+fn restart_publication_failure_guards_new_generation_cleanup_and_never_replays_stop() {
+    for lose_stop_ack in [false, true] {
+        let mut inner = FakeRuntime::new();
+        inner.execute("close", None).unwrap();
+        inner.events.clear();
+        let fixture = &inner.fixture;
+        let backend = fixture.backend.clone();
+        let review = fixture.review.clone();
+        let bootstrap = fixture.bootstrap.clone();
+        let owner = inner.owner();
+        let mut runtime = FailedPublication {
+            output: fixture.run.join("lifecycle-0005"),
+            inner,
+            started: None,
+            lose_stop_ack,
+        };
+        let error = execute_with(
+            &mut runtime,
+            &backend,
+            "restart",
+            &review,
+            &bootstrap,
+            Some(&owner),
+            true,
+        )
+        .unwrap_err();
+        if lose_stop_ack {
+            assert_eq!(model::category(error.as_ref()), "RestartCleanupUnknown");
+        } else {
+            assert_eq!(
+                model::reason(error.as_ref()),
+                Some("模拟发布前服务观察失败")
+            );
+        }
+        let receipt = read(&runtime.output.join("failed-start-cleanup/stopped.json")).unwrap();
+        let generation = read(&runtime.output.join("restart.json")).unwrap();
+        assert_eq!(receipt["runtime"], generation["redis"]["runtime"]);
+        let inner = &mut runtime.inner;
+        assert!(!inner.new_running);
+        assert!(inner.event_position("cache-stop") < inner.event_position("tree-stop"));
+        let ledger = inner.fixture.state();
+        assert_eq!(ledger["attempts"][4]["status"], "failed");
+        assert!(inner.execute("restart", Some(inner.owner())).is_err());
+        assert_eq!(inner.fixture.state(), ledger);
+        for op in ["storage-start", "cache-start", "cache-stop", "tree-stop"] {
+            assert_eq!(inner.events.iter().filter(|event| *event == op).count(), 1);
+        }
+    }
+}

@@ -152,6 +152,7 @@ fn restart_generation(
             let cleanup = cleanup(
                 runtime,
                 context,
+                running,
                 &requests,
                 storage.as_ref(),
                 cache.as_ref(),
@@ -261,6 +262,7 @@ fn publish_generation(
 fn cleanup(
     runtime: &mut dyn Runtime,
     context: &Context,
+    running: &Value,
     requests: &Value,
     storage: Option<&Value>,
     cache: Option<&Value>,
@@ -273,7 +275,19 @@ fn cleanup(
     std::fs::create_dir(&directory)?;
     let mut failed = false;
     if let Some(cache) = cache {
-        failed |= runtime.call("cache-stop",json!({"request":requests["redis"],"private":context.value["private"],"runtime":cache,"output":directory})).is_err();
+        failed |= runtime
+            .call(
+                "cache-stop",
+                json!({
+                    "request": requests["redis"],
+                    "private": context.value["private"],
+                    "runtime": cache,
+                    "output": directory,
+                    "context": context.value,
+                    "running": running,
+                }),
+            )
+            .is_err();
     }
     if storage.is_some() {
         let stopped = (|| {
