@@ -2,6 +2,56 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn successor_claim_requires_the_original_review_scope_and_complete_shared_export() {
+    let result = json!({"path":"service/resumed/results/0001.json","sha256":"result"});
+    let export = json!({"result":result,"source_generation":{"sha256":"stop"}});
+    let target =
+        json!({"review":{"sha256":"review"},"target":{"scope_id":"fixture-candidate-v1p14r4next"}});
+    let relation =
+        json!({"review":target["review"],"target":target["target"],"source_export":export});
+    assert!(matches_relation(&target, &relation, &result, Some(&export)));
+    assert!(matches_relation(&target, &relation, &result, None));
+    for field in [
+        "/review/sha256",
+        "/target/scope_id",
+        "/source_export/result/path",
+        "/source_export/result/sha256",
+    ] {
+        let mut changed = relation.clone();
+        *changed.pointer_mut(field).unwrap() = json!("other");
+        assert!(!matches_relation(&target, &changed, &result, None));
+    }
+    let mut other = export.clone();
+    other["source_generation"]["sha256"] = json!("other");
+    assert!(!matches_relation(&target, &relation, &result, Some(&other)));
+    let mut previous = target;
+    previous["target"]["scope_id"] = json!("fixture-candidate-v1p14r4");
+    assert!(!is_r4next(&previous));
+}
+
+#[test]
+fn successor_scope_cannot_authorize_an_unsigned_request_before_locking() -> Result<()> {
+    let backend = crate::workspace::root_dir();
+    let local = backend.join(".local-tests");
+    fs::create_dir_all(&local)?;
+    let root = tempfile::tempdir_in(local)?;
+    let path = root.path().join("request.json");
+    let value = json!({"format_version":2,"kind":"devex-clone-fresh-target-successor",
+        "side":"candidate","target":{"scope_id":"fixture-candidate-v1p14r4next"}});
+    fs::write(&path, serde_json::to_vec(&value)?)?;
+    let expected = TargetRequest {
+        document: input::read(&path, &backend, "测试请求")?,
+        execution: root.path().to_owned(),
+        selected: Value::Null,
+        execution_binding: Value::Null,
+    };
+    let error = claim_kind(&backend, &expected, root.path(), &json!({})).unwrap_err();
+    assert!(error.to_string().contains("已签收的 r4next 原请求"));
+    assert!(!root.path().join("run.lock").try_exists()?);
+    Ok(())
+}
+
+#[test]
 fn only_direct_published_candidates_without_bridges_use_the_held_build() -> Result<()> {
     let target = json!({
         "side":"candidate","candidate_relationship":{"sha256":"relationship"},

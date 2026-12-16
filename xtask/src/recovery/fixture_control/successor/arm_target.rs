@@ -120,7 +120,15 @@ pub(super) fn observe_direct(
         if mode != direct::Mode::Functional {
             return Err("后继 ARM 不能用于独立测量".into());
         }
-        return successor::observe(backend, workspace, source, next, live);
+        return successor::observe(
+            backend,
+            workspace,
+            source,
+            next,
+            live,
+            #[cfg(windows)]
+            protected,
+        );
     }
     let (target, review) = observe_target(
         backend,
