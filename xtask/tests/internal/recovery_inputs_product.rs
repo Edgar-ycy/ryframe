@@ -41,9 +41,9 @@ fn measurement_bindings_need_exclusive_output_and_registration() {
         else {
             panic!("expected measurement-bindings")
         };
-        selected.continuation
+        selected
     };
-    assert_eq!(continuation(&args), None);
+    assert_eq!(continuation(&args).continuation, None);
     let sha = super::recovery_inputs_support::file_sha(&fixture.reference_plan);
     let pair = [
         "--continuation-result",
@@ -53,10 +53,15 @@ fn measurement_bindings_need_exclusive_output_and_registration() {
     ];
     let resumed = [args.as_slice(), &pair].concat();
     assert_eq!(
-        continuation(&resumed),
+        continuation(&resumed).continuation,
         Some((fixture.reference_plan.clone(), sha.clone()))
     );
+    let review = ["--review-expired-registration"];
+    assert!(!continuation(&resumed).review_expired_registration);
+    assert!(continuation(&[resumed.as_slice(), &review].concat()).review_expired_registration);
     for invalid in [
+        [args.as_slice(), &review].concat(),
+        [resumed.as_slice(), &review, &review].concat(),
         [&args[..args.len() - 1], &pair].concat(),
         [&args[..12], &pair].concat(),
         [resumed.as_slice(), &["--approval", reference]].concat(),

@@ -266,6 +266,8 @@ cargo xtask check recovery inputs measurement-bindings --reference-plan <referen
 cargo xtask check recovery inputs measurement-bindings --reference-plan <reference-plan> --target-plan <target-plan> --backup-receipt <backup-receipt> --runtime-registration <runtime-registration> --continuation-result <absolute-result-path> --continuation-sha256 <sha256> --output <measurement-bindings> --write
 ```
 
+如需先确认本次独立副本的产品登记状态，可在上述续传命令中追加 `--review-expired-registration`，为 `--output` 另选同目录的新文件。该模式仅在原 Windows 主机上核对已签收的续传归档、原运行登记和存储代次，独占核对两次登记库记录与数据库 UTC 时间。仅接受已严格超过 60 分钟的原 `running` 记录或已核实的超时 `failed` 记录。状态变化、时钟倒退或证据不符时停止。报告仅写入本地，不能授权数据库写入或用作测量来源。若记录仍为 `running`，须另行核定产品超时收口；若已为 `failed`，禁止重发。测量签发仍需去掉该选项，使用新输出并核验两次完整实像。
+
 独立测量复制在写入结果未确认时，由维护者使用原失败收据、运行登记和原控制器结束证据，登记受管事故观察请求。执行 `cargo xtask check recovery inputs observe-interrupted-copy --request <请求> --output <新文件> --write`。--write 仅发布新的本地观察。入口独占原恢复范围，复核四库、五桶内已写入的对象、待核对对象、Redis 和同一运行代次。观察首尾不一致即拒绝。原复制失败、产品登记和计时原样保留，任何复制接续或业务启动仍须另行满足各自的验收条件。
 
 独立测量的原复制中断后，若同一 Windows 夹具的 Redis 和 RustFS 已按批准的事故流程重启，可用 `cargo xtask check recovery fixture successor measurement-observe --run-dir <service-run> --plan <target-plan> --report <report> --state <state> --output <output> --write` 复核。此入口仅接受本次登记的原目标计划、已封口观察报告和重启后服务账本，按各自的 SHA-256 核对。API、Worker 和前端必须仍处于原登记的未启动状态。选择原报告同级的新结果文件，工具独占核查四库、五桶中已确认的 39 个对象和其余 217 个键的缺席，并核对 Redis 命名空间和哨兵。已有标记写入意图、归属不明或现场漂移时停止，保留证据并先对账。

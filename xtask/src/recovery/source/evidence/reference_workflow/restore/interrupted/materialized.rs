@@ -29,6 +29,7 @@ use std::{cell::Cell, path::Path, sync::Mutex};
 pub(super) struct Measurement<'a> {
     pub(super) archive: &'a Archive,
     pub(super) generation: &'a Generation,
+    pub(super) review_expired: bool,
 }
 
 /// 所有借用均来自独立核验的原计划和原件，不能由测量来源自行提供。
@@ -93,6 +94,22 @@ impl Measurement<'_> {
                 },
             };
             let verified = self.inspect(&source)?;
+            if self.review_expired {
+                stage.set("只读复核原登记行和超时边界");
+                let observe = || {
+                    crate::recovery::fixture_control::successor::review_timeout(
+                        backend,
+                        snapshot.plan(),
+                        &snapshot.record().value,
+                        check,
+                    )
+                };
+                let start = observe()?;
+                boundary()?;
+                review.assert_unchanged()?;
+                let end = observe()?;
+                return registration_review(start, end, self.archive, &source.original);
+            }
             let observation = Observation {
                 backend,
                 target,
@@ -375,6 +392,38 @@ fn prefix_summary(
         "object_39_diagnostic":images::unresolved_observation(count,false)?,
         "image_sha256":document::hash(actual)?,"generation_sha256":document::hash(generation)?}),
     )
+}
+
+fn registration_review(
+    start: (Value, Value),
+    end: (Value, Value),
+    archive: &Archive,
+    original: &resumed::Original<'_>,
+) -> Result<Value> {
+    let (record, begin) = start;
+    let (after, finish) = end;
+    if record != after
+        || domain::timestamp(&begin, "登记首钟")? > domain::timestamp(&finish, "登记末钟")?
+    {
+        return Err("登记审阅期间产品行变化或时钟倒退".into());
+    }
+    let bindings = original.bindings;
+    Ok(json!({
+        "format_version":1, "kind":"measurement-registration-review",
+        "continuation":document::binding(&archive.result),
+        "completion":document::binding(&archive.seal),
+        "generation_sha256":PINS.current_generation_sha256,
+        "runtime_registration":bindings["runtime_registration"],
+        "backup_receipt":bindings["backup_receipt"],
+        "target_plan":document::binding(original.target),
+        "running":document::binding(original.running),
+        "product_observed_at":[begin, finish],
+        "restore_id":record["plan"]["id"],"scope_id":record["plan"]["scope_id"],
+        "backup_id":record["plan"]["backup_id"],"plan_hash":record["plan_hash"],
+        "status":record["status"],"product_record_sha256":document::hash(&record)?,
+        "remote_writes":0,"write_authorized":false,"restore_qualified":false,
+        "measurement_issued":false
+    }))
 }
 
 fn product_proof(

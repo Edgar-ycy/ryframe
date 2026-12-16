@@ -27,11 +27,13 @@ pub(in crate::recovery) fn measure_interrupted(
     archive: &Archive,
     generation: &Generation,
     directory: &Path,
+    review_expired: bool,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<Value> {
     let measurement = Measurement {
         archive,
         generation,
+        review_expired,
     };
     check()?;
     let result: Result<Value> = (|| {
@@ -43,11 +45,36 @@ pub(in crate::recovery) fn measure_interrupted(
             Operation::Measure(&measurement),
         )?;
         original.check(false)?;
-        let copy = take_copy(report, &archive.report.value["observation"], directory)?;
+        let previous = &archive.report.value["observation"];
+        let copy = if review_expired {
+            take_review(report, previous)?
+        } else {
+            take_copy(report, previous, directory)?
+        };
         original.check(false)?;
         Ok(copy)
     })();
     combine(result, check())
+}
+
+fn take_review(mut report: Value, previous: &Value) -> Result<Value> {
+    let review = report
+        .as_object_mut()
+        .and_then(|body| body.remove("observed"))
+        .ok_or("缺少产品超时登记审阅")?;
+    report["observed"] = previous["observed"].clone();
+    if !previous["observed"].is_object()
+        || report != *previous
+        || review["kind"] != "measurement-registration-review"
+        || review["remote_writes"] != 0
+        || review["restore_qualified"] != false
+        || review["write_authorized"] != false
+        || review["measurement_issued"] != false
+        || !matches!(review["status"].as_str(), Some("running" | "failed"))
+    {
+        return Err("登记审阅必须保持同一原始绑定，不授予操作权限或测量资格".into());
+    }
+    Ok(review)
 }
 
 fn take_copy(mut report: Value, previous: &Value, directory: &Path) -> Result<Value> {
@@ -158,6 +185,7 @@ pub(in crate::recovery) fn with_materialized<T>(
         let measurement = Measurement {
             archive,
             generation,
+            review_expired: false,
         };
         let held = || {
             proof.check()?;

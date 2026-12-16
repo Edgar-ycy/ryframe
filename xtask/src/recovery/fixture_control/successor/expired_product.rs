@@ -91,6 +91,42 @@ pub(super) fn failed(rows: &[Value], source: &Value, running: &Value) -> Result<
     Ok((record.clone(), now.clone()))
 }
 
+#[cfg(any(windows, test))]
+pub(super) fn measurement_scope(plan: &Value, running: &Value) -> Result<()> {
+    const SCOPE: &str = "fixture-candidate-v1p16r4";
+    if plan["target"]["scope_id"] != SCOPE
+        || running["plan"]["scope_id"] != SCOPE
+        || running["plan"]["id"] != "r4-p16-restore-a2"
+        || running["status"] != "running"
+        || ["completed_at", "data_verified_at", "failure"]
+            .iter()
+            .any(|key| running.get(*key) != Some(&Value::Null))
+    {
+        return Err("测量超时核对仅接受原 P16 独立副本的 Running 开始记录".into());
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn review_timeout(
+    rows: &[Value],
+    source: &Value,
+    running: &Value,
+) -> Result<(Value, Value)> {
+    match rows {
+        [row] if row["status"] == "running" => {
+            let now = verify(rows, source, running)?;
+            let started = domain::timestamp(&running["started_at"], "原 Running 开始时间")?;
+            if domain::elapsed_nanos(started, sql_time(&now)?) <= 3_600_000_000_000 {
+                return Err("原登记库产品时钟尚未严格超过 60 分钟".into());
+            }
+            Ok((running.clone(), now))
+        }
+        [row] if row["status"] == "failed" => failed(rows, source, running),
+        _ => Err("测量副本要求唯一的 Running 或已核实超时的 Failed 登记".into()),
+    }
+}
+
 pub(in crate::recovery) fn verify_timeout(
     running: &Value,
     failed: &Value,
@@ -172,30 +208,93 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn product_clock_requires_one_complete_matching_registry_row() -> Result<()> {
+    fn sample(id: &str, scope: &str) -> (Value, Value, Value, Value) {
         let server = "a1234567-1234-1234-1234-123456789abc";
         let source = json!({"scope_id":"seed","databases":[{"kind":"combined","mode":"shared",
             "key":"shared-control","server_uuid":server,"database":"source_control"}]});
         let running = json!({
-            "plan":{"id":"restore-1","scope_id":"candidate","backup_id":"backup-1",
+            "plan":{"id":id,"scope_id":scope,"backup_id":"backup-1",
                 "fault_at":"2026-11-24T00:05:00Z","databases":[{"server_uuid":server,"database":"target_control"}]},
             "plan_hash":"a".repeat(64),"status":"running","started_at":"2026-11-24T08:30:00+08:00",
             "recovered_at":"2026-11-24T00:00:00Z","completed_at":null,"data_verified_at":null,"failure":null
         });
         let row = json!({"server_uuid":server,"database":"source_control","owner_scope":"seed",
             "marker":"ryframe-owner:v1:seed:control","product_now":"2026-11-24T01:30:00.000001Z",
-            "id":"restore-1","backup_id":"backup-1","scope_id":"candidate","status":"running",
+            "id":id,"backup_id":"backup-1","scope_id":scope,"status":"running",
             "started_at":"2026-11-24T00:30:00.000000Z","completed_at":null,
             "recovered_at":"2026-11-24T00:00:00.000000Z","payload":running});
-        let check = |rows: &[Value]| verify(rows, &source, &running);
-        assert_eq!(check(std::slice::from_ref(&row))?, row["product_now"]);
         let mut timeout = row.clone();
         timeout["status"] = json!("failed");
         timeout["completed_at"] = timeout["product_now"].clone();
         timeout["payload"]["completed_at"] = timeout["completed_at"].clone();
         timeout["payload"]["status"] = json!("failed");
         timeout["payload"]["failure"] = json!("参数校验失败: 恢复演练超过 60 分钟或时钟发生回退");
+        (source, running, row, timeout)
+    }
+
+    #[test]
+    fn measurement_requires_original_scope_and_unadvanced_record() -> Result<()> {
+        let scope = "fixture-candidate-v1p16r4";
+        let plan = json!({"target":{"scope_id":scope}});
+        let (_, running, _, _) = sample("r4-p16-restore-a2", scope);
+        measurement_scope(&plan, &running)?;
+        assert!(measurement_scope(&json!({"target":{"scope_id":"other"}}), &running).is_err());
+        for (field, value) in [
+            ("/plan/id", json!("other")),
+            ("/plan/scope_id", json!("other")),
+            ("/status", json!("failed")),
+            ("/failure", json!("other")),
+            ("/completed_at", json!("2026-11-24T01:30:00.000001Z")),
+            ("/data_verified_at", json!("2026-11-24T01:30:00.000001Z")),
+        ] {
+            let mut changed = running.clone();
+            *changed.pointer_mut(field).unwrap() = value;
+            assert!(measurement_scope(&plan, &changed).is_err(), "{field}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn measurement_accepts_only_expired_running_or_its_exact_timeout() -> Result<()> {
+        let (source, running, row, timeout) =
+            sample("r4-p16-restore-a2", "fixture-candidate-v1p16r4");
+        let review = |row: &Value| review_timeout(std::slice::from_ref(row), &source, &running);
+        for current in [&row, &timeout] {
+            let (actual, now) = review(current)?;
+            assert_eq!(actual, current["payload"]);
+            assert_eq!(now, current["product_now"]);
+            let mut foreign = current.clone();
+            foreign["id"] = json!("other");
+            assert!(review(&foreign).is_err());
+        }
+        for clock in [
+            "2026-11-24T00:29:59.999999Z",
+            "2026-11-24T01:29:59.999999Z",
+            "2026-11-24T01:30:00.000000Z",
+        ] {
+            let mut early = row.clone();
+            early["product_now"] = json!(clock);
+            assert!(review(&early).is_err(), "{clock}");
+        }
+        for status in ["data_verified", "succeeded", "unknown"] {
+            let mut changed = row.clone();
+            changed["status"] = json!(status);
+            changed["payload"]["status"] = json!(status);
+            assert!(review(&changed).is_err());
+        }
+        let mut other = timeout.clone();
+        other["payload"]["failure"] = json!("其他失败");
+        assert!(review(&other).is_err());
+        assert!(review_timeout(&[], &source, &running).is_err());
+        assert!(review_timeout(&[row, timeout], &source, &running).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn product_clock_requires_one_complete_matching_registry_row() -> Result<()> {
+        let (source, running, row, timeout) = sample("restore-1", "candidate");
+        let check = |rows: &[Value]| verify(rows, &source, &running);
+        assert_eq!(check(std::slice::from_ref(&row))?, row["product_now"]);
         let measured = |row: &Value| failed(std::slice::from_ref(row), &source, &running);
         assert_eq!(measured(&timeout)?.0, timeout["payload"]);
         assert!(check(std::slice::from_ref(&timeout)).is_err());

@@ -85,7 +85,17 @@ pub(in crate::recovery::inputs::measurement) fn run(
     }
     let value = with_archive(backend, result, sha, |archive, generation, check| {
         selected(backend, options, archive)?;
-        let copy = measure_interrupted(backend, archive, generation, directory, check)?;
+        let copy = measure_interrupted(
+            backend,
+            archive,
+            generation,
+            directory,
+            options.review_expired_registration,
+            check,
+        )?;
+        if options.review_expired_registration {
+            return Ok(copy);
+        }
         let window = Window::direct()?;
         let value = rebuild(backend, archive, generation, output, |_, _, projected| {
             if projected["copy"] != copy {
@@ -95,6 +105,18 @@ pub(in crate::recovery::inputs::measurement) fn run(
         });
         window.finish(value)
     })?;
+    if options.review_expired_registration {
+        // 仅在全部锁释放、原件终检均成功后写本地报告。审阅不产生测量签收。
+        publish_new(output, &value, "登记审阅")?;
+        println!(
+            "{}",
+            serde_json::to_string(&json!({
+                "status":"measurement_registration_reviewed","registration_status":value["status"],
+                "remote_writes":0,"write_authorized":false,"measurement_issued":false
+            }))?
+        );
+        return Ok(());
+    }
     // 原运行锁已退出。重新打开一组只读原件，在同一读取窗口守护发布前后。
     let window = Window::direct()?;
     let verified = with_archive(backend, result, sha, |archive, generation, check| {

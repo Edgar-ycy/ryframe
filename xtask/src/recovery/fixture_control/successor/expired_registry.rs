@@ -40,6 +40,24 @@ pub(in crate::recovery) fn observe_failed(
     query(backend, plan, running, check, expired_product::failed)
 }
 
+/// 仅限已绑定原开始记录的 P16 副本。一次观察不能授权推进产品状态。
+#[cfg(windows)]
+pub(in crate::recovery) fn review_timeout(
+    backend: &Path,
+    plan: &Value,
+    running: &Value,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<(Value, Value)> {
+    expired_product::measurement_scope(plan, running)?;
+    query(
+        backend,
+        plan,
+        running,
+        check,
+        expired_product::review_timeout,
+    )
+}
+
 fn query<T>(
     backend: &Path,
     plan: &Value,

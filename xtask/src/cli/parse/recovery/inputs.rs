@@ -27,6 +27,7 @@ struct Options {
     record: Option<PathBuf>,
     runtime_registration: Option<PathBuf>,
     continuation_result: Option<PathBuf>,
+    review_expired_registration: bool,
     continuation_sha256: Option<String>,
     output: Option<PathBuf>,
     write: bool,
@@ -152,6 +153,7 @@ fn parse_options(args: &[String]) -> Result<Options, CliError> {
         if let Some(flag) = match name {
             "--write" => Some(&mut options.write),
             "--independent-b1" => Some(&mut options.independent_b1),
+            "--review-expired-registration" => Some(&mut options.review_expired_registration),
             "--candidate-backup" => Some(&mut options.candidate_backup),
             _ => None,
         } {
@@ -337,8 +339,12 @@ fn build_measurement(mut options: Options) -> Result<RecoveryInputsCommand, CliE
             ));
         }
     };
+    if options.review_expired_registration && continuation.is_none() {
+        return Err(CliError::new("登记审阅仅适用于完整续传结果与精确摘要"));
+    }
     let selected = crate::cli::MeasurementInputOptions {
         continuation,
+        review_expired_registration: std::mem::take(&mut options.review_expired_registration),
         reference_plan: input(&mut options.reference_plan, "--reference-plan")?,
         target_plan: input(&mut options.target_plan, "--target-plan")?,
         backup_receipt: input(&mut options.backup_receipt, "--backup-receipt")?,
@@ -414,6 +420,10 @@ fn ensure_empty(options: &Options, operation: &str) -> Result<(), CliError> {
         ("--output", options.output.is_some()),
         ("--write", options.write),
         ("--independent-b1", options.independent_b1),
+        (
+            "--review-expired-registration",
+            options.review_expired_registration,
+        ),
         ("--candidate-backup", options.candidate_backup),
         (
             "--candidate-relationship",

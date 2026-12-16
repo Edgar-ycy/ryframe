@@ -92,3 +92,5 @@ pub(super) fn publish_relationship(
 }
 pub(in crate::recovery) use expired_product::verify_timeout;
 pub(in crate::recovery) use expired_registry::observe_failed;
+#[cfg(windows)]
+pub(in crate::recovery) use expired_registry::review_timeout;

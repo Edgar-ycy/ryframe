@@ -24,6 +24,39 @@ fn reports() -> (Value, Value) {
 }
 
 #[test]
+fn registration_review_cannot_issue_measurement_or_authorize_writes() -> Result<()> {
+    let (previous, mut current) = reports();
+    assert!(take_review(current.clone(), &previous).is_err());
+    current["observed"] = json!({
+        "kind":"measurement-registration-review","status":"running",
+        "write_authorized":false,"restore_qualified":false,"measurement_issued":false,
+        "remote_writes":0,
+    });
+    for status in ["running", "failed"] {
+        current["observed"]["status"] = json!(status);
+        assert_eq!(
+            take_review(current.clone(), &previous)?,
+            current["observed"]
+        );
+        assert!(take_copy(current.clone(), &previous, directory()).is_err());
+    }
+    for (name, invalid) in [
+        ("status", json!("data_verified")),
+        ("remote_writes", json!(1)),
+        ("measurement_issued", json!(true)),
+        ("write_authorized", json!(true)),
+        ("restore_qualified", json!(true)),
+    ] {
+        let mut changed = current.clone();
+        changed["observed"][name] = invalid;
+        assert!(take_review(changed, &previous).is_err(), "{name}");
+    }
+    current["bindings"]["runtime_registration"]["sha256"] = json!("a".repeat(64));
+    assert!(take_review(current, &previous).is_err());
+    Ok(())
+}
+
+#[test]
 fn certify_returns_only_the_new_projection_and_preserves_every_historical_binding() -> Result<()> {
     let (previous, current) = reports();
     let copy = take_copy(current.clone(), &previous, directory())?;

@@ -111,6 +111,7 @@ pub(crate) struct MeasurementInputOptions {
     pub(crate) backup_receipt: PathBuf,
     pub(crate) runtime_registration: PathBuf,
     pub(crate) continuation: Option<(PathBuf, String)>,
+    pub(crate) review_expired_registration: bool,
     pub(crate) output: PathBuf,
 }
 
