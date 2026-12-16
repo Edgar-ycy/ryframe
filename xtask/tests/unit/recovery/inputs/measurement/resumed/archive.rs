@@ -1,5 +1,70 @@
 use super::*;
 
+#[test]
+fn archive_checkpoints_match_originals_and_reject_member_or_link_drift() -> Result<()> {
+    use crate::recovery::clone::native::target_verify::guard::BackupInputs;
+    use std::time::Instant;
+
+    let temporary = tempfile::tempdir()?;
+    let backend = temporary.path();
+    let root = backend.join(".local-tests").join("continuation");
+    let child = root.join("nested");
+    fs::create_dir_all(&child)?;
+    // 对照实际 217 组四文件及一份登记，另以子目录覆盖证据树形状。
+    for index in 0..869 {
+        fs::write(child.join(format!("{index}.json")), b"{}")?;
+    }
+    let file = child.join("0.json");
+    let archive = Tree::open(backend, root.clone())?;
+    let original = BackupInputs::open(
+        &root,
+        [child.clone()],
+        tree::files(&root, &archive.inventory)?,
+    )?;
+    let full = || {
+        original.checkpoint()?;
+        tree::check_members(&root, &archive.inventory)
+    };
+    let start = Instant::now();
+    for _ in 0..3 {
+        full()?;
+    }
+    let before = start.elapsed();
+    let start = Instant::now();
+    for _ in 0..3 {
+        archive.checkpoint()?;
+    }
+    let after = start.elapsed();
+    eprintln!("续传归档 869 文件三个检查点，原路径 {before:?}，持有原件 {after:?}");
+    assert_eq!(tree::snapshot(backend, &root, false)?, archive.inventory);
+    archive.finish(backend)?;
+    drop(original);
+    assert!(fs::write(&file, b"[]").is_err());
+    assert!(fs::rename(&child, root.join("other")).is_err());
+    let extra = child.join("extra");
+    fs::write(&extra, b"new")?;
+    assert!(tree::check_members(&root, &archive.inventory).is_err());
+    assert!(archive.checkpoint().is_err());
+    assert!(archive.finish(backend).is_err());
+    fs::remove_file(extra)?;
+    let link = backend.join("alias");
+    if fs::hard_link(&file, &link).is_ok() {
+        assert!(archive.checkpoint().is_err());
+        assert!(archive.finish(backend).is_err());
+    }
+    let archive_snapshot = archive.inventory.clone();
+    drop(archive);
+    if !link.exists() {
+        fs::hard_link(&file, &link)?;
+    }
+    assert!(Tree::open(backend, root.clone()).is_err());
+    fs::remove_file(link)?;
+    fs::write(file, b"[]")?;
+    let next = Tree::open(backend, root)?;
+    assert_ne!(next.inventory, archive_snapshot);
+    next.finish(backend)
+}
+
 fn doc(name: &str, value: Value) -> Document {
     let path = PathBuf::from(if cfg!(windows) {
         r"C:\offline"

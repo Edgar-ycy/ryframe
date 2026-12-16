@@ -47,6 +47,22 @@ impl HeldSourceTree {
         Ok(source)
     }
 
+    /// 归档的首尾边界重新逐路径打开全部原件，不接受跳过项、未持有文件或额外硬链接。
+    pub(in crate::recovery) fn check_archive_paths(&self) -> Result<()> {
+        let mut pending = vec![&self.root];
+        while let Some(directory) = pending.pop() {
+            directory.entry.check_identity()?;
+            for (_, member) in directory.members.values() {
+                match member {
+                    Member::HeldFile(file) if file.identity.links == 1 => file.check_identity()?,
+                    Member::Directory(child) => pending.push(child),
+                    _ => return Err("归档目录存在未保护成员或额外硬链接".into()),
+                }
+            }
+        }
+        self.checkpoint()
+    }
+
     pub(in crate::recovery) fn checkpoint(&self) -> Result<()> {
         self.root.entry.check_identity()?;
         self.root.check()?;

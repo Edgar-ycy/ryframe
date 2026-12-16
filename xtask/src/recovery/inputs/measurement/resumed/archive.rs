@@ -9,7 +9,7 @@ use crate::recovery::{
     clone::native::{
         resources::common,
         target_verify::{
-            guard::{BackupInputs, Inputs},
+            guard::{HeldSourceTree, Inputs},
             tree,
         },
     },
@@ -295,18 +295,15 @@ fn check_publication(
 struct Tree {
     root: PathBuf,
     inventory: Value,
-    held: BackupInputs,
+    held: HeldSourceTree,
 }
 
 impl Tree {
     fn open(backend: &Path, root: PathBuf) -> Result<Self> {
         let inventory = tree::snapshot(backend, &root, false)?;
-        let directories = document::array(&inventory, "归档成员")?
-            .iter()
-            .filter(|row| row["type"] == "directory")
-            .map(|row| Ok(root.join(document::text(&row["path"], "归档子目录")?)))
-            .collect::<Result<Vec<_>>>()?;
-        let held = BackupInputs::open(&root, directories, tree::files(&root, &inventory)?)?;
+        let held = HeldSourceTree::open(&root, tree::files(&root, &inventory)?, &[])?;
+        held.check_archive_paths()?;
+        tree::check_members(&root, &inventory)?;
         let tree = Self {
             root,
             inventory,
@@ -317,16 +314,16 @@ impl Tree {
     }
 
     fn checkpoint(&self) -> Result<()> {
-        self.held.checkpoint()?;
-        tree::check_members(&self.root, &self.inventory)
+        // 目录原路径、每个名字、类型和大小逐次枚举，文件身份及链接数通过禁止写删的同一句柄核对。
+        self.held.checkpoint()
     }
 
     fn finish(&self, backend: &Path) -> Result<()> {
-        self.held.check_identities()?;
+        self.held.check_archive_paths()?;
         if tree::snapshot(backend, &self.root, false)? != self.inventory {
             return Err("续传归档成员、文件类型、字节数或摘要变化".into());
         }
-        self.held.check_identities()
+        self.held.check_archive_paths()
     }
 
     fn images(&self, backend: &Path, data: &Value, review: &Value) -> Result<(Document, Document)> {
