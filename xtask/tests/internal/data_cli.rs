@@ -437,6 +437,7 @@ fn parses_restore_begin_and_verify_into_typed_requests() {
                 output: running.into(),
                 copy: None,
                 preimage_retry: None,
+                timings: false,
             }
         ))))
     );
@@ -1003,4 +1004,95 @@ fn rejects_reset_writes_before_starting_the_private_binary() {
 #[test]
 fn unknown_data_operation_does_not_dispatch_a_binary() {
     rejects(&["data", "file"]);
+}
+
+#[test]
+fn restore_begin_timings_preserve_failure_output_and_require_write() {
+    let fixture = DataFixture::new();
+    let args = [
+        "data",
+        "restore",
+        "begin",
+        "--plan",
+        &fixture.path("plan.json"),
+        "--backup-root",
+        &fixture.path("backup"),
+        "--target-plan",
+        &fixture.path("target.json"),
+        "--runtime-registration",
+        &fixture.path("runtime.json"),
+        "--maintenance-root",
+        &fixture.path("config"),
+        "--maintenance-build",
+        &fixture.path("build.json"),
+        "--output",
+        &fixture.path("uncreated-work/running.json"),
+        "--write",
+    ];
+    let mut timed = args.to_vec();
+    timed.insert(3, "--timings");
+    let Command::Data(DataCommand::Restore(RestoreCommand::Begin(mut begin))) = command(&timed)
+    else {
+        panic!("应解析为开始登记")
+    };
+    assert!(begin.timings);
+    begin.timings = false;
+    assert_eq!(
+        command(&args),
+        Command::Data(DataCommand::Restore(RestoreCommand::Begin(begin)))
+    );
+    rejects(&timed[..timed.len() - 1]);
+    for extra in ["--timings", "1"] {
+        let mut invalid = timed.clone();
+        invalid.push(extra);
+        rejects(&invalid);
+    }
+    let verify = [
+        "data",
+        "restore",
+        "verify-data",
+        "--id",
+        RESTORE_ID,
+        "--backup-root",
+        &fixture.path("backup"),
+        "--output",
+        &fixture.path("output/verified.json"),
+        "--restore-config-dir",
+        &fixture.path("config"),
+        "--write",
+    ];
+    command(&verify);
+    let mut invalid = verify.to_vec();
+    invalid.push("--timings");
+    rejects(&invalid);
+
+    // 空登记在读取阶段即被拒绝，不能进入维护调用、业务写入或锁定工作目录。
+    let invoke = |argv: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(argv)
+            .env_remove("GITHUB_OUTPUT")
+            .output()
+            .unwrap()
+    };
+    let plain = invoke(&args);
+    let diagnostic = invoke(&timed);
+    assert!(!plain.status.success());
+    assert_eq!(diagnostic.status.code(), plain.status.code());
+    assert!(plain.stdout.is_empty());
+    assert_eq!(diagnostic.stdout, plain.stdout);
+    assert!(!plain.stderr.is_empty());
+    let (line, rest) = diagnostic.stderr.split_at(
+        diagnostic
+            .stderr
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .unwrap()
+            + 1,
+    );
+    let report: serde_json::Value = serde_json::from_slice(line).unwrap();
+    assert_eq!(report["kind"], "ryframe_recovery_timing");
+    assert_eq!(report["phases"]["initialization"]["calls"], 1);
+    assert_eq!(rest, plain.stderr.as_slice());
+    assert!(!String::from_utf8_lossy(&plain.stderr).contains("ryframe_recovery_timing"));
+    assert!(!fixture.root.join("uncreated-work").exists());
 }

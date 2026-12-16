@@ -8,8 +8,8 @@ use crate::recovery::clone::native::export::frozen::HeldPayloads;
 use super::super::super::local::OwnedWork;
 use super::super::inputs::{self, BoundBackup, RegisteredSelection};
 use super::{
-    Begin, BeginInputs, Maintenance, Result, Scope, Storage, combine, common, document, finish,
-    output_file, path, receipt,
+    Begin, BeginInputs, Maintenance, Result, Scope, Storage, Timing, combine, common, document,
+    finish, measure, output_file, path, receipt,
 };
 use crate::{
     cli::RestoreBeginOptions,
@@ -54,19 +54,23 @@ pub(super) fn run(
         prior.locked(&options.output)?;
         let window = Window::direct()?;
         let owner = |selected: &Path, reference: &Value| claim.check(selected, reference);
-        let snapshot = window.finish(Snapshot::from_plan(
-            backend,
-            request,
-            selection,
-            Some(&owner),
-            #[cfg(windows)]
-            None,
-        ))?;
+        let snapshot = measure(Timing::Initialization, || {
+            window.finish(Snapshot::from_plan(
+                backend,
+                request,
+                selection,
+                Some(&owner),
+                #[cfg(windows)]
+                None,
+            ))
+        })?;
         prior.matches(&receipt::bindings(&snapshot.inputs()))?;
         retry = Some((prior, claim));
         snapshot
     } else {
-        Snapshot::read(backend, request, selection)?
+        measure(Timing::Initialization, || {
+            Snapshot::read(backend, request, selection)
+        })?
     };
     let inputs = snapshot.inputs();
     let work = path(&inputs.plan["work_dir"])?;
