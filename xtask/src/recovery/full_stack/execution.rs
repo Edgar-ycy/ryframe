@@ -66,7 +66,7 @@ impl<'a> Native<'a> {
     }
 
     fn control(&self, role: Role, action: &str) -> Result<Value> {
-        let cleanup = matches!(action, "stop" | "stop-strict");
+        let cleanup = matches!(action, "stop" | "stop-strict" | "collect-stop");
         let cancel = (!cleanup).then_some(self.cancel.as_ref());
         if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
             return Err("全栈控制已取消；保留现场，未启动角色控制器".into());
@@ -94,6 +94,8 @@ impl<'a> Native<'a> {
             true,
             if role == Role::Api {
                 CaptureOutput::ApiControl
+            } else if action == "collect-stop" {
+                CaptureOutput::WorkerCollect
             } else {
                 CaptureOutput::Separate
             },
@@ -218,7 +220,7 @@ impl Port for Native<'_> {
                 Err(_) => Ok(json!({"state":"configuration-unavailable"})),
             },
             "worker-start" => self.control(Role::Worker, "start"),
-            "worker-stop" => self.control(Role::Worker, "stop"),
+            "worker-stop" => self.control(Role::Worker, "collect-stop"),
             _ => Err("未知全栈控制操作".into()),
         }
     }
@@ -412,6 +414,7 @@ enum CaptureOutput {
     Separate,
     Merged,
     ApiControl,
+    WorkerCollect,
 }
 
 fn capture_prebound(
@@ -481,6 +484,15 @@ fn capture_prebound(
             && let Some(diagnostic) = worker::api_control_diagnostic(&bytes)
         {
             return Err(format!("{error}{reason}；{diagnostic}").into());
+        }
+        if output_mode == CaptureOutput::WorkerCollect
+            && failed_exit
+            && !overflow.load(Ordering::Acquire)
+            && let Some(phase) = worker::StopPhase::read(&bytes)
+        {
+            return Err(
+                worker::CollectFailure::new(phase, format!("{error}{reason}").into()).into(),
+            );
         }
         return Err(format!("{error}{reason}").into());
     }

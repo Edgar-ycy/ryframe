@@ -1,6 +1,6 @@
 //! 唯一 Worker 控制状态机：持锁复核来源，未知结果只登记和显式核对。
 use super::{
-    launch,
+    CollectFailure, StopPhase, launch,
     operation::{self, Operation},
     process,
     role::Role,
@@ -139,7 +139,8 @@ fn control_verified(
     if role == Role::Frontend {
         return Err("前端有限命令不能使用长期服务控制入口".into());
     }
-    let (action, ci_api) = super::ci_api_action(role, action)?;
+    let collect = role == Role::Worker && binding.is_none() && action == "collect-stop";
+    let (action, ci_api) = super::ci_api_action(role, if collect { "stop" } else { action })?;
     if !timeout.is_finite() || !(0.0..=180.0).contains(&timeout) || timeout == 0.0 {
         return Err(super::Rejection(format!("{}操作或超时无效", role.label())).into());
     }
@@ -154,9 +155,10 @@ fn control_verified(
         if let Some(binding) = binding {
             binding.environment.check()?;
         }
+        let mut phase = StopPhase::Guard;
         let result = once(
             role,
-            (action, ci_api),
+            (action, ci_api, &mut phase),
             &backend,
             &directory,
             timeout,
@@ -170,13 +172,19 @@ fn control_verified(
             Err(error) if error.is::<Pending>() && Instant::now() < deadline => {
                 thread::sleep(Duration::from_millis(50))
             }
+            Err(error) if collect => return Err(CollectFailure::new(phase, error).into()),
             result => return result,
         }
     }
 }
 
-fn inputs(role: Role, policy: (&str, bool), root: &Path, dir: &Path) -> Result<(Value, String)> {
-    let (action, ci_api) = policy;
+fn inputs(
+    role: Role,
+    (action, ci_api, phase): (&str, bool, &mut StopPhase),
+    root: &Path,
+    dir: &Path,
+) -> Result<(Value, String)> {
+    *phase = StopPhase::Runtime;
     if ci_api && super::ci_api_evidence(dir)? != (action == "stop") {
         return Err("API 启动目录已有进程证据，或停止缺少完整进程树；保留现场".into());
     }
@@ -205,6 +213,7 @@ fn inputs(role: Role, policy: (&str, bool), root: &Path, dir: &Path) -> Result<(
             ))
             .into());
         }
+        *phase = StopPhase::Reconcile;
         let empty = fs::read_dir(dir.join(role.lock()))?.next().is_none();
         if empty {
             if action != "reconcile" {
@@ -238,7 +247,7 @@ fn inputs(role: Role, policy: (&str, bool), root: &Path, dir: &Path) -> Result<(
 }
 fn once(
     role: Role,
-    (action, ci_api): (&str, bool),
+    (action, ci_api, phase): (&str, bool, &mut StopPhase),
     backend: &Path,
     directory: &Path,
     timeout: f64,
@@ -252,7 +261,8 @@ fn once(
     if binding.is_some() || ci_api {
         bound::require_no_pending(role, directory)?;
     }
-    let (runtime, source) = inputs(role, (action, ci_api), backend, directory)?;
+    let (runtime, source) = inputs(role, (action, ci_api, phase), backend, directory)?;
+    *phase = StopPhase::Claim;
     if action == "start" {
         super::check_result_deadline(role, deadline)?;
     }
@@ -280,7 +290,7 @@ fn once(
         guard.check()?;
     }
     if action != "start" {
-        let result = match simple(&op, &runtime, action) {
+        let result = match simple(&op, &runtime, action, phase) {
             Ok(result) => result,
             Err(_) => {
                 let result = op.result(
@@ -302,6 +312,7 @@ fn once(
         };
         op.publish("result.json", &result, false)?;
         guard.check()?;
+        *phase = StopPhase::Archive;
         let result = op.archive()?;
         if let Some(stop) = stop {
             let stopped_tree =
@@ -324,7 +335,7 @@ pub(super) fn reserved_start(
     reservation.verify()?;
     let (runtime, source) = inputs(
         reservation.role,
-        ("start", false),
+        ("start", false, &mut StopPhase::Guard),
         &reservation.backend,
         &reservation.directory,
     )?;
@@ -423,15 +434,18 @@ pub(super) fn authorize(op: &Operation, monitor: &Value) -> Result<()> {
         thread::sleep(Duration::from_millis(20));
     }
 }
-fn simple(op: &Operation, runtime: &Value, action: &str) -> Result<Value> {
+fn simple(op: &Operation, runtime: &Value, action: &str, phase: &mut StopPhase) -> Result<Value> {
+    *phase = StopPhase::Registration;
     let role = op.role;
     let directory = op.directory();
     let mut identity = process::registered(role, directory, runtime)?;
     let mut reconciled = false;
     if matches!(action, "stop" | "crash") {
+        *phase = StopPhase::TreeBinding;
         if let Some(tree) = tree::read(directory, runtime, role, identity.is_some())? {
-            tree::stop(&tree, action == "crash")?;
+            tree::stop_with_phase(&tree, action == "crash", phase)?;
         }
+        *phase = StopPhase::PortFree;
         free(role, runtime, 5.0)?;
         identity = None;
     } else if let Some(identity) = &identity {
@@ -448,6 +462,7 @@ fn simple(op: &Operation, runtime: &Value, action: &str) -> Result<Value> {
         }
         free(role, runtime, 0.0)?;
     }
+    *phase = StopPhase::Result;
     op.result(
         if identity.is_some() {
             "running"
@@ -536,7 +551,7 @@ fn reconcile(
             )?
         }
     } else {
-        let mut result = simple(&op, runtime, action)?;
+        let mut result = simple(&op, runtime, action, &mut StopPhase::Reconcile)?;
         result["reconciled"] = json!(true);
         result
     };

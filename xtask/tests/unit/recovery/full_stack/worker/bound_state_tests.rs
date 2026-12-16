@@ -48,7 +48,7 @@ fn strict_ci_api_controls_preserve_pending_lock_before_loading_runtime() -> Resu
     for action in ["start", "stop"] {
         let error = super::once(
             role,
-            (action, true),
+            (action, true, &mut super::StopPhase::Guard),
             &directory,
             &directory,
             5.0,
@@ -60,6 +60,49 @@ fn strict_ci_api_controls_preserve_pending_lock_before_loading_runtime() -> Resu
         assert_eq!(fs::read(&evidence)?, b"pending bytes");
         assert!(!directory.join(role.archive()).exists());
     }
+    Ok(())
+}
+
+#[test]
+fn worker_collect_stop_classifies_guard_and_runtime_without_claiming_or_replaying() -> Result<()> {
+    use super::{CollectFailure, StopPhase};
+    use std::time::{Duration, Instant};
+
+    let local = crate::workspace::root_dir().join(".local-tests");
+    fs::create_dir_all(&local)?;
+    let temporary = tempfile::tempdir_in(local)?;
+    let directory = operation::canonical(temporary.path())?;
+    let run = |role, action| {
+        super::control_verified(
+            role,
+            action,
+            &directory,
+            &directory,
+            5.0,
+            Instant::now(),
+            None,
+        )
+        .unwrap_err()
+    };
+    let guard = super::guard(Role::Worker, &directory, Duration::ZERO)?;
+    let error = run(Role::Worker, "collect-stop");
+    assert_eq!(
+        error.downcast_ref::<CollectFailure>().unwrap().phase,
+        StopPhase::Guard
+    );
+    drop(guard);
+
+    fs::write(directory.join("runtime.json"), "private-password")?;
+    let error = run(Role::Worker, "collect-stop");
+    assert_eq!(
+        error.downcast_ref::<CollectFailure>().unwrap().phase,
+        StopPhase::Runtime
+    );
+    assert!(!error.to_string().contains("private-password"));
+    assert!(!run(Role::Worker, "stop").is::<CollectFailure>());
+    assert!(!run(Role::Api, "collect-stop").is::<CollectFailure>());
+    assert!(!directory.join(Role::Worker.lock()).exists());
+    assert!(!directory.join(Role::Worker.archive()).exists());
     Ok(())
 }
 

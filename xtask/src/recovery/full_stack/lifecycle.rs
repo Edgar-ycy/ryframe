@@ -56,9 +56,15 @@ pub(super) fn start(context: &Context, port: &mut impl Port) -> Result<()> {
 pub(super) fn collect(context: &Context, port: &mut impl Port) -> Result<()> {
     fs::create_dir_all(&context.output)?;
     let mut failures = Vec::new();
+    let worker_diagnostic;
     if context.output.join("runtime.json").is_file() {
-        if port.leaf("worker-stop").is_err() {
-            failures.push("Worker 回收未确认");
+        if let Err(error) = port.leaf("worker-stop") {
+            if let Some(failure) = error.downcast_ref::<super::worker::CollectFailure>() {
+                worker_diagnostic = failure.to_string();
+                failures.push(worker_diagnostic.as_str());
+            } else {
+                failures.push("Worker 回收未确认");
+            }
         }
     } else if ["worker.json", "worker-control.lock"]
         .iter()

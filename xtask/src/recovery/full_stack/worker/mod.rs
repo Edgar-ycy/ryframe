@@ -156,6 +156,72 @@ fn ci_api_action(role: role::Role, action: &str) -> Result<(&str, bool)> {
 
 const LIMIT: usize = 1024 * 1024;
 
+// 仅用于全栈 collect 的私有控制响应。原有 stop 操作及公开收据不增加字段。
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum StopPhase {
+    Guard,
+    Runtime,
+    Reconcile,
+    Claim,
+    Registration,
+    TreeBinding,
+    StopRequest,
+    MemberClosure,
+    PortFree,
+    Result,
+    Archive,
+}
+
+#[derive(Debug)]
+pub(super) struct CollectFailure {
+    phase: StopPhase,
+    original: Box<dyn std::error::Error>,
+}
+
+impl CollectFailure {
+    pub(super) fn new(phase: StopPhase, original: Box<dyn std::error::Error>) -> Self {
+        Self { phase, original }
+    }
+}
+
+impl StopPhase {
+    pub(super) fn response(self) -> Value {
+        json!({"ok":false, "error":"WorkerRejected", "message":self.to_string(), "stop_phase":self})
+    }
+
+    pub(super) fn read(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > LIMIT {
+            return None;
+        }
+        let value =
+            strict::parse_fragment(std::str::from_utf8(bytes).ok()?, "Worker 回收拒绝响应").ok()?;
+        let phase: Self = serde_json::from_value(value.get("stop_phase")?.clone()).ok()?;
+        (phase.response() == value).then_some(phase)
+    }
+}
+
+impl std::fmt::Display for StopPhase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Worker 回收未确认（stop_phase={}）；保留收据与锁，核对原操作，不自动重放",
+            json!(self).as_str().ok_or(std::fmt::Error)?
+        )
+    }
+}
+
+impl std::fmt::Display for CollectFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.phase, f)
+    }
+}
+impl std::error::Error for CollectFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.original.as_ref())
+    }
+}
+
 pub(super) fn api_control_diagnostic(bytes: &[u8]) -> Option<String> {
     if bytes.len() > LIMIT {
         return None;
@@ -309,10 +375,14 @@ pub(crate) fn run_hidden_if_requested() -> Option<i32> {
                 .downcast_ref::<Rejection>()
                 .map(|e| e.0.as_str())
                 .unwrap_or("受监督进程原生核验失败；保留收据与锁，核对正式工具和输入后显式恢复");
-            (
-                1,
-                json!({"ok":false,"error":if worker {"WorkerRejected"} else {"ProcessRejected"},"message":message}),
-            )
+            if worker && let Some(failure) = error.downcast_ref::<CollectFailure>() {
+                (1, failure.phase.response())
+            } else {
+                (
+                    1,
+                    json!({"ok":false,"error":if worker {"WorkerRejected"} else {"ProcessRejected"},"message":message}),
+                )
+            }
         }
     };
     Some(

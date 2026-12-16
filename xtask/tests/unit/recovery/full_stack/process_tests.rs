@@ -353,6 +353,66 @@ fn api_control_diagnostics_recognize_only_complete_safe_responses() {
 }
 
 #[test]
+fn worker_collect_stop_accepts_only_complete_fixed_rejections() {
+    use worker::StopPhase;
+    let response = StopPhase::MemberClosure.response().to_string();
+    assert_eq!(
+        StopPhase::read(response.as_bytes()),
+        Some(StopPhase::MemberClosure)
+    );
+    assert!(response.contains("stop_phase=member_closure"));
+    for changed in [
+        response.replace("member_closure", "private-password"),
+        response.replace("WorkerRejected", "ProcessRejected"),
+        response.replace("false", "true"),
+        response.replace("stop_phase=member_closure", "stop_phase=port_free"),
+        format!("{{\"extra\":true,{}", &response[1..]),
+        format!("{{\"stop_phase\":\"member_closure\",{}", &response[1..]),
+        format!("{response} null"),
+    ] {
+        assert!(StopPhase::read(changed.as_bytes()).is_none());
+    }
+    assert!(StopPhase::read(&[0xff]).is_none());
+    let mut oversized = response.into_bytes();
+    oversized.resize(1024 * 1024 + 1, b' ');
+    assert!(StopPhase::read(&oversized).is_none());
+}
+
+#[test]
+fn worker_collect_stop_capture_preserves_failed_exit_and_rejects_untrusted_messages() {
+    let root = directory();
+    let input = root.path().join("worker-response");
+    let safe = worker::StopPhase::PortFree.response().to_string();
+    let private = safe.replace("stop_phase=port_free", "private-password");
+    for (mode, response, expected) in [
+        (CaptureOutput::WorkerCollect, &safe, true),
+        (CaptureOutput::Separate, &safe, false),
+        (CaptureOutput::ApiControl, &safe, false),
+        (CaptureOutput::WorkerCollect, &private, false),
+    ] {
+        fs::write(&input, response).unwrap();
+        let mut command = command("echo-fail", root.path());
+        command.stdin(fs::File::open(&input).unwrap());
+        let error = capture_prebound(
+            command,
+            root.path(),
+            Duration::from_secs(5),
+            None,
+            true,
+            mode,
+        )
+        .unwrap_err();
+        assert_eq!(error.is::<worker::CollectFailure>(), expected);
+        assert_eq!(error.to_string().contains("stop_phase=port_free"), expected);
+        assert!(!error.to_string().contains("private-password"));
+        if expected {
+            assert!(error.source().unwrap().to_string().contains("17"));
+        }
+    }
+    gone(root.path());
+}
+
+#[test]
 fn capture_exposes_safe_diagnostics_only_from_failed_api_control() {
     let root = directory();
     let input = root.path().join("rejected-api-response");

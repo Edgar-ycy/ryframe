@@ -311,10 +311,19 @@ fn external_termination(tree: &Value) -> Result<Value> {
     Ok(value)
 }
 pub(super) fn stop(tree: &Value, crash: bool) -> Result<()> {
+    stop_with_phase(tree, crash, &mut super::StopPhase::TreeBinding)
+}
+
+pub(super) fn stop_with_phase(
+    tree: &Value,
+    crash: bool,
+    phase: &mut super::StopPhase,
+) -> Result<()> {
     for field in ["supervisor", "process", "monitor"] {
         process::alive(&tree[field])?;
     }
     if !process::alive(&tree["supervisor"])? && !process::alive(&tree["process"])? {
+        *phase = super::StopPhase::MemberClosure;
         return closure(tree, Duration::from_secs(10), true).map(|_| ());
     }
     let directory = Path::new(tree["runtime_directory"].as_str().ok_or("缺少运行目录")?);
@@ -333,6 +342,7 @@ pub(super) fn stop(tree: &Value, crash: bool) -> Result<()> {
     if read(directory, &runtime, role, true)?.as_ref() != Some(tree) {
         return Err("角色进程树在停止前漂移".into());
     }
+    *phase = super::StopPhase::StopRequest;
     let control = directory.join(format!(
         "{}-tree-{}-control.json",
         role.name(),
@@ -347,6 +357,7 @@ pub(super) fn stop(tree: &Value, crash: bool) -> Result<()> {
     } else {
         operation::write_new(&control, &value)?;
     }
+    *phase = super::StopPhase::MemberClosure;
     closure(tree, Duration::from_secs(15), true).map(|_| ())
 }
 pub(super) fn startup_cleanup(op: &Operation, supervisor: &Value) -> Result<()> {

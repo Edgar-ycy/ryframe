@@ -7,10 +7,16 @@ struct Fake {
     events: Vec<String>,
     fail: Option<String>,
     api_port_result: Option<Value>,
+    worker_phase: Option<worker::StopPhase>,
 }
 impl Port for Fake {
     fn leaf(&mut self, op: &str) -> Result<Value> {
         self.events.push(op.into());
+        if op == "worker-stop"
+            && let Some(phase) = self.worker_phase
+        {
+            return Err(worker::CollectFailure::new(phase, "private-password".into()).into());
+        }
         if self
             .fail
             .as_deref()
@@ -163,6 +169,24 @@ fn collect_failure_does_not_prevent_other_owned_cleanup() {
     let errors = fs::read_to_string(context.output.join("cleanup-errors.log")).unwrap();
     assert!(errors.contains("API 回收未确认"));
     assert!(errors.contains("API 端口未确认释放"));
+}
+
+#[test]
+fn worker_collect_stop_reports_only_phase_and_continues_other_cleanup_once() {
+    let (_temp, context) = fixture();
+    fs::write(context.output.join("runtime.json"), "{}").unwrap();
+    let mut port = Fake {
+        worker_phase: Some(worker::StopPhase::MemberClosure),
+        ..Default::default()
+    };
+    let error = lifecycle::collect(&context, &mut port).unwrap_err();
+    let log = fs::read_to_string(context.output.join("cleanup-errors.log")).unwrap();
+    assert!(log.contains("stop_phase=member_closure"));
+    assert!(error.to_string().contains(&log));
+    assert!(!error.to_string().contains("private-password"));
+    for operation in ["worker-stop", "api-stop", "api-port-free", "--stop-server"] {
+        assert_eq!(port.events.iter().filter(|op| *op == operation).count(), 1);
+    }
 }
 
 #[test]
