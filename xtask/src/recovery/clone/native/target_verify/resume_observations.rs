@@ -305,6 +305,26 @@ pub(super) fn delta(
     request: &Value,
     delta: Delta<'_>,
 ) -> Result<()> {
+    delta_with_history(
+        backend,
+        target,
+        current,
+        baseline,
+        request,
+        delta,
+        super::resume_baseline::HistorySource::Original(None),
+    )
+}
+
+pub(super) fn delta_with_history(
+    backend: &Path,
+    target: &Path,
+    current: &Value,
+    baseline: &Value,
+    request: &Value,
+    delta: Delta<'_>,
+    source: super::resume_baseline::HistorySource<'_>,
+) -> Result<()> {
     let Delta {
         required,
         rounds,
@@ -330,7 +350,18 @@ pub(super) fn delta(
         "fresh 初始化缺少固定阶段文件",
     )?;
     let prepared_files = Value::Array(baseline.values().cloned().collect());
-    let active = super::resume_baseline::active(backend, target, &prepared_files, request)?;
+    let active = match source {
+        super::resume_baseline::HistorySource::Original(None) => {
+            super::resume_baseline::active(backend, target, &prepared_files, request)?
+        }
+        _ => super::resume_baseline::active_with_history(
+            backend,
+            target,
+            &prepared_files,
+            request,
+            source,
+        )?,
+    };
     let before = file_map(&active)?.into_keys().collect::<BTreeSet<_>>();
     let mut remaining = current
         .keys()

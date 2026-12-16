@@ -37,6 +37,25 @@ pub(crate) fn unlocked_history(backend: &Path, filename: &Path) -> Result<(Value
     })
 }
 
+pub(super) fn registered_history(
+    backend: &Path,
+    filename: &Path,
+    successor: Option<&super::fresh::successor::Admission>,
+) -> Result<(Value, Value)> {
+    match successor {
+        Some(proof) => history(
+            backend,
+            filename,
+            None,
+            HistorySource::Successor(proof),
+            #[cfg(windows)]
+            None,
+            |value, request| Ok((value, request)),
+        ),
+        None => unlocked_history(backend, filename),
+    }
+}
+
 pub(crate) fn owned_history(
     backend: &Path,
     filename: &Path,
@@ -231,7 +250,11 @@ fn history<T>(
     let initialized = read(backend, &filename)?;
     let prepared = read(backend, &target.join("prepare.json"))?;
     let request = read(backend, &bound(backend, &prepared["request"])?)?;
-    request_binding(backend, &request)?;
+    if let HistorySource::Successor(proof) = source {
+        proof.review(backend, &request)?;
+    } else {
+        request_binding(backend, &request)?;
+    }
     initialization(
         backend,
         target,

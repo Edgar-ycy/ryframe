@@ -1,4 +1,4 @@
-//! 首次准备的显式准入。签发的后继请求只借用事故链已证明的物理服务代次。
+//! 受管准备、首次初始化与独立复验的显式准入。签发的后继请求只借用事故链已证明的物理服务代次。
 use super::super::super::{digest, resources::common};
 use super::{
     super::{candidate_storage, guard::Inputs},
@@ -19,15 +19,88 @@ pub(in crate::recovery::clone::native::target_verify) struct Admission {
     cache: Value,
     files: Inputs,
     tmp: Inputs,
+    issued_directory: PathBuf,
+    issued_guard: Inputs,
+}
+
+fn requires_successor(request: &Value, restricted: bool) -> Result<bool> {
+    match (request["format_version"].as_u64(), request["kind"].as_str()) {
+        (Some(1), Some("devex-clone-fresh-target"))
+            if request.get("successor_runtime").is_none() =>
+        {
+            Ok(false)
+        }
+        (Some(2), Some("devex-clone-fresh-target-successor"))
+            if !restricted
+                && request["side"] == "candidate"
+                && request["successor_runtime"].is_object()
+                && request["candidate_relationship"].is_object() =>
+        {
+            Ok(true)
+        }
+        _ => Err("fresh 请求的版本、类型或阶段不匹配，后继仅支持首次初始化及普通独立复验".into()),
+    }
 }
 
 impl Admission {
+    pub(super) fn registered(
+        reg: &super::registration::Registration,
+        restricted: bool,
+    ) -> Result<Option<Self>> {
+        reg.check(true)?;
+        let descriptor = &reg.value["request"];
+        let request = common::read_bound(&reg.backend, descriptor, "已登记 fresh 请求")?;
+        if !requires_successor(&request, restricted)? {
+            return Ok(None);
+        }
+        let admission = Self::load(
+            &reg.backend,
+            &reg.workspace,
+            descriptor,
+            &reg.value["environment"],
+            &reg.storage,
+            false,
+        )?;
+        admission.registration(
+            &reg.backend,
+            &reg.target,
+            &reg.value,
+            &request,
+            &reg.storage,
+        )?;
+        issued::private_directory(&reg.target)?;
+        reg.check(true)?;
+        Ok(Some(admission))
+    }
+
+    pub(super) fn observation(&self, output: &Path) -> Result<()> {
+        issued::disjoint(self.verified.relation(), output)?;
+        super::verify::disjoint(output, &self.issued_directory)?;
+        let environment =
+            common::bound_file(&self.backend, self.verified.environment(), "后继运行环境")?;
+        super::verify::disjoint(
+            output,
+            environment.parent().ok_or("后继运行环境缺少父目录")?,
+        )
+    }
+
     pub(super) fn open(
         backend: &Path,
         workspace: &Path,
         descriptor: &Value,
         environment: &Value,
         run: &Path,
+    ) -> Result<Self> {
+        Self::load(backend, workspace, descriptor, environment, run, true)
+    }
+
+    fn load(
+        backend: &Path,
+        workspace: &Path,
+        descriptor: &Value,
+        environment: &Value,
+        run: &Path,
+        first: bool,
     ) -> Result<Self> {
         let path = common::bound_file(backend, descriptor, "签发请求")?;
         if !cfg!(windows)
@@ -36,7 +109,16 @@ impl Admission {
         {
             return Err("后继仅允许 Windows 下与签发目录同级的新工作区".into());
         }
-        let verified = issued::read(backend, descriptor, true)?;
+        let issued_directory = path.parent().ok_or("后继请求缺少父目录")?.to_owned();
+        require_published_members(&issued_directory)?;
+        let seal = common::common_file(
+            backend,
+            &issued_directory.join("published.json"),
+            "后继请求签收",
+        )?;
+        let issued_guard = Inputs::open([path, seal])?;
+        let verified = issued::read(backend, descriptor, first)?;
+        issued_guard.check()?;
         if verified.environment() != environment || verified.service_run() != run {
             return Err("后继签发环境或服务账本不匹配".into());
         }
@@ -48,7 +130,6 @@ impl Admission {
             .ok_or("后继审阅绑定缺失")?
             .remove("canonical_sha256");
         let files = Inputs::open([
-            path,
             common::bound_file(backend, environment, "运行环境")?,
             common::bound_file(backend, &req["candidate_relationship"], "后继关系")?,
             common::bound_file(backend, &req["successor_runtime"], "运行环境收据")?,
@@ -65,6 +146,8 @@ impl Admission {
             backend: backend.to_owned(),
             target: workspace.join("target"),
             descriptor: descriptor.clone(),
+            issued_directory,
+            issued_guard,
             verified,
             review,
             original,
@@ -83,6 +166,8 @@ impl Admission {
         if backend != self.backend || value != self.verified.request() {
             return Err("后继准备不能跨控制根或签发请求使用".into());
         }
+        self.issued_guard.check()?;
+        require_published_members(&self.issued_directory)?;
         self.files.check()?;
         self.tmp.check()?;
         Ok(&self.review)
@@ -140,6 +225,22 @@ impl Admission {
     }
 }
 
+fn require_published_members(directory: &Path) -> Result<()> {
+    let mut names = std::fs::read_dir(directory)?
+        .map(|entry| entry.map(|value| value.file_name()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    names.sort_unstable();
+    if names
+        != [
+            std::ffi::OsString::from("published.json"),
+            std::ffi::OsString::from("request.json"),
+        ]
+    {
+        return Err("后继签发目录出现失败标记、缺少原件或包含额外文件".into());
+    }
+    Ok(())
+}
+
 fn require_generation(
     expected: &Selected,
     cache: &Value,
@@ -179,10 +280,8 @@ fn original_request(backend: &Path, verified: &issued::Verified, review: &Value)
     let old = read(&registration["request"])?;
     let arm = read(&read(&plan["arm_input"])?["request"])?;
     let relation = verified.relation();
-    if failure["runtime_registration"] != incident["registration"]
-        || reg["target_plan"] != failure["target_plan"]
-        || fresh["initialized"] != incident["initialized"]
-        || registration["storage_run"]["path"] != json!(run)
+    require_incident(&failure, incident, &reg, fresh)?;
+    if registration["storage_run"]["path"] != json!(run)
         || arm["direct_relationship"] != relation["original_relationship"]
         || arm["target_registration"] != fresh["registration"]
         || arm["initialized"] != fresh["initialized"]
@@ -195,6 +294,24 @@ fn original_request(backend: &Path, verified: &issued::Verified, review: &Value)
     }
     require_original(&old, verified.request(), relation)?;
     Ok(old)
+}
+
+fn require_incident(
+    failure: &Value,
+    incident: &Value,
+    registration: &Value,
+    fresh: &Value,
+) -> Result<()> {
+    if !failure["runtime_registration"].is_object()
+        || !registration["target_plan"].is_object()
+        || !fresh["initialized"].is_object()
+        || failure["runtime_registration"] != incident["registration"]
+        || registration["target_plan"] != failure["target_plan"]
+        || fresh["initialized"] != incident["initialized"]
+    {
+        return Err("原失败与 Redis 事故未绑定同一运行登记、计划及初像".into());
+    }
+    Ok(())
 }
 
 fn require_original(old: &Value, new: &Value, relation: &Value) -> Result<()> {
@@ -215,6 +332,81 @@ fn require_original(old: &Value, new: &Value, relation: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fresh_successor_only_reopens_the_explicit_v2_candidate_for_initial_and_verify() -> Result<()>
+    {
+        let v1 = json!({"kind":"devex-clone-fresh-target","format_version":1});
+        let v2 = json!({"kind":"devex-clone-fresh-target-successor","format_version":2,
+            "side":"candidate","successor_runtime":{},"candidate_relationship":{}});
+        assert!(!requires_successor(&v1, false)?);
+        assert!(!requires_successor(&v1, true)?);
+        assert!(requires_successor(&v2, false)?);
+        assert!(requires_successor(&v2, true).is_err());
+        for field in [
+            "kind",
+            "format_version",
+            "side",
+            "successor_runtime",
+            "candidate_relationship",
+        ] {
+            let mut bad = v2.clone();
+            bad.as_object_mut().unwrap().remove(field);
+            assert!(requires_successor(&bad, false).is_err(), "{field}");
+        }
+        for (field, replacement) in [
+            ("kind", v1["kind"].clone()),
+            ("format_version", json!(1)),
+            ("side", json!("seed")),
+        ] {
+            let mut bad = v2.clone();
+            bad[field] = replacement;
+            assert!(requires_successor(&bad, false).is_err(), "{field}");
+        }
+        let mut disguised = v1;
+        disguised["successor_runtime"] = json!({});
+        assert!(requires_successor(&disguised, false).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_successor_rechecks_the_same_failure_registration_and_image() -> Result<()> {
+        let failure =
+            json!({"runtime_registration":{"sha256":"reg"},"target_plan":{"sha256":"target"}});
+        let incident = json!({"registration":failure["runtime_registration"],"initialized":{"sha256":"image"}});
+        let reg = json!({"target_plan":failure["target_plan"]});
+        let fresh = json!({"initialized":incident["initialized"]});
+        require_incident(&failure, &incident, &reg, &fresh)?;
+        for field in ["registration", "initialized"] {
+            let mut changed = incident.clone();
+            changed[field]["sha256"] = json!("different");
+            assert!(require_incident(&failure, &changed, &reg, &fresh).is_err());
+        }
+        assert!(
+            require_incident(
+                &failure,
+                &incident,
+                &json!({"target_plan":{"sha256":"other"}}),
+                &fresh
+            )
+            .is_err()
+        );
+        assert!(require_incident(&Value::Null, &Value::Null, &Value::Null, &Value::Null).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_successor_rejects_unsealed_and_late_failed_directories() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let directory = root.path();
+        std::fs::write(directory.join("request.json"), b"{}")?;
+        assert!(require_published_members(directory).is_err());
+        std::fs::write(directory.join("published.json"), b"{}")?;
+        require_published_members(directory)?;
+        std::fs::write(directory.join("failed.json"), b"{}")?;
+        assert!(require_published_members(directory).is_err());
+        Ok(())
+    }
 
     #[test]
     fn original_candidate_must_be_bound_to_the_same_storage_and_a_distinct_scope() -> Result<()> {

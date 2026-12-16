@@ -17,7 +17,21 @@ pub(crate) fn execute<T: Transport>(
     proof: &Value,
     stage: &mut &str,
 ) -> Result<(Value, Value)> {
-    let (baseline, original, snapshot, prepared_binding) = preflight(w, proof)?;
+    execute_with_history(
+        w,
+        proof,
+        stage,
+        resume_baseline::HistorySource::Original(None),
+    )
+}
+
+pub(super) fn execute_with_history<T: Transport>(
+    w: &Window<'_, T>,
+    proof: &Value,
+    stage: &mut &str,
+    source: resume_baseline::HistorySource<'_>,
+) -> Result<(Value, Value)> {
+    let (baseline, original, snapshot, prepared_binding) = preflight(w, proof, source)?;
     let target = w.inputs.observation_dir;
     receipts::write(
         &target.join("initialize.started.json"),
@@ -47,6 +61,7 @@ pub(crate) fn execute<T: Transport>(
         &initial,
         &inventory.evidence_files,
         &value,
+        source,
     )?;
     snapshot.check()?;
     Ok((value, files))
@@ -55,16 +70,27 @@ pub(crate) fn execute<T: Transport>(
 fn preflight<T: Transport>(
     w: &Window<'_, T>,
     proof: &Value,
+    source: resume_baseline::HistorySource<'_>,
 ) -> Result<(Value, Value, Snapshot, Value)> {
     let target = w.inputs.observation_dir;
     let prepared_binding = common::binding(&target.join("prepare.json"))?;
     let prepared = document::read(&target.join("prepare.json"))?;
-    let baseline = resume_baseline::prepared(
+    let baseline = resume_baseline::prepared_with_history(
         w.inputs.backend,
         target,
         proof,
         &w.registration.value["request"],
+        source,
     )?;
+    if matches!(source, resume_baseline::HistorySource::Successor(_)) {
+        // 在第一次现场访问前，按终验同一份已验证基线确认可提取完整的准备观察组。
+        resume_baseline::active_files(
+            w.inputs.backend,
+            target,
+            &baseline,
+            &w.registration.value["request"],
+        )?;
+    }
     let mut actual = tree::snapshot(w.inputs.backend, target, true)?;
     actual
         .as_array_mut()
@@ -127,6 +153,7 @@ fn validate<T: Transport>(
     initial: &Value,
     inventory_files: &[Value],
     result: &Value,
+    source: resume_baseline::HistorySource<'_>,
 ) -> Result<Value> {
     let target = w.inputs.observation_dir;
     let creation = evidence_creation::creation(w.inputs.backend, target, w.inputs.request)?;
@@ -154,7 +181,7 @@ fn validate<T: Transport>(
         "initialized.json".into(),
     ]);
     let files = tree::snapshot(w.inputs.backend, target, true)?;
-    resume_observations::delta(
+    resume_observations::delta_with_history(
         w.inputs.backend,
         target,
         &files,
@@ -165,6 +192,7 @@ fn validate<T: Transport>(
             rounds: 12 + document::array(&completed["completed"], "完整迁移前缀")?.len(),
             initialized: Some(&result["objects"]),
         },
+        source,
     )?;
     Ok(files)
 }

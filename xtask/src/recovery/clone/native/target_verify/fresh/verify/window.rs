@@ -28,10 +28,17 @@ impl<T: Transport, O: StorageObserver, F: Fn() -> Result<(Value, Selected, Optio
     Window<'_, T, O, F>
 {
     pub(crate) fn observe(&self) -> Result<(Value, super::super::super::guard::Inputs)> {
+        self.observe_with(None)
+    }
+
+    pub(super) fn observe_with(
+        &self,
+        successor: Option<&super::super::successor::Admission>,
+    ) -> Result<(Value, super::super::super::guard::Inputs)> {
         let inputs = &self.inputs;
         common::directory_identity(inputs.backend, self.temporary)?;
         let before = tree::snapshot(inputs.backend, self.target, true)?;
-        let protected = super::inputs::protect(inputs, self.target, &before)?;
+        let protected = super::inputs::protect_with(inputs, self.target, &before, successor)?;
         let original = (self.generation)()?;
         storage::generation::validate_complete(
             &self.initialized["generation"],

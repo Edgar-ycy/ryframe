@@ -15,6 +15,14 @@ pub(in crate::recovery::clone::native) fn protect(
     target: &Path,
     before: &Value,
 ) -> Result<Inputs> {
+    protect_with(inputs, target, before, None)
+}
+pub(super) fn protect_with(
+    inputs: &StorageInputs<'_>,
+    target: &Path,
+    before: &Value,
+    successor: Option<&super::super::successor::Admission>,
+) -> Result<Inputs> {
     let root = inputs.execution_backend()?;
     let (directory, configuration) =
         request_configuration::fresh_files(&root, inputs.environment, inputs.request)?;
@@ -34,7 +42,14 @@ pub(in crate::recovery::clone::native) fn protect(
             "MySQL 配置",
         )?));
     }
-    let binaries = super::super::super::binding_request::binaries(inputs.backend, inputs.request)?;
+    let binaries = match successor {
+        Some(proof) => super::super::super::binding_request::successor_binaries(
+            inputs.backend,
+            inputs.request,
+            proof,
+        )?,
+        None => super::super::super::binding_request::binaries(inputs.backend, inputs.request)?,
+    };
     for descriptor in document::array(&binaries["bindings"], "fresh 二进制")? {
         paths.insert(super::super::super::input::request::external_file(
             descriptor,
