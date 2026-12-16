@@ -89,6 +89,9 @@ pub(super) fn run(command: &FixtureControlCommand, root: &Path) -> Result<()> {
             FixtureSuccessorCommand::ArmInput(options) => {
                 print_json(&successor::arm_input::run(root, options)?)
             }
+            FixtureSuccessorCommand::CloseExpired(options) => {
+                print_json(&successor::expired::run(root, options)?)
+            }
             FixtureSuccessorCommand::Help => unreachable!("已输出夹具帮助"),
         },
         FixtureControlCommand::Services(services) => {

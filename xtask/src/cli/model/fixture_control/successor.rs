@@ -9,6 +9,13 @@ pub(crate) enum FixtureSuccessorCommand {
     GenerationRequest(FixtureSuccessorGeneration),
     ArmRequest(FixtureSuccessorArm),
     ArmInput(FixtureSuccessorArmInput),
+    CloseExpired(FixtureSuccessorCloseExpired),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FixtureSuccessorCloseExpired {
+    pub(crate) registration: PathBuf,
+    pub(crate) output: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +90,7 @@ impl FixtureSuccessorCommand {
             Self::GenerationRequest(_) => "generation-request",
             Self::ArmRequest(_) => "arm-request",
             Self::ArmInput(_) => "arm-input",
+            Self::CloseExpired(_) => "close-expired",
         }
     }
 
@@ -92,7 +100,7 @@ impl FixtureSuccessorCommand {
             Self::Relationship(_) => true,
             Self::GenerationRequest(options) => options.output.is_some(),
             Self::ArmRequest(options) => options.output.is_some(),
-            Self::ArmInput(_) => true,
+            Self::ArmInput(_) | Self::CloseExpired(_) => true,
         }
     }
 }

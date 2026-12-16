@@ -223,6 +223,23 @@ impl<'a> CompletedIndependentRestore<'a> {
         &self.manifest
     }
 
+    /// 仅在 with_completed_target 验证后借用。外部复制结束时间不是产品时钟。
+    pub(in crate::recovery) fn completion_observation(&self) -> Result<Value> {
+        require_window()?;
+        self.assert_unchanged()?;
+        completion_observation(&self.completed, &self.running, &self.before, &self.after)
+    }
+
+    /// 调用方须先证明来自同一产品库的同次只读观察；本方法只比较记录与期限。
+    pub(in crate::recovery) fn check_product_timeout(
+        &self,
+        observed_running: &Value,
+        product_now: &Value,
+    ) -> Result<()> {
+        require_window()?;
+        check_product_timeout(&self.running.value, observed_running, product_now)
+    }
+
     pub(in crate::recovery) fn assert_unchanged(&self) -> Result<()> {
         let directory = path(&self.plan["work_dir"])?;
         self.check_work(directory, self.plan)?;
@@ -249,6 +266,45 @@ impl<'a> CompletedIndependentRestore<'a> {
         self.begin_images.check()?;
         self.check_work(directory, self.plan)
     }
+}
+
+fn completion_observation(
+    completed: &Document,
+    running: &Document,
+    before: &Document,
+    after: &Document,
+) -> Result<Value> {
+    let record = document::binding(running);
+    let images = json!({"before":document::binding(before),"after":document::binding(after)});
+    let receipt = &completed.value;
+    if receipt["record"] != record
+        || receipt["result"]["record"] != record
+        || receipt["result"]["resource_images"] != images
+    {
+        return Err("外部恢复完成收据与原运行记录或前后像绑定不同".into());
+    }
+    Ok(json!({
+        "completed":document::binding(completed),
+        "record":record,
+        "resource_images":images,
+        "product_started_at":running.value["started_at"],
+        "copy_completed_at":receipt["completed_at"],
+    }))
+}
+
+fn check_product_timeout(original: &Value, observed: &Value, product_now: &Value) -> Result<()> {
+    if original["status"] != "running" || observed != original {
+        return Err("产品恢复记录已经偏离原 Running".into());
+    }
+    let started = domain::timestamp(&original["started_at"], "原 Running 开始时间")?;
+    let now = domain::timestamp(product_now, "产品库观察时间")?;
+    if !started.1.is_multiple_of(1_000)
+        || !now.1.is_multiple_of(1_000)
+        || domain::elapsed_nanos(started, now) <= 60 * 60 * 1_000_000_000
+    {
+        return Err("产品时钟精度无效或尚未严格超过六十分钟".into());
+    }
+    Ok(())
 }
 
 fn check_receipt(value: &Value, plan: &Value, target: &Document, backup: &Document) -> Result<()> {
@@ -441,11 +497,16 @@ mod tests {
         let plan = json!({"id":"backup", "work_dir":root.join(".local-tests/completed")});
         let before = sample(&root, "before-image.json", json!({"fixture":"before"}))?;
         let after = sample(&root, "after-image.json", json!({"fixture":"after"}))?;
+        let running = sample(
+            &root,
+            "running.json",
+            json!({"status":"running", "started_at":"2026-11-24T00:00:00Z"}),
+        )?;
         let mut receipt = json!({
             "command":"restore", "plan_sha256":native::digest::plan_hash(&plan)?,
             "started_at":"2026-11-24T00:30:00Z", "completed_at":"2026-11-24T00:45:00Z",
             "status":"completed", "target_side":"candidate", "target_plan":document::binding(&target),
-            "backup_receipt":document::binding(&backup), "record":document::binding(&target),
+            "backup_receipt":document::binding(&backup), "record":document::binding(&running),
             "begin_receipt":document::binding(&backup), "runtime_registration":document::binding(&registration),
         });
         let mut result = json!({
@@ -458,6 +519,20 @@ mod tests {
         }
         receipt["result"] = result;
         check_receipt(&receipt, &plan, &target, &backup)?;
+        let completed = sample(&root, "restore-candidate.json", receipt.clone())?;
+        let observation = completion_observation(&completed, &running, &before, &after)?;
+        assert_eq!(
+            observation,
+            json!({
+                "completed":document::binding(&completed),
+                "record":document::binding(&running),
+                "resource_images":receipt["result"]["resource_images"],
+                "product_started_at":running.value["started_at"],
+                "copy_completed_at":receipt["completed_at"],
+            })
+        );
+        assert!(completion_observation(&completed, &running, &after, &before).is_err());
+        assert!(completion_observation(&completed, &target, &before, &after).is_err());
         for (pointer, changed) in [
             ("/status", json!("running")),
             ("/result/status", json!("failed")),
@@ -477,6 +552,25 @@ mod tests {
                 "{pointer}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn product_timeout_requires_unchanged_record_and_strictly_more_than_one_hour() -> Result<()> {
+        let running = json!({"status":"running","started_at":"2026-11-24T08:00:00.000001+08:00"});
+        for now in [
+            "2026-11-23T23:59:59Z",
+            "2026-11-24T01:00:00.000001Z",
+            "2026-11-24T01:00:00.000001001Z",
+        ] {
+            assert!(check_product_timeout(&running, &running, &json!(now)).is_err());
+        }
+        let expired = json!("2026-11-24T01:00:00.000002Z");
+        check_product_timeout(&running, &running, &expired)?;
+        let mut changed = running.clone();
+        changed["status"] = json!("data_verified");
+        assert!(check_product_timeout(&running, &changed, &expired).is_err());
+        assert!(check_product_timeout(&changed, &changed, &expired).is_err());
         Ok(())
     }
 

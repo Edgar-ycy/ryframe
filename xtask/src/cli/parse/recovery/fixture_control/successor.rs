@@ -1,8 +1,8 @@
 use crate::{
     cli::{
         CliError, FixtureArmMode, FixtureRelationshipMode, FixtureSuccessorArm,
-        FixtureSuccessorArmInput, FixtureSuccessorCommand, FixtureSuccessorGeneration,
-        FixtureSuccessorRelationship,
+        FixtureSuccessorArmInput, FixtureSuccessorCloseExpired, FixtureSuccessorCommand,
+        FixtureSuccessorGeneration, FixtureSuccessorRelationship,
     },
     local_test_path::LocalTestPathKind,
 };
@@ -28,10 +28,22 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureSuccessorCommand, CliError
         "generation-request" => generation(values),
         "arm-request" => arm(values),
         "arm-input" => arm_input(values),
+        "close-expired" => close_expired(values),
         _ => Err(CliError::new(format!(
             "未知 fixture successor 操作：{operation}"
         ))),
     }
+}
+
+fn close_expired(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
+    let options = ParsedOptions::parse(args, &["--runtime-registration", "--output"])?;
+    require_write(&options, "successor close-expired")?;
+    Ok(FixtureSuccessorCommand::CloseExpired(
+        FixtureSuccessorCloseExpired {
+            registration: input(&options, "--runtime-registration")?,
+            output: output_file(options.require("--output")?, "--output")?,
+        },
+    ))
 }
 
 fn relationship(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
@@ -225,6 +237,51 @@ fn input(options: &ParsedOptions, name: &str) -> Result<std::path::PathBuf, CliE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_expired_accepts_only_the_original_registration_and_new_output() {
+        let local = crate::workspace::root_dir().join(".local-tests");
+        std::fs::create_dir_all(&local).unwrap();
+        let fixture = tempfile::tempdir_in(local).unwrap();
+        let registration = fixture.path().join("registration.json");
+        let output = fixture.path().join("closure.json");
+        std::fs::write(&registration, b"{}").unwrap();
+        let args = [
+            "close-expired",
+            "--runtime-registration",
+            registration.to_str().unwrap(),
+            "--output",
+            output.to_str().unwrap(),
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        assert!(parse(&args).is_err());
+        let valid = [args, vec!["--write".into()]].concat();
+        let command = parse(&valid).unwrap();
+        assert_eq!(command.operation(), "close-expired");
+        assert!(command.writes());
+        assert_eq!(
+            command,
+            FixtureSuccessorCommand::CloseExpired(FixtureSuccessorCloseExpired {
+                registration,
+                output: output.clone(),
+            })
+        );
+        assert!(
+            parse(
+                &[
+                    valid.clone(),
+                    vec!["--fault-at".into(), "2026-01-01".into()]
+                ]
+                .concat()
+            )
+            .is_err()
+        );
+        assert!(!output.exists());
+        std::fs::write(&output, b"prior evidence").unwrap();
+        assert!(parse(&valid).is_err());
+        assert_eq!(std::fs::read(&output).unwrap(), b"prior evidence");
+    }
 
     #[test]
     fn independent_b1_arm_input_requires_explicit_write_and_a_new_run_directory() {
