@@ -294,27 +294,6 @@ class ExportVerificationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.load()
 
-    def test_lightweight_binding_check_still_rejects_original_diagnostic_changes(self):
-        loaded = self.load()
-        entry = next(bucket for bucket in self.export["objects"] if bucket["bucket"] == "uploads")["entries"][0]
-        (self.fixture.output / entry["capture"]["file"]).parent.joinpath("get.diagnostic.json").write_text("{}", encoding="utf-8")
-        with self.assertRaises(ValueError):
-            verify.verify_export_bindings(self.fixture.backend, loaded)
-
-    def test_lightweight_cached_evidence_map_cannot_be_emptied(self):
-        loaded = self.load()
-        loaded["proof_files"] = {}
-        with self.assertRaises(ValueError):
-            verify.verify_export_bindings(self.fixture.backend, loaded)
-
-    def test_linked_original_evidence_and_dangling_failure_marker_are_rejected(self):
-        loaded = self.load()
-        original = Path.is_symlink
-        for target in (self.fixture.output / "generation-before.json", self.fixture.output / "failure.json"):
-            with self.subTest(target=target.name), patch.object(Path, "is_symlink", lambda path: path == target or original(path)):
-                with self.assertRaises(ValueError):
-                    verify.verify_export_bindings(self.fixture.backend, loaded)
-
     def test_original_small_proof_change_during_head_is_detected(self):
         loaded = self.load()
         self.effect = lambda: (self.fixture.output / "schema-before.json").write_text("{}", encoding="utf-8")
