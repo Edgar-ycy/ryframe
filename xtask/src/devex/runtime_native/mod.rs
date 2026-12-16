@@ -7,6 +7,7 @@ pub(crate) mod failure;
 pub(crate) mod homepage;
 pub(crate) mod imports;
 pub(crate) mod jobs;
+pub(super) mod limits;
 pub(crate) mod load;
 pub(crate) mod mysql;
 pub(crate) mod pacing;
@@ -180,7 +181,8 @@ async fn measure(
     pacing.prepare_sample(cancel).await?;
     let samples = imports::prepare(config, &input.suite, input.concurrency, directory, cancel)?;
     let catalog = configuration::catalog(&input.backend)?;
-    let observer = telemetry::Observer::start(config, cancel.clone()).await?;
+    let capacity = input.capacity && input.suite != "homepage";
+    let observer = telemetry::Observer::start(config, cancel.clone(), capacity).await?;
     let result = if input.suite == "homepage" {
         homepage::measure(config, input, directory, cancel).await
     } else {
@@ -197,10 +199,26 @@ async fn measure(
     };
     let resources = observer.stop().await;
     let mut measured = result?;
-    let resources = resources?;
+    let (resources, limits) = resources?;
     // 资源观察结束后才读取全部尝试历史。
     measured.finalize(config, directory, cancel).await?;
     let mut document = measured.document();
+    if capacity {
+        // 先保存失败周期和逐次 HTTP 证据，再对照同一观察期的服务端拒绝增量。
+        // 未知写入、认证失败、采集错误仍由原验收路径拒绝。
+        let count = measured.scenarios.values().try_fold(0u64, |count, row| {
+            row["business_limits"]
+                .as_u64()
+                .and_then(|n| count.checked_add(n))
+                .ok_or_else(|| Failure::new("limit_count_invalid"))
+        })?;
+        if resources["collector_failures"] == 0 {
+            let evidence = limits.evidence(count)?;
+            if count != 0 {
+                document["capacity_limits"] = evidence;
+            }
+        }
+    }
     let object = document
         .as_object_mut()
         .ok_or_else(|| Failure::new("runtime_output"))?;

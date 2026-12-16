@@ -1,5 +1,6 @@
 use super::{
     failure::{Failure, NativeResult},
+    limits::Limits,
     process::Cancellation,
     request::endpoint,
 };
@@ -65,6 +66,7 @@ pub(crate) fn database(source: &str) -> NativeResult<f64> {
 }
 #[derive(Default)]
 pub(crate) struct Collector {
+    limits: Limits,
     initial: Option<Vec<[f64; 3]>>,
     previous: Option<Vec<[f64; 3]>>,
     pub peak_memory: f64,
@@ -124,10 +126,14 @@ impl Collector {
 
 pub(crate) struct Observer {
     stop: Arc<AtomicBool>,
-    task: tokio::task::JoinHandle<NativeResult<Value>>,
+    task: tokio::task::JoinHandle<NativeResult<(Value, Limits)>>,
 }
 impl Observer {
-    pub(crate) async fn start(config: &Value, cancel: Cancellation) -> NativeResult<Self> {
+    pub(super) async fn start(
+        config: &Value,
+        cancel: Cancellation,
+        capacity: bool,
+    ) -> NativeResult<Self> {
         crate::http_session::install_crypto_provider()
             .map_err(|_| Failure::new("crypto_provider"))?;
         let client = reqwest::Client::builder()
@@ -138,9 +144,20 @@ impl Observer {
             .timeout(Duration::from_secs(5))
             .build()
             .map_err(|_| Failure::new("telemetry_client"))?;
-        let services = config["bindings"]["metrics_urls"]
+        let endpoints = config["bindings"]["metrics_urls"]
             .as_object()
-            .ok_or_else(|| Failure::new("telemetry_binding"))?
+            .ok_or_else(|| Failure::new("telemetry_binding"))?;
+        let api = if capacity {
+            Some(
+                endpoints
+                    .keys()
+                    .position(|role| role == "api")
+                    .ok_or_else(|| Failure::new("telemetry_binding"))?,
+            )
+        } else {
+            None
+        };
+        let services = endpoints
             .values()
             .map(endpoint)
             .collect::<NativeResult<Vec<_>>>()?;
@@ -160,6 +177,7 @@ impl Observer {
         let state = Arc::new(Mutex::new(Collector::default()));
         let reported = Arc::new(Mutex::new(BTreeSet::new()));
         let resources = Resources {
+            api,
             client,
             services,
             databases,
@@ -178,14 +196,12 @@ impl Observer {
                 }
             }
             resources.sample(&cancel).await;
-            Ok(state
-                .lock()
-                .map_err(|_| Failure::new("telemetry_state"))?
-                .document())
+            let mut collector = state.lock().map_err(|_| Failure::new("telemetry_state"))?;
+            Ok((collector.document(), std::mem::take(&mut collector.limits)))
         });
         Ok(Self { stop, task })
     }
-    pub(crate) async fn stop(self) -> NativeResult<Value> {
+    pub(super) async fn stop(self) -> NativeResult<(Value, Limits)> {
         self.stop.store(true, Ordering::Release);
         self.task
             .await
@@ -193,6 +209,7 @@ impl Observer {
     }
 }
 struct Resources {
+    api: Option<usize>,
     client: reqwest::Client,
     services: Vec<url::Url>,
     databases: Vec<url::Url>,
@@ -216,10 +233,18 @@ impl Resources {
         let result = (|| {
             let samples = samples.into_iter().collect::<NativeResult<Vec<_>>>()?;
             let (services, databases) = samples.split_at(self.services.len());
-            self.state
+            let mut collector = self
+                .state
                 .lock()
-                .map_err(|_| Failure::new("telemetry_state"))?
-                .collect(services, databases)
+                .map_err(|_| Failure::new("telemetry_state"))?;
+            collector.collect(services, databases)?;
+            if let Some(index) = self.api {
+                let api = services
+                    .get(index)
+                    .ok_or_else(|| Failure::new("telemetry_binding"))?;
+                collector.limits.observe(api)?;
+            }
+            Ok::<_, Failure>(())
         })();
         if let Err(error) = result {
             if let Ok(mut state) = self.state.lock() {

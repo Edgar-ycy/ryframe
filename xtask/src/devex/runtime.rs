@@ -20,6 +20,8 @@ pub(super) struct RuntimeEvidence {
     pub(super) input_sha256: String,
     pub(super) cache_state: CacheState,
     pub(super) scenarios: BTreeMap<String, RuntimeMetric>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) capacity_limits: Option<super::runtime_native::limits::Evidence>,
     pub(super) peak_resident_memory_bytes: f64,
     pub(super) cpu_seconds: f64,
     pub(super) peak_database_connections: f64,
@@ -242,6 +244,17 @@ pub(super) fn validate(
         {
             return Err("运行时样本含失败周期或无效端到端指标".into());
         }
+    }
+    let count = evidence.scenarios.values().try_fold(0u64, |sum, row| {
+        sum.checked_add(row.business_limits)
+            .ok_or("业务限流计数溢出")
+    })?;
+    match &evidence.capacity_limits {
+        Some(proof) if !capacity || count == 0 || !proof.matches(count) => {
+            return Err("容量样本的服务端限流证据与场景不符".into());
+        }
+        None if success && count != 0 => return Err("容量样本缺少服务端限流证据".into()),
+        _ => {}
     }
     if success && evidence.collector_failures != 0 {
         return Err("运行时指标采集失败".into());

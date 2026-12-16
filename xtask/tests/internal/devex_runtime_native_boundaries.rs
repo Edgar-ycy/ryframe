@@ -115,9 +115,70 @@ fn response_streams_keep_downloads_bounded_and_binary_media_strict() {
 }
 
 #[test]
+fn capacity_requires_the_exact_route_locale_id_and_error_envelope() {
+    const HEADERS: &str = "Content-Type: application/json\r\nContent-Language: en-US\r\nRetry-After: 3\r\nX-Request-Id: 018f5a21-5678-7abc-8def-0123456789ab\r\n";
+    const REPLAY: &str = "Content-Type: application/json\r\nContent-Language: en-US\r\nRetry-After: 3\r\nX-Idempotency-Replay: true\r\n";
+    const BODY: &str = r#"{"code":429,"request_id":"018f5a21-5678-7abc-8def-0123456789ab","error_key":"rate_limited","details":null,"message":"Too many requests","data":null}"#;
+    asynchronous(async {
+        let id = uuid::Uuid::parse_str("018f5a21-5678-7abc-8def-0123456789ab").unwrap();
+        let route = "/api/v1/system/posts";
+        let name = "post_system_posts";
+        for (op, path, headers, body, expected) in [
+            (name, route, HEADERS, BODY.to_owned(), true),
+            ("post_auth_login", route, HEADERS, BODY.to_owned(), false),
+            (name, "/api/v1/auth/login", HEADERS, BODY.to_owned(), false),
+            (name, route, REPLAY, BODY.to_owned(), false),
+            (name, route, HEADERS, BODY.replace("9ab", "9ac"), false),
+            (
+                name,
+                route,
+                HEADERS,
+                BODY.replace("Too many requests", "请求过于频繁"),
+                false,
+            ),
+            (
+                name,
+                route,
+                HEADERS,
+                BODY.replace("rate_limited", "unknown"),
+                false,
+            ),
+            (
+                name,
+                route,
+                HEADERS,
+                BODY.replacen('{', r#"{"code":429,"#, 1),
+                false,
+            ),
+            (name, route, HEADERS, " ".repeat(513) + BODY, false),
+            (
+                name,
+                route,
+                HEADERS,
+                "请求过于频繁，请稍后再试".to_owned(),
+                false,
+            ),
+        ] {
+            let (address, _, worker) = server(vec![("429 Too Many Requests", headers, body)]);
+            let response = reqwest::Client::new()
+                .post(format!("{address}{path}"))
+                .send()
+                .await
+                .unwrap();
+            let operation = json!({"method":"POST","path":path});
+            assert_eq!(
+                request::middleware_limit(response, op, &operation, id).await,
+                expected
+            );
+            worker.join().unwrap();
+        }
+    });
+}
+
+#[test]
 fn capacity_distinguishes_middleware_rejection_from_unverified_http_429() {
     const JSON: &str = "Content-Type: application/json\r\n";
-    const LIMIT: &str = "Content-Type: text/plain; charset=utf-8\r\nRetry-After: 3\r\nX-Request-Id: 018f5a21-5678-7abc-8def-0123456789ab\r\n";
+    const LIMIT: &str = "Content-Type: application/json\r\nContent-Language: zh-CN\r\nRetry-After: 3\r\nX-Request-Id: 018f5a21-5678-7abc-8def-0123456789ab\r\n";
     let ok = ("200 OK", JSON, r#"{"code":200}"#);
     let (address, _, worker) = server(vec![
         ok,
@@ -130,7 +191,7 @@ fn capacity_distinguishes_middleware_rejection_from_unverified_http_429() {
         (
             "429 Too Many Requests",
             LIMIT,
-            "接口请求过于频繁，请稍后再试",
+            r#"{"code":429,"message":"请求过于频繁","data":null,"request_id":"018f5a21-5678-7abc-8def-0123456789ab","error_key":"rate_limited","details":null}"#,
         ),
         ("429 Too Many Requests", LIMIT, "private-error-detail"),
         ok,
@@ -158,6 +219,33 @@ fn capacity_distinguishes_middleware_rejection_from_unverified_http_429() {
         assert_eq!(rows.matches("http_status").count(), 1);
     });
     worker.join().unwrap();
+}
+
+#[test]
+fn capacity_counters_follow_the_api_role_and_capture_both_endpoints() {
+    asynchronous(async {
+        let api = |n: u64| {
+            format!(
+                "{}ryframe_rate_limit_rejections_total{{scope=\"tenant\"}} {n}\n",
+                service(1.0, 10.0, 50.0)
+            )
+        };
+        let pair = |a: String, b: String| server(vec![("200 OK", "", a), ("200 OK", "", b)]);
+        let (url, _, api_thread) = pair(api(3), api(5));
+        let (worker, _, worker_thread) = pair(api(8), api(99));
+        let (db, _, db_thread) = pair(database("1"), database("3"));
+        let config = json!({"bindings":{"metrics_urls":{"worker":worker,"api":url},"database_metrics_urls":[db]}});
+        let observer = telemetry::Observer::start(&config, process::Cancellation::default(), true)
+            .await
+            .unwrap();
+        let (resource, limits) = observer.stop().await.unwrap();
+        assert_eq!(resource["collector_failures"], 0);
+        assert_eq!(limits.evidence(2).unwrap()["delta"]["tenant"], 2);
+        assert!(limits.evidence(1).is_err());
+        for thread in [api_thread, worker_thread, db_thread] {
+            thread.join().unwrap();
+        }
+    });
 }
 
 #[test]
@@ -200,9 +288,9 @@ fn devex_http_request_evidence_correlates_only_safe_response_metadata() {
             ]);
             expected.extend([
                 ("post_auth_login", Some(200), None),
-                ("get_list", Some(200), None),
-                ("get_list", Some(403), Some(ERROR_ID)),
-                ("get_list", None, None),
+                ("get_system_posts", Some(200), None),
+                ("get_system_posts", Some(403), Some(ERROR_ID)),
+                ("get_system_posts", None, None),
                 ("get_auth_csrf", Some(200), None),
                 ("post_auth_logout", Some(204), None),
             ]);
@@ -255,7 +343,7 @@ async fn measure_http_fixture(address: String, directory: &Path) -> load::Measur
     config["contract"]["cycles"] = json!(3);
     config["contract"]["timeout_ms"] = json!(1000);
     config["bindings"]["api_url"] = json!(address);
-    config["contract"]["workloads"]["api"][0]["steps"] = json!([{"operation":"get_list"}]);
+    config["contract"]["workloads"]["api"][0]["steps"] = json!([{"operation":"get_system_posts"}]);
     let catalog = BTreeMap::from([
         (
             "get_auth_csrf".into(),
@@ -269,7 +357,10 @@ async fn measure_http_fixture(address: String, directory: &Path) -> load::Measur
             "post_auth_logout".into(),
             json!({"method":"POST","path":"/logout"}),
         ),
-        ("get_list".into(), json!({"method":"GET","path":"/list"})),
+        (
+            "get_system_posts".into(),
+            json!({"method":"GET","path":"/api/v1/system/posts"}),
+        ),
     ]);
     let mut input = input(directory);
     input.concurrency = 1;

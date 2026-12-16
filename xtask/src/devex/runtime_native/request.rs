@@ -188,7 +188,9 @@ impl<'a> Session<'a> {
                     request_id = response_request_id(response.headers());
                     self.cookies(response.headers())?;
                     if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-                        if request_id.is_some() && middleware_limit(response).await {
+                        if let Some(id) = request_id
+                            && middleware_limit(response, name, operation, id).await
+                        {
                             return Err(Failure::request("middleware_limit", name, Some(429)));
                         }
                         return Err(Failure::request("http_status", name, Some(429)));
@@ -415,34 +417,63 @@ impl<'a> Session<'a> {
     }
 }
 
-// 只识别当前服务在调用处理器之前返回的限流响应，不保留响应正文。
-async fn middleware_limit(response: Response) -> bool {
-    let mut retry = response.headers().get_all("retry-after").iter();
-    if retry
-        .next()
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok())
-        .is_none()
-        || retry.next().is_some()
+// 只收正式场景可作为首步的业务操作。身份接口和回放响应即使返回同一错误键也不计入。
+// 这是候选拒绝，仍须按周期排除前序写入，并与 API 四类中间件计数器对账。
+pub(super) async fn middleware_limit(
+    response: Response,
+    name: &str,
+    operation: &Value,
+    id: Uuid,
+) -> bool {
+    let expected = match name {
+        "get_system_posts" => ("GET", "/api/v1/system/posts"),
+        "post_system_posts" => ("POST", "/api/v1/system/posts"),
+        "post_system_posts_exports" => ("POST", "/api/v1/system/posts/exports"),
+        "post_system_user_imports" => ("POST", "/api/v1/system/user-imports"),
+        "post_system_messages" => ("POST", "/api/v1/system/messages"),
+        "post_monitor_schedules" => ("POST", "/api/v1/monitor/schedules"),
+        _ => return false,
+    };
+    if operation["method"] != expected.0
+        || operation["path"] != expected.1
+        || response.url().path() != expected.1
     {
         return false;
     }
+    let headers = response.headers();
+    let single = |name: &'static str| {
+        let mut fields = headers.get_all(name).iter();
+        let value = fields.next()?.to_str().ok()?;
+        fields.next().is_none().then_some(value)
+    };
+    if headers.contains_key("x-idempotency-replay")
+        || single("content-type") != Some("application/json")
+        || !single("retry-after").is_some_and(|s| {
+            !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u64>().is_ok()
+        })
+    {
+        return false;
+    }
+    let message = match single("content-language") {
+        Some("zh-CN") => "请求过于频繁",
+        Some("en-US") => "Too many requests",
+        _ => return false,
+    };
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
         let Ok(chunk) = chunk else { return false };
-        if chunk.len() > 128 - bytes.len() {
+        if chunk.len() > 512 - bytes.len() {
             return false;
         }
         bytes.extend_from_slice(&chunk);
     }
-    matches!(
-        std::str::from_utf8(&bytes),
-        Ok("请求过于频繁，请稍后再试"
-            | "用户请求过于频繁，请稍后再试"
-            | "接口请求过于频繁，请稍后再试"
-            | "租户请求频率超过配额")
-    )
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return false;
+    };
+    crate::recovery::clone::native::json::parse_fragment(text, "限流响应").is_ok_and(|body| {
+        body == json!({"code":429,"message":message,"data":null,"request_id":id.to_string(),"error_key":"rate_limited","details":null})
+    })
 }
 
 fn response_request_id(headers: &HeaderMap) -> Option<Uuid> {

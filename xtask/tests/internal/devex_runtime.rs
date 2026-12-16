@@ -333,6 +333,15 @@ fn homepage_failure_is_counted_once_across_metrics_and_session_failures_block_su
     fs::remove_dir_all(run).unwrap();
 }
 
+fn confirmed_capacity_limit() -> serde_json::Value {
+    json!({
+        "before":{"global_ip":2,"tenant_user":0,"api_ip":0,"tenant":0},
+        "after":{"global_ip":2,"tenant_user":0,"api_ip":0,"tenant":1},
+        "delta":{"global_ip":0,"tenant_user":0,"api_ip":0,"tenant":1},
+        "observations":2,"count":1,"expected":1
+    })
+}
+
 #[test]
 fn completed_runtime_checks_each_original_and_the_entire_warmup_sequence() {
     for (suite, cache, variant, concurrency) in [
@@ -381,6 +390,7 @@ fn completed_runtime_checks_each_original_and_the_entire_warmup_sequence() {
                 if sequence == 1 {
                     evidence["completed_cycles"] = json!(concurrency * 4 - 1);
                     evidence["failed_cycles"] = json!(1);
+                    evidence["capacity_limits"] = confirmed_capacity_limit();
                     let export = &mut evidence["scenarios"]["export"];
                     export["completed"] = json!(concurrency - 1);
                     for field in ["failed", "http_429", "business_limits"] {
@@ -427,6 +437,11 @@ fn completed_runtime_checks_each_original_and_the_entire_warmup_sequence() {
             // 删除最后一份正式记录，保留预热和全部原件。
             assert!(verify(&rows[..6]).is_err());
             let sample = target.join("runtime-sample-001.json");
+            let mut tampered = rows[1]["runtime"].clone();
+            tampered["capacity_limits"]["observations"] = json!(3);
+            fs::write(&sample, tampered.to_string()).unwrap();
+            let error = verify(&rows).unwrap_err().to_string();
+            assert!(error.contains("sample-001 与原始测量证据不一致"), "{error}");
             let mut tampered = rows[1]["runtime"].clone();
             tampered["network_requests"] = json!(concurrency * 8 + 1);
             fs::write(&sample, tampered.to_string()).unwrap();
@@ -504,6 +519,7 @@ fn partial_queue_measurements_cannot_disappear_from_success_summary() {
     metric["failed"] = json!(1);
     metric["http_429"] = json!(1);
     metric["business_limits"] = json!(1);
+    evidence["capacity_limits"] = confirmed_capacity_limit();
     save(&limited);
     assert!(super::devex::summarize(&run).is_err());
     let meta = run.join("metadata.json");
@@ -520,6 +536,12 @@ fn partial_queue_measurements_cannot_disappear_from_success_summary() {
         for (field, value) in [
             ("/runtime/scenarios/export/business_limits", json!(0)),
             ("/runtime/scenarios/export/http_429", json!(2)),
+            ("/runtime/capacity_limits", json!(null)),
+            ("/runtime/capacity_limits/before/global_ip", json!(3)),
+            ("/runtime/capacity_limits/after/tenant", json!(2)),
+            ("/runtime/capacity_limits/delta/tenant", json!(0)),
+            ("/runtime/capacity_limits/observations", json!(1)),
+            ("/runtime/capacity_limits/count", json!(2)),
             ("/runtime/session_failures", json!(1)),
             ("/runtime/collector_failures", json!(1)),
             ("/kind", json!("warmup")),
