@@ -35,7 +35,7 @@ pub(super) fn send_once(
     checkpoint().map_err(|error| {
         format!(
             "参考恢复对象条件创建前置检查未通过；未启动写请求；{}",
-            cause(error.as_ref())
+            checkpoint_cause(error.as_ref())
         )
     })?;
     let work = common::local_directory(spec.backend, spec.work, "参考恢复对象证据目录")?;
@@ -69,7 +69,7 @@ pub(super) fn send_once(
         }
     };
     let check_inputs = || -> std::result::Result<(), String> {
-        checkpoint().map_err(|e| format!("现场检查点；{}", cause(e.as_ref())))?;
+        checkpoint().map_err(|e| format!("现场检查点；{}", checkpoint_cause(e.as_ref())))?;
         held.check()
             .map_err(|e| format!("载荷与配置保护；{}", cause(e.as_ref())))?;
         evidence
@@ -98,8 +98,15 @@ pub(super) fn send_once(
     attempt.finish(outcome, &detail)
 }
 
+fn checkpoint_cause(error: &(dyn std::error::Error + 'static)) -> String {
+    match error.downcast_ref::<super::GuardFailure>() {
+        Some(failure) => failure.to_string(),
+        None => cause(error).to_owned(),
+    }
+}
+
 // 原始错误可能携带私有参数或响应正文，仅返回固定类别。
-fn cause(error: &(dyn std::error::Error + 'static)) -> &'static str {
+pub(super) fn cause(error: &(dyn std::error::Error + 'static)) -> &'static str {
     use std::io::ErrorKind;
     match error
         .downcast_ref::<std::io::Error>()

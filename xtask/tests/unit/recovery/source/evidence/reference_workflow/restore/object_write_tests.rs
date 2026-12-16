@@ -1,5 +1,6 @@
 use std::{cell::Cell, fs};
 
+use super::super::Guard;
 use super::*;
 
 const ENDPOINT: &str = "http://127.0.0.1:9473";
@@ -184,15 +185,28 @@ fn independent_writes_check_each_snapshot_once_and_block_before_send() -> Result
             } else {
                 &runtime
             };
-            check_runtime_step(&registration, &target, value, Some(&target), || {
-                panic!("重复核验")
-            })?;
+            Guard::Runtime.check(check_runtime_step(
+                &registration,
+                &target,
+                value,
+                Some(&target),
+                || panic!("重复核验"),
+            ))?;
             if !bad_binding && calls.get() == 2 {
-                return Err("快照漂移".into());
+                return Guard::Inputs.check(Err(format!("快照漂移 {SECRET}").into()));
             }
             Ok(())
         };
-        assert!(send_once(&fixture.spec(), &checkpoint, |_| panic!("禁止发送")).is_err());
+        let error = send_once(&fixture.spec(), &checkpoint, |_| panic!("禁止发送"))
+            .unwrap_err()
+            .to_string();
+        let stage = if bad_binding {
+            "运行登记检查"
+        } else {
+            "静态输入检查"
+        };
+        assert!(error.contains(&format!("发送前核验失败；现场检查点；{stage}；未分类错误")));
+        assert!(!error.contains(SECRET));
         assert_eq!(calls.get(), 2);
         assert_eq!(fixture.receipt(true).1["outcome"], "not_started");
     }
@@ -202,6 +216,19 @@ fn independent_writes_check_each_snapshot_once_and_block_before_send() -> Result
 #[test]
 fn records_precondition_change_without_send_and_postcondition_change_as_unknown() {
     let fixture = Fixture::new();
+    let denied = || {
+        Guard::Work.check(Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            SECRET,
+        )
+        .into()))
+    };
+    let error = send_once(&fixture.spec(), &denied, |_| panic!("首检失败时不得发送"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("未启动写请求；工作锁与运行收据检查；文件不存在"));
+    assert!(!error.contains(SECRET));
+    assert!(fs::read_dir(&fixture.work).unwrap().next().is_none());
     let checks = Cell::new(0);
     let checkpoint = || {
         checks.set(checks.get() + 1);
@@ -231,7 +258,11 @@ fn records_precondition_change_without_send_and_postcondition_change_as_unknown(
     let changed = Cell::new(false);
     let checkpoint = || {
         if changed.get() {
-            Err(SECRET.into())
+            Guard::Target.check(Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("SELECT password FROM {SECRET}"),
+            )
+            .into()))
         } else {
             Ok(())
         }
@@ -242,12 +273,18 @@ fn records_precondition_change_without_send_and_postcondition_change_as_unknown(
     })
     .unwrap_err();
     assert!(!error.to_string().contains(SECRET));
-    assert!(error.to_string().contains("发送后核验失败；现场检查点"));
+    assert!(!error.to_string().contains("SELECT password"));
+    assert!(
+        error
+            .to_string()
+            .contains("发送后核验失败；现场检查点；目标现场检查；操作超时")
+    );
     assert!(error.to_string().contains("创建响应待核验"));
     let (_, diagnostic) = fixture.receipt(true);
     assert_eq!(diagnostic["outcome"], "needs_reconciliation");
     assert_eq!(diagnostic["error_type"], "PostWriteBindingChanged");
     assert_eq!(diagnostic["remote_write_may_have_occurred"], true);
+    assert_eq!(diagnostic["automatic_retry_permitted"], false);
 }
 
 #[test]
