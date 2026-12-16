@@ -501,12 +501,44 @@ pub(crate) fn active(
     files: &Value,
     request: &Value,
 ) -> Result<Value> {
+    active_with_history(
+        backend,
+        target,
+        files,
+        request,
+        HistorySource::Original(None),
+    )
+}
+
+pub(super) fn active_with_history(
+    backend: &Path,
+    target: &Path,
+    files: &Value,
+    request: &Value,
+    source: HistorySource<'_>,
+) -> Result<Value> {
     let prepared = read(backend, &target.join("prepare.json"))?;
-    validate(backend, target, files, &prepared["request"], request)?;
+    validate_with_history(
+        backend,
+        target,
+        files,
+        &prepared["request"],
+        request,
+        source,
+    )?;
+    active_files(backend, target, files, &prepared["request"])
+}
+
+pub(super) fn active_files(
+    backend: &Path,
+    target: &Path,
+    files: &Value,
+    descriptor: &Value,
+) -> Result<Value> {
     let names = observations::file_map(files)?
         .into_keys()
         .collect::<BTreeSet<_>>();
-    let records = super::evidence_prepare::records(backend, target, &prepared["request"])?;
+    let records = super::evidence_prepare::records(backend, target, descriptor)?;
     let groups = prepare_groups::partition(backend, target, &names, &records)?;
     let active = groups
         .iter()

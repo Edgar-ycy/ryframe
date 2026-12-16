@@ -166,6 +166,8 @@ cargo xtask check recovery fresh-target --operation prepare-successor --workspac
 
 成功状态为 `fresh_creation_prepared`。对应文件描述符绑定 `registration.json`、`target/prepare.json` 和 `prepared-files.json`，用于后续受管操作。该阶段发布本地准备证据，初始化和 ARM 仍需各自准入。
 
+仅使用同一已签收的后继工作区执行常规 `initialize` 和独立 `verify`，并为核验选择新的观察目录。入口复核授权目标、原服务后继和同一临时目录。初始化失败时保留现场，后继请求不能交给续作、事故处理或直接核验入口。ARM 仍需独立准入。
+
 独立 Windows B1 测量只从已通过工具预检的正式候选审阅（`seed` 和 `candidate`）派生。在协调后端执行 `cargo xtask check recovery fixture review measurement --template <ready-candidate.json> --execution-source <execution-source.json> --future-root <new-runtime-root> --id <id> --api-port <port> --worker-port <port> --frontend-port <port> --rustfs-api-port <port> --rustfs-console-port <port> --redis-port <port> --mysql-port <port> --mysql-server-uuid <uuid> --secrets-dir <private-set> --output <new-review.json> --write`。
 
 使用发布执行树 P 的真实来源收据和新的运行根。测量私有集必须已在 P 后端的 `.local-tests/reference-fixture` 下，使用独立于默认 `secrets` 的绝对目录，且与新运行根均不得和原运行根重叠。工具要求 `secret-set.json` 绑定独立的 `mysql-client.cnf`，并拒绝含 `failed.json` 的目录。先在协调后端运行 `cargo xtask check recovery fixture environment measurement-secrets --execution-source <execution-source.json> --mysql-client <private-client.cnf> --output <private-set> --write`。私有集输出与测量配置输出须为 P 后端 `.local-tests/reference-fixture` 下不同的新直接子目录，不得使用默认 `secrets`。独立授权的 MySQL 客户端文件须直接位于协调后端与 G、P 隔离的 `.local-tests/measurement-private` 私有目录中，单个 `[client]` 段仅含 `host=127.0.0.1`、`port`、`user`、`password` 和 `ssl-mode=REQUIRED`。端口、账号、密码必须与原生成树 G 默认客户端不同。工具在 P 的新受限目录保存该客户端，随机生成两项 RustFS 凭据、Redis 密码、管理员密码、JWT 密钥与监控令牌，并绑定七文件和执行来源。保留 G 默认七文件及原客户端输入供复核。测量审阅固定完整 `secret-set.json` 的路径、长度和 SHA-256。计划及环境准备均重验这些绑定，拒绝复用 G 的秘密值或同时替换秘密和收据。此步骤不创建账号或启动服务，失败后保留现场，禁止覆盖。测量的 `environment prepare` 显式指定同一 `--secrets-dir <private-set>`。

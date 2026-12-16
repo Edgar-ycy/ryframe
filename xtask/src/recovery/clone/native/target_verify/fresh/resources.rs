@@ -51,7 +51,7 @@ impl<T: Transport> Resources<'_, T> {
         }
     }
 
-    fn observe(
+    pub(super) fn observe(
         &self,
         owner: Option<&super::super::guard::Generation>,
         publish: bool,

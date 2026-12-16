@@ -13,6 +13,7 @@ use super::{
     environment, initialize, receipts,
     registration::{Registration, Workspace, combine},
     resources::Resources,
+    successor::Admission,
 };
 use crate::{
     Result,
@@ -31,6 +32,10 @@ pub(crate) fn execute(
     let scope = Scope::load(backend, &[], &[])?;
     let registration = Registration::load(backend, workspace)?;
     let control = Workspace::claim(backend, workspace)?;
+    let successor = Admission::registered(&registration, close || incident_request.is_some())?;
+    if let Some(proof) = &successor {
+        proof.observation(observation)?;
+    }
     let released = super::snapshot::verify(
         backend,
         workspace,
@@ -64,7 +69,7 @@ pub(crate) fn execute(
         observation,
         Some(&registration.storage),
     )?;
-    let result = registration.execute(|active| {
+    let result = registration.execute_with(successor.as_ref(), |active| {
         registered(
             &registration,
             observation,
@@ -72,15 +77,20 @@ pub(crate) fn execute(
             &scope,
             active,
             incident.as_ref(),
+            successor.as_ref(),
         )
     });
+    let result = match &successor {
+        Some(proof) => combine(result, proof.finish()),
+        None => result,
+    };
     let result = combine(result, scope.assert_unchanged());
     let result = result.and_then(|(value, protected, temporary, parent_inputs)| {
         published_inputs.check()?;
         parent_inputs.check()?;
         protected.check()?;
         common::directory_identity(backend, &temporary)?;
-        initialize::prepared(&registration)?;
+        initialize::prepared_with(&registration, successor.as_ref())?;
         if super::snapshot::verify(
             backend,
             workspace,
@@ -115,6 +125,7 @@ fn registered(
     scope: &Scope,
     active: Option<&Path>,
     incident: Option<&Incident>,
+    successor: Option<&Admission>,
 ) -> Result<(
     Value,
     super::super::guard::Inputs,
@@ -122,9 +133,9 @@ fn registered(
     super::super::guard::Inputs,
 )> {
     let backend = &registration.backend;
-    initialize::prepared(registration)?;
+    initialize::prepared_with(registration, successor)?;
     let filename = registration.target.join("initialized.json");
-    let original = published::unlocked_history(backend, &filename)?;
+    let original = published::registered_history(backend, &filename, successor)?;
     let prepared = document::read(&registration.target.join("prepare.json"))?;
     if prepared["request"] != registration.value["request"] {
         return Err("verify 请求不同于固定 registration".into());
@@ -138,10 +149,10 @@ fn registered(
         active,
         &environment,
         scope,
-        Check::Registered(incident),
+        successor.map_or(Check::Registered(incident), Check::Successor),
     )?;
     protected.check()?;
-    if published::unlocked_history(backend, &filename)? != original {
+    if published::registered_history(backend, &filename, successor)? != original {
         return Err("fresh 目标 verify 期间初始化文件快照变化".into());
     }
     Ok((value, inputs, temporary, protected))
@@ -208,6 +219,7 @@ pub(crate) fn binding(backend: &Path, args: &Value) -> Result<Value> {
 
 enum Check<'a> {
     Registered(Option<&'a Incident>),
+    Successor(&'a Admission),
     Direct(&'a Value),
 }
 
@@ -240,7 +252,11 @@ fn run(
     let owner = Generation::acquire(backend, target)?;
     let result = (|| {
         let (initialized, request) = published::evidence_history(backend, &filename, Some(&owner))?;
-        published::request_binding(backend, &request)?;
+        if let Check::Successor(proof) = check {
+            proof.review(backend, &request)?;
+        } else {
+            published::request_binding(backend, &request)?;
+        }
         let resources = Resources {
             inputs: StorageInputs {
                 backend,
@@ -259,9 +275,12 @@ fn run(
                 true,
                 PortWindow::Interrupted(incident),
             ),
+            Check::Successor(proof) => {
+                resources.observe(Some(&owner), true, PortWindow::Closed, Some(proof))
+            }
             _ => resources.generation_owned(Some(&owner), true),
         };
-        window::Window {
+        let observed = window::Window {
             inputs: StorageInputs {
                 backend,
                 request: &request,
@@ -276,8 +295,11 @@ fn run(
             observer: &observer,
             generation: &generation,
             temporary: &temporary,
+        };
+        match check {
+            Check::Successor(proof) => observed.observe_with(Some(proof)),
+            _ => observed.observe(),
         }
-        .observe()
     })();
     let result = owner.finish(result);
     let check = (|| {

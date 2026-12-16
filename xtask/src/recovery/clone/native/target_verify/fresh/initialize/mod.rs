@@ -18,6 +18,7 @@ use super::{
     receipts,
     registration::{Registration, Workspace, combine},
     resources::Resources,
+    successor::Admission,
 };
 use crate::Result;
 use serde_json::{Value, json};
@@ -28,33 +29,65 @@ pub(crate) fn execute(backend: &Path, workspace: &Path, resuming: bool) -> Resul
     let scope = Scope::load(backend, &[], &[])?;
     let registration = Registration::load(backend, workspace)?;
     let control = Workspace::claim(backend, workspace)?;
-    let result = registration
-        .execute(|active| run(&registration, &scope, active, resuming, &SystemTransport));
+    let proof = Admission::registered(&registration, resuming)?;
+    let result = registration.execute_with(proof.as_ref(), |active| {
+        run(
+            &registration,
+            &scope,
+            active,
+            resuming,
+            &SystemTransport,
+            proof.as_ref(),
+        )
+    });
+    let result = match proof {
+        Some(verified) => combine(result, verified.finish()),
+        None => result,
+    };
     combine(control.finish(result), scope.assert_unchanged())
 }
 pub(crate) fn prepared(registration: &Registration) -> Result<Value> {
+    prepared_with(registration, None)
+}
+
+pub(super) fn prepared_with(
+    registration: &Registration,
+    successor: Option<&Admission>,
+) -> Result<Value> {
     let path = registration.workspace.join("prepared-files.json");
     let value = document::read(&path)?;
     let descriptor = json!({"descriptor":common::binding(&path)?,"registration":registration.binding,"predecessor":null});
-    resume_baseline::prepared(
+    resume_baseline::prepared_with_history(
         &registration.backend,
         &registration.target,
         &descriptor,
         &registration.value["request"],
+        source(successor),
     )?;
     if value["registration"] != registration.binding {
         return Err("准备快照不属于当前工作区".into());
     }
     Ok(descriptor)
 }
+fn source(successor: Option<&Admission>) -> resume_baseline::HistorySource<'_> {
+    successor.map_or(
+        resume_baseline::HistorySource::Original(None),
+        resume_baseline::HistorySource::Successor,
+    )
+}
+
 fn run<T: Transport>(
     registration: &Registration,
     scope: &Scope,
     active: Option<&Path>,
     resuming: bool,
     transport: &T,
+    successor: Option<&Admission>,
 ) -> Result<Value> {
-    let proof = prepared(registration)?;
+    let proof = match successor {
+        Some(_) => prepared_with(registration, successor)?,
+        None => prepared(registration)?,
+    };
     let request = common::read_bound(
         &registration.backend,
         &registration.value["request"],
@@ -98,7 +131,14 @@ fn run<T: Transport>(
             scope,
             run: active,
         };
-        let observe_generation = |publish| resources.generation_owned(Some(&owner), publish);
+        let observe_generation = |publish| {
+            resources.observe(
+                Some(&owner),
+                publish,
+                super::super::authority::generation::PortWindow::Closed,
+                successor,
+            )
+        };
         let observer = super::super::storage::SystemObserver;
         let window = Window {
             registration,
@@ -111,11 +151,21 @@ fn run<T: Transport>(
         };
         if let Some(attempt) = attempt.as_mut() {
             resume::execute(&window, &proof, attempt)
+        } else if let Some(verified) = successor {
+            initial::execute_with_history(
+                &window,
+                &proof,
+                &mut stage,
+                resume_baseline::HistorySource::Successor(verified),
+            )
         } else {
             initial::execute(&window, &proof, &mut stage)
         }
     };
-    let result = owner.finish_publishing(result, |(_, files)| publish(registration, files, &proof));
+    let result = owner.finish_publishing(result, |(_, files)| match successor {
+        Some(_) => publish_with(registration, files, &proof, source(successor)),
+        None => publish(registration, files, &proof),
+    });
     let result = combine(result, protected.check());
     finish(registration, resuming, attempt.as_mut(), stage, result)
 }
@@ -149,12 +199,21 @@ pub(crate) fn finish(
     }
 }
 pub(crate) fn publish(registration: &Registration, files: &Value, proof: &Value) -> Result<()> {
+    publish_with(registration, files, proof, source(None))
+}
+fn publish_with(
+    registration: &Registration,
+    files: &Value,
+    proof: &Value,
+    source: resume_baseline::HistorySource<'_>,
+) -> Result<()> {
     registration.check(true)?;
-    resume_baseline::prepared(
+    resume_baseline::prepared_with_history(
         &registration.backend,
         &registration.target,
         proof,
         &registration.value["request"],
+        source,
     )?;
     if registration.target.join("initialize.lock").try_exists()? {
         return Err("初始化目录锁未释放，不能发布快照".into());
@@ -171,11 +230,12 @@ pub(crate) fn publish(registration: &Registration, files: &Value, proof: &Value)
     if tree::snapshot(&registration.backend, &registration.target, true)? != *files {
         return Err("初始化快照发布期间完整树变化".into());
     }
-    resume_baseline::prepared(
+    resume_baseline::prepared_with_history(
         &registration.backend,
         &registration.target,
         proof,
         &registration.value["request"],
+        source,
     )?;
     registration.check(true)
 }
