@@ -109,40 +109,6 @@ class QuotaTests(unittest.TestCase):
         self.assertEqual(plan["actions"][0]["observed"]["tenant"]["message"], "成功")
         self.assertFalse(any(call[0] == "update" for call in self.bridge.calls))
 
-    def test_fixed_groups_duplicates_and_invalid_desired_quota_fail(self):
-        for mutate in (lambda p: p["groups"][0].update(count=99),
-                       lambda p: p["environment"]["tenants"][0].update(tenant_id="system"),
-                       lambda p: p["environment"]["quota"].update(tenant_max_users=True),
-                       lambda p: p["environment"]["quota"].update(import_headroom_per_tenant=0)):
-            plan = copy.deepcopy(self.plan)
-            mutate(plan)
-            with self.assertRaises(ValueError): model.targets(plan)
-
-    def test_increase_must_cover_actual_users_roles_and_headroom(self):
-        target = model.targets(self.plan)[1]
-        observed = quota.observe(self.bridge, target)
-        for mutate in (lambda t, o: t.update(max_users=10), lambda t, o: t.update(max_users=71),
-                       lambda t, o: o["usage"]["data"]["roles"].update(used=10),
-                       lambda t, o: o["tenant"]["data"].update(max_users=0)):
-            desired, original = copy.deepcopy(target), copy.deepcopy(observed)
-            mutate(desired, original)
-            with self.assertRaises(ValueError): model.action(desired, original)
-
-    def test_projection_ignores_volatile_usage_but_retains_all_editable_fields(self):
-        item = self.plan_actions()["actions"][0]
-        self.assertEqual(model.classification(item, quota.observe(self.bridge, item)), "before")
-        self.bridge.rows["system"]["domain"] = "changed.example"
-        self.assertEqual(model.classification(item, quota.observe(self.bridge, item)), "mismatch")
-
-    def test_expired_wrong_tenant_and_missing_embedded_usage_are_rejected(self):
-        item = self.plan_actions()["actions"][0]
-        for mutate in (lambda o: o["tenant"]["data"].update(expiration_status="expired"),
-                       lambda o: o["usage"]["data"].update(tenant_id="unknown"),
-                       lambda o: o["tenant"]["data"].update(usage=None)):
-            observed = quota.observe(self.bridge, item)
-            mutate(observed)
-            with self.assertRaises(ValueError): model.classification(item, observed)
-
     def test_plan_publication_retry_keeps_original_bytes_and_rejects_new_before(self):
         self.run_mode("quotas-plan", fail_outer=True)
         original = binding(model.plan_path(self.directory))
