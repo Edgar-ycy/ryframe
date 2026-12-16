@@ -394,19 +394,29 @@ fn prefix_summary(
     )
 }
 
+// 审阅允许仍在运行的原记录，测量签发还须在调用处限定为超时失败。
+fn stable_registration(
+    start: (Value, Value),
+    end: (Value, Value),
+) -> Result<(Value, Value, Value)> {
+    let (record, begin) = start;
+    let (after, finish) = end;
+    if record != after {
+        return Err("登记审阅期间产品行变化".into());
+    }
+    if domain::timestamp(&begin, "登记首钟")? > domain::timestamp(&finish, "登记末钟")? {
+        return Err("登记审阅期间产品时钟倒退".into());
+    }
+    Ok((record, begin, finish))
+}
+
 fn registration_review(
     start: (Value, Value),
     end: (Value, Value),
     archive: &Archive,
     original: &resumed::Original<'_>,
 ) -> Result<Value> {
-    let (record, begin) = start;
-    let (after, finish) = end;
-    if record != after
-        || domain::timestamp(&begin, "登记首钟")? > domain::timestamp(&finish, "登记末钟")?
-    {
-        return Err("登记审阅期间产品行变化或时钟倒退".into());
-    }
+    let (record, begin, finish) = stable_registration(start, end)?;
     let bindings = original.bindings;
     Ok(json!({
         "format_version":1, "kind":"measurement-registration-review",
@@ -432,14 +442,12 @@ fn product_proof(
     first: Value,
     last: Value,
 ) -> Result<Value> {
-    let (record, begin) = start;
-    let (after, finish) = end;
-    if record != after
-        || record["status"] != "failed"
-        || domain::timestamp(&begin, "测量首钟")? > domain::timestamp(&finish, "测量末钟")?
-        || first == last
-    {
-        return Err("测量首尾产品失败记录变化、时钟倒退或复用同一现场".into());
+    let (record, begin, finish) = stable_registration(start, end)?;
+    if record["status"] != "failed" {
+        return Err("测量签发缺少已核对的超时失败".into());
+    }
+    if first == last {
+        return Err("测量首尾复用同一现场".into());
     }
     Ok(
         json!({"product_failure":record,"product_observed_at":[begin,finish],"observations":[first,last]}),

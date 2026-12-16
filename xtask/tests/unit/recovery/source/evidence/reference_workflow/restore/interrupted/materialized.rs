@@ -132,6 +132,19 @@ fn materialized_product_pair_requires_stable_failure_ordered_clock_and_two_obser
         json!({"product_failure":failed,"product_observed_at":[start,end],"observations":[first,last]})
     );
     let running = json!({"status":"running","id":"sample"});
+    let review = |record: &Value, time: &Value| {
+        stable_registration(
+            (running.clone(), start.clone()),
+            (record.clone(), time.clone()),
+        )
+    };
+    assert_eq!(
+        review(&running, &start)?,
+        (running.clone(), start.clone(), start.clone())
+    );
+    assert!(review(&failed, &end).is_err());
+    assert!(review(&running, &json!("2026-01-01T01:02:02.999999Z")).is_err());
+    assert!(review(&running, &Value::Null).is_err());
     assert!(pair(&running, &running, &end, &last).is_err());
     assert!(
         pair(
