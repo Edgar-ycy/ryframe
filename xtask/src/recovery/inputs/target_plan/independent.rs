@@ -57,9 +57,21 @@ fn verify_with<'a>(
     checks: RestoreChecks<'_>,
 ) -> Result<(Verified<'a>, Value)> {
     #[cfg(windows)]
-    if frame.target.is_some() && matches!(frame.sources, crate::cli::RestoreSources::Candidate(()))
+    if let Some(target) = &frame.target
+        && matches!(frame.sources, crate::cli::RestoreSources::Candidate(()))
     {
         crate::recovery::runtime::dataset_authority::reads::enable_restore_digests()?;
+        if matches!(&verification, Verification::Owned(_))
+            && checks.candidate.is_some()
+            && checks.source.is_some()
+            && checks.export.is_some()
+            && let [_, sources, _, _, _] = frame.evidence.as_slice()
+        {
+            crate::recovery::runtime::dataset_authority::reads::candidate::bind(
+                sources,
+                &target.value["candidate_sources"],
+            )?;
+        }
     }
     frame.check()?;
     #[cfg(windows)]

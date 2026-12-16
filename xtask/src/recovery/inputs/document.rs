@@ -35,6 +35,10 @@ impl Document {
     }
 
     pub(crate) fn assert_unchanged(&self) -> Result<()> {
+        #[cfg(windows)]
+        if crate::recovery::runtime::dataset_authority::reads::candidate::matches(self)? {
+            return Ok(());
+        }
         let current = read_native(&self.path, "恢复核验输入")?;
         if current.raw != self.raw || current.path != self.path {
             return Err(format!("核验期间 JSON 输入被替换或修改：{}", self.path.display()).into());
@@ -51,6 +55,12 @@ pub(crate) fn read(path: &Path, backend: &Path, label: &str) -> Result<Document>
 
 pub(super) fn read_native(path: &Path, label: &str) -> Result<Document> {
     crate::recovery::runtime::dataset_authority::reads::file(path)?;
+    #[cfg(windows)]
+    if let Some(document) =
+        crate::recovery::runtime::dataset_authority::reads::candidate::read(path)?
+    {
+        return Ok(document);
+    }
     let metadata =
         fs::symlink_metadata(path).map_err(|error| format!("{label}必须是普通文件：{error}"))?;
     if !metadata.is_file() || linked(&metadata) {

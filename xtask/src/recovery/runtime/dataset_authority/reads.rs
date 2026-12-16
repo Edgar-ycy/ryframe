@@ -5,6 +5,9 @@ use crate::recovery::timing::{Phase, measure};
 #[path = "reads/input.rs"]
 mod input;
 use input::ReadGuard;
+#[cfg(windows)]
+#[path = "reads/candidate.rs"]
+pub(in crate::recovery) mod candidate;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
@@ -26,6 +29,8 @@ pub(crate) fn is_active() -> bool {
 
 #[derive(Default)]
 struct ReadSet {
+    #[cfg(windows)]
+    candidate: Option<candidate::Manifest>,
     #[cfg(windows)]
     prepare_history: Vec<std::sync::Arc<history::Fence>>,
     track_directories: bool,
