@@ -113,21 +113,31 @@ pub(in crate::recovery) fn verify_with_payloads(
     if let Some(held) = held {
         held.check(backend, descriptor, &inputs)?;
     }
-    let bound = Evidence::load(&inputs)?;
+    #[cfg(windows)]
+    let local;
+    #[cfg(windows)]
+    let bound = if let Some((_, originals)) = held.and_then(HeldPayloads::frozen) {
+        &originals.evidence
+    } else {
+        local = Evidence::load(&inputs.root, &inputs.export)?;
+        &local
+    };
+    #[cfg(not(windows))]
+    let bound = Evidence::load(&inputs.root, &inputs.export)?;
     let execution = input::execution_backend(backend, &inputs.request)?;
     let catalog = Models::load_saved(&execution)?;
     let generation = facts::verify(&inputs, &bound.values, &catalog)?;
     let receipts = receipts(backend, &execution, &inputs.request, &generation)?;
     #[cfg(windows)]
     if let Some(held) = held
-        && let Some(original) = held.frozen()
+        && let Some((original, _)) = held.frozen()
     {
         // 完整目录和全部证明文件均在写入锁内受保护，现场依赖仍每次读取。
         dumps(&inputs, &catalog, Some(held))?;
         for receipt in receipts {
             receipt.assert_unchanged()?;
         }
-        bound.check(&inputs)?;
+        // 九份原件的精确映射和读取窗口由前后的 held.check 核对。
         if generation != original.generation
             || catalog.fingerprint()? != Models::load_saved(&execution)?.fingerprint()?
         {
@@ -217,16 +227,13 @@ struct Evidence {
 }
 
 impl Evidence {
-    fn load(inputs: &SavedObjectInputs) -> Result<Self> {
-        let bindings = document::exact(&inputs.export["evidence"], EVIDENCE, "原始导出证据")?;
+    fn load(root: &Path, export: &Value) -> Result<Self> {
+        let bindings = document::exact(&export["evidence"], EVIDENCE, "原始导出证据")?;
         let values = EVIDENCE
             .iter()
             .map(|&name| {
-                let path = evidence::bound_relative(
-                    &inputs.root,
-                    &bindings[name],
-                    &format!("{name}.json"),
-                )?;
+                let path =
+                    evidence::bound_relative(root, &bindings[name], &format!("{name}.json"))?;
                 Ok((name, document::read(&path)?))
             })
             .collect::<Result<_>>()?;
@@ -234,7 +241,7 @@ impl Evidence {
     }
 
     fn check(&self, inputs: &SavedObjectInputs) -> Result<()> {
-        if Self::load(inputs)?.values != self.values {
+        if Self::load(&inputs.root, &inputs.export)?.values != self.values {
             return Err("原始导出证据在核验期间变化".into());
         }
         Ok(())
