@@ -342,8 +342,18 @@ impl Fixture {
             timeout_cleanup_diagnostic(&self.run, &lock, response)
         );
     }
+    #[track_caller]
     pub fn ok(&self, action: &str) -> Value {
+        let started = Instant::now();
         let (ok, value) = self.control(action, 5.0);
+        if !ok && action == "start" && matches!(self.role, Role::Worker) {
+            let lock = self.run.join("worker-control.lock");
+            panic!(
+                "Worker 启动在 {:?} 后失败，控制与成员证据摘要 {}",
+                started.elapsed(),
+                timeout_cleanup_diagnostic(&self.run, &lock, &value)
+            );
+        }
         assert!(ok, "{value}; evidence={:?}", self.run);
         value["result"].clone()
     }
@@ -382,6 +392,7 @@ fn timeout_cleanup_diagnostic(run: &Path, lock: &Path, response: &Value) -> Valu
     let stopped = stopped_path.as_deref().map_or(Value::Null, timeout_receipt);
     let result = timeout_receipt(&lock.join("result.json"));
     let preparation = timeout_receipt(&lock.join("preparation-failed.json"));
+    let progress = timeout_receipt(&lock.join("progress.json"));
     let message = response["message"].as_str();
     let fixed_message = timeout_label(
         &response["message"],
@@ -403,6 +414,7 @@ fn timeout_cleanup_diagnostic(run: &Path, lock: &Path, response: &Value) -> Valu
             "message_sha256": message.map(|text| sha(text.as_bytes())),
         },
         "lock_files": files,
+        "progress_phase": timeout_label(&progress["phase"], &["launching", "started"]),
         "result": {
             "outcome": timeout_label(&result["outcome"], &["failed", "succeeded"]),
             "error_type": timeout_label(&result["error_type"], &["WorkerControlFailed"]),
@@ -486,6 +498,20 @@ fn timeout_cleanup_diagnostic_redacts_unlisted_evidence() {
         &json!({"ok":false,"error":"WorkerRejected","message":message}),
     );
     assert_eq!(summary["preparation_failure"], detail);
+    assert!(summary["progress_phase"].is_null());
+    for phase in ["launching", "started", private] {
+        fs::write(
+            lock.join("progress.json"),
+            json!({"phase":phase, "identity":private}).to_string(),
+        )
+        .unwrap();
+        let diagnostic = timeout_cleanup_diagnostic(run, &lock, &Value::Null);
+        assert!(!diagnostic.to_string().contains(private));
+        assert_eq!(
+            diagnostic["progress_phase"].as_str(),
+            (phase != private).then_some(phase)
+        );
+    }
     assert_eq!(summary["lock_files"]["request.json"], true);
     assert_eq!(summary["member_proof"]["ready_present"], false);
     assert_eq!(summary["member_proof"]["stopped_present"], true);
