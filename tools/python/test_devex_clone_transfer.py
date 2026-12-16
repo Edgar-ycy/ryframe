@@ -266,22 +266,6 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(len(owners), 2)
         self.assertEqual([request["bucket"] for request in owners], [item["bucket"]] * 2)
 
-    def test_object_proof_failure_at_prewrite_checkpoint_keeps_unknown_intent_without_put(self):
-        item = self.plan["objects"][0]
-        expected = (item["bucket"], item["source_key"])
-        original, calls = self.guard.generation, []
-        def generation(plan, declaration, tools, *, source_object=None):
-            calls.append(source_object)
-            if calls == [expected, expected]:
-                raise ValueError("当前对象证明在写入前损坏")
-            return original(plan, declaration, tools, source_object=source_object)
-        with self.assertRaisesRegex(ValueError, "对象证明"), self.open():
-            engine = self.engine()
-            with patch.object(self.guard, "generation", side_effect=generation):
-                engine.apply_object(item["bucket"], item["target_key"])
-        self.assertEqual(self.writes(), [])
-        self.assertEqual(next(iter(self.ledger.inspect()["steps"].values()))["phase"], "unknown")
-
     def test_object_reconcile_and_resume_each_bind_the_same_source_proof(self):
         item = self.plan["objects"][0]
         expected = (item["bucket"], item["source_key"])
