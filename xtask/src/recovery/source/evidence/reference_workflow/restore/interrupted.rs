@@ -16,6 +16,15 @@ use crate::recovery::{
 use native::resources::common;
 use serde_json::{Value, json};
 use std::{cell::Cell, path::Path, sync::Mutex};
+#[cfg(any(windows, test))]
+#[path = "interrupted/continuation_objects.rs"]
+mod continuation_objects;
+#[cfg(any(windows, test))]
+#[path = "interrupted/continuation_plan.rs"]
+mod continuation_plan;
+#[path = "interrupted/continuation_run.rs"]
+mod continuation_run;
+pub(in crate::recovery) use continuation_run::continue_interrupted;
 #[path = "interrupted/original.rs"]
 mod original;
 use crate::utc_timestamp::{UtcOrderKey, now_order_key};
@@ -51,6 +60,30 @@ pub(in crate::recovery) fn observe_interrupted(
     check: &dyn Fn() -> Result<()>,
     finalize: impl FnOnce(&Value, &dyn Fn() -> Result<()>) -> Result<()>,
 ) -> Result<()> {
+    let (report, original) = session(
+        backend,
+        input,
+        directory,
+        check,
+        #[cfg(windows)]
+        None,
+    )?;
+    // 退出短期锁后仍持有原件，发布的前后边界均须确认没有新的占有者。
+    finalize(&report, &|| {
+        check()?;
+        original
+            .check(false)
+            .map_err(|_| "中断观察发布期间原件变化或工作目录重新上锁".into())
+    })
+}
+
+fn session(
+    backend: &Path,
+    input: &Document,
+    directory: &Path,
+    check: &dyn Fn() -> Result<()>,
+    #[cfg(windows)] continuation: Option<&continuation_run::Approved<'_>>,
+) -> Result<(Value, Original)> {
     let stage = Cell::new("原终态和意图原件");
     let result = (|| {
         let original = Original::read(backend, &input.value, directory)?;
@@ -96,13 +129,6 @@ pub(in crate::recovery) fn observe_interrupted(
         let work = path(&snapshot.plan()["work_dir"])?;
         let owner = |selected: &Path, plan: &Value| claim.check(selected, plan);
         let check_work = || owner(work, snapshot.plan());
-        let state = ObservationState {
-            backend,
-            directory,
-            original: &original,
-            snapshot: &snapshot,
-            check_work: &check_work,
-        };
         stage.set("原运行控制锁及零角色登记");
         let observed = with_independent_entry(
             backend,
@@ -111,9 +137,23 @@ pub(in crate::recovery) fn observe_interrupted(
             &owner,
             #[cfg(windows)]
             retained.as_ref(),
-            |runtime, checkpoint, _| {
+            |runtime, checkpoint, _export| {
                 snapshot.check_runtime(runtime)?;
                 check()?;
+                let state = ObservationState {
+                    backend,
+                    directory,
+                    original: &original,
+                    snapshot: &snapshot,
+                    check_work: &check_work,
+                    #[cfg(windows)]
+                    resume: continuation.map(|approved| continuation_run::Runtime {
+                        approved,
+                        checkpoint,
+                        export: _export,
+                        check,
+                    }),
+                };
                 let result = state.observe(&stage, &|| {
                     snapshot.check_runtime(&checkpoint(Default::default())?)
                 });
@@ -135,7 +175,7 @@ pub(in crate::recovery) fn observe_interrupted(
             "manifest":document::binding(snapshot.manifest()),"observed":observed});
         Ok((report, original))
     })();
-    let (report, original) = result.map_err(|error: Box<dyn std::error::Error>| {
+    result.map_err(|error: Box<dyn std::error::Error>| {
         let detail = if let Some(io) = error.downcast_ref::<std::io::Error>() {
             format!("{:?}", io.kind())
         } else {
@@ -189,14 +229,15 @@ pub(in crate::recovery) fn observe_interrupted(
             }
             .to_owned()
         };
-        format!("中断复制观察拒绝发布；{}；{detail}", stage.get())
-    })?;
-    // 退出短期锁后仍持有原件，发布的前后边界均须确认没有新的占有者。
-    finalize(&report, &|| {
-        check()?;
-        original
-            .check(false)
-            .map_err(|_| "中断观察发布期间原件变化或工作目录重新上锁".into())
+        #[cfg(windows)]
+        if continuation.is_some() {
+            return format!(
+                "对象续传未确认，保留原件且禁止重放；{}；{detail}",
+                stage.get()
+            )
+            .into();
+        }
+        format!("中断复制观察拒绝发布；{}；{detail}", stage.get()).into()
     })
 }
 
@@ -206,6 +247,8 @@ struct ObservationState<'a> {
     original: &'a Original,
     snapshot: &'a ApplySnapshot,
     check_work: &'a (dyn Fn() -> Result<()> + Sync),
+    #[cfg(windows)]
+    resume: Option<continuation_run::Runtime<'a>>,
 }
 
 impl ObservationState<'_> {
@@ -249,13 +292,21 @@ impl ObservationState<'_> {
                     self.directory,
                     &scope,
                 )?;
+                let check_work = self.check_work;
                 let check = || {
                     #[cfg(windows)]
                     source.check()?;
-                    (self.check_work)()?;
+                    check_work()?;
                     snapshot.checkpoint()?;
                     target.checkpoint()
                 };
+                #[cfg(windows)]
+                let result = if let Some(resume) = &self.resume {
+                    resume.run(self, stage, (&source, &storage), &target, &scope, &check)
+                } else {
+                    self.collect(&target, &scope, stage, runtime, &check)
+                };
+                #[cfg(not(windows))]
                 let result = self.collect(&target, &scope, stage, runtime, &check);
                 if result.is_ok() {
                     stage.set("观察窗口末端存储和原件");

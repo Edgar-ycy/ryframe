@@ -947,3 +947,41 @@ fn parses_recovery_dataset_and_clone_groups() {
         .is_err()
     );
 }
+
+#[test]
+fn continuation_requires_exact_approval_and_explicit_write() {
+    let fixture = RecoveryArgumentFixture::new("inputs-continuation");
+    let approval = fixture.file("approval.json");
+    let output = fixture.new_path("continuation-result.json");
+    let digest = "b".repeat(64);
+    let command = |key: &str, sha: &str, flag: &str| {
+        strings(&[
+            "inputs",
+            "continue-interrupted-copy",
+            key,
+            &approval,
+            "--approval-sha256",
+            sha,
+            "--output",
+            &output,
+            flag,
+        ])
+    };
+    let arguments = command("--approval", &digest, "--write");
+    assert!(matches!(
+        parse_recovery_owned(arguments.clone()).unwrap(),
+        RecoveryCommand::Inputs(RecoveryInputsCommand::ContinueInterruptedCopy { approval, output: actual, approval_sha256 })
+            if approval.file_name().and_then(std::ffi::OsStr::to_str) == Some("approval.json")
+                && actual.file_name().and_then(std::ffi::OsStr::to_str) == Some("continuation-result.json")
+                && approval_sha256 == digest
+    ));
+    assert!(parse_recovery_owned(arguments[..arguments.len() - 1].to_vec()).is_err());
+    for invalid in [
+        command("--request", &digest, "--write"),
+        command("--approval", &digest.to_ascii_uppercase(), "--write"),
+        command("--approval", "unchecked", "--write"),
+        command("--approval", &digest, "--plan"),
+    ] {
+        assert!(parse_recovery_owned(invalid).is_err());
+    }
+}

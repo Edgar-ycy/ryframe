@@ -20,6 +20,8 @@ mod protocol;
 pub(crate) mod readonly;
 mod receipts;
 mod restore;
+#[cfg(windows)]
+pub(in crate::recovery) use restore::continue_interrupted;
 pub(in crate::recovery) use restore::observe_interrupted;
 pub(in crate::recovery) use restore::{CompletedIndependentRestore, with_begun_independent_target};
 #[cfg(test)]
