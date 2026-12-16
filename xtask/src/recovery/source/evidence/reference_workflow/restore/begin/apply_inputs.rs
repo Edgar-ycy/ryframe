@@ -7,6 +7,9 @@ use std::{
 
 use serde_json::{Value, json};
 
+#[cfg(windows)]
+use crate::recovery::clone::native::export::frozen::HeldPayloads;
+
 use super::super::super::local::OwnedWork;
 use super::super::inputs::{self, RegisteredSelection};
 use super::{BeginInputs, Document, Inputs, Result, document, independent, path, proof, receipt};
@@ -78,9 +81,16 @@ impl PendingApply {
         backend: &Path,
         request: &Value,
         claim: &OwnedWork,
+        #[cfg(windows)] retained: Option<&mut Option<HeldPayloads>>,
     ) -> Result<ApplySnapshot> {
         let window = Window::direct()?;
-        let result = self.verify_owned(backend, request, claim);
+        let result = self.verify_owned(
+            backend,
+            request,
+            claim,
+            #[cfg(windows)]
+            retained,
+        );
         window.finish(result)
     }
 
@@ -89,11 +99,18 @@ impl PendingApply {
         backend: &Path,
         request: &Value,
         claim: &OwnedWork,
+        #[cfg(windows)] retained: Option<&mut Option<HeldPayloads>>,
     ) -> Result<ApplySnapshot> {
         self.check()?;
         let owner = |selected: &Path, plan: &Value| claim.check(selected, plan);
-        let snapshot =
-            independent::Snapshot::from_plan(backend, request, self.selection, Some(&owner))?;
+        let snapshot = independent::Snapshot::from_plan(
+            backend,
+            request,
+            self.selection,
+            Some(&owner),
+            #[cfg(windows)]
+            retained,
+        )?;
         let inputs = snapshot.inputs();
         if super::retry::select(receipt::directory(&inputs)?)? != self.begin.directory
             || claim.binding(backend, inputs.plan)? != *self.begin.work()
@@ -252,8 +269,13 @@ impl ApplySnapshot {
     ) -> Result<()> {
         self.assert_unchanged()?;
         let selection = RegisteredSelection::read(backend, request)?;
-        let current =
-            PendingApply::read(backend, request, selection)?.verify(backend, request, claim)?;
+        let current = PendingApply::read(backend, request, selection)?.verify(
+            backend,
+            request,
+            claim,
+            #[cfg(windows)]
+            None,
+        )?;
         if current.bindings() != self.bindings() {
             return Err("独立 B1 恢复阶段首尾的开始登记或原输入绑定不同".into());
         }
