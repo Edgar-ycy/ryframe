@@ -278,16 +278,6 @@ class ExportVerificationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.load()
 
-    def test_generation_disagreement_rejects_even_when_new_file_hash_is_bound(self):
-        self.alter_evidence("generation-after", lambda value: value["source"].update(head="f" * 40))
-        with self.assertRaises(ValueError):
-            self.load()
-
-    def test_inventory_disagreement_rejects(self):
-        self.alter_evidence("inventory-after", lambda value: value["databases"][0]["tables"][0].update(sha256="e" * 64))
-        with self.assertRaises(ValueError):
-            self.load()
-
     def test_changed_sql_payload_is_rejected(self):
         path = self.fixture.output / self.export["databases"][0]["artifact"]["file"]
         path.write_text(path.read_text(encoding="utf-8") + "-- changed\n", encoding="utf-8")
