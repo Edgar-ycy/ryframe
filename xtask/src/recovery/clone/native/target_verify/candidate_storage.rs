@@ -10,14 +10,18 @@ use crate::Result;
 use serde_json::{Value, json};
 use std::path::Path;
 
+fn dual_request(request: &Value) -> bool {
+    request["target"]["scope_id"] == "fixture-candidate-v1p14r4next"
+}
+
 pub(in crate::recovery) fn select(
     backend: &Path,
     run: &Path,
     request: &Value,
     live: bool,
 ) -> Result<Option<Selected>> {
-    if live {
-        return Ok(select_current(backend, run, request, true)?.map(|(selected, _)| selected));
+    if live || dual_request(request) {
+        return Ok(select_current(backend, run, request, live)?.map(|(selected, _)| selected));
     }
     export_storage(backend, run, request, false, None)
 }
@@ -29,6 +33,16 @@ pub(in crate::recovery) fn select_current(
     request: &Value,
     live: bool,
 ) -> Result<Option<(Selected, Option<Value>)>> {
+    if dual_request(request) {
+        #[cfg(windows)]
+        {
+            let (selected, cache) =
+                super::fresh::dual_projection::registered(backend, run, request, live, None)?;
+            return Ok(Some((selected, Some(cache))));
+        }
+        #[cfg(not(windows))]
+        return Err("r4next 双服务签收仅支持原 Windows 运行环境".into());
+    }
     let Some(selected) = export_storage(backend, run, request, live, None)? else {
         return Ok(None);
     };
@@ -211,6 +225,12 @@ fn require_origin(
 }
 
 pub(super) fn prepared_storage(backend: &Path, target: &Path, request: &Value) -> Result<Value> {
+    if dual_request(request) {
+        #[cfg(windows)]
+        return super::fresh::dual_projection::prepared(backend, target, request);
+        #[cfg(not(windows))]
+        return Err("r4next 准备历史仅支持原 Windows 运行环境".into());
+    }
     if let Some(descriptor) = request.get("candidate_relationship") {
         let relation = common::read_bound(backend, descriptor, "目标准备原关系")?;
         if relationship::is_direct(&relation) {
@@ -236,6 +256,38 @@ pub(super) fn prepared_storage(backend: &Path, target: &Path, request: &Value) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dual_request_requires_signed_history_for_every_selection_mode() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let backend = tmp.path();
+        let run = backend.join(".local-tests/fixture/service-run");
+        let target = backend.join(".local-tests/next/target");
+        std::fs::create_dir_all(&run)?;
+        std::fs::create_dir_all(&target)?;
+        let mut request = json!({"target":{"scope_id":"fixture-candidate-v1p14r4next"},
+            "storage":{"rustfs":"original","redis":"original"}});
+        for live in [false, true] {
+            assert!(select(backend, &run, &request, live).is_err());
+            assert!(select_current(backend, &run, &request, live).is_err());
+        }
+        assert!(prepared_storage(backend, &target, &request).is_err());
+        assert!(!run.join("candidate-source-export").exists());
+        assert!(!target.parent().unwrap().join("registration.json").exists());
+        for scope in [
+            "fixture-candidate-v1p14r4",
+            "fixture-candidate-v1p14r4next-other",
+        ] {
+            request["target"]["scope_id"] = json!(scope);
+            assert!(select(backend, &run, &request, false)?.is_none());
+            assert!(select_current(backend, &run, &request, true)?.is_none());
+            assert_eq!(
+                prepared_storage(backend, &target, &request)?,
+                request["storage"]
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn current_redis_projection_keeps_export_and_physical_bindings() -> Result<()> {

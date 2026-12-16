@@ -1,14 +1,113 @@
 //! 仅在独立恢复的同步写入检查点内借用已验的静态接续证明。
 use super::*;
 use crate::recovery::clone::native::cache::handoff::locks::Storage;
-use crate::recovery::clone::native::target_verify::guard::Inputs;
+use crate::recovery::{
+    clone::native::target_verify::{fresh::dual_history, guard::Inputs},
+    fixture_control::services::lifecycle::readonly::RetiredMembers,
+};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Instant};
+
+// 只读直接登记。不要在此重建候选请求或调用 read_published，后者会再次进入本入口。
+const R4_MANIFEST: &str = "8e68e935639bc8c2d11135cbdbf98db6f43ae08d4db44f92a2a9f479fdba0104";
+const R4_EXPORT: &str = "947991ec58e2ba2ceb7c769ce733fea020aff355aefef62fa6ffb460fd9f3e9e";
+
+fn require_source(
+    manifest: &Value,
+    seed_manifest: &Value,
+    terminal: &Value,
+    export: &Value,
+    successor: &Value,
+) -> Result<()> {
+    if manifest["kind"] != "candidate-dual-service-successor"
+        || manifest["scope_id"] != "services-fixture-seed-v1p14r4"
+        || manifest["service_manifest"] != *seed_manifest
+        || terminal["service_manifest"] != *seed_manifest
+        || terminal["source_export"] != *export
+        || export["sha256"] != R4_EXPORT
+        || !successor.is_object()
+        || terminal["lineage"]["result"] != *successor
+    {
+        return Err("双服务终态未绑定同一原种子、正式导出和 RustFS 后继".into());
+    }
+    Ok(())
+}
+
+fn open_static(
+    backend: &Path,
+    root: &Path,
+    successor: &Value,
+) -> Result<(Continuation, Option<dual_history::History>)> {
+    let child = root.join("dual-successor");
+    let ordinary = || Ok((Continuation::open(backend, root, successor)?, None));
+    if !child.try_exists()? {
+        return ordinary();
+    }
+    let selected = paths(backend, root)?;
+    let seed = &selected.seed;
+    let service = common::binding(&common::common_file(
+        backend,
+        &seed.join("manifest.json"),
+        "原服务清单",
+    )?)?;
+    if common::read_bound(backend, &service, "原种子服务")?["scope_id"]
+        != "services-fixture-seed-v1p14r4"
+    {
+        return ordinary();
+    }
+    common::local_directory(backend, &child, "双服务后继账本")?;
+    let binding = common::binding(&common::common_file(
+        backend,
+        &child.join("manifest.json"),
+        "双后继清单",
+    )?)?;
+    if selected.resumed() || binding["sha256"] != R4_MANIFEST {
+        return Err("仅接受原 r4 服务下已签发的唯一双后继清单".into());
+    }
+    let manifest = common::read_bound(backend, &binding, "双服务后继清单")?;
+    let terminal = common::read_bound(backend, &manifest["terminal"], "原服务双终态")?;
+    let export = common::binding(&common::common_file(
+        backend,
+        &state::result_path(&root.join("resumed"), ATTEMPT),
+        "原正式导出",
+    )?)?;
+    require_source(&manifest, &service, &terminal, &export, successor)?;
+    let descriptor = &manifest["successor_request"];
+    let request = common::read_bound(backend, descriptor, "已签发后继请求")?;
+    let original = common::read_bound(backend, &terminal["original_request"], "原候选请求")?;
+    let history = dual_history::read(backend, seed, descriptor, &request, &original)?;
+    if history.child != child || history.result["manifest"] != binding {
+        return Err("原双服务签收与子账本或清单不同".into());
+    }
+    let retired = RetiredMembers::r4(backend, seed)?;
+    let proof = Continuation::open_history(backend, root, successor, Some(&retired))?;
+    if proof.binding() != &terminal["lineage"] || proof.seed != *seed {
+        return Err("已退役成员证明不能跨原导出或服务账本使用".into());
+    }
+    check_dual(&history)?;
+    Ok((proof, Some(history)))
+}
+
+// 双后继原件句柄保留至静态读取或恢复窗口结束。不得用退出证明代替当前服务的在线核验。
+fn check_dual(history: &dual_history::History) -> Result<()> {
+    history.check()?;
+    if owner_observation(&history.child)?.is_some()
+        || common::binding(&history.child.join("verified.json"))? != history.verified
+    {
+        return Err("历史读取期间双后继重新持锁或终检签收变化".into());
+    }
+    Ok(())
+}
+
+fn seals(history: Option<&dual_history::History>) -> Option<(&Value, &Value)> {
+    history.map(|value| (&value.verified, &value.receipt))
+}
 
 struct History {
     backend: PathBuf,
     root: PathBuf,
     proof: Continuation,
     runtime: Value,
+    dual: Option<dual_history::History>,
 }
 
 thread_local! {
@@ -35,13 +134,14 @@ impl History {
         action()
     }
 
-    fn compare(&self, other: &Continuation) -> Result<()> {
+    fn compare(&self, other: &Continuation, dual: Option<&dual_history::History>) -> Result<()> {
         if self.proof.seed != other.seed
             || self.proof.snapshot != other.snapshot
             || self.proof.incident != other.incident
             || self.proof.result != other.result
             || self.proof.lineage != other.lineage
             || self.proof.cutoff != other.cutoff
+            || seals(self.dual.as_ref()) != seals(dual)
             || self.runtime != other.read_runtime(&self.backend, false)?
         {
             return Err("恢复接续原件与持有证明不一致".into());
@@ -66,12 +166,37 @@ pub(super) fn current<T>(
         }
         return read(&held.proof, Some(&held.runtime));
     }
-    read(&Continuation::open(backend, root, successor)?, None)
+    let (proof, dual) = open_static(backend, root, successor)?;
+    let result = read(&proof, None);
+    match dual {
+        Some(history) => combine(result, check_dual(&history)),
+        None => result,
+    }
 }
 
+// 退役证明只用于原导出历史。现场窗口始终观察签收的实际服务。
+enum ServiceWindow {
+    Export(Box<query::ExportWindow>),
+    Dual(Box<query::DualWindow>),
+}
+
+impl ServiceWindow {
+    fn check(&self) -> Result<()> {
+        match self {
+            Self::Export(window) => window.check(),
+            Self::Dual(window) => window.check(),
+        }
+    }
+    fn finish(&self) -> Result<()> {
+        match self {
+            Self::Export(window) => window.finish(),
+            Self::Dual(window) => window.finish(),
+        }
+    }
+}
 pub(in crate::recovery) struct RestoreHistory {
     history: Rc<History>,
-    service: query::ExportWindow,
+    service: ServiceWindow,
     inputs: Inputs,
     failed_controller: Value,
 }
@@ -170,7 +295,7 @@ impl RestoreHistory {
             return Ok(None);
         }
         let paths = Paths::for_seed(&resumed.seed);
-        let proof = Continuation::open(backend, &paths.root, &lineage["result"])?;
+        let (proof, _dual) = open_static(backend, &paths.root, &lineage["result"])?;
         if proof.binding() != lineage || proof.snapshot["stop"] != result["source_generation"] {
             return Err("独立恢复的源锁与原导出或 STOP 血缘不符".into());
         }
@@ -211,7 +336,7 @@ impl RestoreHistory {
         let paths = Paths::for_seed(seed);
         let start = Instant::now();
         let successor = &lineage["result"];
-        let proof = Continuation::open(backend, &paths.root, successor)?;
+        let (proof, dual) = open_static(backend, &paths.root, successor)?;
         if proof.binding() != lineage || proof.snapshot["stop"] != result["source_generation"] {
             return Err("独立恢复的服务血缘或 STOP 与原导出不符".into());
         }
@@ -252,20 +377,26 @@ impl RestoreHistory {
             files.push(resumed.output().join("inventory-before.json"));
         }
         let inputs = Inputs::open(files)?;
-        let service = query::ExportWindow::open(
-            backend,
-            seed,
-            &proof.snapshot,
-            &proof.incident,
-            &proof.result,
-            &proof.lineage,
-            true,
-        )?;
+        let service = match dual.as_ref() {
+            Some(history) => {
+                ServiceWindow::Dual(Box::new(query::DualWindow::open(backend, seed, history)?))
+            }
+            None => ServiceWindow::Export(Box::new(query::ExportWindow::open(
+                backend,
+                seed,
+                &proof.snapshot,
+                &proof.incident,
+                &proof.result,
+                &proof.lineage,
+                true,
+            )?)),
+        };
         let history = Rc::new(History {
             backend: backend.to_owned(),
             root: paths.root,
             proof,
             runtime,
+            dual,
         });
         let held = Self {
             history,
@@ -294,9 +425,9 @@ impl RestoreHistory {
 
     fn revalidate(&self) -> Result<()> {
         let held = &self.history;
-        let original =
-            Continuation::open(&held.backend, &held.root, &held.proof.lineage["result"])?;
-        held.compare(&original)?;
+        let (original, dual) =
+            open_static(&held.backend, &held.root, &held.proof.lineage["result"])?;
+        held.compare(&original, dual.as_ref())?;
         if document::read(&Paths::for_seed(&original.seed).launch)?["controller"]
             != self.failed_controller
         {
@@ -307,6 +438,9 @@ impl RestoreHistory {
 
     fn boundary(&self) -> Result<()> {
         self.inputs.check_identities()?;
+        if let Some(dual) = &self.history.dual {
+            check_dual(dual)?;
+        }
         let root = &self.history.root;
         if owner_observation(&root.join("resumed"))?.is_some()
             || owner_observation(root)?.is_some()
@@ -351,6 +485,63 @@ fn combine<T>(result: Result<T>, check: Result<()>) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retired_members_require_the_exact_r4_service_published_export_and_original_successor() {
+        let service = json!({"path":"seed/manifest.json","sha256":"a".repeat(64)});
+        let export = json!({"path":"resumed/results/0001.json","sha256":R4_EXPORT});
+        let successor =
+            json!({"path":"rustfs-successor/results/0001.json","sha256":"c".repeat(64)});
+        let manifest = json!({"kind":"candidate-dual-service-successor",
+            "scope_id":"services-fixture-seed-v1p14r4","service_manifest":service});
+        let terminal = json!({"service_manifest":service,"source_export":export,"lineage":{"result":successor}});
+        require_source(&manifest, &service, &terminal, &export, &successor).unwrap();
+        let mut other = manifest.clone();
+        other["scope_id"] = json!("services-fixture-seed-other");
+        assert!(require_source(&other, &service, &terminal, &export, &successor).is_err());
+        for path in [
+            "/service_manifest/path",
+            "/source_export/path",
+            "/lineage/result/path",
+        ] {
+            let mut wrong = terminal.clone();
+            *wrong.pointer_mut(path).unwrap() = json!("copy");
+            assert!(
+                require_source(&manifest, &service, &wrong, &export, &successor).is_err(),
+                "{path}"
+            );
+        }
+        let mut changed = export.clone();
+        changed["sha256"] = json!("d".repeat(64));
+        let mut wrong = terminal;
+        wrong["source_export"] = changed.clone();
+        assert!(require_source(&manifest, &service, &wrong, &changed, &successor).is_err());
+    }
+
+    #[test]
+    fn incomplete_dual_ledger_never_opens_a_retired_member_window() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let backend = temp.path();
+        let seed = backend.join(".local-tests/seed/service-run");
+        let root = Paths::for_seed(&seed).root;
+        let child = root.join("dual-successor");
+        std::fs::create_dir_all(&child)?;
+        document::write_new(
+            &seed.join("manifest.json"),
+            &json!({"scope_id":"services-fixture-seed-v1p14r4"}),
+        )?;
+        document::write_new(
+            &child.join("manifest.json"),
+            &json!({"kind":"candidate-dual-service-successor"}),
+        )?;
+        let error = open_static(backend, &root, &json!({"sha256":"a".repeat(64)}))
+            .err()
+            .ok_or("未签收的双后继被接受")?;
+        assert!(error.to_string().contains("唯一双后继清单"));
+        assert!(!child.join("verified.json").exists());
+        assert!(!child.join("run.lock").exists());
+        Ok(())
+    }
 
     #[test]
     fn restore_history_resolves_only_the_bound_generation_and_disjoint_services() -> Result<()> {
@@ -403,6 +594,7 @@ mod tests {
             backend: backend.to_owned(),
             root: root.clone(),
             runtime: json!({"key":"bound"}),
+            dual: None,
             proof: Continuation {
                 seed,
                 snapshot: json!({"stop":"original","storage":"registered"}),

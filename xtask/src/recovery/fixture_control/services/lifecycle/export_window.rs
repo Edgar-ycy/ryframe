@@ -282,14 +282,14 @@ enum Entry {
 }
 type Entries = BTreeMap<OsString, Entry>;
 
-struct Boundary {
+pub(super) struct Boundary {
     path: PathBuf,
     directory: Inputs,
     entries: Entries,
 }
 
 impl Boundary {
-    fn open(path: PathBuf, files: &mut BTreeSet<PathBuf>) -> Result<Self> {
+    pub(super) fn open(path: PathBuf, files: &mut BTreeSet<PathBuf>) -> Result<Self> {
         let directory = Inputs::directory(&path)?;
         let entries = members(&path)?;
         for (name, entry) in &entries {
@@ -304,7 +304,7 @@ impl Boundary {
         })
     }
 
-    fn check(&self) -> Result<()> {
+    pub(super) fn check(&self) -> Result<()> {
         self.directory.check_identities()?;
         check(
             self.entries == members(&self.path)?,

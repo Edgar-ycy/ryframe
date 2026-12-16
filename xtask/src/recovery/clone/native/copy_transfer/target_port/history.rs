@@ -29,27 +29,37 @@ pub(in crate::recovery) struct IndependentTargetBinding {
 
 pub(super) enum TargetBinding {
     Copy(Value),
-    Independent(Box<IndependentTargetBinding>),
+    Independent(
+        Box<IndependentTargetBinding>,
+        Option<Box<published::IndependentSuccessor>>,
+    ),
 }
 
 impl TargetBinding {
+    pub(super) fn successor(&self) -> Option<&published::IndependentSuccessor> {
+        match self {
+            Self::Independent(_, proof) => proof.as_deref(),
+            Self::Copy(_) => None,
+        }
+    }
+
     fn initialized(&self) -> &Value {
         match self {
             Self::Copy(run) => &run["initialized"],
-            Self::Independent(bound) => &bound.initialized,
+            Self::Independent(bound, _) => &bound.initialized,
         }
     }
 
     pub(super) fn environment(&self) -> &Value {
         match self {
             Self::Copy(run) => &run["target_environment"],
-            Self::Independent(bound) => &bound.environment,
+            Self::Independent(bound, _) => &bound.environment,
         }
     }
 
     fn original_history(&self) -> Option<(&Value, &Value)> {
         match self {
-            Self::Independent(bound) => Some((&bound.registration, &bound.initialized_files)),
+            Self::Independent(bound, _) => Some((&bound.registration, &bound.initialized_files)),
             Self::Copy(run) if run["copy_stage"] == "seed_to_arm" => Some((
                 &run["target_registration"],
                 &run["target_initialized_files"],
@@ -79,7 +89,9 @@ impl History {
         if filename != target.join("initialized.json") || target != workspace.join("target") {
             return Err("复制目标初始化不属于固定 fresh 工作区".into());
         }
-        let (initialized, request) = if let Some(owner) = owner {
+        let (initialized, request) = if let Some(successor) = binding.successor() {
+            successor.read(backend, &filename, owner)?
+        } else if let Some(owner) = owner {
             published::owned_history(backend, &filename, owner)?
         } else {
             published::unlocked_history(backend, &filename)?
@@ -150,7 +162,7 @@ impl History {
     ) -> Result<Option<PathBuf>> {
         let run = match binding {
             TargetBinding::Copy(run) => run,
-            TargetBinding::Independent(bound) => {
+            TargetBinding::Independent(bound, _) => {
                 return bound.locked_storage(backend, storage_run).map(Some);
             }
         };

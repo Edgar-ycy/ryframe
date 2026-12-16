@@ -14,6 +14,8 @@ use crate::{
     local_test_path::{LocalTestPathKind, validate_local_test_path},
 };
 
+pub(in crate::recovery::clone::native) use super::fresh::successor::IndependentSuccessor;
+
 mod failure;
 #[cfg(windows)]
 pub(in crate::recovery) mod held_tree;

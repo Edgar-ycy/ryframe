@@ -19,6 +19,23 @@ pub(in crate::recovery::clone::native) struct Resources<'a, T> {
     pub(in crate::recovery::clone::native) run: Option<&'a Path>,
 }
 
+fn require_independent_window(owned: bool, window: PortWindow<'_>) -> Result<()> {
+    if owned || !matches!(window, PortWindow::Closed) {
+        return Err("独立后继只允许无复制所有者且三端口关闭的恢复窗口".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn independent_successor_only_accepts_a_closed_unowned_target() {
+    assert!(require_independent_window(false, PortWindow::Closed).is_ok());
+    assert!(require_independent_window(true, PortWindow::Closed).is_err());
+    assert!(
+        require_independent_window(false, PortWindow::LiveApi("http://127.0.0.1:9999")).is_err()
+    );
+}
+
 impl<T: Transport> Resources<'_, T> {
     pub(super) fn generation(&self) -> Result<Value> {
         Ok(self.generation_owned(None, true)?.0)
@@ -39,6 +56,18 @@ impl<T: Transport> Resources<'_, T> {
         window: PortWindow<'_>,
     ) -> Result<(Value, selection::Selected, Option<Value>)> {
         self.observe(owner, publish, window, None)
+    }
+
+    pub(in crate::recovery::clone::native) fn independent_generation(
+        &self,
+        owner: Option<&super::super::guard::Generation>,
+        window: PortWindow<'_>,
+        successor: &super::successor::IndependentSuccessor,
+    ) -> Result<(Value, selection::Selected, Option<Value>)> {
+        require_independent_window(owner.is_some(), window)?;
+        let proof = successor.admission();
+        let observed = self.observe(owner, false, window, Some(proof));
+        super::registration::combine(observed, proof.finish())
     }
 
     pub(super) fn prepare_generation(

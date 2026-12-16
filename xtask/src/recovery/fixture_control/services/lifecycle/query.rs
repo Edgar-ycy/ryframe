@@ -18,6 +18,11 @@ pub(in crate::recovery) use export_storage::{
 mod export_window;
 #[cfg(windows)]
 pub(in crate::recovery) use export_window::ExportWindow;
+#[cfg(windows)]
+#[path = "dual_window.rs"]
+mod dual_window;
+#[cfg(windows)]
+pub(in crate::recovery) use dual_window::DualWindow;
 
 #[cfg(windows)]
 pub(in crate::recovery) fn dual_storage_history(

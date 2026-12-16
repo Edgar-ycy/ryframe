@@ -235,6 +235,104 @@ impl Admission {
     }
 }
 
+/// 仅在独立恢复的原存储锁内借用已签 r4next。普通复制与旧请求不使用此准入。
+pub(in crate::recovery::clone::native) struct IndependentSuccessor {
+    registration: super::registration::Registration,
+    proof: Admission,
+}
+
+impl IndependentSuccessor {
+    pub(in crate::recovery::clone::native) fn open(
+        backend: &Path,
+        binding: &Value,
+        storage: &super::super::super::cache::handoff::locks::Storage,
+    ) -> Result<Option<Box<Self>>> {
+        storage.check()?;
+        let path = common::bound_file(backend, binding, "独立恢复目标登记")?;
+        let value = common::read_bound(backend, binding, "独立恢复目标登记")?;
+        let request = common::read_bound(backend, &value["request"], "独立恢复原请求")?;
+        if request["target"]["scope_id"] != "fixture-candidate-v1p14r4next" {
+            return Ok(None);
+        }
+        let registration = super::registration::Registration::load(
+            backend,
+            path.parent().ok_or("目标登记缺少工作区")?,
+        )?;
+        if !cfg!(windows)
+            || registration.binding != *binding
+            || registration.value != value
+            || registration.storage != storage.directory
+            || !requires_successor(&request, false)?
+        {
+            return Err("独立恢复后继未绑定同一 Windows 服务、登记或第二版请求".into());
+        }
+        let proof =
+            Admission::registered(&registration, false)?.ok_or("r4next 必须核对已签后继资料")?;
+        proof.review(backend, &request)?;
+        storage.check()?;
+        Ok(Some(Box::new(Self {
+            registration,
+            proof,
+        })))
+    }
+
+    pub(in crate::recovery::clone::native) fn read(
+        &self,
+        backend: &Path,
+        filename: &Path,
+        owner: Option<&super::super::guard::Generation>,
+    ) -> Result<(Value, Value)> {
+        if owner.is_some() || filename != self.registration.target.join("initialized.json") {
+            return Err("独立恢复后继要求原目标及未被复制会话占用的初始化历史".into());
+        }
+        self.registration.check(true)?;
+        let result = super::super::published::observe_successor_arm_history(
+            backend,
+            filename,
+            &self.proof,
+            |initialized, request| {
+                self.proof.registration(
+                    backend,
+                    &self.registration.target,
+                    &self.registration.value,
+                    &request,
+                    &self.registration.storage,
+                )?;
+                if initialized["generation"]["storage"] != self.proof.selected.value {
+                    return Err("原初始化未绑定已签双服务代次".into());
+                }
+                Ok((initialized, request))
+            },
+        );
+        super::registration::combine(result, self.registration.check(true))
+    }
+
+    pub(in crate::recovery::clone::native) fn protect(
+        &self,
+        inputs: &super::super::storage::StorageInputs<'_>,
+        target: &Path,
+        before: &Value,
+    ) -> Result<Inputs> {
+        if target != self.registration.target {
+            return Err("独立恢复保护跨越目标目录".into());
+        }
+        super::verify::inputs::protect_with(inputs, target, before, Some(&self.proof))
+    }
+
+    pub(in crate::recovery::clone::native) fn checkpoint(
+        &self,
+        backend: &Path,
+        request: &Value,
+    ) -> Result<()> {
+        self.proof.review(backend, request)?;
+        Ok(())
+    }
+
+    pub(super) fn admission(&self) -> &Admission {
+        &self.proof
+    }
+}
+
 /// 静态读取复核同代历史。只有 ARM 已持有共享存储锁时才取实时观察。
 pub(in crate::recovery) fn observe_arm<T>(
     backend: &Path,
