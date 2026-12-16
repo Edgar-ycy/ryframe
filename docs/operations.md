@@ -152,11 +152,19 @@ cargo xtask check recovery clone seed-runtime --operation source-register --run-
 
 后继运行环境单独用 `cargo xtask check recovery fixture environment prepare-successor-runtime --relationship <relationship-path> --relationship-bytes <bytes> --relationship-sha256 <file-sha256> --output <new-sibling-directory> --write` 离线签发。使用关系签发结果中的原绝对路径、字节数和文件摘要。输出须为与关系文件同级的全新目录，使用绝对路径，避开原种子、旧候选、测量副本和新候选的受保护路径。工具独占创建受限目录，其中的私有 `environment.json` 仅含 `APP_ENV=test` 和指向新空目录 `tmp` 的相同绝对路径 `TEMP`、`TMP`。脱敏收据 `successor-runtime.json` 绑定关系、环境文件和临时目录身份。保留成功结果中的 `receipt`，不能用该收据直接执行请求。命令不复用旧临时目录，不签发 fresh 请求或连接服务。失败时保留现场，禁止采用残留文件或覆盖重试。
 
-后继运行环境签收后，可用专用 `fixture request successor` 入口登记 fresh 请求。命令按两份原件描述符重验后继关系、运行环境、原服务首代和新候选四库路由。在原关系的同层独占创建新的受限目录，写入和回读 `request.json`，标准输出为文件描述符和状态。实际授权、当前服务后继、空目标前像及初始化仍须分别核验。
+后继运行环境签收后，可用专用 `fixture request successor` 入口登记 fresh 请求。命令按两份原件描述符重验后继关系、运行环境、原服务首代和新候选四库路由。在原关系的同层独占创建新的受限目录，写入和回读 `request.json`，标准输出为文件描述符和状态。实际授权、当前服务后继、空目标前像及初始化仍须分别核验。签发器在完成终检后同目录发布 `published.json`。缺少签收或目录中存在 `failed.json` 时，须保留该目录作为证据，准备入口拒绝采用。
 
 ```text
 cargo xtask check recovery fixture request successor --relationship <relationship.json> --relationship-bytes <bytes> --relationship-sha256 <sha256> --successor-runtime <runtime.json> --successor-runtime-bytes <bytes> --successor-runtime-sha256 <sha256> --id <ID> --output <new-sibling-directory> --write
 ```
+
+Windows 后继演练使用与请求签发目录同级的新工作区。带入原请求签收的精确字节数、小写 SHA-256 和受管运行环境，首次使用的临时目录必须为空。原停止收据、失败与 Redis 事故必须归属同一旧候选，原服务的合法后继须在线，三个应用角色端口须关闭。准备阶段检查四个目标库、五个桶的新对象前缀和新 Redis 范围均为空。四库精确授权通过单独的受管核对确认。
+
+```text
+cargo xtask check recovery fresh-target --operation prepare-successor --workspace <new-workspace> --request <request.json> --request-bytes <bytes> --request-sha256 <sha256> --environment <environment.json> --storage-run <storage-run> --write
+```
+
+成功状态为 `fresh_creation_prepared`。对应文件描述符绑定 `registration.json`、`target/prepare.json` 和 `prepared-files.json`，用于后续受管操作。该阶段发布本地准备证据，初始化和 ARM 仍需各自准入。
 
 独立 Windows B1 测量只从已通过工具预检的正式候选审阅（`seed` 和 `candidate`）派生。在协调后端执行 `cargo xtask check recovery fixture review measurement --template <ready-candidate.json> --execution-source <execution-source.json> --future-root <new-runtime-root> --id <id> --api-port <port> --worker-port <port> --frontend-port <port> --rustfs-api-port <port> --rustfs-console-port <port> --redis-port <port> --mysql-port <port> --mysql-server-uuid <uuid> --secrets-dir <private-set> --output <new-review.json> --write`。
 

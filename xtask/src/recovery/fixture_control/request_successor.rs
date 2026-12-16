@@ -64,7 +64,7 @@ pub(super) fn run(root: &Path, options: &FixtureSuccessorRequest) -> Result<Valu
             #[cfg(unix)]
             secure_file(&output)?;
             let summary = readback(&backend, &output, prior.request())?;
-            let received = read(&backend, &summary["request"], true)?;
+            let received = read_unsealed(&backend, &summary["request"])?;
             guard.check()?;
             if !prior.agrees(&received) {
                 return Err("后继请求重建时原件或目录身份变化".into());
@@ -88,17 +88,26 @@ pub(super) fn run(root: &Path, options: &FixtureSuccessorRequest) -> Result<Valu
         let result = readback(&backend, &output, &expected)?;
         held.check()?;
         originals.check()?;
+        parent_guard.check()?;
+        owned.as_ref().ok_or("后继请求目录未登记")?.check()?;
+        // 成功标记是最后一次发布，之前任何中断只能留下不可采用的请求。
+        document::publish_new(
+            &directory.join("published.json"),
+            &seal(&result["request"]),
+            "后继请求签收",
+        )?;
         Ok(result)
     });
-    parent_guard.check()?;
-    if let Some(guard) = owned {
+    if result.is_err()
+        && let Some(guard) = owned
+    {
+        parent_guard.check()?;
         guard.check()?;
-        if result.is_err() {
-            document::write_new(
-                &directory.join("failed.json"),
-                &json!({"status":"failed","remote_writes":0}),
-            )?;
-        }
+        private_directory(&directory)?;
+        document::write_new(
+            &directory.join("failed.json"),
+            &json!({"status":"failed","remote_writes":0}),
+        )?;
     }
     result
 }
@@ -147,8 +156,38 @@ pub(in crate::recovery) fn read(
     let path = bound_path(backend, request_binding, "后继请求")?;
     let directory = path.parent().ok_or("请求缺少父目录")?;
     let parent = Inputs::directory(directory)?;
+    check_members(&path, true)?;
+    let marker = directory.join("published.json");
+    validate_local_test_path(&marker, backend, LocalTestPathKind::ExistingFile)?;
+    let held = Inputs::open([path.clone(), marker])?;
+    check_seal(backend, &path, request_binding)?;
+    let verified = rebuild_request(backend, request_binding, first, directory)?;
+    check_seal(backend, &path, request_binding)?;
+    held.check()?;
+    parent.check()?;
+    Ok(verified)
+}
+
+// 只有签发器可以在最终签收前回读，且首次临时目录必须为空。
+fn read_unsealed(backend: &Path, request_binding: &Value) -> Result<Verified> {
+    let path = bound_path(backend, request_binding, "待签发后继请求")?;
+    let directory = path.parent().ok_or("请求缺少父目录")?;
+    let parent = Inputs::directory(directory)?;
     let held = Inputs::open([path.clone()])?;
-    check_private(&path)?;
+    check_members(&path, false)?;
+    let verified = rebuild_request(backend, request_binding, true, directory)?;
+    check_members(&path, false)?;
+    held.check()?;
+    parent.check()?;
+    Ok(verified)
+}
+
+fn rebuild_request(
+    backend: &Path,
+    request_binding: &Value,
+    first: bool,
+    directory: &Path,
+) -> Result<Verified> {
     let (_, written) = receipt::bound_file(backend, request_binding, "后继请求")?;
     let request = &written.value;
     let id = validate_envelope(request)?;
@@ -166,9 +205,6 @@ pub(in crate::recovery) fn read(
     if verified.request() != request {
         return Err("后继请求与实际原件重建结果不符".into());
     }
-    check_private(&path)?;
-    held.check()?;
-    parent.check()?;
     Ok(verified)
 }
 
@@ -261,7 +297,7 @@ fn reconstruct(
     })
 }
 
-fn safe_name(directory: &Path) -> bool {
+pub(in crate::recovery) fn safe_name(directory: &Path) -> bool {
     let Some(name) = directory.file_name().and_then(|s| s.to_str()) else {
         return false;
     };
@@ -277,7 +313,7 @@ fn safe_name(directory: &Path) -> bool {
             == directory.to_string_lossy().replace('\\', "/")
 }
 
-fn disjoint(relation: &Value, output: &Path) -> Result<()> {
+pub(in crate::recovery) fn disjoint(relation: &Value, output: &Path) -> Result<()> {
     for side in ["seed", "previous_candidate", "measurement", "candidate"] {
         let paths = document::array(
             &relation["collision_projection"][side]["paths"],
@@ -298,7 +334,7 @@ fn disjoint(relation: &Value, output: &Path) -> Result<()> {
     Ok(())
 }
 
-fn protect(backend: &Path, directory: &Path) -> Result<()> {
+pub(in crate::recovery) fn protect(backend: &Path, directory: &Path) -> Result<()> {
     validate_local_test_path(directory, backend, LocalTestPathKind::ExistingDirectory)?;
     path_text_canonical(directory, "后继请求目录")?;
     #[cfg(windows)]
@@ -314,7 +350,7 @@ fn protect(backend: &Path, directory: &Path) -> Result<()> {
     Ok(())
 }
 
-fn private_directory(directory: &Path) -> Result<()> {
+pub(in crate::recovery) fn private_directory(directory: &Path) -> Result<()> {
     #[cfg(windows)]
     crate::windows_acl::read(directory)?.verify_mysql(true)?;
     #[cfg(unix)]
@@ -338,19 +374,55 @@ fn secure_file(output: &Path) -> Result<()> {
     held.check()
 }
 
-fn check_private(output: &Path) -> Result<()> {
+fn seal(binding: &Value) -> Value {
+    json!({"format_version":1,"kind":"fresh-successor-request-published",
+        "request":{"path":binding["path"],"bytes":binding["bytes"],"sha256":binding["sha256"]},
+        "remote_writes":0})
+}
+
+fn check_seal(backend: &Path, output: &Path, binding: &Value) -> Result<()> {
+    check_members(output, true)?;
+    let marker = output.with_file_name("published.json");
+    private_file(&marker)?;
+    let actual = receipt::read(&marker, backend, "后继请求签收")?;
+    if actual.raw != receipt::canonical_bytes(&seal(binding))? {
+        return Err("后继请求签收与路径、长度或摘要不符".into());
+    }
+    Ok(())
+}
+
+fn check_members(output: &Path, published: bool) -> Result<()> {
     if output.file_name() != Some(std::ffi::OsStr::new("request.json")) {
         return Err("后继请求必须是签收目录内的 request.json".into());
     }
     let directory = output.parent().ok_or("后继请求缺少父目录")?;
     private_directory(directory)?;
-    let members = fs::read_dir(directory)?
+    let mut members = fs::read_dir(directory)?
         .map(|e| e.map(|entry| entry.file_name()))
         .collect::<std::io::Result<Vec<_>>>()?;
-    if members != [std::ffi::OsString::from("request.json")]
-        || common::link_count_for(output, &fs::symlink_metadata(output)?)? != 1
+    members.sort_unstable();
+    if members.iter().any(|name| name == "failed.json") {
+        return Err("后继请求已登记失败，禁止采用".into());
+    }
+    let expected: &[&str] = if published {
+        &["published.json", "request.json"]
+    } else {
+        &["request.json"]
+    };
+    if members
+        .iter()
+        .map(|name| name.to_str())
+        .ne(expected.iter().copied().map(Some))
     {
-        return Err("请求目录成员或链接数异常，保留现场".into());
+        return Err("请求目录缺少签收或出现额外成员，保留现场".into());
+    }
+    private_file(output)
+}
+
+fn private_file(output: &Path) -> Result<()> {
+    let meta = fs::symlink_metadata(output)?;
+    if !meta.is_file() || digest::linked(&meta) || common::link_count_for(output, &meta)? != 1 {
+        return Err("后继请求与签收必须是单链接普通文件".into());
     }
     #[cfg(windows)]
     crate::windows_acl::read(output)?.verify_mysql(false)?;
@@ -365,7 +437,7 @@ fn check_private(output: &Path) -> Result<()> {
 }
 
 fn readback(backend: &Path, output: &Path, expected: &Value) -> Result<Value> {
-    check_private(output)?;
+    check_members(output, false)?;
     let written = receipt::read(output, backend, "后继请求")?;
     if written.raw != receipt::canonical_bytes(expected)? {
         return Err("后继请求回读字节不一致".into());

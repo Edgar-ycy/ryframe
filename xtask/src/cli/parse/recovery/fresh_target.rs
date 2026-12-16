@@ -15,7 +15,7 @@ pub(super) fn parse(args: &[String]) -> Result<FreshTargetCommand, CliError> {
         return Ok(FreshTargetCommand::Help);
     }
     let parsed = parse_options(args)?;
-    let operation = parse_operation(required(&parsed.values, "--operation")?)?;
+    let operation = parse_operation(&parsed.values)?;
     let options = FreshTargetOptions {
         operation,
         workspace: local_path(required(&parsed.values, "--workspace")?, "--workspace")?,
@@ -26,7 +26,7 @@ pub(super) fn parse(args: &[String]) -> Result<FreshTargetCommand, CliError> {
         write: parsed.write,
     };
     validate_shape(&options)?;
-    Ok(FreshTargetCommand::Run(options))
+    Ok(FreshTargetCommand::Run(Box::new(options)))
 }
 
 struct ParsedOptions<'a> {
@@ -35,7 +35,9 @@ struct ParsedOptions<'a> {
 }
 
 fn parse_options(args: &[String]) -> Result<ParsedOptions<'_>, CliError> {
-    const NAMED: [&str; 6] = [
+    const NAMED: [&str; 8] = [
+        "--request-bytes",
+        "--request-sha256",
         "--workspace",
         "--operation",
         "--request",
@@ -90,7 +92,25 @@ fn optional_path(values: &BTreeMap<&str, &str>, name: &str) -> Result<Option<Pat
         .transpose()
 }
 
-fn parse_operation(value: &str) -> Result<FreshTargetOperation, CliError> {
+fn parse_operation(values: &BTreeMap<&str, &str>) -> Result<FreshTargetOperation, CliError> {
+    let value = required(values, "--operation")?;
+    if value == "prepare-successor" {
+        let raw = required(values, "--request-bytes")?;
+        let bytes = raw
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0 && n.to_string() == raw)
+            .ok_or_else(|| CliError::new("后继请求长度必须为规范正整数"))?;
+        let digest = required(values, "--request-sha256")?;
+        let mut sha256 = [0; 32];
+        if hex::decode_to_slice(digest, &mut sha256).is_err() || hex::encode(sha256) != digest {
+            return Err(CliError::new("后继请求摘要必须为小写 SHA-256"));
+        }
+        return Ok(FreshTargetOperation::PrepareSuccessor { bytes, sha256 });
+    }
+    if values.contains_key("--request-bytes") || values.contains_key("--request-sha256") {
+        return Err(CliError::new("仅 prepare-successor 接受后继请求长度和摘要"));
+    }
     match value {
         "prepare" => Ok(FreshTargetOperation::Prepare),
         "resume-prepare" => Ok(FreshTargetOperation::ResumePrepare),
@@ -116,7 +136,9 @@ fn validate_shape(options: &FreshTargetOptions) -> Result<(), CliError> {
         options.write,
     );
     let expected = match options.operation {
-        FreshTargetOperation::Prepare => (true, true, true, false, true),
+        FreshTargetOperation::Prepare | FreshTargetOperation::PrepareSuccessor { .. } => {
+            (true, true, true, false, true)
+        }
         FreshTargetOperation::VerifyIncident | FreshTargetOperation::CloseIncident => {
             (true, false, false, true, true)
         }

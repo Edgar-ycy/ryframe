@@ -78,11 +78,7 @@ fn interrupted_api_verification_requires_a_distinct_request_and_output() {
     assert!(matches!(
         parse_command(&args).unwrap(),
         Command::Check(CheckCommand::Recovery(RecoveryCommand::FreshTarget(
-            FreshTargetCommand::Run(FreshTargetOptions {
-                operation: FreshTargetOperation::VerifyIncident,
-                ..
-            })
-        )))
+            FreshTargetCommand::Run(options)))) if options.operation == FreshTargetOperation::VerifyIncident
     ));
     args[6] = "close-incident";
     assert!(parse_command(&args).is_ok());
@@ -115,7 +111,7 @@ fn parses_recovery_check_groups() {
         ])
         .unwrap(),
         Command::Check(CheckCommand::Recovery(RecoveryCommand::FreshTarget(
-            FreshTargetCommand::Run(FreshTargetOptions {
+            FreshTargetCommand::Run(Box::new(FreshTargetOptions {
                 operation: FreshTargetOperation::Status,
                 workspace,
                 request: None,
@@ -123,7 +119,7 @@ fn parses_recovery_check_groups() {
                 storage_run: None,
                 observation_dir: None,
                 write: false,
-            })
+            }))
         )))
     );
     for values in [
@@ -597,6 +593,64 @@ fn assert_invalid_recovery_arguments<const N: usize>(invalid: [Vec<String>; N]) 
             "{arguments:?}"
         );
     }
+}
+
+#[test]
+fn fresh_successor_requires_the_published_request_and_write_policy() {
+    let hash = "ab".repeat(32);
+    let valid = [
+        "check",
+        "recovery",
+        "fresh-target",
+        "--workspace",
+        ".local-tests/next",
+        "--operation",
+        "prepare-successor",
+        "--request",
+        ".local-tests/request/request.json",
+        "--environment",
+        ".local-tests/runtime/environment.json",
+        "--storage-run",
+        ".local-tests/service",
+        "--request-bytes",
+        "107",
+        "--request-sha256",
+        hash.as_str(),
+        "--write",
+    ];
+    let Command::Check(CheckCommand::Recovery(RecoveryCommand::FreshTarget(
+        FreshTargetCommand::Run(options),
+    ))) = parse_command(&valid).unwrap()
+    else {
+        panic!("未解析后继准备")
+    };
+    assert_eq!(
+        options.operation,
+        FreshTargetOperation::PrepareSuccessor {
+            bytes: 107,
+            sha256: [0xab; 32]
+        }
+    );
+    for (index, invalid) in [
+        (6, "prepare"),
+        (6, "initialize"),
+        (14, "0"),
+        (14, "0107"),
+        (16, "ABC"),
+        (16, "-"),
+    ] {
+        let mut args = valid;
+        args[index] = invalid;
+        assert!(parse_command(&args).is_err());
+    }
+    for (start, end) in [(7, 9), (9, 11), (11, 13), (13, 15), (15, 17), (17, 18)] {
+        let mut args = valid.to_vec();
+        args.drain(start..end);
+        assert!(parse_command(&args).is_err());
+    }
+    let mut repeated = valid.to_vec();
+    repeated.extend(["--request-bytes", "107"]);
+    assert!(parse_command(&repeated).is_err());
 }
 
 #[test]

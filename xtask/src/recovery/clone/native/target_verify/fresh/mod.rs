@@ -24,6 +24,7 @@ pub(crate) mod resources;
 mod resume_prepare;
 pub(crate) mod selection;
 mod snapshot;
+pub(super) mod successor;
 pub(crate) mod verify;
 pub(crate) use prepare::{prepare, resume as resume_prepare};
 
@@ -39,6 +40,20 @@ pub(crate) fn dispatch(
         "operation":options.operation.as_str(),"write":options.write,"supplied":[options.request.is_some(),
         options.environment.is_some(),options.storage_run.is_some(),options.observation_dir.is_some()]}),
     )?;
+    if let crate::cli::FreshTargetOperation::PrepareSuccessor { bytes, sha256 } = options.operation
+    {
+        return prepare::prepare_with(
+            backend,
+            &options.workspace,
+            options.request.as_deref().ok_or("后继准备缺少请求")?,
+            options.environment.as_deref().ok_or("后继准备缺少环境")?,
+            options
+                .storage_run
+                .as_deref()
+                .ok_or("后继准备缺少原服务账本")?,
+            Some((bytes, sha256)),
+        );
+    }
     match options.operation.as_str() {
         "prepare" => prepare(
             backend,

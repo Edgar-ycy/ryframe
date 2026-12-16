@@ -133,11 +133,31 @@ pub(crate) fn validate_with(
     super::super::super::input::name(text(&root["id"], "目标请求 ID")?)?;
     digest_shape(&root["configuration_sha256"])?;
     let review = request_review::read(backend, &root["review"])?;
+    validate_reviewed(backend, value, &review, observer)
+}
+
+pub(in crate::recovery::clone::native::target_verify) fn validate_successor(
+    backend: &Path,
+    value: &Value,
+    proof: &super::super::fresh::successor::Admission,
+) -> Result<Binding> {
+    let review = proof.review(backend, value)?;
+    config_directory(backend, value)?;
+    validate_reviewed(backend, value, review, &SystemSourceObserver)
+}
+
+fn validate_reviewed(
+    backend: &Path,
+    value: &Value,
+    review: &Value,
+    observer: &dyn SourceObserver,
+) -> Result<Binding> {
+    let root = json_io::object(value, "已核验目标请求")?;
     let selected = review["scopes"]
         .get(text(&root["side"], "目标单侧")?)
         .ok_or("必须选择已就绪审阅计划的明确单侧")?;
     target(backend, &root["target"], selected)?;
-    tools(&root["tools"], &review)?;
+    tools(&root["tools"], review)?;
     exact(&root["storage"], &["rustfs", "redis"], "目标存储")?;
     reset(value, selected)?;
     manifest::bound_file(backend, &root["maintenance_build"], "目标维护构建", true)?;

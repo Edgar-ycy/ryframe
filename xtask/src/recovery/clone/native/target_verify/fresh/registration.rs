@@ -74,6 +74,14 @@ impl Registration {
         &self,
         operation: impl FnOnce(Option<&Path>) -> Result<T>,
     ) -> Result<T> {
+        self.execute_with(None, operation)
+    }
+
+    pub(super) fn execute_with<T>(
+        &self,
+        successor: Option<&super::successor::Admission>,
+        operation: impl FnOnce(Option<&Path>) -> Result<T>,
+    ) -> Result<T> {
         let availability =
             storage::availability(&self.backend, &self.storage, &self.value["storage_run"])?;
         if !availability.is_null() && availability["available"] != true {
@@ -89,18 +97,33 @@ impl Registration {
         } else {
             Some(self.storage.as_path())
         };
-        crate::recovery::fixture_control::request::admit_candidate_target(
-            &self.backend,
-            &request,
-            &self.value["environment"],
-        )?;
+        if let Some(proof) = successor {
+            proof.registration(
+                &self.backend,
+                &self.target,
+                &self.value,
+                &request,
+                &self.storage,
+            )?;
+        } else {
+            crate::recovery::fixture_control::request::admit_candidate_target(
+                &self.backend,
+                &request,
+                &self.value["environment"],
+            )?;
+        }
         super::super::storage::redis_layout::require_windows(&request["storage"]["redis"])?;
         crate::recovery::fixture_control::review::reconciled::validate_request(
             &self.backend,
             &request,
             &self.storage,
         )?;
-        let binaries = super::super::binding_request::binaries(&self.backend, &request)?;
+        let binaries = match successor {
+            Some(proof) => {
+                super::super::binding_request::successor_binaries(&self.backend, &request, proof)?
+            }
+            None => super::super::binding_request::binaries(&self.backend, &request)?,
+        };
         let paths = document::array(&binaries["bindings"], "fresh 二进制")?
             .iter()
             .map(super::super::input::request::external_file)
