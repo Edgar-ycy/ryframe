@@ -179,6 +179,32 @@ pub(crate) fn select_ci_frontend_ref(
     ))
 }
 
+// Required 使用原 PR 及 Git 对比重新选择来源，不能用两个相同的错误输出证明配对。
+pub(crate) fn verify_pr_frontend_checkout(
+    root: &Path,
+    event: Option<PathBuf>,
+    base_sha: Option<String>,
+    actual: &str,
+) -> Result<()> {
+    let (reference, _) = select_ci_frontend_ref(
+        &FrontendSourceOptions {
+            event_name: FrontendSourceEvent::PullRequest,
+            event,
+            base_sha,
+            prefer_marker: true,
+            candidate_openapi: None,
+            release_ref: None,
+            fallback_main_on_invalid_base: false,
+            plan: false,
+        },
+        root,
+    )?;
+    if reference != "main" && !valid_frontend_source_sha(&reference) {
+        return Err("PR 来源必须是非零的前端提交".into());
+    }
+    super::verify_frontend_checkout_ref(&reference, actual)
+}
+
 fn release_reference(value: Option<&str>) -> (String, bool) {
     let Some(version) = value.and_then(|value| value.strip_prefix("refs/tags/")) else {
         return ("main".to_owned(), false);

@@ -443,6 +443,31 @@ fn detects_openapi_change_and_selects_the_exact_marker() {
     let selected =
         ci::frontend_source::select_ci_frontend_ref(&options, repository.path()).unwrap();
     assert_eq!(selected, (marker.to_ascii_lowercase(), true));
+    let verify = |commit: &str| {
+        ci::frontend_source::verify_pr_frontend_checkout(
+            repository.path(),
+            options.event.clone(),
+            options.base_sha.clone(),
+            commit,
+        )
+    };
+    assert!(verify(&selected.0).is_ok());
+    assert!(verify(&"b".repeat(40)).is_err());
+    fs::write(
+        options.event.as_ref().unwrap(),
+        format!(
+            r#"{{"pull_request":{{"body":"Frontend-Commit: {}"}}}}"#,
+            "0".repeat(40)
+        ),
+    )
+    .unwrap();
+    assert!(verify(&selected.0).is_err());
+    fs::write(
+        options.event.as_ref().unwrap(),
+        r#"{"pull_request":{"body":null}}"#,
+    )
+    .unwrap();
+    assert!(verify(&selected.0).is_err());
 }
 
 #[test]

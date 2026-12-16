@@ -130,10 +130,6 @@ pub(crate) fn ci_plan_for(
     selection: &VerifySelection,
     resource_gate: bool,
 ) -> Result<Vec<CiJob>> {
-    if event == "pull_request" && action == "edited" {
-        // PR 正文承载精确前端提交；编辑 marker 后必须重新核对跨仓删除策略。
-        return selected_jobs(&[CiJob::Preflight, CiJob::ConsumerContract]);
-    }
     if FULL_CI_EVENTS.contains(&event) {
         return selected_jobs(&[
             CiJob::Preflight,
@@ -156,9 +152,11 @@ pub(crate) fn ci_plan_for(
         .backend_packages
         .iter()
         .any(|package| INTEGRATION_PACKAGES.contains(&package.as_str()));
-    let consumer_contract = selection
-        .backend_snapshot_profiles
-        .contains(&BackendSnapshotProfile::OpenApiContract);
+    // 编辑正文可能取消同一 PR 尚未完成的检查，必须保留源码影响并重验配套提交。
+    let consumer_contract = (event == "pull_request" && action == "edited")
+        || selection
+            .backend_snapshot_profiles
+            .contains(&BackendSnapshotProfile::OpenApiContract);
     let jobs = [
         (CiJob::Preflight, true),
         (CiJob::RustGate, has_backend_work),

@@ -38,7 +38,7 @@ fn extended_scope_preserves_matrix_and_recomputes_every_required_job() {
     assert_eq!(text(last, "run"), "${{ toJSON(needs) }}");
     assert_eq!(
         text(last, "shell"),
-        r#"cargo xtask check ci extended-required --input "{0}""#
+        r#"bash --noprofile --norc -eo pipefail -c "export -n GITHUB_TOKEN; exec ./target/xtask-run/debug/xtask check ci extended-required --input \"$0\" <<<\"$GITHUB_TOKEN\"" "{0}""#
     );
 }
 
@@ -77,33 +77,29 @@ fn push_proof_binds_checkout_outputs_to_the_actual_gate_step() {
                 .find(|s| s.get("id").and_then(YamlValue::as_str) == Some("frontend-checkout"))
                 .unwrap();
             let inputs = checkout.get("with").unwrap();
-            let (repository, fallback) = if name == "rust-gate" {
-                (
-                    "steps.frontend-ref.outputs.repository",
-                    "steps.frontend-ref.outputs.ref",
-                )
+            let repository = if name == "rust-gate" {
+                "steps.frontend-ref.outputs.repository"
             } else {
-                (
-                    "steps.contract-frontend-ref.outputs.repository || steps.resource-frontend-ref.outputs.repository",
-                    "steps.contract-frontend-ref.outputs.ref || steps.resource-frontend-ref.outputs.ref",
-                )
+                "steps.contract-frontend-ref.outputs.repository || steps.resource-frontend-ref.outputs.repository"
             };
             assert_eq!(
-                text(inputs, "repository"),
+                text(outputs, "frontend_repository"),
                 format!("${{{{ {repository} }}}}")
             );
             assert_eq!(
+                text(inputs, "repository"),
+                "${{ needs.plan.outputs.preflight_frontend_repository }}"
+            );
+            assert_eq!(
                 text(inputs, "ref"),
-                format!(
-                    "${{{{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && needs.plan.outputs.preflight_frontend_commit || {fallback} }}}}"
-                )
+                "${{ needs.plan.outputs.preflight_frontend_commit }}"
             );
         }
     }
 }
 
 #[test]
-fn edited_pull_requests_keep_consumer_and_security_while_skipping_windows_replay() {
+fn edited_pull_requests_keep_windows_and_bind_consumer_to_actual_step_and_sources() {
     let ci = workflow("ci.yml");
     assert!(
         ci.get("on")
@@ -123,6 +119,31 @@ fn edited_pull_requests_keep_consumer_and_security_while_skipping_windows_replay
         "${{needs.plan.result=='success'&&(needs.plan.outputs.resource_gate=='true'||needs.plan.outputs.consumer_contract=='true')}}"
     );
     let (_, consumer) = command(resource, "cargo xtask check ci consumer-contract");
+    assert_eq!(text(consumer, "id"), "consumer");
+    let selector = steps(resource)
+        .iter()
+        .find(|step| step.get("id").and_then(YamlValue::as_str) == Some("contract-frontend-ref"))
+        .unwrap();
+    assert!(
+        text(selector, "run")
+            .split_whitespace()
+            .any(|arg| arg == "--prefer-marker")
+    );
+    let proof = resource.get("outputs").unwrap();
+    assert_eq!(
+        text(proof, "consumer_repository"),
+        "${{ steps.contract-frontend-ref.outputs.repository }}"
+    );
+    assert_eq!(
+        text(proof, "consumer_backend")
+            .split_whitespace()
+            .collect::<String>(),
+        concat!(
+            "${{steps.backend-checkout.outcome=='success'&&steps.contract-frontend-ref.outcome=='success'&&",
+            "steps.frontend-checkout.outcome=='success'&&steps.consumer.outcome=='success'&&",
+            "steps.backend-checkout.outputs.commit||''}}"
+        )
+    );
     assert_eq!(
         text(consumer, "if").split_whitespace().collect::<String>(),
         "${{needs.plan.outputs.consumer_contract=='true'}}"
@@ -137,12 +158,93 @@ fn edited_pull_requests_keep_consumer_and_security_while_skipping_windows_replay
         text(job(&ci, "windows-smoke"), "if")
             .split_whitespace()
             .collect::<String>(),
-        "${{needs.plan.result=='success'&&needs.plan.outputs.preflight=='true'&&github.event.action!='edited'}}"
+        "${{needs.plan.result=='success'&&needs.plan.outputs.preflight=='true'}}"
     );
     let (_, windows) = command(job(&ci, "windows-smoke"), "cargo xtask check ci rust-gate");
     assert_eq!(argument(windows, "--profile"), "windows-smoke");
     assert_eq!(argument(windows, "--test-jobs"), "4");
     assert_eq!(argument(windows, "--target-dir"), "$targetRoot");
+}
+
+#[test]
+fn platform_jobs_use_plan_sources_and_prove_each_mandatory_step() {
+    let ci = workflow("ci.yml");
+    let plan = job(&ci, "plan").get("outputs").unwrap();
+    assert_eq!(
+        text(plan, "windows_backend_commit"),
+        "${{ steps.plan.outputs.preflight == 'true' && (github.event.pull_request.head.sha || steps.backend-checkout.outputs.commit) || '' }}"
+    );
+    for (name, backend, repository, gate) in [
+        (
+            "preflight-python",
+            "backend_commit",
+            "needs.plan.outputs.preflight_frontend_repository",
+            "preflight",
+        ),
+        (
+            "windows-smoke",
+            "windows_backend_commit",
+            "steps.windows-frontend-ref.outputs.repository",
+            "rust-gate",
+        ),
+    ] {
+        let job = job(&ci, name);
+        let outputs = job.get("outputs").unwrap();
+        assert_eq!(outputs.as_mapping().unwrap().len(), 3);
+        assert_eq!(
+            text(outputs, "frontend_repository"),
+            format!("${{{{ {repository} }}}}")
+        );
+        assert_eq!(
+            text(outputs, "frontend_commit"),
+            "${{ steps.frontend-checkout.outputs.commit || 'unverified' }}"
+        );
+        let (index, gate) = command(job, &format!("cargo xtask check ci {gate}"));
+        assert_eq!(text(gate, "id"), "gate");
+        assert!(text(gate, "if").contains(&format!(
+            "steps.backend-checkout.outputs.commit == needs.plan.outputs.{backend}"
+        )));
+        assert!(text(gate, "if").contains(
+            "steps.frontend-checkout.outputs.commit == needs.plan.outputs.preflight_frontend_commit"
+        ));
+        let mut required = Vec::new();
+        for step in &steps(job)[..=index] {
+            if uses(step, "actions/cache@") {
+                continue;
+            }
+            let id = text(step, "id");
+            required.push(format!("steps.{id}.outcome=='success'"));
+            if uses(step, "actions/checkout@") {
+                let inputs = step.get("with").unwrap();
+                match id {
+                    "backend-checkout" => assert_eq!(
+                        text(inputs, "ref"),
+                        format!("${{{{ needs.plan.outputs.{backend} }}}}")
+                    ),
+                    "frontend-checkout" => {
+                        assert_eq!(
+                            text(inputs, "repository"),
+                            "${{ needs.plan.outputs.preflight_frontend_repository }}"
+                        );
+                        assert_eq!(
+                            text(inputs, "ref"),
+                            "${{ needs.plan.outputs.preflight_frontend_commit }}"
+                        );
+                    }
+                    _ => panic!("未登记的检出步骤 {id}"),
+                }
+            }
+        }
+        assert_eq!(
+            text(outputs, "verified_backend")
+                .split_whitespace()
+                .collect::<String>(),
+            format!(
+                "${{{{{}&&steps.backend-checkout.outputs.commit||'unverified'}}}}",
+                required.join("&&")
+            )
+        );
+    }
 }
 
 #[test]
@@ -309,4 +411,81 @@ fn service_file_configuration_precedes_its_gate_and_uses_only_app_env() {
     );
     assert_eq!(profile["redis"]["database"].as_integer(), Some(15));
     assert_eq!(profile["redis"]["mode"].as_str(), Some("required"));
+}
+
+#[test]
+fn extended_push_proofs_require_both_matrix_sources_and_read_only_scope() {
+    let flow = workflow("extended-ci.yml");
+    let plan = job(&flow, "plan");
+    let outputs = plan.get("outputs").unwrap();
+    assert_eq!(
+        text(outputs, "frontend_repository"),
+        "${{ steps.extended-frontend-ref.outputs.repository }}"
+    );
+    assert_eq!(
+        text(outputs, "frontend_commit"),
+        "${{ steps.extended-frontend-ref.outcome == 'success' && steps.extended-frontend-checkout.outcome == 'success' && steps.extended-frontend-checkout.outputs.commit || 'unverified' }}"
+    );
+    let (index, selector) = command(
+        plan,
+        "./target/xtask-run/debug/xtask check ci frontend-source",
+    );
+    assert_eq!(text(selector, "id"), "extended-frontend-ref");
+    let checkout = &steps(plan)[index + 1];
+    assert_eq!(text(checkout, "id"), "extended-frontend-checkout");
+    assert!(uses(checkout, "actions/checkout@"));
+    assert_eq!(
+        checkout.get("with").unwrap().get("persist-credentials"),
+        Some(&YamlValue::Bool(false))
+    );
+    for id in ["plan", "extended-required"] {
+        let task = job(&flow, id);
+        let perms = task.get("permissions").unwrap();
+        assert_eq!(perms.as_mapping().unwrap().len(), 2);
+        for key in ["contents", "actions"] {
+            assert_eq!(text(perms, key), "read");
+        }
+        let all = steps(task);
+        for (index, step) in all.iter().enumerate() {
+            let token = step
+                .get("env")
+                .and_then(|v| v.get("GITHUB_TOKEN"))
+                .and_then(YamlValue::as_str);
+            assert_eq!(token,(index+1==all.len()).then_some("${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Edgar-ycy/ryframe' && github.token || '' }}"));
+            if token.is_some() {
+                let invocation = text(step, if id == "plan" { "run" } else { "shell" });
+                assert!(invocation.contains("export -n GITHUB_TOKEN"));
+                assert!(!invocation.contains("cargo "));
+            }
+        }
+    }
+    let matrix = job(&flow, "full-stack-e2e");
+    let outputs = matrix.get("outputs").unwrap();
+    assert_eq!(outputs.as_mapping().unwrap().len(), 2);
+    for fixture in ["core", "business"] {
+        let expr = text(outputs, &format!("{fixture}_pair"));
+        assert!(expr.starts_with(&format!("${{{{ matrix.fixture == '{fixture}' &&")));
+        assert!(expr.ends_with("|| '' }}"));
+        for field in [
+            "steps.backend-checkout.outputs.commit",
+            "steps.frontend-ref.outputs.repository",
+            "steps.frontend-checkout.outputs.commit",
+        ] {
+            assert!(expr.contains(field));
+        }
+        for step in steps(matrix) {
+            let guard = step.get("if").and_then(YamlValue::as_str).unwrap_or("");
+            if guard.contains("failure()") {
+                continue;
+            }
+            let needed =
+                !guard.contains("matrix.fixture") || guard.contains(&format!("'{fixture}'"));
+            let key = text(step, "id");
+            assert_eq!(
+                expr.contains(&format!("steps.{key}.outcome == 'success'")),
+                needed,
+                "{fixture} {key}"
+            );
+        }
+    }
 }

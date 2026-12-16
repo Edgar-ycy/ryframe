@@ -9,7 +9,7 @@ pub(super) fn verify(root: &Path, event: &str, action: &str, base: Option<&str>)
     };
     let eligible = match event {
         "push" => env::var("GITHUB_REF").as_deref() == Ok("refs/heads/main"),
-        "pull_request" => matches!(action, "opened" | "reopened" | "synchronize"),
+        "pull_request" => matches!(action, "opened" | "reopened" | "synchronize" | "edited"),
         _ => false,
     };
     if !eligible || !valid_git_sha(base) || !valid_git_sha(&head) {

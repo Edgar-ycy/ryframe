@@ -24,9 +24,30 @@ fn pull_request_edit_rechecks_identity_policy_and_consumer_contract() {
 
     assert!(planned(&plan, CiJob::Preflight));
     assert!(!planned(&plan, CiJob::RustGate));
-    assert!(!planned(&plan, CiJob::ResourceGate));
+    assert!(planned(&plan, CiJob::ResourceGate));
     assert!(!planned(&plan, CiJob::Integration));
     assert!(planned(&plan, CiJob::ConsumerContract));
+}
+
+#[test]
+fn edited_pr_preserves_source_checks_even_when_synchronize_was_cancelled() {
+    let mut database = VerifySelection::default();
+    database.backend_packages.insert("ryframe-db".to_owned());
+    let mut mixed = database.clone();
+    mixed.full_reason = Some("业务、示例和共享配置混合修改".to_owned());
+    for selection in [VerifySelection::default(), database, mixed] {
+        for resources in [false, true] {
+            let mut required =
+                ci_plan_for("pull_request", "synchronize", &selection, resources).unwrap();
+            if !required.contains(&CiJob::ConsumerContract) {
+                required.push(CiJob::ConsumerContract);
+            }
+            assert_eq!(
+                ci_plan_for("pull_request", "edited", &selection, resources).unwrap(),
+                required
+            );
+        }
+    }
 }
 
 #[test]

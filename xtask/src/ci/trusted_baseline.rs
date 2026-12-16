@@ -14,8 +14,13 @@ use std::{
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
+#[path = "trusted_baseline/extended.rs"]
+mod extended;
+#[path = "trusted_baseline/frozen.rs"]
+mod frozen;
 #[path = "trusted_baseline/github.rs"]
 mod github;
+pub(super) use extended::ExtendedScope;
 #[path = "trusted_baseline/scope.rs"]
 mod scope;
 pub(crate) use scope::Scope;
@@ -25,6 +30,31 @@ pub(crate) use scope::Scope;
 mod tests;
 
 const WORKFLOW: &str = ".github/workflows/ci.yml";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Workflow {
+    Ordinary,
+    Extended,
+}
+impl Workflow {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Ordinary => WORKFLOW,
+            Self::Extended => ".github/workflows/extended-ci.yml",
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Ordinary => "CI",
+            Self::Extended => "Extended CI",
+        }
+    }
+    fn jobs(self) -> &'static [Job] {
+        match self {
+            Self::Ordinary => &github::JOBS,
+            Self::Extended => &extended::JOBS,
+        }
+    }
+}
 const INPUTS: [&str; 7] = [
     WORKFLOW,
     "Cargo.lock",
@@ -45,9 +75,18 @@ pub(crate) enum Job {
     Resource,
     Integration,
     Windows,
+    Cgroup,
+    Core,
+    Business,
 }
 
 impl Job {
+    fn workflow(self) -> Workflow {
+        match self {
+            Self::Cgroup | Self::Core | Self::Business => Workflow::Extended,
+            _ => Workflow::Ordinary,
+        }
+    }
     pub(crate) fn id(self) -> &'static str {
         match self {
             Self::Python => "preflight-python",
@@ -55,6 +94,9 @@ impl Job {
             Self::Resource => "resource-gate",
             Self::Integration => "integration",
             Self::Windows => "windows-smoke",
+            Self::Cgroup => "devex-cgroup",
+            Self::Core => "full-stack-e2e.core",
+            Self::Business => "full-stack-e2e.business",
         }
     }
     fn name(self) -> &'static str {
@@ -64,6 +106,9 @@ impl Job {
             Self::Resource => "Resource & Contract Gate",
             Self::Integration => "MySQL 8.0.46, Redis 7.4.9 & AWS-LC TLS Integration",
             Self::Windows => "Windows Smoke",
+            Self::Cgroup => "Linux DevEx Cgroup Memory",
+            Self::Core => "Real API MySQL Redis full-stack build",
+            Self::Business => "Generated business crate data migration build",
         }
     }
     fn steps(self) -> &'static [&'static str] {
@@ -108,6 +153,9 @@ impl Job {
                 "准备隔离服务文件配置",
                 "验证 MySQL、Redis 与 AWS-LC TLS 真实出站协议",
             ],
+            Self::Cgroup => extended::CGROUP,
+            Self::Core => extended::CORE,
+            Self::Business => extended::BUSINESS,
             Self::Windows => &[
                 "检出后端源码",
                 "安装 Rust 工具链",
@@ -218,9 +266,14 @@ fn ancestor(root: &Path, base: &str, head: &str) -> Result<(), String> {
 }
 
 fn inputs(root: &Path, sha: &str) -> Result<String, String> {
+    workflow_inputs(root, sha, Workflow::Ordinary)
+}
+fn workflow_inputs(root: &Path, sha: &str, workflow: Workflow) -> Result<String, String> {
+    let mut paths_required = INPUTS;
+    paths_required[0] = workflow.path();
     let tree = git(
         root,
-        &[&["ls-tree", "-z", sha, "--"][..], &INPUTS[..]].concat(),
+        &[&["ls-tree", "-z", sha, "--"][..], &paths_required[..]].concat(),
     )?;
     let mut paths = BTreeSet::new();
     for entry in tree.split_terminator('\0') {
@@ -231,7 +284,7 @@ fn inputs(root: &Path, sha: &str) -> Result<String, String> {
             "100644 blob "
         };
         if !meta.strip_prefix(prefix).is_some_and(valid_git_sha)
-            || !INPUTS.contains(&path)
+            || !paths_required.contains(&path)
             || !paths.insert(path)
         {
             return Err("CI 必需输入类型、路径或标识无效".into());
@@ -321,7 +374,11 @@ fn verify_push(root: &Path, push: &Push<'_>) -> Result<(), String> {
     ancestor(root, before, push.head)
 }
 
-fn prior_runs<'a>(push: &Push<'_>, history: &History<'a>) -> Result<Vec<&'a Value>, String> {
+fn prior_runs<'a>(
+    push: &Push<'_>,
+    history: &History<'a>,
+    workflow: Workflow,
+) -> Result<Vec<&'a Value>, String> {
     let mut prior = BTreeMap::new();
     let mut ids = BTreeSet::new();
     let mut current = None;
@@ -330,8 +387,8 @@ fn prior_runs<'a>(push: &Push<'_>, history: &History<'a>) -> Result<Vec<&'a Valu
         let number = positive(run, "run_number")?;
         let attempt = positive(run, "run_attempt")?;
         if run["workflow_id"] != push.workflow_id
-            || run["name"] != "CI"
-            || run["path"] != WORKFLOW
+            || run["name"] != workflow.name()
+            || run["path"] != workflow.path()
             || run["event"] != "push"
             || run["head_branch"] != "main"
             || !repository(push, &run["repository"])
@@ -449,7 +506,7 @@ fn succeeded(run: &Value, jobs: &Value, job: Job) -> Result<Option<u64>, String>
             || item["run_attempt"] != run["run_attempt"]
             || item["head_sha"] != run["head_sha"]
             || item["head_branch"] != "main"
-            || item["workflow_name"] != "CI"
+            || item["workflow_name"] != job.workflow().name()
             || item["status"] != "completed"
             || !matches!(item["conclusion"].as_str(), Some("success" | "skipped"))
             || !ids.insert(positive(item, "id")?)
@@ -464,6 +521,9 @@ fn succeeded(run: &Value, jobs: &Value, job: Job) -> Result<Option<u64>, String>
                 return Err("作业时间不在运行窗口内".into());
             }
         }
+    }
+    if job.workflow() == Workflow::Extended {
+        return extended::succeeded(&by_name, job);
     }
     let expected = [
         PLAN,
@@ -575,8 +635,8 @@ pub(crate) fn resolve(
     history: &History<'_>,
 ) -> Result<Baseline, String> {
     verify_push(root, push)?;
-    let runs = prior_runs(push, history)?;
-    let head_inputs = inputs(root, push.head)?;
+    let runs = prior_runs(push, history, job.workflow())?;
+    let head_inputs = workflow_inputs(root, push.head, job.workflow())?;
     for run in runs {
         let run_id = positive(run, "id")?;
         let attempt = positive(run, "run_attempt")?;
@@ -591,7 +651,7 @@ pub(crate) fn resolve(
             push.event["before"].as_str().ok_or("缺少 before")?,
         )?;
         let changes = changes(root, base, push.head)?;
-        let inputs_sha256 = inputs(root, base)?;
+        let inputs_sha256 = workflow_inputs(root, base, job.workflow())?;
         let environment_sha256 = fingerprint(history, job, run_id, attempt, Some(job_id), base)
             .filter(|digest| {
                 Some(*digest)

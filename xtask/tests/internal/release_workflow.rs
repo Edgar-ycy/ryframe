@@ -134,21 +134,34 @@ fn replaced_release_python_implementations_are_deleted() {
 
 #[test]
 fn frontend_checkouts_share_repository_and_ref_selection_without_project_environment() {
-    for (file, selections) in [
-        (
-            "ci.yml",
-            vec![
-                "steps.preflight-frontend-ref.outputs",
-                "steps.windows-frontend-ref.outputs",
-            ],
-        ),
-        ("extended-ci.yml", vec!["steps.frontend-ref.outputs"]),
+    for (file, selector, prefix, count) in [
+        ("ci.yml", "preflight-frontend-ref", "preflight_frontend", 4),
+        ("extended-ci.yml", "extended-frontend-ref", "frontend", 1),
     ] {
         let workflow = read(&format!(".github/workflows/{file}"));
         assert!(!workflow.contains("FRONTEND_REPOSITORY"));
-        for selection in selections {
-            assert!(workflow.contains(&format!("repository: ${{{{ {selection}.repository }}}}")));
-            assert!(workflow.contains(&format!("ref: ${{{{ {selection}.ref }}}}")));
+        for (field, output, key) in [
+            ("repository", "repository", "repository"),
+            ("ref", "ref", "commit"),
+        ] {
+            let selected = format!("{field}: ${{{{ steps.{selector}.outputs.{output} }}}}");
+            let pinned = format!("{field}: ${{{{ needs.plan.outputs.{prefix}_{key} }}}}");
+            assert_eq!(
+                workflow
+                    .lines()
+                    .filter(|line| line.trim() == selected)
+                    .count(),
+                1,
+                "{file}: {selected}"
+            );
+            assert_eq!(
+                workflow
+                    .lines()
+                    .filter(|line| line.trim() == pinned)
+                    .count(),
+                count,
+                "{file}: {pinned}"
+            );
         }
     }
 }

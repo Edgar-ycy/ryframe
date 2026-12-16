@@ -30,6 +30,7 @@ fn isolated_tests_require_exact_scope_sources_and_all_selected_results() {
         } else {
             head.clone()
         };
+        bind_windows_source(&mut base, &source);
         base.needs
             .get_mut("rust-gate")
             .unwrap()
@@ -77,6 +78,20 @@ fn isolated_tests_require_exact_scope_sources_and_all_selected_results() {
     }
 }
 
+fn bind_windows_source(options: &mut RequiredOptions, source: &str) {
+    for (job, field) in [
+        ("plan", "windows_backend_commit"),
+        ("windows-smoke", "verified_backend"),
+    ] {
+        options
+            .needs
+            .get_mut(job)
+            .unwrap()
+            .outputs
+            .insert(field.into(), source.into());
+    }
+}
+
 fn options_for(
     event: RequiredEvent,
     action: Option<RequiredAction>,
@@ -88,6 +103,13 @@ fn options_for(
         .collect::<BTreeMap<_, _>>();
     outputs.insert("backend_commit".into(), "a".repeat(40));
     let enabled = |job| plan.contains(&job);
+    outputs.insert("language_check".into(), "success".into());
+    for field in ["workflow_check", "preflight_check"] {
+        outputs.insert(
+            field.into(),
+            result_for(enabled(CiJob::Preflight)).as_str().into(),
+        );
+    }
     if enabled(CiJob::Preflight) {
         outputs.extend([
             (
@@ -106,7 +128,7 @@ fn options_for(
             result_for(enabled(CiJob::ResourceGate) || enabled(CiJob::ConsumerContract)),
         ),
         ("integration", result_for(enabled(CiJob::Integration))),
-        ("windows-smoke", RequiredJobResult::Success),
+        ("windows-smoke", result_for(enabled(CiJob::Preflight))),
         ("security-audit", RequiredJobResult::Success),
     ]
     .into_iter()
@@ -122,6 +144,18 @@ fn options_for(
     .collect::<BTreeMap<_, _>>();
     needs.get_mut("plan").unwrap().outputs = outputs;
     if enabled(CiJob::Preflight) {
+        needs
+            .get_mut("plan")
+            .unwrap()
+            .outputs
+            .insert("windows_backend_commit".into(), "a".repeat(40));
+        for name in ["windows-smoke", "preflight-python"] {
+            needs.get_mut(name).unwrap().outputs = BTreeMap::from([
+                ("verified_backend".into(), "a".repeat(40)),
+                ("frontend_commit".into(), "1".repeat(40)),
+                ("frontend_repository".into(), "owner/frontend".into()),
+            ]);
+        }
         for name in ["rust-gate", "resource-gate", "integration"] {
             if needs[name].result != RequiredJobResult::Success {
                 continue;
@@ -129,12 +163,18 @@ fn options_for(
             let proof = &mut needs.get_mut(name).unwrap().outputs;
             proof.insert("verified_backend".into(), "a".repeat(40));
             if name != "integration" {
+                proof.insert("frontend_repository".into(), "owner/frontend".into());
                 proof.insert("frontend_commit".into(), "1".repeat(40));
             }
         }
     }
-    if action == Some(RequiredAction::Edited) {
-        needs.get_mut("windows-smoke").unwrap().result = RequiredJobResult::Skipped;
+    if enabled(CiJob::ConsumerContract) {
+        let proof = &mut needs.get_mut("resource-gate").unwrap().outputs;
+        proof.insert("consumer_backend".into(), "a".repeat(40));
+        proof.insert("consumer_repository".into(), "owner/frontend".into());
+        if !enabled(CiJob::ResourceGate) {
+            proof.insert("verified_backend".into(), "unverified".into());
+        }
     }
     RequiredOptions {
         event,
@@ -148,6 +188,79 @@ fn result_for(enabled: bool) -> RequiredJobResult {
         RequiredJobResult::Success
     } else {
         RequiredJobResult::Skipped
+    }
+}
+
+#[test]
+fn required_binds_plan_step_outcomes_even_when_the_plan_job_succeeds() {
+    let head = "a".repeat(40);
+    for jobs in [vec![], vec![CiJob::Preflight]] {
+        let base = options_for(
+            RequiredEvent::PullRequest,
+            Some(RequiredAction::Opened),
+            &jobs,
+        );
+        let valid = |candidate: &RequiredOptions| {
+            validate_expected(candidate, &jobs, &head, &head)
+                .unwrap()
+                .is_empty()
+        };
+        assert!(valid(&base));
+        for field in ["language_check", "workflow_check", "preflight_check"] {
+            let mut changed = base.clone();
+            let required = field == "language_check" || !jobs.is_empty();
+            changed.needs.get_mut("plan").unwrap().outputs.remove(field);
+            assert!(!valid(&changed));
+            for value in ["skipped", "success", "cancelled", "failure", ""] {
+                changed
+                    .needs
+                    .get_mut("plan")
+                    .unwrap()
+                    .outputs
+                    .insert(field.into(), value.into());
+                assert_eq!(
+                    valid(&changed),
+                    value == if required { "success" } else { "skipped" }
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn required_rejects_pull_request_frontend_drift_without_consumer_contract() {
+    let head = "a".repeat(40);
+    for (kind, name) in [
+        (CiJob::RustGate, "rust-gate"),
+        (CiJob::ResourceGate, "resource-gate"),
+    ] {
+        let jobs = [CiJob::Preflight, kind];
+        let base = options_for(
+            RequiredEvent::PullRequest,
+            Some(RequiredAction::Synchronize),
+            &jobs,
+        );
+        let valid = |candidate: &RequiredOptions| {
+            validate_expected(candidate, &jobs, &head, &head)
+                .unwrap()
+                .is_empty()
+        };
+        assert!(valid(&base));
+        for (field, value) in [
+            ("frontend_commit", "b".repeat(40)),
+            ("frontend_repository", "other/frontend".into()),
+        ] {
+            let mut changed = base.clone();
+            changed.needs.get_mut(name).unwrap().outputs.remove(field);
+            assert!(!valid(&changed));
+            changed
+                .needs
+                .get_mut(name)
+                .unwrap()
+                .outputs
+                .insert(field.into(), value);
+            assert!(!valid(&changed));
+        }
     }
 }
 
@@ -188,6 +301,131 @@ fn required_accepts_push_standard_and_edited_plans_from_the_shared_planner() {
         RequiredJobResult::Success
     );
     assert!(validate_required_jobs(&options).unwrap().is_empty());
+}
+
+#[test]
+fn edited_required_rejects_cancelled_checks_and_unproven_consumer_in_a_green_job() {
+    let mut selection = super::check::VerifySelection::default();
+    selection.backend_packages.insert("ryframe-db".to_owned());
+    let event = RequiredEvent::PullRequest;
+    let action = Some(RequiredAction::Edited);
+    let head = "a".repeat(40);
+    let source = "c".repeat(40);
+    for resources in [false, true] {
+        let jobs = ci_plan_for("pull_request", "edited", &selection, resources).unwrap();
+        let valid = |options: &RequiredOptions| {
+            validate_expected(options, &jobs, &head, &source)
+                .unwrap()
+                .is_empty()
+        };
+        let mut complete = options_for(event, action, &jobs);
+        bind_windows_source(&mut complete, &source);
+        for name in ["rust-gate", "integration", "resource-gate"] {
+            if name != "resource-gate" || resources {
+                complete
+                    .needs
+                    .get_mut(name)
+                    .unwrap()
+                    .outputs
+                    .insert("verified_backend".into(), source.clone());
+            }
+        }
+        complete
+            .needs
+            .get_mut("resource-gate")
+            .unwrap()
+            .outputs
+            .insert("consumer_backend".into(), source.clone());
+        assert!(valid(&complete));
+        let mut narrow = options_for(event, action, &[CiJob::Preflight, CiJob::ConsumerContract]);
+        bind_windows_source(&mut narrow, &source);
+        narrow
+            .needs
+            .get_mut("resource-gate")
+            .unwrap()
+            .outputs
+            .insert("consumer_backend".into(), source.clone());
+        assert!(!valid(&narrow));
+        for name in ["windows-smoke", "rust-gate", "resource-gate", "integration"] {
+            for result in [
+                RequiredJobResult::Skipped,
+                RequiredJobResult::Cancelled,
+                RequiredJobResult::Failure,
+            ] {
+                let mut bad = complete.clone();
+                bad.needs.get_mut(name).unwrap().result = result;
+                assert!(!valid(&bad), "{name} {result:?}");
+            }
+        }
+        for (field, forged) in [
+            ("consumer_backend", head.clone()),
+            ("consumer_repository", "other/frontend".to_owned()),
+            ("frontend_commit", "b".repeat(40)),
+        ] {
+            let mut missing = complete.clone();
+            missing
+                .needs
+                .get_mut("resource-gate")
+                .unwrap()
+                .outputs
+                .remove(field);
+            assert!(!valid(&missing), "{field}");
+            missing
+                .needs
+                .get_mut("resource-gate")
+                .unwrap()
+                .outputs
+                .insert(field.into(), forged);
+            assert!(!valid(&missing), "{field}");
+        }
+    }
+}
+
+#[test]
+fn platform_proof_binds_merge_and_contributor_separately_and_rejects_unplanned_results() {
+    let event = RequiredEvent::PullRequest;
+    let action = Some(RequiredAction::Opened);
+    let jobs = [CiJob::Preflight];
+    let head = "a".repeat(40);
+    let source = "b".repeat(40);
+    let valid = |options: &RequiredOptions, jobs: &[CiJob]| {
+        validate_expected(options, jobs, &head, &source)
+            .unwrap()
+            .is_empty()
+    };
+    let mut complete = options_for(event, action, &jobs);
+    bind_windows_source(&mut complete, &source);
+    assert!(valid(&complete, &jobs));
+    let mut crossed = complete.clone();
+    bind_windows_source(&mut crossed, &head);
+    assert!(!valid(&crossed, &jobs));
+    let docs = options_for(event, action, &[]);
+    assert!(valid(&docs, &[]));
+    for (job, wrong) in [
+        ("preflight-python", source.as_str()),
+        ("windows-smoke", head.as_str()),
+    ] {
+        let mut unexpected = docs.clone();
+        unexpected.needs.get_mut(job).unwrap().outputs = complete.needs[job].outputs.clone();
+        assert!(!valid(&unexpected, &[]));
+        for (key, value) in [
+            ("verified_backend", "unverified"),
+            ("verified_backend", wrong),
+            ("frontend_commit", wrong),
+            ("frontend_repository", "other/frontend"),
+        ] {
+            let mut changed = complete.clone();
+            changed.needs.get_mut(job).unwrap().outputs.remove(key);
+            assert!(!valid(&changed, &jobs));
+            changed
+                .needs
+                .get_mut(job)
+                .unwrap()
+                .outputs
+                .insert(key.into(), value.into());
+            assert!(!valid(&changed, &jobs));
+        }
+    }
 }
 
 #[test]

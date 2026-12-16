@@ -120,7 +120,11 @@ fn frontend_gates_bind_the_checked_out_commit() {
         assert_eq!(argument(gate, "--frontend-dir"), format!("../{path}"));
         assert_eq!(
             github_value(gate, r"--frontend-ref(?:\s+|=)"),
-            "${{steps.frontend-checkout.outputs.commit}}"
+            if name == "windows-smoke" {
+                "${{needs.plan.outputs.preflight_frontend_commit}}"
+            } else {
+                "${{steps.frontend-checkout.outputs.commit}}"
+            }
         );
     }
 }
@@ -187,6 +191,17 @@ fn plan_reuses_only_its_own_xtask_between_sibling_checkouts() {
         assert!(step.get("run").is_none());
     }
     assert_eq!(text(backend.get("with").unwrap(), "path"), "backend");
+    for (step, id, field) in [
+        (language, "language", "language_check"),
+        (lint, "actionlint", "workflow_check"),
+        (checks, "checks", "preflight_check"),
+    ] {
+        assert_eq!(text(step, "id"), id);
+        assert_eq!(
+            text(plan.get("outputs").unwrap(), field),
+            format!("${{{{ steps.{id}.outcome }}}}")
+        );
+    }
     assert_eq!(text(frontend, "id"), "preflight-frontend-checkout");
     let checkout = frontend.get("with").unwrap();
     assert_eq!(text(checkout, "path"), "frontend");
@@ -287,7 +302,10 @@ fn ci_preflight_python_uses_the_plan_checkout_and_runs_only_the_python_part() {
         .try_into()
         .unwrap();
     assert_eq!(text(backend, "path"), "backend");
-    assert_eq!(text(backend, "ref"), "${{ github.sha }}");
+    assert_eq!(
+        text(backend, "ref"),
+        "${{ needs.plan.outputs.backend_commit }}"
+    );
     assert_eq!(text(frontend, "path"), "frontend");
     assert_eq!(
         text(frontend, "repository"),
@@ -399,14 +417,42 @@ fn frontend_selection_precedes_checkout_and_the_consumer_uses_exact_source_input
                         .any(|step| uses(step, "dtolnay/rust-toolchain@"))
                 );
                 let id = text(selector, "id");
-                assert!(steps(job)[selection + 1..].iter().any(|step| {
-                    uses(step, "actions/checkout@")
-                        && step
-                            .get("with")
-                            .and_then(|value| value.get("ref"))
-                            .and_then(YamlValue::as_str)
-                            .is_some_and(|value| value.contains(&format!("steps.{id}.outputs.ref")))
-                }));
+                if id == "windows-frontend-ref" {
+                    let later = &steps(job)[selection + 1..];
+                    let checkout = later
+                        .iter()
+                        .find(|step| uses(step, "actions/checkout@"))
+                        .unwrap();
+                    assert_eq!(
+                        text(checkout.get("with").unwrap(), "ref"),
+                        "${{ needs.plan.outputs.preflight_frontend_commit }}"
+                    );
+                    let (_, gate) = command(job, "cargo xtask check ci rust-gate");
+                    assert!(text(gate, "if").contains("steps.windows-frontend-ref.outputs.ref == needs.plan.outputs.preflight_frontend_commit"));
+                    continue;
+                }
+                let checkout = steps(job)[selection + 1..]
+                    .iter()
+                    .find(|step| uses(step, "actions/checkout@"))
+                    .unwrap()
+                    .get("with")
+                    .unwrap();
+                if matches!(id, "preflight-frontend-ref" | "extended-frontend-ref") {
+                    for key in ["ref", "repository"] {
+                        assert_eq!(
+                            text(checkout, key),
+                            format!("${{{{ steps.{id}.outputs.{key} }}}}")
+                        );
+                    }
+                } else {
+                    let prefix = if file == "ci.yml" { "preflight_" } else { "" };
+                    for (key, field) in [("ref", "commit"), ("repository", "repository")] {
+                        assert_eq!(
+                            text(checkout, key),
+                            format!("${{{{ needs.plan.outputs.{prefix}frontend_{field} }}}}")
+                        );
+                    }
+                }
             }
         }
     }
@@ -425,7 +471,7 @@ fn frontend_selection_precedes_checkout_and_the_consumer_uses_exact_source_input
     for (option, expected) in [
         (
             r"--frontend-ref(?:\s+|=)",
-            "${{steps.contract-frontend-ref.outputs.ref}}",
+            "${{steps.frontend-checkout.outputs.commit}}",
         ),
         (
             r"--backend-head(?:\s+|=)",

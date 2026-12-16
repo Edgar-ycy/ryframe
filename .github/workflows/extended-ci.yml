@@ -50,9 +50,15 @@ env:
 
 jobs:
   plan:
+    permissions:
+      contents: read
+      actions: read
     name: Extended Plan
     outputs:
       backend_commit: ${{ steps.checkout.outputs.commit }}
+      frontend_repository: ${{ steps.extended-frontend-ref.outputs.repository }}
+      frontend_commit: ${{ steps.extended-frontend-ref.outcome == 'success' && steps.extended-frontend-checkout.outcome == 'success' && steps.extended-frontend-checkout.outputs.commit || 'unverified' }}
+      extended_digest: ${{ steps.plan.outputs.extended_digest }}
       extended_cgroup: ${{ steps.plan.outputs.extended_cgroup }}
       extended_full_stack: ${{ steps.plan.outputs.extended_full_stack }}
     runs-on: ubuntu-24.04
@@ -69,17 +75,39 @@ jobs:
         with:
           toolchain: "1.100.0"
 
+      - name: 构建扩展计划工具
+        run: cargo build --locked --target-dir target/xtask-run -p xtask --bin xtask
+
+      - name: 选择扩展计划配套前端引用
+        id: extended-frontend-ref
+        run: >-
+          ./target/xtask-run/debug/xtask check ci frontend-source
+          --event-name "$GITHUB_EVENT_NAME"
+          --event "$GITHUB_EVENT_PATH"
+          --release-ref "$GITHUB_REF"
+
+      - name: 检出扩展计划配套前端
+        id: extended-frontend-checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: ${{ steps.extended-frontend-ref.outputs.repository }}
+          ref: ${{ steps.extended-frontend-ref.outputs.ref }}
+          path: target/extended-frontend
+          persist-credentials: false
+
       - name: 计算扩展门禁范围
         id: plan
-        run: >-
-          cargo xtask check ci plan
-          --base-sha "${{ github.ref_type == 'branch' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || '' }}"
+        env:
+          GITHUB_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Edgar-ycy/ryframe' && github.token || '' }}
+        run: |
+          export -n GITHUB_TOKEN
+          ./target/xtask-run/debug/xtask check ci plan --base-sha "${{ github.ref_type == 'branch' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || '' }}" <<<"$GITHUB_TOKEN"
 
   devex-cgroup:
     needs: plan
     if: ${{ needs.plan.outputs.extended_cgroup == 'true' }}
     outputs:
-      verified_backend: ${{ steps.cgroup.outcome == 'success' && steps.cleanup.outcome == 'success' && steps.checkout.outputs.commit || 'unverified' }}
+      verified_backend: ${{ steps.checkout.outcome == 'success' && steps.rust.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.cgroup.outcome == 'success' && steps.cleanup.outcome == 'success' && steps.evidence.outcome == 'success' && steps.checkout.outputs.commit || 'unverified' }}
     name: Linux DevEx Cgroup Memory
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -92,11 +120,13 @@ jobs:
           path: backend
 
       - name: 安装 Rust 工具链
+        id: rust
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
         with:
           toolchain: "1.100.0"
 
       - name: 确认后端固定工具链
+        id: toolchain
         working-directory: backend
         run: rustup show active-toolchain
 
@@ -112,6 +142,7 @@ jobs:
         run: cargo xtask check perf cgroup cleanup --output .local-tests/ci-devex-cgroup
 
       - name: 保存 cgroup 成功与失败证据
+        id: evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -124,6 +155,37 @@ jobs:
   full-stack-e2e:
     needs: plan
     name: ${{ matrix.name }}
+    # 两个实例只写各自的非空输出。Required 同时要求两个来源一致且步骤完整。
+    outputs:
+      core_pair: >-
+        ${{ matrix.fixture == 'core' &&
+          steps.backend-checkout.outcome == 'success' && steps.rust.outcome == 'success' &&
+          steps.cargo-cache.outcome == 'success' && steps.frontend-ref.outcome == 'success' &&
+          steps.frontend-checkout.outcome == 'success' && steps.record.outcome == 'success' &&
+          steps.node.outcome == 'success' && steps.pnpm.outcome == 'success' &&
+          steps.dependencies.outcome == 'success' && steps.config.outcome == 'success' &&
+          steps.full-stack-tool.outcome == 'success' && steps.prepare.outcome == 'success' &&
+          steps.start.outcome == 'success' && steps.frontend-build.outcome == 'success' &&
+          steps.verify.outcome == 'success' && steps.collect.outcome == 'success' &&
+          steps.diagnostics.outcome == 'success' && steps.cyclonedx.outcome == 'success' &&
+          steps.cargo-sbom.outcome == 'success' && steps.cargo-upload.outcome == 'success' &&
+          steps.image-build.outcome == 'success' && steps.scanner.outcome == 'success' &&
+          steps.image-sbom.outcome == 'success' && steps.image-scan.outcome == 'success' &&
+          steps.policy.outcome == 'success' && steps.image-upload.outcome == 'success' &&
+          format('{0}|{1}|{2}', steps.backend-checkout.outputs.commit, steps.frontend-ref.outputs.repository, steps.frontend-checkout.outputs.commit) || '' }}
+      business_pair: >-
+        ${{ matrix.fixture == 'business' &&
+          steps.backend-checkout.outcome == 'success' && steps.rust.outcome == 'success' &&
+          steps.cargo-cache.outcome == 'success' && steps.frontend-ref.outcome == 'success' &&
+          steps.frontend-checkout.outcome == 'success' && steps.record.outcome == 'success' &&
+          steps.node.outcome == 'success' && steps.pnpm.outcome == 'success' &&
+          steps.dependencies.outcome == 'success' && steps.fixture-input.outcome == 'success' &&
+          steps.fixture.outcome == 'success' && steps.config.outcome == 'success' &&
+          steps.full-stack-tool.outcome == 'success' && steps.prepare.outcome == 'success' &&
+          steps.start.outcome == 'success' && steps.business-build.outcome == 'success' &&
+          steps.verify.outcome == 'success' && steps.collect.outcome == 'success' &&
+          steps.diagnostics.outcome == 'success' &&
+          format('{0}|{1}|{2}', steps.backend-checkout.outputs.commit, steps.frontend-ref.outputs.repository, steps.frontend-checkout.outputs.commit) || '' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -175,6 +237,7 @@ jobs:
           --health-retries=20
     steps:
       - name: 检出后端源码
+        id: backend-checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
@@ -182,11 +245,13 @@ jobs:
           path: backend
 
       - name: 安装 Rust 工具链
+        id: rust
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
         with:
           toolchain: "1.100.0"
 
       - name: 缓存 Cargo 依赖
+        id: cargo-cache
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: |
@@ -209,13 +274,15 @@ jobs:
           --release-ref "$GITHUB_REF"
 
       - name: 检出配套前端
+        id: frontend-checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          repository: ${{ steps.frontend-ref.outputs.repository }}
-          ref: ${{ steps.frontend-ref.outputs.ref }}
+          repository: ${{ needs.plan.outputs.frontend_repository }}
+          ref: ${{ needs.plan.outputs.frontend_commit }}
           path: frontend
 
       - name: 记录本次全栈源码组合
+        id: record
         working-directory: backend
         run: >-
           cargo xtask check release ci record-pair
@@ -223,21 +290,25 @@ jobs:
           --frontend-dir "$GITHUB_WORKSPACE/frontend"
 
       - name: 安装 Node.js
+        id: node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version-file: frontend/.node-version
           package-manager-cache: false
 
       - name: 安装 pnpm
+        id: pnpm
         uses: ./frontend/.github/actions/setup-pnpm
         with:
           working-directory: frontend
 
       - name: 安装前端依赖
+        id: dependencies
         working-directory: frontend
         run: corepack pnpm install --frozen-lockfile
 
       - name: 在隔离工作树生成业务 crate 并校验幂等性
+        id: fixture-input
         if: ${{ matrix.fixture == 'business' }}
         working-directory: backend
         run: |
@@ -246,6 +317,7 @@ jobs:
           cargo metadata --locked --offline --format-version 1 > /dev/null
 
       - name: 生成业务 crate fixture 并校验幂等性
+        id: fixture
         if: ${{ matrix.fixture == 'business' }}
         working-directory: backend
         run: >-
@@ -264,6 +336,7 @@ jobs:
           fi
 
       - name: 写入当前 Job 的隔离数据库文件配置
+        id: config
         working-directory: ${{ matrix.backend }}
         run: >-
           cargo xtask check ci full-stack-config
@@ -283,10 +356,12 @@ jobs:
         run: cargo build --locked -p xtask --bin xtask --target-dir "$RUNNER_TEMP/ryframe-full-stack-tool"
 
       - name: 构建并安全初始化临时全栈环境
+        id: prepare
         working-directory: ${{ matrix.backend }}
         run: '"$RUNNER_TEMP/ryframe-full-stack-tool/debug/xtask" check recovery full-stack prepare'
 
       - name: 启动真实 API、Worker 并等待就绪
+        id: start
         working-directory: ${{ matrix.backend }}
         run: '"$RUNNER_TEMP/ryframe-full-stack-tool/debug/xtask" check recovery full-stack start'
 
@@ -294,13 +369,16 @@ jobs:
         if: ${{ matrix.fixture == 'core' }}
         working-directory: ${{ matrix.frontend }}
         run: corepack pnpm build --source-commit "$(git rev-parse HEAD)"
+        id: frontend-build
 
       - name: 构建生成业务前端生产产物
         if: ${{ matrix.fixture == 'business' }}
         working-directory: ${{ matrix.backend }}
         run: '"$RUNNER_TEMP/ryframe-full-stack-tool/debug/xtask" check recovery full-stack frontend'
+        id: business-build
 
       - name: 复核全栈源码组合未变化
+        id: verify
         working-directory: backend
         run: >-
           cargo xtask check release ci verify-pair
@@ -308,11 +386,13 @@ jobs:
           --frontend-dir "$GITHUB_WORKSPACE/frontend"
 
       - name: 收集进程与基础设施日志
+        id: collect
         if: ${{ always() && steps.full-stack-tool.outcome == 'success' }}
         working-directory: ${{ matrix.backend }}
         run: '"$RUNNER_TEMP/ryframe-full-stack-tool/debug/xtask" check recovery full-stack collect'
 
       - name: 保存全栈诊断产物
+        id: diagnostics
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -330,6 +410,7 @@ jobs:
           retention-days: 14
 
       - name: 安装固定版本 CycloneDX 工具
+        id: cyclonedx
         if: ${{ matrix.fixture == 'core' }}
         uses: taiki-e/install-action@b6ff580856c41316412a0b9b60540fbc6f8c82cc
         with:
@@ -337,6 +418,7 @@ jobs:
           fallback: none
 
       - name: 生成并校验可复现 Cargo CycloneDX 清单
+        id: cargo-sbom
         if: ${{ matrix.fixture == 'core' }}
         working-directory: backend
         shell: bash
@@ -360,6 +442,7 @@ jobs:
             --require-reproducible
 
       - name: 保存 Cargo CycloneDX 清单
+        id: cargo-upload
         if: ${{ matrix.fixture == 'core' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -369,6 +452,7 @@ jobs:
           retention-days: 30
 
       - name: 构建生产镜像
+        id: image-build
         if: ${{ matrix.fixture == 'core' }}
         working-directory: backend
         run: >-
@@ -379,6 +463,7 @@ jobs:
           .
 
       - name: 安装固定版本镜像扫描器
+        id: scanner
         if: ${{ matrix.fixture == 'core' }}
         uses: taiki-e/install-action@b6ff580856c41316412a0b9b60540fbc6f8c82cc
         with:
@@ -419,6 +504,7 @@ jobs:
             "ryframe-ci:$GITHUB_SHA"
 
       - name: 应用有期限的漏洞例外策略
+        id: policy
         if: ${{ matrix.fixture == 'core' }}
         working-directory: backend
         run: >-
@@ -426,6 +512,7 @@ jobs:
           --input "$RUNNER_TEMP/supply-chain/trivy-report.json"
 
       - name: 保存镜像清单与漏洞报告
+        id: image-upload
         if: ${{ always() && matrix.fixture == 'core' && (steps.image-sbom.outcome == 'success' || steps.image-scan.outcome == 'success') }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -435,6 +522,9 @@ jobs:
           retention-days: 30
 
   extended-required:
+    permissions:
+      contents: read
+      actions: read
     name: Extended Required
     if: ${{ always() }}
     needs: [plan, devex-cgroup, full-stack-e2e]
@@ -452,6 +542,12 @@ jobs:
         with:
           toolchain: "1.100.0"
 
+      - name: 构建扩展汇总工具
+        run: cargo build --locked --target-dir target/xtask-run -p xtask --bin xtask
+
       - name: 独立复核扩展门禁范围与实际结果
-        shell: cargo xtask check ci extended-required --input "{0}"
+        env:
+          GITHUB_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Edgar-ycy/ryframe' && github.token || '' }}
+        shell: >-
+          bash --noprofile --norc -eo pipefail -c "export -n GITHUB_TOKEN; exec ./target/xtask-run/debug/xtask check ci extended-required --input \"$0\" <<<\"$GITHUB_TOKEN\"" "{0}"
         run: ${{ toJSON(needs) }}

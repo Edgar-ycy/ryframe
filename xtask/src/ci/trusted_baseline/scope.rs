@@ -43,20 +43,18 @@ impl Scope {
             return Ok(None);
         }
         let evidence = github::collect(root, &[]);
-        if let Ok(proofs) = &evidence {
-            // 当前 before 仍交给原预检。冻结历史不可只比较最早基准，也不能因静态输入
-            // 改动扩大门禁时丢掉已核实的其他祖先。实际核验失败必须阻断，不能吞成回退。
-            for prior in additional_migration_bases(base, proofs) {
-                println!("补充核对冻结迁移基准 {prior}");
-                crate::migration::run_check(root, true, prior)?;
-            }
-        }
+        // before 仍交给原预检。冻结历史独立于远端取证，缺证时也要覆盖首次冻结和中间版本。
+        let head = independent::checked_head(root)?;
+        let additional = evidence
+            .as_ref()
+            .map(|proofs| additional_migration_bases(base, proofs))
+            .unwrap_or_default();
+        super::frozen::verify(root, &head, additional)?;
         let result = evidence.and_then(|proofs| {
             let before = documentation::event_base(event).ok_or("缺少推送事件基准")?;
             if !action.is_empty() || base != Some(before.as_str()) {
                 return Err("当前计划与推送事件基准不同".into());
             }
-            let head = independent::checked_head(root).map_err(|_| "无法核对当前提交")?;
             evaluate(root, &before, &head, &proofs)
         });
         Ok(Some(result.unwrap_or_else(|reason| {

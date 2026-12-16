@@ -1,4 +1,6 @@
-use super::super::{INPUTS, Impact, PLAN, REQUIRED, SECURITY, git};
+use super::super::{
+    INPUTS, Impact, PLAN, REQUIRED, SECURITY, WORKFLOW, extended as extended_history, git,
+};
 use super::*;
 use crate::Result;
 use ::time::macros::datetime;
@@ -19,7 +21,11 @@ const END: OffsetDateTime = datetime!(2026-01-01 00:05 UTC);
 #[test]
 fn github_baseline_routes_only_to_official_read_endpoints() -> Result<()> {
     for (query, path) in [
-        (Query::Workflow, "workflows/ci.yml"),
+        (Query::Workflow(Workflow::Ordinary), "workflows/ci.yml"),
+        (
+            Query::Workflow(Workflow::Extended),
+            "workflows/extended-ci.yml",
+        ),
         (Query::Run(11), "runs/11"),
         (
             Query::Runs {
@@ -70,6 +76,7 @@ fn github_baseline_never_reads_pr_events_or_credentials() {
         ("push", "refs/heads/topic"),
     ] {
         let result = Context::load(
+            Workflow::Ordinary,
             |key| {
                 Ok(match key {
                     "GITHUB_EVENT_NAME" => event,
@@ -152,10 +159,30 @@ fn jobs(run: &Value) -> Value {
             json!({"name":name,"number":i+1,"status":"completed","conclusion":"success","started_at":stamp(id,3),"completed_at":stamp(id,4)})
         ).collect::<Vec<_>>();
         let job = id * 100 + index;
-        json!({"id":job,"url":format!("{ROOT}/jobs/{job}"),"name":name,"workflow_name":"CI","head_branch":"main",
+        json!({"id":job,"url":format!("{ROOT}/jobs/{job}"),"name":name,"workflow_name":run["name"],"head_branch":"main",
             "run_url":run["url"],"run_id":id,"run_attempt":1,"head_sha":run["head_sha"],"labels":[runner],
             "status":"completed","conclusion":"success","started_at":stamp(id,2),"completed_at":stamp(id,50),"steps":steps})
     };
+    if run["name"] == Workflow::Extended.name() {
+        let mut values = extended_history::JOBS
+            .into_iter()
+            .enumerate()
+            .map(|(i, job)| task(i as u64, job.name(), job.runner(), job.steps()))
+            .collect::<Vec<_>>();
+        values.push(task(
+            6,
+            "Extended Plan",
+            "ubuntu-24.04",
+            extended_history::PLAN_STEPS,
+        ));
+        values.push(task(
+            7,
+            "Extended Required",
+            "ubuntu-24.04",
+            extended_history::REQUIRED_STEPS,
+        ));
+        return json!({"total_count":values.len(),"jobs":values});
+    }
     let mut values = JOBS
         .iter()
         .enumerate()
@@ -194,6 +221,9 @@ struct Checkout {
 
 impl Checkout {
     fn new() -> Result<Self> {
+        Self::fixture(Workflow::Ordinary, true)
+    }
+    fn fixture(kind: Workflow, rename: bool) -> Result<Self> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         git(root, &["init", "-q", "--object-format=sha1"])?;
@@ -217,20 +247,37 @@ impl Checkout {
         for path in INPUTS
             .into_iter()
             .filter(|path| *path != "xtask/src/ci")
-            .chain(["xtask/src/ci/required.rs", "README.md", "src/old.rs"])
+            .chain([
+                Workflow::Extended.path(),
+                "xtask/src/ci/required.rs",
+                "README.md",
+                "src/old.rs",
+                "xtask/tests/internal/doctor.rs",
+            ])
         {
             let file = root.join(path);
             fs::create_dir_all(file.parent().unwrap())?;
             fs::write(file, format!("Test {path}\n"))?;
         }
         let a = commit("A")?;
-        fs::rename(root.join("src/old.rs"), root.join("src/new.rs"))?;
+        let leaf = root.join("xtask/tests/internal/doctor.rs");
+        if rename {
+            fs::rename(root.join("src/old.rs"), root.join("src/new.rs"))?;
+        } else {
+            fs::write(&leaf, "B")?;
+        }
         let b = commit("B")?;
-        fs::write(root.join("README.md"), "New prose\n")?;
+        if kind == Workflow::Extended {
+            fs::write(&leaf, "C")?;
+        } else {
+            fs::write(root.join("README.md"), "New prose\n")?;
+        }
         let c = commit("C")?;
         let event = json!({"ref":MAIN,"before":b,"after":c,"created":false,"forced":false,"deleted":false,
             "repository":{"full_name":REPOSITORY,"id":123}});
+        let reference = format!("{REPOSITORY}/{}@{MAIN}", kind.path());
         let context = Context::load(
+            kind,
             |key| {
                 Ok(match key {
                     "GITHUB_ACTIONS" => "true",
@@ -238,9 +285,7 @@ impl Checkout {
                     "GITHUB_REPOSITORY_ID" => "123",
                     "GITHUB_EVENT_NAME" => "push",
                     "GITHUB_REF" => MAIN,
-                    "GITHUB_WORKFLOW_REF" => {
-                        "Edgar-ycy/ryframe/.github/workflows/ci.yml@refs/heads/main"
-                    }
+                    "GITHUB_WORKFLOW_REF" => &reference,
                     "GITHUB_SHA" | "GITHUB_WORKFLOW_SHA" => &c,
                     "GITHUB_RUN_NUMBER" | "GITHUB_RUN_ID" => "3",
                     "GITHUB_RUN_ATTEMPT" => "1",
@@ -251,7 +296,7 @@ impl Checkout {
             },
             |_| Ok(event),
         )?;
-        Ok(Self {
+        let mut case = Self {
             temp,
             context,
             runs: vec![
@@ -259,13 +304,20 @@ impl Checkout {
                 run(2, &b, json!("cancelled")),
                 run(1, &a, json!("success")),
             ],
-        })
+        };
+        for row in &mut case.runs {
+            row["name"] = json!(kind.name());
+            row["path"] = json!(kind.path());
+        }
+        Ok(case)
     }
 
     fn response(&self, query: Query) -> Value {
         match query {
-            Query::Workflow => json!({"id":44,"name":"CI","path":WORKFLOW,"state":"active",
-                "url":format!("{ROOT}/workflows/44"),"created_at":"2026-01-01T00:00:00Z"}),
+            Query::Workflow(kind) => {
+                json!({"id":44,"name":kind.name(),"path":kind.path(),"state":"active",
+                "url":format!("{ROOT}/workflows/44"),"created_at":"2026-01-01T00:00:00Z"})
+            }
             Query::Run(id) => self.runs.iter().find(|r| r["id"] == id).unwrap().clone(),
             Query::Runs {
                 workflow: 44,
@@ -304,7 +356,11 @@ async fn github_baseline_reads_cancelled_ancestor_range_and_preserves_missing_en
 async fn github_baseline_rejects_unsealed_or_changed_attempt_and_spoofed_job() -> Result<()> {
     let case = Checkout::new()?;
     for (target, pointer, replacement) in [
-        (Query::Workflow, "/state", json!("disabled_manually")),
+        (
+            Query::Workflow(Workflow::Ordinary),
+            "/state",
+            json!("disabled_manually"),
+        ),
         (Query::Run(3), "/workflow_id", json!(45)),
         (Query::Run(1), "/run_attempt", json!(2)),
         (Query::Run(1), "/updated_at", json!(stamp(3, 12))),
@@ -365,5 +421,90 @@ fn github_baseline_authorization_is_single_line_bounded_and_not_echoed() -> Resu
     ] {
         assert!(!read_token(bad.as_bytes()).unwrap_err().contains("example"));
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn extended_baseline_tracks_both_matrices_and_cancelled_changes() -> Result<()> {
+    for renamed in [true, false] {
+        let case = Checkout::fixture(Workflow::Extended, renamed)?;
+        let api = Offline(|query| Ok(case.response(query)));
+        let root = case.temp.path();
+        let proofs = capture(root, &case.context, &api, &[]).await?;
+        let before = case.context.event["before"].as_str().unwrap();
+        let scope =
+            extended_history::ExtendedScope::evaluate(root, before, &case.context.head, &proofs)?;
+        assert_eq!(scope.isolated, !renamed);
+        assert_ne!(scope.digest, "full");
+        assert!(
+            proofs
+                .iter()
+                .all(|proof| proof.run_id == 1 && matches!(proof.impact, Impact::MustRun(_)))
+        );
+        assert!(
+            extended_history::ExtendedScope::evaluate(
+                root,
+                before,
+                &case.context.head,
+                &proofs[..2]
+            )
+            .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn extended_baseline_rejects_cross_workflow_attempt_and_missing_steps() -> Result<()> {
+    let case = Checkout::fixture(Workflow::Extended, false)?;
+    let tasks = Query::Jobs { run: 1, attempt: 1 };
+    for (query, pointer, value) in [
+        (
+            Query::Workflow(Workflow::Extended),
+            "/path",
+            json!(WORKFLOW),
+        ),
+        (tasks, "/jobs/0/run_attempt", json!(2)),
+        (tasks, "/jobs/0/steps/4/conclusion", json!("failure")),
+        (tasks, "/jobs/1/steps", json!([])),
+        (tasks, "/jobs/1/workflow_name", json!("CI")),
+        (tasks, "/jobs/2/conclusion", json!("skipped")),
+        (tasks, "/jobs/2/head_sha", json!("d".repeat(40))),
+        (tasks, "/jobs/4/steps/3/conclusion", json!("cancelled")),
+    ] {
+        let api = Offline(|requested| {
+            let mut response = case.response(requested);
+            if requested == query {
+                *response.pointer_mut(pointer).unwrap() = value.clone();
+            }
+            Ok(response)
+        });
+        assert!(
+            capture(case.temp.path(), &case.context, &api, &[])
+                .await
+                .is_err(),
+            "{pointer}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn extended_baseline_cgroup_uses_older_success_when_latest_skipped() -> Result<()> {
+    let mut case = Checkout::fixture(Workflow::Extended, false)?;
+    case.runs[1]["conclusion"] = json!("success");
+    let api = Offline(|query| {
+        let mut response = case.response(query);
+        if matches!(query, Query::Jobs { run: 2, .. }) {
+            response["jobs"][0]["conclusion"] = json!("skipped");
+            response["jobs"][0]["steps"] = json!([]);
+        }
+        Ok(response)
+    });
+    let proofs = capture(case.temp.path(), &case.context, &api, &[]).await?;
+    assert_eq!(
+        proofs.iter().map(|proof| proof.run_id).collect::<Vec<_>>(),
+        [1, 2, 2]
+    );
     Ok(())
 }

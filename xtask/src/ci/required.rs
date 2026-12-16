@@ -11,10 +11,14 @@ use crate::{
 use super::task_plan::{CiJob, plan_outputs, required_ci_jobs};
 
 const FIXED_REQUIRED_JOBS: &[&str] = &["plan", "windows-smoke", "security-audit"];
-const PREFLIGHT_SOURCE_OUTPUTS: [&str; 3] = [
+const PLAN_EVIDENCE_OUTPUTS: [&str; 7] = [
+    "language_check",
+    "workflow_check",
+    "preflight_check",
     "backend_commit",
     "preflight_frontend_repository",
     "preflight_frontend_commit",
+    "windows_backend_commit",
 ];
 
 pub(super) fn run(options: &RequiredOptions) -> Result<()> {
@@ -24,6 +28,13 @@ pub(super) fn run(options: &RequiredOptions) -> Result<()> {
         return Err("Required 事件与运行环境不符".into());
     }
     let action = options.action.map(RequiredAction::as_str).unwrap_or("");
+    if options.event == RequiredEvent::PullRequest {
+        let path = std::env::var_os("GITHUB_EVENT_PATH").ok_or("缺少 PR 事件文件")?;
+        let event: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        if event["action"].as_str() != Some(action) {
+            return Err("Required 的 PR 动作与事件原件不一致".into());
+        }
+    }
     let base = super::documentation::event_base(event);
     let mut options = options.clone();
     let scope = super::trusted_baseline::Scope::collect(&root, event, action, base.as_deref())?
@@ -47,6 +58,23 @@ pub(super) fn run(options: &RequiredOptions) -> Result<()> {
     let errors = validate_required_jobs(&options, &expected, &head, &source)?;
     if !errors.is_empty() {
         return Err(errors.join("\n").into());
+    }
+    if expected.contains(&CiJob::Preflight) {
+        let repository = super::frontend_source::select_frontend_repository(&root, || {
+            std::env::var("GITHUB_REPOSITORY_OWNER").ok()
+        })?;
+        let plan = &options.needs["plan"].outputs;
+        if plan["preflight_frontend_repository"] != repository {
+            return Err("预检前端仓库与当前工作区登记不一致".into());
+        }
+        if options.event == RequiredEvent::PullRequest {
+            super::frontend_source::verify_pr_frontend_checkout(
+                &root,
+                std::env::var_os("GITHUB_EVENT_PATH").map(Into::into),
+                base.clone(),
+                &plan["preflight_frontend_commit"],
+            )?;
+        }
     }
     let deployment_base = deployment_base(options.event, base.as_deref(), scope.as_ref());
     let deployment = super::deployment_required_at(&root, deployment_base, &head)?;
@@ -85,14 +113,14 @@ pub(crate) fn validate_required_jobs(
         plan.outputs
             .keys()
             .map(String::as_str)
-            .filter(|name| !PREFLIGHT_SOURCE_OUTPUTS.contains(name))
+            .filter(|name| !PLAN_EVIDENCE_OUTPUTS.contains(name))
             .collect(),
         &mut errors,
     );
     let invalid = plan
         .outputs
         .iter()
-        .filter(|(name, _)| !PREFLIGHT_SOURCE_OUTPUTS.contains(&name.as_str()))
+        .filter(|(name, _)| !PLAN_EVIDENCE_OUTPUTS.contains(&name.as_str()))
         .filter_map(|(name, value)| (!matches!(value.as_str(), "true" | "false")).then_some(name))
         .cloned()
         .collect::<Vec<_>>();
@@ -114,8 +142,38 @@ pub(crate) fn validate_required_jobs(
     if expected.contains(&CiJob::Preflight) && !output_enabled(&plan.outputs, CiJob::Preflight) {
         errors.push("当前变更必须启用 preflight".into());
     }
+    for key in ["language_check", "workflow_check", "preflight_check"] {
+        let required = key == "language_check" || expected.contains(&CiJob::Preflight);
+        let outcome = if required { "success" } else { "skipped" };
+        if plan.outputs.get(key).map(String::as_str) != Some(outcome) {
+            errors.push(format!("计划步骤 {key} 缺少实际结果或结果不是 {outcome}"));
+        }
+    }
     validate_preflight_source(&plan.outputs, &mut errors);
     validate_results(options, &plan.outputs, &mut errors);
+    validate_platform_sources(
+        options,
+        expected.contains(&CiJob::Preflight),
+        head,
+        source,
+        &mut errors,
+    );
+    let resource = &options.needs["resource-gate"].outputs;
+    if expected.contains(&CiJob::ConsumerContract) {
+        if options.event != RequiredEvent::PullRequest
+            || resource.get("consumer_backend").map(String::as_str) != Some(source)
+            || resource.get("consumer_repository")
+                != plan.outputs.get("preflight_frontend_repository")
+            || resource.get("frontend_commit") != plan.outputs.get("preflight_frontend_commit")
+        {
+            errors.push("消费者步骤未成功或前后端实际检出与计划、事件不同源".into());
+        }
+    } else if ["consumer_backend", "consumer_repository"]
+        .iter()
+        .any(|key| resource.get(*key).is_some_and(|value| !value.is_empty()))
+    {
+        errors.push("未计划消费者检查却出现消费者执行证明".into());
+    }
     if !plan
         .outputs
         .get("backend_commit")
@@ -136,11 +194,12 @@ pub(crate) fn validate_required_jobs(
             if checked.get("verified_backend").map(String::as_str) != Some(source) {
                 errors.push(format!("{job} 必需步骤未成功或后端实际检出不同源"));
             }
-            if options.event != RequiredEvent::PullRequest
-                && job != "integration"
-                && checked.get("frontend_commit") != plan.outputs.get("preflight_frontend_commit")
+            if job != "integration"
+                && (checked.get("frontend_commit") != plan.outputs.get("preflight_frontend_commit")
+                    || checked.get("frontend_repository")
+                        != plan.outputs.get("preflight_frontend_repository"))
             {
-                errors.push(format!("{job} 前端实际检出与预检提交不一致"));
+                errors.push(format!("{job} 前端实际检出与预检仓库或提交不一致"));
             }
         }
     }
@@ -178,8 +237,44 @@ fn plan_output_names() -> BTreeSet<&'static str> {
         .collect()
 }
 
+fn validate_platform_sources(
+    options: &RequiredOptions,
+    enabled: bool,
+    head: &str,
+    source: &str,
+    errors: &mut Vec<String>,
+) {
+    let plan = &options.needs["plan"].outputs;
+    let windows = plan
+        .get("windows_backend_commit")
+        .map(String::as_str)
+        .unwrap_or("");
+    let expected = if enabled { source } else { "" };
+    if windows != expected {
+        errors.push("Windows 计划与事件指定的后端提交不一致".into());
+    }
+    // PR 的 Python 预检在合并提交执行，Windows 保持贡献者原始提交覆盖。
+    for (job, backend) in [("preflight-python", head), ("windows-smoke", source)] {
+        let actual = &options.needs[job].outputs;
+        if !enabled {
+            if !actual.is_empty() {
+                errors.push(format!("{job} 不适用却出现执行证明"));
+            }
+            continue;
+        }
+        if actual.len() != 3
+            || actual.get("verified_backend").map(String::as_str) != Some(backend)
+            || actual.get("frontend_repository") != plan.get("preflight_frontend_repository")
+            || actual.get("frontend_commit") != plan.get("preflight_frontend_commit")
+        {
+            errors.push(format!("{job} 必需步骤未成功或前后端检出不同源"));
+        }
+    }
+}
+
 fn validate_preflight_source(outputs: &BTreeMap<String, String>, errors: &mut Vec<String>) {
-    let [_, repository, commit] = PREFLIGHT_SOURCE_OUTPUTS.map(|name| outputs.get(name));
+    let repository = outputs.get("preflight_frontend_repository");
+    let commit = outputs.get("preflight_frontend_commit");
     let enabled = output_enabled(outputs, CiJob::Preflight);
     let valid = match (enabled, repository, commit) {
         (true, Some(repository), Some(commit)) => {
@@ -222,7 +317,7 @@ fn validate_results(
         );
     }
     expected.insert("security-audit", RequiredJobResult::Success);
-    if options.action != Some(RequiredAction::Edited) && output_enabled(outputs, CiJob::Preflight) {
+    if output_enabled(outputs, CiJob::Preflight) {
         expected.insert("windows-smoke", RequiredJobResult::Success);
     }
     for (name, expected_result) in expected {

@@ -381,7 +381,15 @@ fn results(head: &str, jobs: &[CiJob]) -> RequiredOptions {
         .collect::<BTreeMap<_, _>>();
     outputs.insert("backend_commit".into(), head.into());
     let preflight = jobs.contains(&CiJob::Preflight);
+    outputs.insert("language_check".into(), "success".into());
+    for field in ["workflow_check", "preflight_check"] {
+        outputs.insert(
+            field.into(),
+            if preflight { "success" } else { "skipped" }.into(),
+        );
+    }
     if preflight {
+        outputs.insert("windows_backend_commit".into(), head.into());
         outputs.insert(
             "preflight_frontend_repository".into(),
             "owner/frontend".into(),
@@ -404,9 +412,10 @@ fn results(head: &str, jobs: &[CiJob]) -> RequiredOptions {
         let mut proof = BTreeMap::new();
         if name == "plan" {
             proof = outputs.clone();
-        } else if enabled && matches!(name, "rust-gate" | "resource-gate" | "integration") {
+        } else if enabled && name != "security-audit" {
             proof.insert("verified_backend".into(), head.into());
             if name != "integration" {
+                proof.insert("frontend_repository".into(), "owner/frontend".into());
                 proof.insert("frontend_commit".into(), "1".repeat(40));
             }
         }
@@ -484,7 +493,13 @@ fn impact_replay_cancelled_test_change_survives_documentation_only_push() -> Res
     assert!(!valid(&prose, &expected, &c)?);
     let complete = results(&c, &expected);
     assert!(valid(&complete, &expected, &c)?);
-    for job in ["rust-gate", "resource-gate", "integration"] {
+    for job in [
+        "preflight-python",
+        "windows-smoke",
+        "rust-gate",
+        "resource-gate",
+        "integration",
+    ] {
         let mut missing = complete.clone();
         missing.needs.remove(job);
         assert!(!valid(&missing, &expected, &c)?);

@@ -113,6 +113,24 @@ fn plan(base: Option<&str>) -> Result<()> {
     let root = root_dir();
     let event = env::var("GITHUB_EVENT_NAME").unwrap_or_else(|_| "local".to_owned());
     let action = env::var("GITHUB_EVENT_ACTION").unwrap_or_default();
+    if env::var("GITHUB_WORKFLOW").as_deref() == Ok("Extended CI") {
+        let scope = trusted_baseline::ExtendedScope::collect(&root, &event, &action, base);
+        let path = env::var_os("GITHUB_OUTPUT").ok_or("扩展 CI 缺少 GITHUB_OUTPUT")?;
+        let mut output = OpenOptions::new().create(true).append(true).open(path)?;
+        let (cgroup, full_stack) = extended::selection(scope.isolated);
+        writeln!(output, "extended_digest={}", scope.digest)?;
+        writeln!(output, "extended_cgroup={cgroup}")?;
+        writeln!(output, "extended_full_stack={full_stack}")?;
+        println!(
+            "扩展检查范围：Cgroup={}，两组全栈、镜像与 SBOM 本次执行，不复用历史结果",
+            if cgroup {
+                "本次执行"
+            } else {
+                "仅独立测试，不适用"
+            }
+        );
+        return Ok(());
+    }
     let scope = trusted_baseline::Scope::collect(&root, &event, &action, base)?;
     let isolated = independent::independent(&root, &event, &action, base);
     let jobs = match &scope {
@@ -129,12 +147,20 @@ fn select_jobs(
     base: Option<&str>,
     isolated: bool,
 ) -> Result<Vec<CiJob>> {
+    let edited = event == "pull_request" && action == "edited";
     if isolated {
         println!("仅独立测试变更，保留完整预检、Rust、Python、Windows、安全与镜像检查");
-        return Ok(vec![CiJob::Preflight, CiJob::RustGate]);
+        let mut jobs = vec![CiJob::Preflight, CiJob::RustGate];
+        if edited {
+            jobs.push(CiJob::ConsumerContract);
+        }
+        return Ok(jobs);
     }
     if documentation::verify(root, event, action, base)? {
         println!("CI 事件：{event}，纯说明文字已通过格式、双语和引用检查，保留独立安全检查");
+        if edited {
+            return ci_plan_for(event, action, &VerifySelection::default(), false);
+        }
         return Ok(vec![]);
     }
     let (paths, repository_range_valid) = ci_changed_paths(root, event, base)?;

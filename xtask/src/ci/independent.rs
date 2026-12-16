@@ -32,7 +32,7 @@ pub(super) fn independent(root: &Path, event: &str, action: &str, base: Option<&
     let eligible = match event {
         "push" => env::var("GITHUB_REF").as_deref() == Ok("refs/heads/main") && action.is_empty(),
         "pull_request" => {
-            matches!(action, "opened" | "synchronize" | "reopened")
+            matches!(action, "opened" | "synchronize" | "reopened" | "edited")
                 && env::var("GITHUB_BASE_REF").as_deref() == Ok("main")
         }
         _ => false,

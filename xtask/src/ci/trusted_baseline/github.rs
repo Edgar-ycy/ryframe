@@ -1,7 +1,7 @@
-//! 普通 main 推送的只读取证。API 响应只供本次 Plan 或 Required 使用。
+//! 普通及扩展 main 推送的只读取证。API 响应只供本次 Plan 或 Required 使用。
 //! 不记录请求头、响应正文或错误正文，不接受调用方提供的下载地址。
 use super::{
-    Baseline, Environment, History, Job, Push, WORKFLOW, positive, prior_runs, resolve, succeeded,
+    Baseline, Environment, History, Job, Push, Workflow, positive, prior_runs, resolve, succeeded,
     time, valid_git_sha, verify_push,
 };
 use ::time::{OffsetDateTime, SignedDuration as Span, format_description::well_known::Rfc3339};
@@ -35,6 +35,7 @@ pub(super) const JOBS: [Job; 5] = [
 ];
 
 struct Context {
+    workflow: Workflow,
     event: Value,
     repository_id: u64,
     head: String,
@@ -53,6 +54,7 @@ fn number(value: &str) -> Result<u64, String> {
 
 impl Context {
     fn load(
+        workflow: Workflow,
         get: impl Fn(&str) -> Result<String, String>,
         read: impl FnOnce(&Path) -> Result<Value, String>,
     ) -> Result<Self, String> {
@@ -60,7 +62,7 @@ impl Context {
             || get("GITHUB_ACTIONS")? != "true"
             || get("GITHUB_REF")? != MAIN
             || get("GITHUB_REPOSITORY")? != REPOSITORY
-            || get("GITHUB_WORKFLOW_REF")? != format!("{REPOSITORY}/{WORKFLOW}@{MAIN}")
+            || get("GITHUB_WORKFLOW_REF")? != format!("{REPOSITORY}/{}@{MAIN}", workflow.path())
         {
             return Err("仅允许从原仓库 main 的普通 push 取证".into());
         }
@@ -81,6 +83,7 @@ impl Context {
             return Err("GitHub 事件不是本仓库的普通 main 推送".into());
         }
         Ok(Self {
+            workflow,
             event,
             repository_id,
             head,
@@ -107,7 +110,7 @@ impl Context {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Query {
-    Workflow,
+    Workflow(Workflow),
     Run(u64),
     Runs {
         workflow: u64,
@@ -124,7 +127,8 @@ enum Query {
 impl Query {
     fn url(self) -> Result<url::Url, String> {
         let endpoint = match self {
-            Self::Workflow => "workflows/ci.yml".into(),
+            Self::Workflow(Workflow::Ordinary) => "workflows/ci.yml".into(),
+            Self::Workflow(Workflow::Extended) => "workflows/extended-ci.yml".into(),
             Self::Run(id) => format!("runs/{id}"),
             Self::Runs { workflow, .. } => format!("workflows/{workflow}/runs"),
             Self::Jobs { run, attempt } => format!("runs/{run}/attempts/{attempt}/jobs"),
@@ -334,10 +338,11 @@ async fn capture(
     api: &impl Transport,
     environment: &[Environment<'_>],
 ) -> Result<Vec<Baseline>, String> {
-    let workflow = api.get(Query::Workflow).await?;
+    let kind = context.workflow;
+    let workflow = api.get(Query::Workflow(kind)).await?;
     let id = positive(&workflow, "id")?;
-    if workflow["path"] != WORKFLOW
-        || workflow["name"] != "CI"
+    if workflow["path"] != kind.path()
+        || workflow["name"] != kind.name()
         || workflow["state"] != "active"
         || workflow["url"] != format!("{ROOT}/workflows/{id}")
     {
@@ -353,7 +358,7 @@ async fn capture(
     }
     let mut accumulated = Vec::new();
     let mut jobs = BTreeMap::new();
-    let mut remaining = JOBS.to_vec();
+    let mut remaining = kind.jobs().to_vec();
     // 窗口按 UTC 秒首尾闭合，连续向前扩展，直到各职责都有成功的实际步骤。
     // 当前窗口内的分页必须完整，即使第一页已经出现可用运行。
     let mut span = Span::days(1);
@@ -377,7 +382,7 @@ async fn capture(
             jobs: &BTreeMap::new(),
             environments: environment,
         };
-        for run in prior_runs(&push, &empty)? {
+        for run in prior_runs(&push, &empty, kind)? {
             let run_id = positive(run, "id")?;
             if jobs.contains_key(&run_id) {
                 continue;
@@ -398,8 +403,10 @@ async fn capture(
                     jobs: &jobs,
                     environments: environment,
                 };
-                return JOBS
-                    .into_iter()
+                return kind
+                    .jobs()
+                    .iter()
+                    .copied()
                     .map(|job| resolve(root, &push, job, &history))
                     .collect();
             }
@@ -421,7 +428,14 @@ pub(crate) fn collect(
     root: &Path,
     environment: &[Environment<'_>],
 ) -> Result<Vec<Baseline>, String> {
-    let context = Context::load(read_env, |path| {
+    collect_for(root, environment, Workflow::Ordinary)
+}
+pub(super) fn collect_for(
+    root: &Path,
+    environment: &[Environment<'_>],
+    workflow: Workflow,
+) -> Result<Vec<Baseline>, String> {
+    let context = Context::load(workflow, read_env, |path| {
         let raw = fs::read(path).map_err(|_| "无法读取 GitHub 事件文件")?;
         serde_json::from_slice(&raw).map_err(|_| "GitHub 事件格式错误".into())
     })?;
