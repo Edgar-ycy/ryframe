@@ -45,7 +45,7 @@ class PlanReuseTests(unittest.TestCase):
     def test_independent_constructor_still_fully_validates_and_rejects_bad_payload(self):
         with patch.object(clone, "create_plan", wraps=clone.create_plan) as parse:
             with self.case.open():
-                self.case.engine()
+                self.engine(None)
             self.assertEqual(parse.call_count, 1)
         (self.case.fixture.root / "file.bin").write_bytes(b"evil")
         with self.assertRaisesRegex(ValueError, "变化"):

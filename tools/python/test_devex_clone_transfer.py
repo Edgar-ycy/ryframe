@@ -13,7 +13,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_devex_clone as fixtures
-from devex_clone import write_plan
+from devex_clone import write_plan_result
 from devex_clone_capture import capture_object
 from devex_clone_ledger import CloneLedger, LedgerError
 from devex_clone_transfer import DatabaseBasis, DatabaseObservation, GenerationObservation, ObjectObservation, TransferSteps
@@ -174,7 +174,8 @@ class TransferTests(unittest.TestCase):
         self.plan_file = self.backend / ".local-tests/plan.json"
         source = self.backend / ".local-tests/input.json"
         source.write_text(json.dumps(self.fixture.value), encoding="utf-8")
-        self.plan = write_plan(self.backend, str(source), str(self.plan_file))
+        self.verified_plan = write_plan_result(self.backend, str(source), str(self.plan_file))
+        self.plan = self.verified_plan.plan
         self.work = self.backend / ".local-tests/transfer"
         self.work.mkdir()
         executable = self.work / "fixture-tool.exe"
@@ -203,7 +204,8 @@ class TransferTests(unittest.TestCase):
         return self.ledger
 
     def engine(self, guard=True):
-        return TransferSteps(self.backend, self.plan_file, self.tools, self.ledger, self.guard if guard else None)
+        return TransferSteps(self.backend, self.plan_file, self.tools, self.ledger, self.guard if guard else None,
+                             verified_plan=self.verified_plan)
 
     def writes(self):
         return [(args, kwargs) for args, kwargs in self.runner.calls

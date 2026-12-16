@@ -138,7 +138,10 @@ class ExportVerificationTests(unittest.TestCase):
 
     def test_complete_export_is_verified_without_any_external_calls(self):
         prior = len(self.fixture.calls)
-        result = self.load()
+        with patch.object(export, "rows", wraps=export.rows) as full, \
+                patch.object(model, "rows", wraps=model.rows) as narrow, \
+                patch.object(verify, "schema_models", wraps=verify.schema_models) as complete:
+            result = self.load()
         self.assertEqual(len(self.fixture.calls), prior)
         self.assertEqual(result["export"], self.export)
         self.assertFalse(result["export"]["source_snapshot"]["clean"])
@@ -148,6 +151,33 @@ class ExportVerificationTests(unittest.TestCase):
                          BUCKETS - {"uploads"})
         self.assertTrue(result["proof_files"])
         self.assertFalse(any(Path(name).suffix == ".sql" or Path(name).name == "object.bin" for name in result["proof_files"]))
+        self.assertEqual(complete.call_count, 1)
+        self.assertEqual(full.call_count, len(self.export["databases"]))
+        self.assertEqual({call.args[0].name for call in full.call_args_list},
+                         {Path(dump["artifact"]["file"]).name for dump in self.export["databases"]})
+        self.assertTrue(all(call.kwargs.get("only_table") is None for call in full.call_args_list))
+        self.assertEqual(narrow.call_count, 1)
+        self.assertEqual(narrow.call_args.kwargs, {"only_table": "sys_tenant"})
+        self.assertEqual(set(narrow.call_args.args[1]), set(self.fixture.case.control) | set(self.fixture.case.tenant))
+
+        with patch.object(sql_rows, "_native", side_effect=AssertionError("unused filtered models")), \
+                patch.object(export, "_native", wraps=export._native) as catalog:
+            models = export.schema_models(self.fixture.backend)
+        catalog.assert_called_once_with("copy-schema-catalog", {
+            "backend": str(self.fixture.backend), "include_full": True})
+        self.assertEqual(len(models), 4)
+        self.assertEqual(models[:2], verify.schema_catalog(self.fixture.backend))
+        self.assertIn("ryframe_resource_ownership", models[2])
+        self.assertIn("ryframe_resource_ownership", models[3])
+
+        for selection in ("all", "global", ("uploads", self.fixture.scope + "/system/file.txt")):
+            with self.subTest(selection=selection), patch.object(verify, "schema_models", side_effect=AssertionError("unused full models")), \
+                    patch.object(sql_rows, "_native", wraps=sql_rows._native) as catalog, \
+                    patch.object(export, "rows", side_effect=AssertionError("binding must not read SQL")), \
+                    patch.object(model, "rows", side_effect=AssertionError("binding must not preread tenants")):
+                verify.verify_export_bindings(self.fixture.backend, result, selection=selection)
+                catalog.assert_called_once_with("copy-schema-catalog", {
+                    "backend": str(self.fixture.backend), "include_full": False})
 
     def test_saved_native_capture_matches_python_null_header_evidence_and_rejects_body_drift(self):
         entry = next(bucket["entries"][0] for bucket in self.export["objects"] if bucket["bucket"] == "uploads")
@@ -217,18 +247,6 @@ class ExportVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "对象实际载荷大小"):
             verify.verify_captures(self.fixture.backend, self.binding, *bound)
 
-    def test_full_export_parses_each_dump_once_and_keeps_narrow_tenant_preread(self):
-        with patch.object(export, "rows", wraps=export.rows) as full, \
-                patch.object(model, "rows", wraps=model.rows) as narrow:
-            self.load()
-        self.assertEqual(full.call_count, len(self.export["databases"]))
-        self.assertEqual({call.args[0].name for call in full.call_args_list},
-                         {Path(dump["artifact"]["file"]).name for dump in self.export["databases"]})
-        self.assertTrue(all(call.kwargs.get("only_table") is None for call in full.call_args_list))
-        self.assertEqual(narrow.call_count, 1)
-        self.assertEqual(narrow.call_args.kwargs, {"only_table": "sys_tenant"})
-        self.assertEqual(set(narrow.call_args.args[1]), set(self.fixture.case.control) | set(self.fixture.case.tenant))
-
     def test_full_export_keeps_real_object_relationship_validation_after_counting(self):
         capture = verify.verify_captures
         def wrong_relation(*args):
@@ -296,47 +314,22 @@ class ExportVerificationTests(unittest.TestCase):
             result = list(original(path))
             result[0] = {**result[0], "unknown_table": {"id": "BIGINT"}}
             return tuple(result)
-        with patch.object(verify, "schema_catalog", side_effect=changed):
-            with self.assertRaises(ValueError):
+        with self.subTest(drift="unknown_table"), patch.object(verify, "schema_catalog", side_effect=changed):
+            with self.assertRaisesRegex(ValueError, "当前源 catalog 变化"):
                 verify.verify_export_bindings(self.fixture.backend, loaded)
 
-    def test_binding_uses_only_required_catalog_models(self):
-        loaded = self.load()
-        for selection in ("all", "global", ("uploads", self.fixture.scope + "/system/file.txt")):
-            with self.subTest(selection=selection), patch.object(verify, "schema_models", side_effect=AssertionError("unused full models")), \
-                    patch.object(sql_rows, "_native", wraps=sql_rows._native) as catalog, \
-                    patch.object(export, "rows", side_effect=AssertionError("binding must not read SQL")), \
-                    patch.object(model, "rows", side_effect=AssertionError("binding must not preread tenants")):
-                verify.verify_export_bindings(self.fixture.backend, loaded, selection=selection)
-                catalog.assert_called_once_with("copy-schema-catalog", {
-                    "backend": str(self.fixture.backend), "include_full": False})
-
-    def test_binding_rejects_actual_control_ddl_column_type_drift(self):
-        loaded = self.load()
-        filename = self.fixture.backend / "sql/ryframe_config.sql"
-        content = filename.read_text(encoding="utf-8")
-        start = content.index("CREATE TABLE IF NOT EXISTS `sys_user`")
-        end = content.index("ENGINE=", start)
-        table = content[start:end]
-        self.assertIn("BIGINT", table)
-        changed = table.replace("BIGINT", "INT", 1)
-        filename.write_text(content[:start] + changed + content[end:], encoding="utf-8")
-        with self.assertRaises(ValueError):
+        with self.subTest(drift="control_ddl_column_type"):
             verify.verify_export_bindings(self.fixture.backend, loaded)
-
-    def test_full_model_callers_retain_complete_models(self):
-        with patch.object(sql_rows, "_native", side_effect=AssertionError("unused filtered models")), \
-                patch.object(export, "_native", wraps=export._native) as full:
-            models = export.schema_models(self.fixture.backend)
-        full.assert_called_once_with("copy-schema-catalog", {
-            "backend": str(self.fixture.backend), "include_full": True})
-        self.assertEqual(len(models), 4)
-        self.assertEqual(models[:2], verify.schema_catalog(self.fixture.backend))
-        self.assertIn("ryframe_resource_ownership", models[2])
-        self.assertIn("ryframe_resource_ownership", models[3])
-        with patch.object(verify, "schema_models", wraps=verify.schema_models) as complete:
-            self.load()
-        self.assertEqual(complete.call_count, 1)
+            filename = self.fixture.backend / "sql/ryframe_config.sql"
+            content = filename.read_text(encoding="utf-8")
+            start = content.index("CREATE TABLE IF NOT EXISTS `sys_user`")
+            end = content.index("ENGINE=", start)
+            table = content[start:end]
+            self.assertIn("BIGINT", table)
+            changed_table = table.replace("BIGINT", "INT", 1)
+            filename.write_text(content[:start] + changed_table + content[end:], encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "当前源 catalog 变化"):
+                verify.verify_export_bindings(self.fixture.backend, loaded)
 
     def test_saved_build_source_must_match_recorded_generation(self):
         def changed(value):
