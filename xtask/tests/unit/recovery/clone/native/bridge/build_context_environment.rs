@@ -71,3 +71,102 @@ fn malformed_private_document_fails_without_echoing_duplicate_variable_name() {
     assert!(error.contains("严格 UTF-8 JSON"));
     assert!(!error.contains("private"));
 }
+
+#[cfg(windows)]
+#[test]
+fn held_environment_rechecks_tools_versions_and_configuration() -> Result<()> {
+    use crate::recovery::clone::native::resources::common;
+    use std::cell::Cell;
+
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let local = root.join(".local-tests");
+    let first = root.join("first");
+    let bin = root.join("bin");
+    let config = root.join("config");
+    for path in [&local, &first, &bin, &config] {
+        fs::create_dir(path)?;
+    }
+    let settings = config.join("tools.toml");
+    fs::write(&settings, "[verification]\nbuild_jobs=2\n")?;
+    let cargo = bin.join("cargo.exe");
+    let rustc = bin.join("rustc.exe");
+    fs::write(&cargo, b"cargo")?;
+    fs::write(&rustc, b"rustc")?;
+    let receipt = local.join("receipt.json");
+    let environment = local.join("environment.json");
+    let search = env::join_paths([&first, &bin])?.into_string().unwrap();
+    let head = "1".repeat(40);
+    let compiler = "rustc fixture\nhost: fixture";
+    for override_enabled in [false, true] {
+        let mut values = BTreeMap::from([("PATH".to_owned(), search.clone())]);
+        let override_binding = if override_enabled {
+            values.insert("RUSTC".to_owned(), "rustc".to_owned());
+            common::binding(&rustc)?
+        } else {
+            Value::Null
+        };
+        let context = from_inputs("cargo fixture", compiler, &values, 2)?;
+        fs::write(&receipt, serde_json::to_vec(&json!({"build": context}))?)?;
+        let build = common::binding(&receipt)?;
+        let mut registration = json!({
+            "format_version":1, "kind":"restore-backend-build-environment",
+            "execution_root":root, "execution_commit":head, "backend_build":build,
+            "environment":values, "cargo":common::binding(&cargo)?,
+            "path_rustc":common::binding(&rustc)?, "override_rustc":override_binding
+        });
+        fs::write(&environment, serde_json::to_vec(&registration)?)?;
+        let binding = common::binding(&environment)?;
+        assert!(HeldEnvironment::bind(root, &binding, "other", &build).is_err());
+        let held = HeldEnvironment::bind(root, &binding, &head, &build)?;
+        for file in [&environment, &receipt, &cargo, &rustc, &settings] {
+            assert!(fs::OpenOptions::new().write(true).open(file).is_err());
+        }
+        for _ in 0..2 {
+            let calls = Cell::new(0);
+            held.registered
+                .verify_live(root, &held.context, |cwd, tool, env, name, flag| {
+                    assert_eq!(cwd, root);
+                    assert_eq!(env, &values);
+                    let index = calls.get();
+                    calls.set(index + 1);
+                    if index == 0 {
+                        assert_eq!((name, flag), ("cargo", "-V"));
+                        assert_eq!(tool.path, cargo);
+                        Ok("cargo fixture".into())
+                    } else {
+                        assert_eq!((name, flag), ("rustc", "-vV"));
+                        assert_eq!(tool.path, rustc);
+                        Ok(compiler.into())
+                    }
+                })?;
+            assert_eq!(calls.get(), if override_enabled { 3 } else { 2 });
+        }
+        let drift = held
+            .registered
+            .verify_live(root, &held.context, |_, _, _, _, _| Ok("changed".into()));
+        assert!(drift.is_err());
+        let shadow = first.join("cargo.exe");
+        fs::copy(&cargo, &shadow)?;
+        let error = held.checkpoint().unwrap_err();
+        assert!(error.to_string().contains("选择的工具"));
+        fs::remove_file(shadow)?;
+        let overlay = local.join("tools.toml");
+        fs::write(&overlay, "[verification]\nbuild_jobs=3\n")?;
+        assert!(held.checkpoint().unwrap_err().to_string().contains("缺省"));
+        fs::remove_file(overlay)?;
+        held.check()?;
+        drop(held);
+        let key = if override_enabled {
+            "override_rustc"
+        } else {
+            "cargo"
+        };
+        registration[key]["sha256"] = json!("0".repeat(64));
+        fs::write(&environment, serde_json::to_vec(&registration)?)?;
+        assert!(HeldEnvironment::bind(root, &binding, &head, &build).is_err());
+        let changed = common::binding(&environment)?;
+        assert!(HeldEnvironment::bind(root, &changed, &head, &build).is_err());
+    }
+    Ok(())
+}

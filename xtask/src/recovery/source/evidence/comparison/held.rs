@@ -15,7 +15,7 @@ pub(in crate::recovery) struct HeldCandidate {
     roots: [HeldSourceRoot; 2],
     files: Inputs,
     distribution: HeldDistribution,
-    context: Value,
+    environment: build_context::HeldEnvironment,
 }
 
 impl HeldCandidate {
@@ -26,10 +26,17 @@ impl HeldCandidate {
         let frontend = path(&roots["frontend"])?;
         let builds = &arm["builds"];
         let receipt = common::read_bound(&backend, &builds["backend"], "候选后端构建")?;
-        let mut files = vec![
-            path(&builds["backend"]["path"])?,
-            path(&arm["backend_environment"]["path"])?,
-        ];
+        let sources = &arm["sources"];
+        let environment = build_context::HeldEnvironment::bind(
+            &backend,
+            &arm["backend_environment"],
+            document::text(
+                &sources["backend"]["source"]["snapshot"]["head"],
+                "后端提交",
+            )?,
+            &builds["backend"],
+        )?;
+        let mut files = Vec::new();
         for role in ["api", "worker"] {
             files.push(path(&receipt["artifacts"][role]["executable"])?);
         }
@@ -37,7 +44,6 @@ impl HeldCandidate {
         if common::read_bound(&backend, &builds["backend"], "候选后端构建")? != receipt {
             return Err("打开保护窗口时后端构建收据变化".into());
         }
-        let sources = &arm["sources"];
         let roots = [
             HeldSourceRoot::open_backend(
                 &backend,
@@ -54,7 +60,7 @@ impl HeldCandidate {
             roots,
             files,
             distribution,
-            context: receipt["build"].clone(),
+            environment,
         };
         held.check_end()?;
         Ok(held)
@@ -73,23 +79,13 @@ impl HeldCandidate {
             return Err("独立恢复的候选或导出绑定与受保护原件不一致".into());
         }
         self.check_files()?;
-        let arm = &manifest["candidate"];
-        // 工具选择、版本、并发和配置仍按当前现场核验。
-        build_context::verify_registered(
-            &path(&arm["roots"]["source_backend"])?,
-            &path(&arm["backend_environment"]["path"])?,
-            document::text(
-                &arm["sources"]["backend"]["source"]["snapshot"]["head"],
-                "后端提交",
-            )?,
-            &arm["builds"]["backend"],
-            &self.context,
-        )?;
+        self.environment.checkpoint()?;
         self.check_files()
     }
 
     pub(in crate::recovery) fn check_end(&self) -> Result<()> {
         self.check_files()?;
+        self.environment.check()?;
         let arm = &self.manifest["candidate"];
         let paths = CandidateArmPaths {
             backend: &path(&arm["roots"]["source_backend"])?,
@@ -98,9 +94,11 @@ impl HeldCandidate {
             backend_environment: &path(&arm["backend_environment"]["path"])?,
             frontend_build: &path(&arm["builds"]["frontend"]["path"])?,
         };
+        // 首尾两次候选重建均经 arms::backend 完整调用 verify_registered。
         if arms::capture_candidate(&paths, &self.manifest["source_export"])? != *arm {
             return Err("持有期间完整候选来源与登记不符".into());
         }
+        self.environment.check()?;
         self.check_files()
     }
 }

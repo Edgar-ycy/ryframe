@@ -8,6 +8,8 @@ use crate::{Result, recovery::clone::native::digest};
 
 #[path = "build_context/environment.rs"]
 mod environment;
+#[cfg(windows)]
+pub(in crate::recovery) use environment::HeldEnvironment;
 pub(crate) use environment::verify_registered;
 
 #[cfg(test)]

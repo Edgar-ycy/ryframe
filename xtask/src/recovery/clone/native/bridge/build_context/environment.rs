@@ -10,6 +10,8 @@ use std::{
 use serde_json::Value;
 
 use super::{VersionFailure, from_inputs, selected, version_diagnostic, version_output};
+#[cfg(windows)]
+use crate::recovery::clone::native::target_verify::guard::Inputs;
 use crate::{
     Result,
     local_test_path::{
@@ -22,6 +24,7 @@ use crate::{
         inputs::document::{self, Binding},
         monitoring::execution::ProtectedInputs,
         runtime::start::actor::system_environment,
+        timing::{Phase, measure},
     },
 };
 
@@ -51,7 +54,130 @@ struct Registered {
     override_rustc: Option<Binding>,
 }
 
+/// 只在候选写入窗口内持有原件。完整候选复核在窗口首尾仍调用 verify_registered。
+#[cfg(windows)]
+pub(in crate::recovery) struct HeldEnvironment {
+    root: PathBuf,
+    files: Inputs,
+    absent: Vec<PathBuf>,
+    registered: Registered,
+    context: Value,
+}
+
+#[cfg(windows)]
+impl HeldEnvironment {
+    pub(in crate::recovery) fn bind(
+        root: &Path,
+        environment: &Value,
+        head: &str,
+        build: &Value,
+    ) -> Result<Self> {
+        validate_absolute_path(root, LocalTestPathKind::ExistingDirectory)?;
+        let binding = document::binding_shape(environment, "登记构建环境")?;
+        if binding.bytes > ENVIRONMENT_BYTES {
+            return Err("登记构建环境文件超过大小限制".into());
+        }
+        let path = binding.path;
+        validate_local_test_path(&path, root, LocalTestPathKind::ExistingFile)?;
+        check_size(&path)?;
+        let (_, original) = document::bound_file(root, environment, "登记构建环境")
+            .map_err(|_| "无法绑定登记构建环境原件")?;
+        let registered = Registered::parse(&original.value, root, head, build)?;
+        let receipt = document::binding_shape(build, "原后端构建收据")?;
+        validate_local_test_path(&receipt.path, root, LocalTestPathKind::ExistingFile)?;
+        let mut paths = BTreeSet::from([path, receipt.path]);
+        paths.extend(registered.tools().map(|tool| tool.path.clone()));
+        let mut absent = Vec::new();
+        for relative in ["config/tools.toml", ".local-tests/tools.toml"] {
+            let setting = root.join(relative);
+            if setting_present(&setting)? {
+                paths.insert(setting);
+            } else {
+                absent.push(setting);
+            }
+        }
+        let files = Inputs::open(paths).map_err(|_| "无法持有候选构建环境、收据、配置及工具")?;
+        original
+            .assert_unchanged()
+            .map_err(|_| "候选构建环境在持有前变化")?;
+        let (_, receipt) = document::bound_file(root, build, "原后端构建收据")?;
+        for tool in registered.tools() {
+            verify_digest(tool, files.file_digest(&tool.path)?)?;
+        }
+        let held = Self {
+            root: root.to_owned(),
+            files,
+            absent,
+            registered,
+            context: receipt.value["build"].clone(),
+        };
+        held.check()?;
+        Ok(held)
+    }
+
+    pub(in crate::recovery) fn check(&self) -> Result<()> {
+        self.files.check_identities()?;
+        for path in &self.absent {
+            if setting_present(path)? {
+                return Err("原本缺省的候选构建工具配置已出现".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::recovery) fn checkpoint(&self) -> Result<()> {
+        measure(Phase::BuildEnvironment, || {
+            self.check()?;
+            let live = self
+                .registered
+                .verify_tool_selection(&self.root)
+                .and_then(|()| {
+                    self.registered
+                        .verify_live(&self.root, &self.context, probe)
+                });
+            match (live, self.check()) {
+                (Ok(()), checked) => checked,
+                (Err(error), Ok(())) => Err(error),
+                (Err(error), Err(check)) => {
+                    Err(format!("{error}；构建环境原件复核同时失败：{check}").into())
+                }
+            }
+        })
+    }
+}
+
+#[cfg(windows)]
+fn setting_present(path: &Path) -> Result<bool> {
+    if digest::linked_path(path)?.contains(&true) {
+        return Err("候选工具配置路径不能经过链接".into());
+    }
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => Ok(true),
+        Ok(_) => Err("候选工具配置必须是普通文件".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 pub(crate) fn verify_registered(
+    root: &Path,
+    path: &Path,
+    expected_head: &str,
+    expected_build_binding: &Value,
+    expected_context: &Value,
+) -> Result<()> {
+    measure(Phase::BuildEnvironment, || {
+        verify_full(
+            root,
+            path,
+            expected_head,
+            expected_build_binding,
+            expected_context,
+        )
+    })
+}
+
+fn verify_full(
     root: &Path,
     path: &Path,
     expected_head: &str,
@@ -125,6 +251,15 @@ impl Registered {
         for tool in self.tools() {
             verify_file(tool)?;
         }
+        self.verify_live(root, expected, probe)
+    }
+
+    fn verify_live(
+        &self,
+        root: &Path,
+        expected: &Value,
+        probe: impl Fn(&Path, &Binding, &BTreeMap<String, String>, &str, &str) -> Result<String>,
+    ) -> Result<()> {
         let jobs = self.configured_jobs(root)?;
         let cargo = document::text(&expected["toolchain"]["cargo"], "原构建 Cargo 版本")?;
         let rustc = document::text(&expected["toolchain"]["rustc"], "原构建 rustc 版本")?;
@@ -229,6 +364,10 @@ fn tool_binding(value: &Value, label: &str) -> Result<Binding> {
 
 fn verify_file(binding: &Binding) -> Result<()> {
     let actual = digest::file(&binding.path).map_err(|_| "无法复核登记构建文件的内容")?;
+    verify_digest(binding, actual)
+}
+
+fn verify_digest(binding: &Binding, actual: digest::FileDigest) -> Result<()> {
     if actual.bytes != binding.bytes || actual.sha256 != binding.sha256 {
         return Err("实际构建收据或工具文件与登记摘要不符".into());
     }

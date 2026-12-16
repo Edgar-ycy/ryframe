@@ -20,6 +20,7 @@ pub(crate) enum Phase {
     Storage,
     StatusClose,
     SourceCapture,
+    BuildEnvironment,
 }
 
 #[derive(Default, Serialize)]
@@ -47,6 +48,7 @@ impl Window {
             Phase::Storage,
             Phase::StatusClose,
             Phase::SourceCapture,
+            Phase::BuildEnvironment,
         ]
         .into_iter()
         .map(|phase| (phase, Stats::default()))
@@ -185,6 +187,7 @@ mod tests {
                     measure(Phase::Storage, || measure(Phase::Port, || ()));
                     run(true, || measure(Phase::Export, || ()), |_| panic!());
                     measure(Phase::StatusClose, || {
+                        measure(Phase::BuildEnvironment, || ());
                         measure(Phase::SourceCapture, || ());
                         measure(Phase::SourceCapture, || ());
                     });
@@ -203,10 +206,14 @@ mod tests {
         assert_eq!(phases["export"]["calls"], 0);
         assert_eq!(phases["status_close"]["calls"], 1);
         assert_eq!(phases["source_capture"]["calls"], 2);
+        assert_eq!(phases["build_environment"]["calls"], 1);
         assert_eq!(
             phases["status_close"]["inclusive_ns"],
             phases["status_close"]["exclusive_ns"].as_u64().unwrap()
                 + phases["source_capture"]["inclusive_ns"].as_u64().unwrap()
+                + phases["build_environment"]["inclusive_ns"]
+                    .as_u64()
+                    .unwrap()
         );
         let exclusive: u64 = phases
             .as_object()
