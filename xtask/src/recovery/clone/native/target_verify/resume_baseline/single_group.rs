@@ -66,7 +66,7 @@ impl Proof {
         let request = read(backend, &bound(backend, descriptor)?)?;
         let prepared = read(backend, &target.join("prepare.json"))?;
         let check_history = || history.checkpoint(backend, target, &request, history.storage());
-        document_with_history(backend, &prepared, descriptor, &request, || {
+        document_with_history(backend, &prepared, descriptor, &request, None, || {
             check_history()?;
             Ok(history.candidates.clone())
         })?;
