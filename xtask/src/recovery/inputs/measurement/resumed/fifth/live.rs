@@ -7,7 +7,7 @@ use crate::recovery::{
     clone::native::{
         copy_transfer::observe_running_services, digest::held, target_verify::guard::Inputs,
     },
-    fixture_control::services::lifecycle::query,
+    fixture_control::services::lifecycle::{incident::IncidentWindow, query},
 };
 use std::path::PathBuf;
 
@@ -66,7 +66,10 @@ impl Service {
 // 仅在第五代续传或后续采集的原三锁窗口内保护两份监督器与 Redis 程序包。
 // 服务目录、所有收据、端口、配置和活体仍由完整的 live 路径逐次核验。
 #[cfg(windows)]
-pub(in crate::recovery) struct Monitor(std::sync::Arc<Inputs>);
+pub(in crate::recovery) struct Monitor {
+    tools: std::sync::Arc<Inputs>,
+    incident: Option<IncidentWindow>,
+}
 
 #[cfg(windows)]
 impl Monitor {
@@ -112,7 +115,10 @@ impl Monitor {
                 return Err("测量 Redis 程序包与签收不同".into());
             }
         }
-        Ok(Self(std::sync::Arc::new(inputs)))
+        Ok(Self {
+            tools: std::sync::Arc::new(inputs),
+            incident: None,
+        })
     }
 
     fn verify_projection(
@@ -133,19 +139,28 @@ impl Monitor {
     }
 
     pub(in crate::recovery) fn observe(&self, live: impl FnOnce() -> Result<()>) -> Result<()> {
-        self.0.check_identities()?;
+        self.tools.check_identities()?;
         use crate::recovery::runtime::dataset_authority::reads;
         // 外层正在采集读取集合时保留逐项登记，不让线程内的命中绕开历史保护。
         let observed = if reads::is_active() || reads::history::is_active() {
             live()
         } else {
-            held::observe(self.0.clone(), live)
+            let guarded = || held::observe(self.tools.clone(), live);
+            match &self.incident {
+                Some(incident) => incident.observe(guarded),
+                None => guarded(),
+            }
         };
-        finish(observed, self.0.check_identities())
+        finish(observed, self.tools.check_identities())
     }
 
     pub(in crate::recovery) fn finish<T>(&self, result: Result<T>, live: Result<()>) -> Result<T> {
-        super::super::super::finish(result, finish(live, self.0.check()))
+        let originals = finish(live, self.tools.check());
+        let checked = match &self.incident {
+            Some(incident) => finish(originals, incident.check()),
+            None => originals,
+        };
+        super::super::super::finish(result, checked)
     }
 }
 
@@ -169,11 +184,16 @@ impl Approved {
         {
             return Err("测量 Redis 启动文件和请求未绑定原代次".into());
         }
-        let monitor = Monitor::open(
+        let mut monitor = Monitor::open(
             &incident.value["observation"]["evidence"]["monitor_contract"]["tool"],
             &launch.value,
             runtime,
         )?;
+        monitor.incident = Some(IncidentWindow::open(
+            backend,
+            self.state.path.parent().ok_or("第五代服务目录缺失")?,
+            &incident.value["observation"],
+        )?);
         let verified = monitor.verify_projection(&original, || {
             request.assert_unchanged()?;
             launch.assert_unchanged()?;

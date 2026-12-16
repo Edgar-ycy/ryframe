@@ -6,6 +6,9 @@ use crate::recovery::{
     runtime::dataset_authority::reads::history as history_reads,
 };
 use std::fs;
+#[path = "p16_job/held.rs"]
+mod held;
+pub(in crate::recovery) use held::IncidentWindow;
 use winsafe::{HPROCESS, co, prelude::kernel_Hprocess};
 
 pub(super) const VARIANT: &str = "windows-monitor-exited-redis-job-closed";
@@ -82,6 +85,9 @@ pub(super) fn observe(
 }
 
 pub(super) fn historical(paths: &Origins<'_>, boot: &Value) -> Result<Snapshot> {
+    if let Some(original) = held::lookup(paths, boot)? {
+        return Ok(original);
+    }
     let input = Frozen::open(paths)?;
     input.guard.finish((|| {
         let proof = input.capture(paths, boot)?;

@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 #[path = "p16_job.rs"]
 mod p16_job;
-pub(in crate::recovery) use p16_job::{RetiredHandleError, require_retired};
+pub(in crate::recovery) use p16_job::{IncidentWindow, RetiredHandleError, require_retired};
 
 const BOOT_DRIFT_TICKS: u64 = 60 * 10_000_000;
 
@@ -223,7 +223,7 @@ impl<'a> Origins<'a> {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Snapshot {
     requests: Value,
     tree: Value,
