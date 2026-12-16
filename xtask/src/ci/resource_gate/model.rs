@@ -84,12 +84,37 @@ pub(crate) enum GateStep {
     OpenApiAndFrontendConsumer,
 }
 
+// 只登记已审阅的叶子和测试。CI 数据库也调用 runtime_native/process、恢复 JSON、
+// S3 配置与目标保护，不能按父目录把这些共享输入视为独立工具。
+fn resource_independent_tool(path: &str) -> Option<&'static str> {
+    match path {
+        "xtask/src/devex/runtime_native/configuration.rs"
+        | "xtask/tests/internal/devex_runtime.rs" => Some("测量"),
+        "xtask/src/recovery/clone/native/copy_transfer/authority.rs"
+        | "xtask/tests/unit/recovery/clone/native/copy_transfer/authority.rs"
+        | "xtask/src/recovery/fixture_control/source_pair/execution/held_target.rs"
+        | "xtask/tests/unit/recovery/fixture_control/source_pair/execution.rs"
+        | "xtask/src/recovery/source/evidence/reference_workflow/restore/interrupted.rs"
+        | "xtask/src/recovery/source/evidence/reference_workflow/restore/interrupted/continuation_objects.rs"
+        | "xtask/src/recovery/source/evidence/reference_workflow/restore/interrupted/continuation_plan.rs"
+        | "xtask/src/recovery/source/evidence/reference_workflow/restore/interrupted/continuation_run.rs"
+        | "xtask/tests/unit/recovery/source/evidence/reference_workflow/restore/interrupted/continuation_objects.rs"
+        | "xtask/tests/unit/recovery/source/evidence/reference_workflow/restore/interrupted/continuation_plan.rs"
+        | "xtask/tests/unit/recovery/source/evidence/reference_workflow/restore/interrupted/continuation_run.rs" => {
+            Some("恢复")
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn should_run_for_paths(paths: &[String]) -> bool {
     paths.iter().any(|path| {
         is_resource_source(path)
             || path == OWNERSHIP_PATH
             || is_expected_snapshot(path)
             || looks_generated(path)
+            // 路径列表没有 Git 状态，也没有独立作业的成功证据。
+            || resource_independent_tool(path).is_some()
             || full_invalidation_path(path).is_some()
     })
 }
@@ -145,11 +170,25 @@ pub(crate) fn analyze(input: &ResourceGateInput) -> ResourceChangeSet {
         Ok(index) => index,
         Err(reason) => return ambiguous(result, reason),
     };
-    if let Some(reason) = collect_source_changes(input, &head_owners, &mut result) {
+    let mut tools = BTreeSet::new();
+    if let Some(reason) = collect_source_changes(input, &head_owners, &mut result, &mut tools) {
         return ambiguous(result, reason);
     }
     if let Some(reason) = collect_ownership_changes(&base_owners, &head_owners, &mut result) {
         return ambiguous(result, reason);
+    }
+    if !tools.is_empty()
+        && input
+            .changes
+            .iter()
+            .all(|change| resource_independent_tool(&change.path).is_some())
+    {
+        if input.base_resources != input.head_resources
+            || input.base_ownership != input.head_ownership
+        {
+            return ambiguous(result, "独立工具差异与资源清单或归属变化不一致".to_owned());
+        }
+        return require_tool_coverage(result, tools);
     }
     if result.source_resources.is_empty() {
         return ambiguous(result, "差异中没有可归属的资源事实源".to_owned());
@@ -195,7 +234,25 @@ pub(crate) fn analyze(input: &ResourceGateInput) -> ResourceChangeSet {
     if let Some(reason) = collect_affected_crates(input, &mut result) {
         return ambiguous(result, reason);
     }
-    result
+    require_tool_coverage(result, tools)
+}
+
+// 资源归属与任务复用是两个判断。独立运行 --targeted 时没有可信的同源、同参数
+// Rust 和集成执行证明，保留原完整任务，同时报告已算出的资源闭包。
+fn require_tool_coverage(result: ResourceChangeSet, tools: BTreeSet<&str>) -> ResourceChangeSet {
+    if tools.is_empty() {
+        return result;
+    }
+    let scope = if result.source_resources.is_empty() {
+        "仅独立工具"
+    } else {
+        "资源与独立工具混合"
+    };
+    let kinds = tools.into_iter().collect::<Vec<_>>().join("、");
+    ambiguous(
+        result,
+        format!("{scope}（{kinds}），缺少独立 Rust 和集成作业的等价覆盖证明"),
+    )
 }
 
 fn structural_fallback_reason(input: &ResourceGateInput) -> Option<String> {
@@ -208,13 +265,17 @@ fn structural_fallback_reason(input: &ResourceGateInput) -> Option<String> {
         return Some("ownership schema 或生成器版本发生变化".to_owned());
     }
     for change in &input.changes {
-        if matches!(change.status, ChangeStatus::Deleted | ChangeStatus::Renamed) {
+        if change.old_path.is_some()
+            || matches!(change.status, ChangeStatus::Deleted | ChangeStatus::Renamed)
+        {
             let path = change.old_path.as_deref().map_or_else(
                 || change.path.clone(),
                 |old_path| format!("{old_path} -> {}", change.path),
             );
             return Some(format!("删除或重命名无法安全缩小范围：{path}"));
         }
+    }
+    for change in &input.changes {
         if let Some(reason) = full_invalidation_path(&change.path) {
             return Some(format!("{reason}：{}", change.path));
         }
@@ -226,10 +287,24 @@ fn collect_source_changes(
     input: &ResourceGateInput,
     head_owners: &BTreeMap<(String, String), OwnershipEntry>,
     result: &mut ResourceChangeSet,
+    tools: &mut BTreeSet<&'static str>,
 ) -> Option<String> {
     let mut catalog_output_changed = false;
     for change in &input.changes {
         let path = change.path.as_str();
+        if let Some(kind) = resource_independent_tool(path) {
+            if input
+                .base_ownership
+                .entries
+                .iter()
+                .chain(&input.head_ownership.entries)
+                .any(|entry| entry.root == "backend" && entry.path == path)
+            {
+                return Some(format!("独立工具路径与生成归属冲突：{path}"));
+            }
+            tools.insert(kind);
+            continue;
+        }
         if path == OWNERSHIP_PATH {
             continue;
         }
@@ -506,6 +581,9 @@ fn is_resource_source(path: &str) -> bool {
 }
 
 fn full_invalidation_path(path: &str) -> Option<&'static str> {
+    if resource_independent_tool(path).is_some() {
+        return None;
+    }
     let cargo_or_build = path == "Cargo.toml"
         || path == "Cargo.lock"
         || path.ends_with("/Cargo.toml")
