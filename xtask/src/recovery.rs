@@ -149,8 +149,8 @@ fn run_fresh_target(command: &FreshTargetCommand) -> Result<()> {
     let FreshTargetCommand::Run(options) = command else {
         println!(
             "cargo xtask check recovery fresh-target --workspace <.local-tests 子目录> \
-             --operation <prepare|resume-prepare|initialize|resume-initialize|reconcile-preflight|verify|verify-incident|close-incident|status> \
-             [阶段参数] [--write]\n  resume-initialize 仅续作已证明的库存失败，或首个缺失操作为只读 verify 的完整迁移前缀"
+             --operation <prepare|prepare-successor|resume-prepare|initialize|resume-initialize|reconcile-preflight|verify|verify-incident|close-incident|status> \
+             [阶段参数] [--write]\n  prepare-successor --request <请求> --request-bytes <长度> --request-sha256 <摘要> --environment <环境文件> --storage-run <原服务账本> --write 仅首次准备后继目标\n  resume-initialize 仅续作已证明的库存失败，或首个缺失操作为只读 verify 的完整迁移前缀"
         );
         return Ok(());
     };

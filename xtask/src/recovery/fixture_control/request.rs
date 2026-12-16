@@ -25,7 +25,7 @@ use super::{
 #[path = "request_candidate.rs"]
 mod candidate;
 #[path = "request_successor.rs"]
-mod successor;
+pub(in crate::recovery) mod successor;
 pub(in crate::recovery) use candidate::{CandidateConfiguration, candidate_configuration};
 
 pub(super) fn run(backend: &Path, command: &FixtureRequestCommand) -> Result<Value> {

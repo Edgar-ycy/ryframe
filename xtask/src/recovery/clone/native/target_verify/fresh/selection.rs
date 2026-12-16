@@ -167,6 +167,15 @@ fn validate_windows_transition(
 
 /// 固定登记的完整历史，只返回账本实际出现过的存储组合，不生成跨阶段笛卡尔积。
 pub(crate) fn history(backend: &Path, target: &Path, request: &Value) -> Result<Vec<Selected>> {
+    history_with(backend, target, request, None)
+}
+
+pub(in super::super) fn history_with(
+    backend: &Path,
+    target: &Path,
+    request: &Value,
+    successor: Option<&super::successor::Admission>,
+) -> Result<Vec<Selected>> {
     let mut result = vec![Selected {
         value: request["storage"].clone(),
         runtime: None,
@@ -176,6 +185,9 @@ pub(crate) fn history(backend: &Path, target: &Path, request: &Value) -> Result<
         .ok_or("fresh 目标没有工作区")?
         .join("registration.json");
     if !reads::history::try_exists(&registration_path)? {
+        if successor.is_some() {
+            return Err("后继准备缺少原登记".into());
+        }
         if reads::history::is_active() {
             return Err("待复用的 prepare 存储历史缺少原目标登记".into());
         }
@@ -195,6 +207,9 @@ pub(crate) fn history(backend: &Path, target: &Path, request: &Value) -> Result<
         return Err("prepare 历史不属于固定工作区及请求".into());
     }
     let run = super::storage::load(backend, &registration["storage_run"])?;
+    if let Some(proof) = successor {
+        proof.registration(backend, target, registration, request, &run)?;
+    }
     let state_before = common::binding(&run.join("state.json"))?;
     let manifest = document::read(&run.join("manifest.json"))?;
     if manifest["kind"] == "reference-fixture-service-run" {
@@ -209,9 +224,11 @@ pub(crate) fn history(backend: &Path, target: &Path, request: &Value) -> Result<
         if matches.len() != 1 {
             return Err("固定请求存储没有唯一夹具谱系锚点".into());
         }
-        if let Some(selected) =
-            super::super::candidate_storage::select(backend, &run, request, false)?
-        {
+        let candidate = match successor {
+            Some(proof) => Some(proof.storage(backend, request, &run, false)?.0),
+            None => super::super::candidate_storage::select(backend, &run, request, false)?,
+        };
+        if let Some(selected) = candidate {
             if values.len() != 1 {
                 return Err("候选接续要求唯一首代存储".into());
             }
@@ -229,7 +246,7 @@ pub(crate) fn history(backend: &Path, target: &Path, request: &Value) -> Result<
             }
         }
     } else {
-        if reads::history::is_active() {
+        if successor.is_some() || reads::history::is_active() {
             return Err("待复用的 prepare 存储历史与原夹具登记不同".into());
         }
         ordinary_history(backend, &run, request, &mut result)?;

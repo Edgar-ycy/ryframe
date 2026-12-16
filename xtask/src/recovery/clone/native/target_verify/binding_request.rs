@@ -97,6 +97,18 @@ fn validate_candidate_relation(mut value: Value, review: &Value) -> Result<()> {
 
 pub(super) fn binaries(backend: &Path, value: &Value) -> Result<Value> {
     let binding = validate(backend, value, &Value::Null)?;
+    binaries_for_review(backend, value, &binding["review"])
+}
+
+pub(super) fn successor_binaries(
+    backend: &Path,
+    value: &Value,
+    proof: &super::fresh::successor::Admission,
+) -> Result<Value> {
+    binaries_for_review(backend, value, proof.review(backend, value)?)
+}
+
+fn binaries_for_review(backend: &Path, value: &Value, review: &Value) -> Result<Value> {
     let path = bound(backend, &value["maintenance_build"])?;
     let build = read(backend, &path)?;
     check(
@@ -124,7 +136,6 @@ pub(super) fn binaries(backend: &Path, value: &Value) -> Result<Value> {
     let rustfs = &value["storage"]["rustfs"];
     let redis = &value["storage"]["redis"];
     let storage = json!({"path":rustfs["identity"]["executable"],"sha256":rustfs["sha256"]});
-    let review = &binding["review"];
     check(
         storage == review["tools"]["rustfs"],
         "fresh 目标存储二进制不属于审阅版本",

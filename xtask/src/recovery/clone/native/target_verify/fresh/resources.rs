@@ -38,17 +38,47 @@ impl<T: Transport> Resources<'_, T> {
         publish: bool,
         window: PortWindow<'_>,
     ) -> Result<(Value, selection::Selected, Option<Value>)> {
+        self.observe(owner, publish, window, None)
+    }
+
+    pub(super) fn prepare_generation(
+        &self,
+        successor: Option<&super::successor::Admission>,
+    ) -> Result<Value> {
+        match successor {
+            None => self.generation(),
+            Some(proof) => Ok(self.observe(None, true, PortWindow::Closed, Some(proof))?.0),
+        }
+    }
+
+    fn observe(
+        &self,
+        owner: Option<&super::super::guard::Generation>,
+        publish: bool,
+        window: PortWindow<'_>,
+        successor: Option<&super::successor::Admission>,
+    ) -> Result<(Value, selection::Selected, Option<Value>)> {
         storage::redis_layout::require_windows(&self.inputs.request["storage"]["redis"])?;
-        let mut generation = authority::generation::observe_in_window(
+        let mut generation = authority::generation::observe_for_prepare(
             self.inputs.backend,
             self.inputs.request,
             self.inputs.environment,
             &mut |root, path, value| self.scope.maintenance(root, path, value),
             &mut authority::require_closed,
             window,
+            successor,
         )?;
-        let (selected, cache) =
-            selection::transition(self.inputs.backend, self.inputs.request, self.run, owner)?;
+        let (selected, cache) = match successor {
+            Some(proof) => proof.storage(
+                self.inputs.backend,
+                self.inputs.request,
+                self.run.ok_or("后继缺少原服务运行")?,
+                true,
+            )?,
+            None => {
+                selection::transition(self.inputs.backend, self.inputs.request, self.run, owner)?
+            }
+        };
         let mut descriptor =
             document::object(&self.inputs.request["review"], "fresh 审阅绑定")?.clone();
         descriptor.remove("canonical_sha256");

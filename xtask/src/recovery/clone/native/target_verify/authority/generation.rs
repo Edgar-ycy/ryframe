@@ -41,7 +41,34 @@ pub(in crate::recovery::clone::native) fn observe_in_window(
     closed_port: &mut dyn FnMut(&str) -> Result<()>,
     window: PortWindow<'_>,
 ) -> Result<Value> {
-    let selected = request::validate(backend, target)?;
+    observe_for_prepare(
+        backend,
+        target,
+        environment,
+        maintenance,
+        closed_port,
+        window,
+        None,
+    )
+}
+
+pub(in crate::recovery::clone::native::target_verify) fn observe_for_prepare(
+    backend: &Path,
+    target: &Value,
+    environment: &BTreeMap<String, String>,
+    maintenance: &mut dyn FnMut(&Path, &Path, &Value) -> Result<Value>,
+    closed_port: &mut dyn FnMut(&str) -> Result<()>,
+    window: PortWindow<'_>,
+    successor: Option<&super::super::fresh::successor::Admission>,
+) -> Result<Value> {
+    let validate = || match successor {
+        Some(proof) if matches!(window, PortWindow::Closed) => {
+            request::validate_successor(backend, target, proof)
+        }
+        Some(_) => Err("后继准备只允许三端口关闭的窗口".into()),
+        None => request::validate(backend, target),
+    };
+    let selected = validate()?;
     let check_history = || match window {
         PortWindow::Interrupted(incident) => incident.check(backend, &selected),
         _ => binding::never_started(backend, &selected.selected),
@@ -59,7 +86,7 @@ pub(in crate::recovery::clone::native) fn observe_in_window(
     check_history()?;
     let after = maintenance(&selected.execution_backend, &path, &receipt)?;
     if request_configuration::validate(backend, target, &selected, environment)? != generation
-        || request::validate(backend, target)?.execution != selected.execution
+        || validate()?.execution != selected.execution
         || manifest::bound_file(backend, &target["maintenance_build"], "目标维护构建", true)?
             != path
         || document::read(&path)? != receipt

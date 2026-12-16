@@ -14,6 +14,7 @@ use std::{collections::BTreeSet, path::Path};
 #[derive(Clone, Copy)]
 pub(super) enum HistorySource<'a> {
     Original(Option<&'a Path>),
+    Successor(&'a super::fresh::successor::Admission),
     #[cfg(windows)]
     Held {
         storage: &'a Path,
@@ -186,7 +187,7 @@ pub(super) fn document(
     descriptor: &Value,
     request: &Value,
 ) -> Result<()> {
-    document_with_history(backend, prepared, descriptor, request, || {
+    document_with_history(backend, prepared, descriptor, request, None, || {
         selection::history(backend, target, request)
     })
     .map(|_| ())
@@ -197,6 +198,7 @@ fn document_with_history(
     prepared: &Value,
     descriptor: &Value,
     request: &Value,
+    successor: Option<&super::fresh::successor::Admission>,
     history: impl FnOnce() -> Result<Vec<selection::Selected>>,
 ) -> Result<Vec<selection::Selected>> {
     json_io::exact(prepared, super::resume_model::PREPARE, "prepare")?;
@@ -231,7 +233,10 @@ fn document_with_history(
         "prepare generation",
     )?;
     let maintenance = read(backend, &bound(backend, &request["maintenance_build"])?)?;
-    let selected = super::resume_model::selected(backend, request)?;
+    let selected = match successor {
+        Some(proof) => proof.review(backend, request)?["scopes"]["candidate"].clone(),
+        None => super::resume_model::selected(backend, request)?,
+    };
     let intents = json_io::array(&request["target"]["databases"], "目标数据库")?
         .iter()
         .map(
@@ -287,7 +292,7 @@ pub(crate) fn validate(
     )
 }
 
-fn validate_with_history(
+pub(super) fn validate_with_history(
     backend: &Path,
     target: &Path,
     files: &Value,
@@ -304,8 +309,16 @@ fn validate_with_history(
     )?;
     let prepared = read(backend, &target.join("prepare.json"))?;
     let mut history = History::new(backend, target, request, source);
+    let successor = match source {
+        HistorySource::Successor(proof) => Some(proof),
+        HistorySource::Original(_storage) => None,
+        #[cfg(windows)]
+        HistorySource::Held { .. } => None,
+    };
     let candidates =
-        document_with_history(backend, &prepared, descriptor, request, || history.first())?;
+        document_with_history(backend, &prepared, descriptor, request, successor, || {
+            history.first()
+        })?;
     if names.contains("failure.json") {
         super::prepare_state::failure(backend, target)?;
     }
@@ -380,7 +393,6 @@ struct History<'a> {
     backend: &'a Path,
     target: &'a Path,
     request: &'a Value,
-    #[cfg(windows)]
     source: HistorySource<'a>,
     #[cfg(windows)]
     fence: Option<crate::recovery::runtime::dataset_authority::reads::history::Fence>,
@@ -393,13 +405,10 @@ impl<'a> History<'a> {
         request: &'a Value,
         source: HistorySource<'a>,
     ) -> Self {
-        #[cfg(not(windows))]
-        let HistorySource::Original(_storage) = source;
         Self {
             backend,
             target,
             request,
-            #[cfg(windows)]
             source,
             #[cfg(windows)]
             fence: None,
@@ -430,10 +439,15 @@ impl<'a> History<'a> {
                     self.fence = Some(fence);
                     return Ok(selected);
                 }
-                HistorySource::Original(_) => {}
+                HistorySource::Original(_) | HistorySource::Successor(_) => {}
             }
         }
-        selection::history(self.backend, self.target, self.request)
+        match self.source {
+            HistorySource::Successor(proof) => {
+                selection::history_with(self.backend, self.target, self.request, Some(proof))
+            }
+            _ => selection::history(self.backend, self.target, self.request),
+        }
     }
 
     fn second(self, first: Vec<selection::Selected>) -> Result<Vec<selection::Selected>> {
@@ -449,7 +463,12 @@ impl<'a> History<'a> {
             }
         }
         let _ = first;
-        selection::history(self.backend, self.target, self.request)
+        match self.source {
+            HistorySource::Successor(proof) => {
+                selection::history_with(self.backend, self.target, self.request, Some(proof))
+            }
+            _ => selection::history(self.backend, self.target, self.request),
+        }
     }
 }
 

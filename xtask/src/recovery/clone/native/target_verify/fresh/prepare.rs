@@ -3,16 +3,17 @@ use super::super::super::{
     bridge::scope::Scope, export::transport::SystemTransport, json as document, resources::common,
 };
 use super::super::{cli, creation_plan, prepare_state, resume_baseline, tree};
+use super::successor::Admission;
 use super::{
     receipts,
     registration::{Registration, Workspace, combine},
     resources::Resources,
 };
-use crate::utc_timestamp::now_rfc3339;
 use crate::{
     Result,
     local_test_path::{LocalTestPathKind, validate_local_test_path},
 };
+use crate::{recovery::fixture_control::request::successor as issued, utc_timestamp::now_rfc3339};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -26,6 +27,17 @@ pub(crate) fn prepare(
     request: &Path,
     environment: &Path,
     storage: &Path,
+) -> Result<Value> {
+    prepare_with(backend, workspace, request, environment, storage, None)
+}
+
+pub(super) fn prepare_with(
+    backend: &Path,
+    workspace: &Path,
+    request: &Path,
+    environment: &Path,
+    storage: &Path,
+    expected: Option<(u64, [u8; 32])>,
 ) -> Result<Value> {
     let scope = Scope::load(backend, &[], &[])?;
     let result = (|| {
@@ -42,7 +54,14 @@ pub(crate) fn prepare(
             "cli-disjoint",
             &json!({"paths":[workspace,storage]}),
         )?;
-        let request = common::binding(&request)?;
+        let request = match expected {
+            Some((bytes, sha)) => json!({"path":request,"bytes":bytes,"sha256":hex::encode(sha)}),
+            None => common::binding(&request)?,
+        };
+        let environment = common::binding(&environment)?;
+        let proof = expected
+            .map(|_| Admission::open(backend, &workspace, &request, &environment, &storage))
+            .transpose()?;
         let request_value = common::read_bound(backend, &request, "fresh 固定请求")?;
         super::super::storage::redis_layout::require_windows(&request_value["storage"]["redis"])?;
         crate::recovery::fixture_control::review::reconciled::validate_request(
@@ -50,16 +69,26 @@ pub(crate) fn prepare(
             &request_value,
             &storage,
         )?;
-        let environment = common::binding(&environment)?;
-        crate::recovery::fixture_control::request::admit_candidate_target(
-            backend,
-            &request_value,
-            &environment,
-        )?;
+        if proof.is_none() {
+            crate::recovery::fixture_control::request::admit_candidate_target(
+                backend,
+                &request_value,
+                &environment,
+            )?;
+        }
         let private = super::super::binding::private_environment(backend, &environment)?;
         let storage = json!({"path":storage,"manifest":common::binding(&storage.join("manifest.json"))?,"state":common::binding(&storage.join("state.json"))?});
         super::storage::load(backend, &storage)?;
         fs::create_dir(&workspace)?;
+        let directory = if proof.is_some() {
+            let guard = super::super::guard::Inputs::directory(&workspace)?;
+            issued::protect(backend, &workspace)?;
+            issued::private_directory(&workspace)?;
+            guard.check()?;
+            Some(guard)
+        } else {
+            None
+        };
         let control = Workspace::claim(backend, &workspace)?;
         let result = (|| {
             common::bound_file(backend, &request, "fresh 固定请求")?;
@@ -73,8 +102,18 @@ pub(crate) fn prepare(
                 "kind":"devex-clone-fresh-target-registration","request":request,"environment":environment,
                 "storage_run":storage,"target_directory":workspace.join("target")}),
             )?;
-            run(&Registration::load(backend, &workspace)?, &scope, false)
+            run(
+                &Registration::load(backend, &workspace)?,
+                &scope,
+                false,
+                proof.as_ref(),
+            )
         })();
+        let result = if let Some(directory) = directory {
+            combine(result, directory.check())
+        } else {
+            result
+        };
         control.finish(result)
     })();
     combine(result, scope.assert_unchanged())
@@ -97,7 +136,7 @@ pub(crate) fn resume(backend: &Path, workspace: &Path) -> Result<Value> {
         let result = (|| {
             registered.check(true)?;
             resumable(&registered)?;
-            run(&registered, &scope, true)
+            run(&registered, &scope, true, None)
         })();
         control.finish(result)
     })();
@@ -141,8 +180,13 @@ fn resumable(registration: &Registration) -> Result<Value> {
     Ok(state)
 }
 
-fn run(registration: &Registration, scope: &Scope, resume: bool) -> Result<Value> {
-    let result = registration.execute(|storage| {
+fn run(
+    registration: &Registration,
+    scope: &Scope,
+    resume: bool,
+    proof: Option<&Admission>,
+) -> Result<Value> {
+    let result = registration.execute_with(proof, |storage| {
         let state = if resume {
             Some(resumable(registration)?)
         } else {
@@ -174,9 +218,13 @@ fn run(registration: &Registration, scope: &Scope, resume: bool) -> Result<Value
             scope,
             run: storage,
         };
-        leaf(registration, &resources, state.as_ref())
-    })?;
-    let files = publish(registration, &result)?;
+        leaf(registration, &resources, state.as_ref(), proof)
+    });
+    let result = match proof {
+        Some(admission) => combine(result, admission.finish())?,
+        None => result?,
+    };
+    let files = publish(registration, &result, proof)?;
     let mut value = json!({"status":result["status"],"registration":registration.binding,
         "target":common::binding(&registration.target.join("prepare.json"))?,"files":files,"restore_qualified":false});
     if resume {
@@ -189,6 +237,7 @@ fn leaf(
     registration: &Registration,
     resources: &Resources<'_, impl super::super::super::export::transport::Transport>,
     state: Option<&Value>,
+    proof: Option<&Admission>,
 ) -> Result<Value> {
     if state.is_none() {
         validate_local_test_path(
@@ -197,8 +246,13 @@ fn leaf(
             LocalTestPathKind::NewDirectory,
         )?;
         fs::create_dir(&registration.target)?;
+        if proof.is_some() {
+            issued::private_directory(&registration.workspace)?;
+            issued::protect(&registration.backend, &registration.target)?;
+            issued::private_directory(&registration.target)?;
+        }
         let mut stage = "request";
-        let result = collect(registration, resources, false, &mut stage);
+        let result = collect(registration, resources, false, &mut stage, proof);
         return match result {
             Ok(value) => Ok(value),
             Err(error) => combine(
@@ -215,7 +269,13 @@ fn leaf(
     }
     let state = state.ok_or("prepare 续作缺少已验证前像")?;
     super::resume_prepare::execute(registration, state, |prepared| {
-        collect(registration, resources, prepared, &mut "prepare_binding")
+        collect(
+            registration,
+            resources,
+            prepared,
+            &mut "prepare_binding",
+            None,
+        )
     })
 }
 
@@ -224,6 +284,7 @@ fn collect(
     resources: &Resources<'_, impl super::super::super::export::transport::Transport>,
     prepared: bool,
     stage: &mut &str,
+    proof: Option<&Admission>,
 ) -> Result<Value> {
     let request = common::read_bound(
         &registration.backend,
@@ -234,14 +295,19 @@ fn collect(
     if !copy.try_exists()? {
         document::write_new(&copy, &request)?;
     }
+    if proof.is_some() {
+        issued::private_directory(&registration.target)?;
+        #[cfg(windows)]
+        crate::windows_acl::read(&copy)?.verify_mysql(false)?;
+    }
     if document::read(&copy)? != request {
         return Err("fresh 中断请求不同于固定 registration".into());
     }
     *stage = "prepare_binding";
-    let generation = resources.generation()?;
+    let generation = resources.prepare_generation(proof)?;
     *stage = "prepare_absence";
     let absence = resources.absence(&generation["storage"]["redis"])?;
-    if resources.generation()? != generation {
+    if resources.prepare_generation(proof)? != generation {
         return Err("fresh 只读观察期间完整代次变化".into());
     }
     common::bound_file(
@@ -249,6 +315,11 @@ fn collect(
         &registration.value["request"],
         "fresh 固定请求",
     )?;
+    if proof.is_some() {
+        issued::private_directory(&registration.target)?;
+        #[cfg(windows)]
+        crate::windows_acl::read(&copy)?.verify_mysql(false)?;
+    }
     if document::read(&copy)? != request {
         return Err("fresh 请求副本在观察期间变化".into());
     }
@@ -315,7 +386,15 @@ fn prepare_document(
     }
 }
 
-fn publish(registration: &Registration, result: &Value) -> Result<Value> {
+fn publish(
+    registration: &Registration,
+    result: &Value,
+    proof: Option<&Admission>,
+) -> Result<Value> {
+    let source = proof.map_or(
+        resume_baseline::HistorySource::Original(None),
+        resume_baseline::HistorySource::Successor,
+    );
     registration.check(true)?;
     let files = tree::snapshot(&registration.backend, &registration.target, false)?;
     let request = common::read_bound(
@@ -323,12 +402,13 @@ fn publish(registration: &Registration, result: &Value) -> Result<Value> {
         &registration.value["request"],
         "fresh 请求",
     )?;
-    resume_baseline::validate(
+    resume_baseline::validate_with_history(
         &registration.backend,
         &registration.target,
         &files,
         &registration.value["request"],
         &request,
+        source,
     )?;
     if tree::snapshot(&registration.backend, &registration.target, false)? != files
         || document::read(&registration.target.join("prepare.json"))? != *result
@@ -342,12 +422,13 @@ fn publish(registration: &Registration, result: &Value) -> Result<Value> {
         "registration":registration.binding,"predecessor":null,"files":files}),
     )?;
     let descriptor = common::binding(&path)?;
-    resume_baseline::prepared(
+    resume_baseline::prepared_with_history(
         &registration.backend,
         &registration.target,
         &json!({"descriptor":descriptor,
         "registration":registration.binding,"predecessor":null}),
         &registration.value["request"],
+        source,
     )?;
     registration.check(true)?;
     Ok(descriptor)

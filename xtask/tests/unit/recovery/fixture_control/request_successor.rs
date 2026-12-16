@@ -107,7 +107,7 @@ fn successor_request_directory_must_be_empty_private_and_read_back_exactly() -> 
     let alias_path = root.join(".local-tests").join("alias.json");
     fs::hard_link(&output, &alias_path)?;
     assert!(bound_path(&root, binding, "测试请求").is_err());
-    assert!(check_private(&output).is_err());
+    assert!(check_members(&output, false).is_err());
     fs::remove_file(alias_path)?;
     let original_bytes = fs::read(&output)?;
     let mut changed = original_bytes.clone();
@@ -123,6 +123,53 @@ fn successor_request_directory_must_be_empty_private_and_read_back_exactly() -> 
     assert!(readback(&root, &output, &json!({})).is_err());
     fs::write(directory.join("failed.json"), "{}")?;
     assert!(readback(&root, &output, &request).is_err());
+    Ok(())
+}
+
+#[test]
+fn successor_request_requires_a_canonical_seal_and_failure_always_wins() -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let root = portable_path(&fs::canonicalize(scratch.path())?);
+    let directory = root.join(".local-tests").join("seal");
+    fs::create_dir_all(&directory)?;
+    protect(&root, &directory)?;
+    let output = directory.join("request.json");
+    document::write_new(&output, &json!({"private":"sample"}))?;
+    #[cfg(unix)]
+    secure_file(&output)?;
+    let binding = common::binding(&output)?;
+    check_members(&output, false)?;
+    assert!(check_seal(&root, &output, &binding).is_err());
+    let marker = directory.join("published.json");
+    document::publish_new(&marker, &seal(&binding), "测试签收")?;
+    check_seal(&root, &output, &binding)?;
+    assert!(check_members(&output, false).is_err());
+    assert!(document::publish_new(&marker, &json!({}), "禁止覆盖").is_err());
+    for (field, value) in [
+        ("path", json!(directory.join("other.json"))),
+        ("bytes", json!(1)),
+        ("sha256", json!("f".repeat(64))),
+    ] {
+        let mut changed = binding.clone();
+        changed[field] = value;
+        assert!(check_seal(&root, &output, &changed).is_err(), "{field}");
+    }
+    let original = fs::read(&marker)?;
+    fs::write(&marker, serde_json::to_vec(&seal(&binding))?)?;
+    assert!(check_seal(&root, &output, &binding).is_err());
+    fs::write(&marker, original)?;
+    let alias = root.join(".local-tests").join("seal-link.json");
+    fs::hard_link(&marker, &alias)?;
+    assert!(check_seal(&root, &output, &binding).is_err());
+    fs::remove_file(alias)?;
+    check_seal(&root, &output, &binding)?;
+    document::write_new(&directory.join("failed.json"), &json!({"status":"failed"}))?;
+    assert!(check_seal(&root, &output, &binding).is_err());
+    assert!(
+        read(&root, &binding, false)
+            .err()
+            .is_some_and(|e| e.to_string().contains("已登记失败"))
+    );
     Ok(())
 }
 

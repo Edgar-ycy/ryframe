@@ -162,12 +162,13 @@ pub(crate) struct SeedSourceOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FreshTargetCommand {
     Help,
-    Run(FreshTargetOptions),
+    Run(Box<FreshTargetOptions>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FreshTargetOperation {
     Prepare,
+    PrepareSuccessor { bytes: u64, sha256: [u8; 32] },
     ResumePrepare,
     Initialize,
     ResumeInitialize,
@@ -182,6 +183,7 @@ impl FreshTargetOperation {
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Prepare => "prepare",
+            Self::PrepareSuccessor { .. } => "prepare-successor",
             Self::ResumePrepare => "resume-prepare",
             Self::Initialize => "initialize",
             Self::ResumeInitialize => "resume-initialize",
