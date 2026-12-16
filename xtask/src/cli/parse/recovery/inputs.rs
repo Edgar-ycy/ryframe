@@ -82,6 +82,28 @@ pub(super) fn parse(args: &[String]) -> Result<RecoveryInputsCommand, CliError> 
             output: output_path(PathBuf::from(output))?,
         });
     }
+    if operation == "review-interrupted-copy" {
+        if matches!(values, [help] if matches!(help.as_str(), "--help" | "-h")) {
+            return Ok(RecoveryInputsCommand::Help);
+        }
+        let [source, close, target, output, write] = values else {
+            return Err(CliError::new(
+                "只读续传审阅需要 --marker-close <签收> --output <新文件> --write",
+            ));
+        };
+        if source != "--marker-close"
+            || target != "--output"
+            || write != "--write"
+            || !valid_value(close)
+            || !valid_value(output)
+        {
+            return Err(CliError::new("续传审阅只接受已签收的标记结果和新文件"));
+        }
+        return Ok(RecoveryInputsCommand::ReviewInterruptedCopy {
+            marker_close: input(&mut Some(PathBuf::from(close)), "--marker-close")?,
+            output: output_path(PathBuf::from(output))?,
+        });
+    }
     if operation == "observe-interrupted-copy" {
         if matches!(values, [help] if matches!(help.as_str(), "--help" | "-h")) {
             return Ok(RecoveryInputsCommand::Help);
@@ -485,4 +507,35 @@ fn set_side(
 
 fn valid_value(value: &str) -> bool {
     !value.is_empty() && !value.starts_with('-') && !value.contains(['\n', '\r', '\0'])
+}
+
+#[cfg(test)]
+mod review_cli {
+    use super::*;
+    #[test]
+    fn review_refuses_user_tasks_approval_or_missing_arguments() {
+        let help = ["review-interrupted-copy", "--help"].map(str::to_owned);
+        assert!(matches!(parse(&help), Ok(RecoveryInputsCommand::Help)));
+        for flag in ["--request", "--approval", "--retry", "--pending", "--plan"] {
+            let args = [
+                "review-interrupted-copy",
+                flag,
+                "input.json",
+                "--output",
+                "out.json",
+                "--write",
+            ]
+            .map(str::to_owned);
+            assert!(parse(&args).is_err());
+        }
+        let no_write = [
+            "review-interrupted-copy",
+            "--marker-close",
+            "in.json",
+            "--output",
+            "out.json",
+        ]
+        .map(str::to_owned);
+        assert!(parse(&no_write).is_err());
+    }
 }

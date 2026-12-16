@@ -42,9 +42,9 @@ mod images;
 mod independent;
 #[path = "restore/interrupted.rs"]
 mod interrupted;
-#[cfg(windows)]
-pub(in crate::recovery) use interrupted::continue_interrupted;
 pub(in crate::recovery) use interrupted::observe_interrupted;
+#[cfg(windows)]
+pub(in crate::recovery) use interrupted::{ReviewScope, continue_interrupted};
 #[path = "restore/inputs.rs"]
 mod inputs;
 #[cfg(windows)]

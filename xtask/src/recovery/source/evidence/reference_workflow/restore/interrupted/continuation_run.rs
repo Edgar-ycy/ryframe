@@ -401,7 +401,7 @@ fn review_files(state: &ObservationState<'_>, review: &Value) -> Result<ReviewFi
 }
 
 #[cfg(any(windows, test))]
-fn validate_review(
+pub(super) fn validate_review(
     review: &Value,
     registration: &Value,
     summary: &Value,

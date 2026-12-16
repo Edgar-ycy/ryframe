@@ -22,6 +22,11 @@ mod continuation_objects;
 #[cfg(any(windows, test))]
 #[path = "interrupted/continuation_plan.rs"]
 mod continuation_plan;
+#[cfg(windows)]
+#[path = "interrupted/continuation_review.rs"]
+mod continuation_review;
+#[cfg(windows)]
+pub(in crate::recovery) use continuation_review::ReviewScope;
 #[cfg(any(windows, test))]
 #[path = "interrupted/continuation_run.rs"]
 mod continuation_run;
