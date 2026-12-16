@@ -1,6 +1,9 @@
 //! 仅限已审阅的独立测量副本。授权、退出证据及最终发布由外层控制器负责。
-use super::{Document, Result};
+#[cfg(windows)]
+use super::Document;
+use super::Result;
 use serde_json::Value;
+#[cfg(windows)]
 use std::path::Path;
 
 #[cfg(any(windows, test))]
@@ -30,6 +33,7 @@ use serde_json::json;
 #[cfg(windows)]
 use std::{cell::Cell, sync::Mutex};
 
+#[cfg(windows)]
 pub(in crate::recovery) fn continue_interrupted(
     backend: &Path,
     input: &Document,
@@ -39,20 +43,6 @@ pub(in crate::recovery) fn continue_interrupted(
     evidence_dir: &Path,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<Value> {
-    #[cfg(not(windows))]
-    {
-        let _ = (
-            backend,
-            input,
-            report,
-            report_sha256,
-            review,
-            evidence_dir,
-            check,
-        );
-        Err("独立测量续传仅支持原 Windows 环境".into())
-    }
-    #[cfg(windows)]
     {
         check()?;
         let approved = Approved {
