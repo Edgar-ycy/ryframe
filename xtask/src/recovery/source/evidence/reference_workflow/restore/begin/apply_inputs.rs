@@ -12,6 +12,7 @@ use crate::recovery::clone::native::export::frozen::HeldPayloads;
 
 use super::super::super::local::OwnedWork;
 use super::super::inputs::{self, RegisteredSelection};
+use super::super::interrupted::History;
 use super::{BeginInputs, Document, Inputs, Result, document, independent, path, proof, receipt};
 use crate::{
     local_test_path::{LocalTestPathKind, validate_local_test_path},
@@ -83,14 +84,36 @@ impl PendingApply {
         claim: &OwnedWork,
         #[cfg(windows)] retained: Option<&mut Option<HeldPayloads>>,
     ) -> Result<ApplySnapshot> {
+        self.verify_for(
+            backend,
+            request,
+            claim,
+            None,
+            #[cfg(windows)]
+            retained,
+        )
+    }
+
+    pub(in super::super) fn verify_for(
+        self,
+        backend: &Path,
+        request: &Value,
+        claim: &OwnedWork,
+        history: Option<&History<'_>>,
+        #[cfg(windows)] retained: Option<&mut Option<HeldPayloads>>,
+    ) -> Result<ApplySnapshot> {
         let window = Window::direct()?;
         let result = self.verify_owned(
             backend,
             request,
             claim,
+            history,
             #[cfg(windows)]
             retained,
         );
+        if let (Some(history), Ok(_)) = (history, &result) {
+            history.mark("独立投影读取窗口后验");
+        }
         window.finish(result)
     }
 
@@ -99,10 +122,18 @@ impl PendingApply {
         backend: &Path,
         request: &Value,
         claim: &OwnedWork,
+        history: Option<&History<'_>>,
         #[cfg(windows)] retained: Option<&mut Option<HeldPayloads>>,
     ) -> Result<ApplySnapshot> {
+        let stage = |name: &'static str| {
+            if let Some(history) = history {
+                history.mark(name);
+            }
+        };
+        stage("原登记、开始收据与 Running 原件");
         self.check()?;
         let owner = |selected: &Path, plan: &Value| claim.check(selected, plan);
+        stage("独立目标、原备份和运行登记投影");
         let snapshot = independent::Snapshot::from_plan(
             backend,
             request,
@@ -112,16 +143,25 @@ impl PendingApply {
             retained,
         )?;
         let inputs = snapshot.inputs();
+        stage("开始登记目录及工作锁归属");
         if super::retry::select(receipt::directory(&inputs)?)? != self.begin.directory
             || claim.binding(backend, inputs.plan)? != *self.begin.work()
         {
             return Err("独立 B1 恢复未取得原开始登记的目录及归属".into());
         }
-        proof::record(&json!({
+        let args = json!({
             "plan":inputs.plan, "manifest":inputs.manifest.value, "record":self.record.value,
             "product_plan":inputs.product_plan.value,
-        }))?;
+        });
+        if let Some(history) = history {
+            stage("历史 Running 绑定和失败时序");
+            history.verify_record(&args, &self.record)?;
+        } else {
+            proof::record(&args)?;
+        }
+        stage("开始意图、维护构建与初始化前像");
         let images = self.begin.verify_images(backend, &inputs, &self.record)?;
+        stage("原计划、运行登记及备份原件保护");
         #[cfg(windows)]
         let held = Inputs::open(
             [
@@ -143,6 +183,7 @@ impl PendingApply {
             begin: self.begin,
             images,
         };
+        stage("开始收据与原件归属后验");
         verified.assert_unchanged()?;
         owner(path(&verified.plan()["work_dir"])?, verified.plan())?;
         Ok(verified)
@@ -267,15 +308,29 @@ impl ApplySnapshot {
         request: &Value,
         claim: &OwnedWork,
     ) -> Result<()> {
+        self.check_final_for(backend, request, claim, None)
+    }
+
+    pub(in super::super) fn check_final_for(
+        &self,
+        backend: &Path,
+        request: &Value,
+        claim: &OwnedWork,
+        history: Option<&History<'_>>,
+    ) -> Result<()> {
         self.assert_unchanged()?;
         let selection = RegisteredSelection::read(backend, request)?;
-        let current = PendingApply::read(backend, request, selection)?.verify(
+        let current = PendingApply::read(backend, request, selection)?.verify_for(
             backend,
             request,
             claim,
+            history,
             #[cfg(windows)]
             None,
         )?;
+        if let Some(history) = history {
+            history.mark("原始绑定与控制器退出后验");
+        }
         if current.bindings() != self.bindings() {
             return Err("独立 B1 恢复阶段首尾的开始登记或原输入绑定不同".into());
         }

@@ -18,7 +18,31 @@ use serde_json::{Value, json};
 use std::{cell::Cell, path::Path, sync::Mutex};
 #[path = "interrupted/original.rs"]
 mod original;
+use crate::utc_timestamp::{UtcOrderKey, now_order_key};
 use original::Original;
+
+// 仅当原失败目录和全部意图已经逐项核对后，本观察入口才可构造此凭据。
+pub(super) struct History<'a> {
+    original: &'a Original,
+    stage: &'a Cell<&'static str>,
+    opened: UtcOrderKey,
+}
+
+impl History<'_> {
+    pub(super) fn mark(&self, name: &'static str) {
+        self.stage.set(name);
+    }
+
+    pub(super) fn verify_record(&self, args: &Value, record: &Document) -> Result<()> {
+        let failed = &self.original.failed;
+        failed.assert_unchanged()?;
+        let now = now_order_key();
+        if failed.value["record"] != document::binding(record) || now < self.opened {
+            return Err("中断复制的 Running 原件不同或观察时钟回退".into());
+        }
+        super::super::proof::interrupted_record(args, &failed.value, now)
+    }
+}
 
 pub(in crate::recovery) fn observe_interrupted(
     backend: &Path,
@@ -30,6 +54,11 @@ pub(in crate::recovery) fn observe_interrupted(
     let stage = Cell::new("原终态和意图原件");
     let result = (|| {
         let original = Original::read(backend, &input.value, directory)?;
+        let history = History {
+            original: &original,
+            stage: &stage,
+            opened: now_order_key(),
+        };
         stage.set("原运行登记和开始交接");
         let request = &original.request;
         let selection = RegisteredSelection::read(backend, request)?;
@@ -42,10 +71,11 @@ pub(in crate::recovery) fn observe_interrupted(
         stage.set("独立目标、原备份和运行登记投影");
         #[cfg(windows)]
         let mut retained = None;
-        let snapshot = pending.verify(
+        let snapshot = pending.verify_for(
             backend,
             request,
             &claim,
+            Some(&history),
             #[cfg(windows)]
             Some(&mut retained),
         )?;
@@ -94,7 +124,7 @@ pub(in crate::recovery) fn observe_interrupted(
             },
         )?;
         stage.set("原始绑定与控制器退出后验");
-        snapshot.check_final(backend, request, &claim)?;
+        snapshot.check_final_for(backend, request, &claim, Some(&history))?;
         check_work()?;
         original.check(true)?;
         drop(claim);
@@ -110,6 +140,23 @@ pub(in crate::recovery) fn observe_interrupted(
             format!("{:?}", io.kind())
         } else {
             match error.to_string().as_str() {
+                "中断复制的 Running 原件不同或观察时钟回退" => "历史记录或时钟变化",
+                "中断复制未在原恢复期限后失败收口或观察时钟回退"
+                | "恢复操作尚未开始、时钟回退或已超过60分钟" => {
+                    "原复制时间窗口不符"
+                }
+                "restore-begin记录与目标计划内嵌产品计划或产品摘要不完全一致"
+                | "还原必须绑定restore-begin的运行中记录和相同精确目标"
+                | "恢复记录的恢复点与同一备份清单不一致" => {
+                    "原产品计划、目标或恢复点不符"
+                }
+                "开始登记意图的原备份、计划、运行登记或产物路径不同"
+                | "开始登记前像不等于本次恢复绑定的原初始化" => {
+                    "开始登记或前像绑定变化"
+                }
+                "恢复静态核验期间 Git 来源、索引或完整文件集合漂移" => {
+                    "来源或索引变化"
+                }
                 "fresh target 运行目录或三端口不再保持登记的零进程状态" => {
                     "三端口或运行目录变化"
                 }

@@ -97,20 +97,43 @@ pub(super) fn backup_result(args: &Value) -> Result<Value> {
 }
 
 pub(super) fn record(args: &Value) -> Result<Value> {
+    verify_record_window(record_start(args)?, now_order_key())?;
+    Ok(Value::Bool(true))
+}
+
+fn record_start(args: &Value) -> Result<UtcOrderKey> {
     exact(args, &["plan", "manifest", "record", "product_plan"])?;
-    let started = running_record(
+    running_record(
         &args["plan"],
         &args["manifest"],
         &args["record"],
         &args["product_plan"],
-    )?;
-    verify_record_window(started, now_order_key())?;
-    Ok(Value::Bool(true))
+    )
 }
 
+const RECORD_WINDOW_NANOS: i128 = 60 * 60 * 1_000_000_000;
+
 pub(super) fn verify_record_window(started: UtcOrderKey, now: UtcOrderKey) -> Result<()> {
-    if !(0..=60 * 60 * 1_000_000_000).contains(&elapsed_nanos(started, now)) {
+    if !(0..=RECORD_WINDOW_NANOS).contains(&elapsed_nanos(started, now)) {
         return Err("恢复操作尚未开始、时钟回退或已超过60分钟".into());
+    }
+    Ok(())
+}
+
+// 只证明原复制按时开始、失败收口时已经超时。不能用作写入准入或产品终态。
+pub(super) fn interrupted_record(args: &Value, failed: &Value, now: UtcOrderKey) -> Result<()> {
+    let started = record_start(args)?;
+    let copy = rfc3339_order_key(text(&failed["started_at"])?)?;
+    let completed = rfc3339_order_key(text(&failed["completed_at"])?)?;
+    verify_record_window(started, copy)?;
+    if failed["status"] != "failed"
+        || failed["command"] != "restore"
+        || failed["target_side"] != "candidate"
+        || completed < copy
+        || completed > now
+        || elapsed_nanos(started, completed) <= RECORD_WINDOW_NANOS
+    {
+        return Err("中断复制未在原恢复期限后失败收口或观察时钟回退".into());
     }
     Ok(())
 }

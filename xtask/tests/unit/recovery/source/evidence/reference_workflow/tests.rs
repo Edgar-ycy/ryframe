@@ -720,8 +720,7 @@ fn public_local_summary_copy_and_damage_use_the_native_lifecycle() {
 #[path = "../../../dataset_prepare/reference_schema.rs"]
 mod reference_dataset_schema;
 
-#[test]
-fn product_hash_has_native_field_order_and_record_rejects_changed_embedded_inputs() {
+fn running_record_fixture() -> Value {
     let fixture = Fixture::new();
     let captured = fixture.manifest["captured_at"].clone();
     let product = json!({"id":"restore-run","backup_id":"restore-case","scope_id":"target",
@@ -737,7 +736,55 @@ fn product_hash_has_native_field_order_and_record_rejects_changed_embedded_input
     assert_eq!(hash, hex::encode(Sha256::digest(serialized.as_bytes())));
     let record = json!({"plan":product,"plan_hash":hash,"status":"running","started_at":now_rfc3339(),
         "data_verified_at":null,"completed_at":null,"recovered_at":captured,"failure":null});
-    let args = json!({"plan":fixture.plan,"manifest":fixture.manifest,"record":record,"product_plan":product});
+    json!({"plan":fixture.plan,"manifest":fixture.manifest,"record":record,"product_plan":product})
+}
+
+#[test]
+fn interrupted_copy_requires_expired_failure_and_the_original_running_record() {
+    use crate::utc_timestamp::rfc3339_order_key;
+
+    let mut args = running_record_fixture();
+    args["plan"]["target_side"] = json!("candidate");
+    args["manifest"]["captured_at"] = json!("2025-01-02T10:00:00+08:00");
+    args["record"]["recovered_at"] = args["manifest"]["captured_at"].clone();
+    args["record"]["started_at"] = json!("2025-01-02T11:20:49.686952+08:00");
+    args["product_plan"]["fault_at"] = args["manifest"]["captured_at"].clone();
+    args["record"]["plan"] = args["product_plan"].clone();
+    args["record"]["plan_hash"] = json!(proof::product_hash(&args["product_plan"]).unwrap());
+    let now = rfc3339_order_key("2025-01-02T14:16:43+08:00").unwrap();
+    let failed = json!({"command":"restore","status":"failed","target_side":"candidate",
+        "started_at":"2025-01-02T11:32:34+08:00","completed_at":"2025-01-02T12:52:33+08:00"});
+    proof::interrupted_record(&args, &failed, now).unwrap();
+    assert!(proof::record(&args).is_err());
+    for (field, value) in [
+        ("started_at", "2025-01-02T11:20:49.686951+08:00"),
+        ("started_at", "2025-01-02T12:20:49.686953+08:00"),
+        ("completed_at", "2025-01-02T12:20:49.686952+08:00"),
+        ("completed_at", "2025-01-02T11:32:33+08:00"),
+        ("completed_at", "2025-01-02T14:16:43.000001+08:00"),
+        ("status", "completed"),
+        ("command", "backup"),
+        ("target_side", "base"),
+    ] {
+        let mut changed = failed.clone();
+        changed[field] = json!(value);
+        assert!(
+            proof::interrupted_record(&args, &changed, now).is_err(),
+            "{field}"
+        );
+    }
+    let mut boundary = failed.clone();
+    boundary["completed_at"] = json!("2025-01-02T04:20:49.686953Z");
+    proof::interrupted_record(&args, &boundary, now).unwrap();
+    args["record"]["plan"]["id"] = json!("other-id");
+    args["record"]["plan_hash"] = json!(proof::product_hash(&args["record"]["plan"]).unwrap());
+    assert!(proof::interrupted_record(&args, &failed, now).is_err());
+}
+
+#[test]
+fn product_hash_has_native_field_order_and_record_rejects_changed_embedded_inputs() {
+    let args = running_record_fixture();
+    let captured = args["manifest"]["captured_at"].clone();
     proof::record(&args).unwrap();
     for (field, value) in [
         ("extra", json!(true)),
