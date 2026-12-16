@@ -1,5 +1,5 @@
 //! 持同会话写入资格执行一次条件 PUT，并保留结果或未知状态的本地证据。
-use std::{fs, path::Path};
+use std::{error::Error, fs, io::ErrorKind, path::Path};
 
 use serde_json::{Value, json};
 
@@ -42,21 +42,33 @@ pub(in crate::recovery::clone::native) fn create(
             endpoint: spec.object.endpoint,
             item: spec.object.item,
         },
-    )?;
-    let source = input::bound_file(spec.artifact_root, &spec.object.item["artifact"])?;
-    session.write_once(
-        spec.step,
-        &before,
-        &after,
-        &source.digest.sha256,
-        |authorize| {
-            let check = || {
-                checkpoint()?;
-                authorize()
-            };
-            send_once(spec, &source, &check, s3::put_if_absent)
-        },
     )
+    .map_err(at("发送前对象前后像"))?;
+    let source = input::bound_file(spec.artifact_root, &spec.object.item["artifact"])
+        .map_err(at("发送前载荷绑定"))?;
+    let mut entered = false;
+    session
+        .write_once(
+            spec.step,
+            &before,
+            &after,
+            &source.digest.sha256,
+            |authorize| {
+                entered = true;
+                let check = || {
+                    checkpoint()?;
+                    authorize()
+                };
+                send_once(spec, &source, &check, s3::put_if_absent)
+            },
+        )
+        .map_err(|error| {
+            if entered {
+                error
+            } else {
+                at("发送前会话授权")(error).into()
+            }
+        })
 }
 
 fn send_once(
@@ -65,13 +77,15 @@ fn send_once(
     check: &dyn Fn() -> Result<()>,
     send: impl FnOnce(PutRequest) -> Result<Value>,
 ) -> Result<()> {
-    check()?;
-    let work = common::local_directory(spec.backend, spec.work, "复制工作目录")?;
+    check().map_err(at("发送前现场与授权初检"))?;
+    let work = common::local_directory(spec.backend, spec.work, "复制工作目录")
+        .map_err(at("发送前工作目录"))?;
     let directory = validate_local_test_path(
         spec.directory,
         spec.backend,
         LocalTestPathKind::NewDirectory,
-    )?;
+    )
+    .map_err(|_| "发送前证据目录无效")?;
     if directory.parent() != Some(work.as_path()) || spec.configuration["app_env"] != "test" {
         return Err("条件创建只接受已登记 test 配置及复制工作目录的新直接子目录".into());
     }
@@ -79,42 +93,45 @@ fn send_once(
         spec.backend,
         &spec.artifact_root.join(&source.file),
         "条件创建原对象载荷",
-    )?;
-    let held = Inputs::open([path.clone()])?;
-    if digest::file(&path)? != source.digest {
+    )
+    .map_err(at("发送前载荷路径"))?;
+    let held = Inputs::open([path.clone()]).map_err(at("发送前打开载荷保护"))?;
+    if digest::file(&path).map_err(at("发送前载荷摘要"))? != source.digest {
         return Err("原对象载荷在保护句柄建立前变化".into());
     }
     let settings =
-        s3::app_configuration::public_configuration(spec.configuration_root, spec.configuration)?;
+        s3::app_configuration::public_configuration(spec.configuration_root, spec.configuration)
+            .map_err(at("发送前配置读取"))?;
     let binding = json!({"endpoint":settings["endpoint"],"region":settings["region"],"configuration":spec.configuration});
     if settings["endpoint"].as_str() != Some(spec.object.endpoint) {
         return Err("目标对象端点与已登记 TOML 不同".into());
     }
-    let request = request(spec, source, &path, &binding)?;
-    fs::create_dir(&directory)?;
+    let request = request(spec, source, &path, &binding).map_err(at("发送前请求绑定"))?;
+    fs::create_dir(&directory).map_err(|error| format!("发送前创建证据目录；{}", cause(&error)))?;
     let intent = intent(spec, &request, &settings["region"]);
     let intent_path = spec.directory.join("intent.json");
-    publication::publish(&intent_path, &intent)?;
-    let frozen_intent = Inputs::open([intent_path])?;
+    publication::publish(&intent_path, &intent).map_err(at("发送前发布意图"))?;
+    let frozen_intent = Inputs::open([intent_path]).map_err(at("发送前打开意图保护"))?;
     let diagnostic = spec.directory.join("diagnostic.json");
     let pending = evidence("needs_reconciliation", "write_result_not_recorded", true);
-    publication::publish(&diagnostic, &pending)?;
-    let pending_digest = digest::file(&diagnostic)?;
+    publication::publish(&diagnostic, &pending).map_err(at("发送前发布待核对诊断"))?;
+    let pending_digest = digest::file(&diagnostic).map_err(at("发送前诊断摘要"))?;
 
     let check_inputs = || {
-        held.check()?;
-        frozen_intent.check()?;
-        Configuration::read_app_binding(spec.configuration_root, &binding)?;
-        check()
+        held.check().map_err(at("载荷保护"))?;
+        frozen_intent.check().map_err(at("意图保护"))?;
+        Configuration::read_app_binding(spec.configuration_root, &binding)
+            .map_err(at("配置绑定"))?;
+        check().map_err(at("现场与授权"))
     };
     let (outcome, execution) = match check_inputs() {
         Ok(()) => {
             let response = send(request);
-            classify(response, check_inputs().is_ok())
+            classify(response, check_inputs())
         }
         Err(error) => (
             evidence("not_started", "preconditions_changed", false),
-            Err(error),
+            Err(format!("发送前核验失败；{error}；未启动写请求").into()),
         ),
     };
     let stored = finalize(&diagnostic, &pending_digest, &pending, &outcome);
@@ -153,10 +170,54 @@ fn intent(spec: &Create<'_>, request: &PutRequest, region: &Value) -> Value {
         "expected":{"bytes":request.expected_bytes,"sha256":request.expected_sha256},"metadata":request.metadata})
 }
 
-fn classify(response: Result<Value>, unchanged: bool) -> (Value, Result<()>) {
-    let (outcome, reason, may_write) = match response.as_ref() {
-        _ if !unchanged => ("needs_reconciliation", "post_write_binding_changed", true),
-        Err(_) => ("needs_reconciliation", "native_put_failed", true),
+// 错误可能含私有配置、正文或对象标识。只按类型分类，禁止转发原文。
+fn cause(error: &(dyn Error + 'static)) -> &'static str {
+    match error.downcast_ref::<std::io::Error>() {
+        #[cfg(windows)]
+        Some(error) if error.raw_os_error() == Some(32) => "文件共享冲突",
+        Some(error) => match error.kind() {
+            ErrorKind::NotFound => "文件不存在",
+            ErrorKind::PermissionDenied => "访问被拒绝",
+            ErrorKind::TimedOut => "操作超时",
+            ErrorKind::InvalidData => "数据无效",
+            _ => "输入输出错误",
+        },
+        None => "未分类错误",
+    }
+}
+
+fn at(stage: &'static str) -> impl FnOnce(Box<dyn Error>) -> String {
+    move |error| format!("{stage}；{}", cause(error.as_ref()))
+}
+
+fn unconfirmed(value: &Value) -> &'static str {
+    if value["status"] != "needs_reconciliation" || value["remote_write_may_have_occurred"] != true
+    {
+        return "返回状态与写入标志不匹配";
+    }
+    match value["reason"].as_str() {
+        Some("timeout") => "条件创建超时",
+        Some("connect") => "对象服务连接失败",
+        Some("transport") => "条件创建传输失败",
+        Some("source_changed") => "发送期间载荷变化",
+        Some("configuration_binding_changed") => "发送期间配置绑定变化",
+        Some("success_response_incomplete") => "成功响应缺少完整标识",
+        _ if matches!(value["http_status"].as_u64(), Some(500..=599)) => "对象服务端错误",
+        _ => "条件创建结果未确认",
+    }
+}
+
+fn classify(
+    response: Result<Value>,
+    after: std::result::Result<(), String>,
+) -> (Value, Result<()>) {
+    let (outcome, reason, may_write, category) = match response.as_ref() {
+        Err(error) => (
+            "needs_reconciliation",
+            "native_put_failed",
+            true,
+            cause(error.as_ref()),
+        ),
         Ok(value) => match (
             value["status"].as_str(),
             value["http_status"].as_u64(),
@@ -171,16 +232,30 @@ fn classify(response: Result<Value>, unchanged: bool) -> (Value, Result<()>) {
                     "created_unverified",
                     "independent_observation_required",
                     true,
+                    "创建响应待核验",
                 )
             }
-            (Some("already_exists"), Some(412), Some(false)) => {
-                ("already_exists", "precondition_rejected", false)
-            }
+            (Some("already_exists"), Some(412), Some(false)) => (
+                "already_exists",
+                "precondition_rejected",
+                false,
+                "对象已存在",
+            ),
             (Some("denied"), Some(401 | 403), Some(false)) => {
-                ("denied", "permission_denied", false)
+                ("denied", "permission_denied", false, "对象服务拒绝请求")
             }
-            _ => ("needs_reconciliation", "native_put_unconfirmed", true),
+            _ => (
+                "needs_reconciliation",
+                "native_put_unconfirmed",
+                true,
+                unconfirmed(value),
+            ),
         },
+    };
+    // 后验失败仍覆盖响应的写入分类，返回错误同时保留请求与后验原因。
+    let (outcome, reason, may_write) = match &after {
+        Ok(()) => (outcome, reason, may_write),
+        Err(_) => ("needs_reconciliation", "post_write_binding_changed", true),
     };
     let mut record = evidence(outcome, reason, may_write);
     if let Ok(response) = response {
@@ -195,7 +270,11 @@ fn classify(response: Result<Value>, unchanged: bool) -> (Value, Result<()>) {
     let result = if outcome == "created_unverified" {
         Ok(())
     } else {
-        Err(format!("条件创建返回 {outcome}；保持原 intent，必须显式核对").into())
+        let detail = match after {
+            Ok(()) => format!("条件创建请求；{category}"),
+            Err(error) => format!("发送后核验失败；{error}；条件创建请求；{category}"),
+        };
+        Err(format!("条件创建返回 {outcome}；{detail}；保持原 intent，必须显式核对").into())
     };
     (record, result)
 }
@@ -211,11 +290,13 @@ fn finalize(
     pending: &Value,
     result: &Value,
 ) -> Result<()> {
-    if digest::file(path)? != *before || document::read(path)? != *pending {
+    if digest::file(path).map_err(at("诊断发布前摘要核验"))? != *before
+        || document::read(path).map_err(at("诊断发布前回读"))? != *pending
+    {
         return Err("条件创建诊断已变化；保留原现场，不发布替代结果".into());
     }
-    document::write_replace(path, result)?;
-    if document::read(path)? != *result {
+    document::write_replace(path, result).map_err(at("诊断发布"))?;
+    if document::read(path).map_err(at("诊断发布后终检"))? != *result {
         return Err("条件创建诊断发布后变化；保留现场".into());
     }
     Ok(())

@@ -221,7 +221,14 @@ fn conditional_http_without_independent_observation_leaves_one_unknown_copy_inte
             if status == 200 {
                 "模拟对象后像采集失败".to_owned()
             } else {
-                format!("条件创建返回 {outcome}；保持原 intent，必须显式核对")
+                let category = if status == 412 {
+                    "对象已存在"
+                } else {
+                    "条件创建结果未确认"
+                };
+                format!(
+                    "条件创建返回 {outcome}；条件创建请求；{category}；保持原 intent，必须显式核对"
+                )
             }
         );
         assert!(!published.get());
@@ -450,8 +457,8 @@ fn payload_change_at_final_check_preserves_intent_without_a_connection() {
         #[cfg(windows)]
         {
             assert_eq!(
-                error.downcast_ref::<io::Error>().unwrap().raw_os_error(),
-                Some(32)
+                error.to_string(),
+                "发送前核验失败；现场与授权；文件共享冲突；未启动写请求"
             );
             assert_eq!(sends.get(), 0);
             assert_eq!(fs::read(&payload).unwrap(), PAYLOAD);
@@ -468,7 +475,7 @@ fn payload_change_at_final_check_preserves_intent_without_a_connection() {
             assert_eq!(diagnostic["remote_write_may_have_occurred"], true);
             assert_eq!(
                 error.to_string(),
-                "条件创建返回 needs_reconciliation；保持原 intent，必须显式核对"
+                "条件创建返回 needs_reconciliation；发送后核验失败；载荷保护；未分类错误；条件创建请求；未分类错误；保持原 intent，必须显式核对"
             );
         }
     });
@@ -482,17 +489,20 @@ fn changed_guard_before_send_and_during_send_have_distinct_receipts() {
         let next = calls.get() + 1;
         calls.set(next);
         if next == 2 {
-            Err("前置证据变化".into())
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, SECRET).into())
         } else {
             Ok(())
         }
     };
-    assert!(
-        send_once(&first.spec(), &first.artifact(), &check, |_| {
-            panic!("前置证据变化时不能写")
-        })
-        .is_err()
+    let error = send_once(&first.spec(), &first.artifact(), &check, |_| {
+        panic!("前置证据变化时不能写")
+    })
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "发送前核验失败；现场与授权；访问被拒绝；未启动写请求"
     );
+    assert_eq!(calls.get(), 2);
     assert_eq!(first.diagnostic()["outcome"], "not_started");
     assert_eq!(first.diagnostic()["remote_write_may_have_occurred"], false);
 
@@ -500,18 +510,23 @@ fn changed_guard_before_send_and_during_send_have_distinct_receipts() {
     let changed = Cell::new(false);
     let check = || {
         if changed.get() {
-            Err("写后证据变化".into())
+            Err(SECRET.into())
         } else {
             Ok(())
         }
     };
-    assert!(
-        send_once(&second.spec(), &second.artifact(), &check, |_| {
-            changed.set(true);
-            Ok(created())
-        })
-        .is_err()
+    let error = send_once(&second.spec(), &second.artifact(), &check, |_| {
+        changed.set(true);
+        let mut response = created();
+        response["response"]["ETag"] = json!(SECRET);
+        Ok(response)
+    })
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "条件创建返回 needs_reconciliation；发送后核验失败；现场与授权；未分类错误；条件创建请求；创建响应待核验；保持原 intent，必须显式核对"
     );
+    assert!(!second.diagnostic().to_string().contains(SECRET));
     assert_eq!(second.diagnostic()["outcome"], "needs_reconciliation");
     assert_eq!(second.diagnostic()["remote_write_may_have_occurred"], true);
     assert_eq!(second.diagnostic()["http_status"], 200);
@@ -531,6 +546,10 @@ fn conflict_and_transport_failure_preserve_unknown_write_boundary_without_leakin
         Err(SECRET.into())
     })
     .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "条件创建返回 needs_reconciliation；条件创建请求；未分类错误；保持原 intent，必须显式核对"
+    );
     assert!(!error.to_string().contains(SECRET));
     assert_eq!(second.diagnostic()["outcome"], "needs_reconciliation");
     assert!(
@@ -538,4 +557,47 @@ fn conflict_and_transport_failure_preserve_unknown_write_boundary_without_leakin
             .unwrap()
             .contains(SECRET)
     );
+}
+
+#[test]
+fn failed_put_and_post_check_preserve_both_categories_without_retry() {
+    let fixture = Fixture::new();
+    let checks = Cell::new(0);
+    let check = || {
+        checks.set(checks.get() + 1);
+        if checks.get() == 3 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, SECRET).into());
+        }
+        Ok(())
+    };
+    let error = send_once(&fixture.spec(), &fixture.artifact(), &check, |_| {
+        assert_eq!(checks.get(), 2);
+        Err(io::Error::new(io::ErrorKind::TimedOut, SECRET).into())
+    })
+    .unwrap_err();
+    assert_eq!(checks.get(), 3);
+    assert_eq!(
+        error.to_string(),
+        "条件创建返回 needs_reconciliation；发送后核验失败；现场与授权；数据无效；条件创建请求；操作超时；保持原 intent，必须显式核对"
+    );
+    assert_eq!(
+        fixture.diagnostic(),
+        evidence("needs_reconciliation", "post_write_binding_changed", true)
+    );
+}
+
+#[test]
+fn changed_diagnostic_does_not_hide_request_failure_or_expose_private_fields() {
+    let fixture = Fixture::new();
+    let diagnostic = fixture.output.join("diagnostic.json");
+    let error = send_once(&fixture.spec(), &fixture.artifact(), &|| Ok(()), |_| {
+        fs::write(&diagnostic, SECRET)?;
+        Ok(json!({"status":"needs_reconciliation","reason":SECRET,"response":SECRET,"remote_write_may_have_occurred":true}))
+    }).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "条件创建返回 needs_reconciliation；条件创建请求；条件创建结果未确认；保持原 intent，必须显式核对；条件创建诊断发布失败：条件创建诊断已变化；保留原现场，不发布替代结果"
+    );
+    assert_eq!(fs::read_to_string(&diagnostic).unwrap(), SECRET);
+    assert!(fixture.output.join("intent.json").is_file());
 }
