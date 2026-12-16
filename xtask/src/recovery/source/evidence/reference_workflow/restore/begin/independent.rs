@@ -219,12 +219,21 @@ fn run_with_storage(
     stopped: &dyn Fn(RestoreChecks<'_>) -> Result<Value>,
 ) -> Result<(receipt::Intent, document::Document)> {
     let scope = Scope::load(active.backend, &snapshot.build_bridges, &[])?;
+    #[cfg(windows)]
+    let source = held::claim_source(active.backend, active.work, snapshot)?;
     let storage = Storage::acquire_independent_target(
         active.backend,
         active.work,
         &snapshot.binding.registration,
         &snapshot.binding.generation,
-    )?;
+    );
+    #[cfg(windows)]
+    let storage = match storage {
+        Ok(storage) => storage,
+        Err(error) => return held::finish_source(source, Err(error)),
+    };
+    #[cfg(not(windows))]
+    let storage = storage?;
     let result = (|| {
         let target = ReferenceTarget::open_independent(
             active.backend,
@@ -247,6 +256,7 @@ fn run_with_storage(
                 active.work,
                 snapshot,
                 &storage,
+                source.as_ref(),
                 stopped,
                 prepare,
             )
@@ -254,7 +264,11 @@ fn run_with_storage(
         #[cfg(not(windows))]
         prepare(&|| stopped(RestoreChecks::default()).map(drop))
     })();
-    storage.finish(combine(result, scope.assert_unchanged()))
+    let result = storage.finish(combine(result, scope.assert_unchanged()));
+    #[cfg(windows)]
+    return held::finish_source(source, result);
+    #[cfg(not(windows))]
+    result
 }
 
 pub(super) struct Snapshot {
