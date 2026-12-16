@@ -27,6 +27,7 @@ use crate::{
             reference,
         },
         runtime::restore_guard::registered_stopped_runtime,
+        timing::{Phase as Timing, measure},
     },
 };
 use native::{
@@ -83,14 +84,18 @@ pub(in super::super) fn run(backend: &Path, options: &RestoreBeginOptions) -> Re
         "runtime_registration": options.runtime_registration,
         "backup_root": options.backup_root,
     });
-    let selection = super::inputs::RegisteredSelection::read(backend, &request)?;
+    let selection = measure(Timing::Initialization, || {
+        super::inputs::RegisteredSelection::read(backend, &request)
+    })?;
     if reference::is_independent_b1(&selection.selected.reference.value) {
         return independent::run(backend, options, &request, selection);
     }
     if options.preimage_retry.is_some() {
         return Err("前像拒绝接续仅适用于独立 B1 原目标".into());
     }
-    let snapshot = TargetSnapshot::read(backend, &request, selection, true)?;
+    let snapshot = measure(Timing::Initialization, || {
+        TargetSnapshot::read(backend, &request, selection, true)
+    })?;
     let inputs = BeginInputs::from(&snapshot);
     let work = path(&inputs.plan["work_dir"])?;
     let maintenance = Maintenance::open(&options.maintenance_root, &options.maintenance_build)?;
@@ -248,7 +253,9 @@ impl Begin<'_> {
         if let Some(retry) = self.retry {
             retry.seal(self.backend, self.directory)?;
         }
-        let image = self.observe_before(target, before, check)?;
+        let image = measure(Timing::Inventory, || {
+            self.observe_before(target, before, check)
+        })?;
         self.register(target, &image, check)
     }
 
@@ -521,7 +528,9 @@ impl Maintenance {
     fn open(root: &Path, build: &Path) -> Result<Self> {
         let root = crate::recovery::fixture_control::portable_path(&root.canonicalize()?);
         let build = validate_local_test_path(build, &root, LocalTestPathKind::ExistingFile)?;
-        let proof = native::maintenance::verify(&root, &build)?;
+        let proof = measure(Timing::BuildEnvironment, || {
+            native::maintenance::verify(&root, &build)
+        })?;
         let artifact = &proof["artifacts"]["tenant-data"];
         let executable = path(&artifact["executable"])?.to_path_buf();
         let protection = Inputs::open([build.clone(), executable.clone()])?;
@@ -554,7 +563,10 @@ impl Maintenance {
 
     fn verify_source(&self) -> Result<()> {
         self.check()?;
-        if native::maintenance::verify(&self.root, &self.build)? != self.proof {
+        if measure(Timing::BuildEnvironment, || {
+            native::maintenance::verify(&self.root, &self.build)
+        })? != self.proof
+        {
             return Err("开始登记前后的维护程序构建来源不同".into());
         }
         self.check()

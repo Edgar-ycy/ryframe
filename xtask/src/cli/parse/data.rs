@@ -88,7 +88,7 @@ fn parse_restore(args: &[String]) -> Result<RestoreCommand, CliError> {
     let Some((operation, rest)) = args.split_first() else {
         return Err(CliError::new("data restore 缺少明确子操作"));
     };
-    let mut options = NamedOptions::parse(rest)?;
+    let mut options = NamedOptions::parse_with_timings(rest, operation == "begin")?;
     match operation.as_str() {
         "begin" => {
             let copy = parse_restore_begin_copy(&mut options)?;
@@ -116,6 +116,7 @@ fn parse_restore(args: &[String]) -> Result<RestoreCommand, CliError> {
                 output: options.take_path("--output", DataPathRole::ControlledPlannedOutput)?,
                 copy,
                 preimage_retry,
+                timings: options.take_flag("--timings"),
             }));
             options.require_write()?;
             options.finish("data restore begin")?;
@@ -312,6 +313,10 @@ struct NamedOptions {
 
 impl NamedOptions {
     fn parse(args: &[String]) -> Result<Self, CliError> {
+        Self::parse_with_timings(args, false)
+    }
+
+    fn parse_with_timings(args: &[String], allow_timings: bool) -> Result<Self, CliError> {
         let mut values = BTreeMap::new();
         let mut flags = BTreeSet::new();
         let mut index = 0;
@@ -320,9 +325,9 @@ impl NamedOptions {
             if !option.starts_with("--") {
                 return Err(CliError::new(format!("参数必须使用明确选项：{option}")));
             }
-            if option == "--write" {
+            if option == "--write" || (allow_timings && option == "--timings") {
                 if !flags.insert(option.clone()) {
-                    return Err(CliError::new("--write 不能重复"));
+                    return Err(CliError::new(format!("{option} 不能重复")));
                 }
                 index += 1;
                 continue;

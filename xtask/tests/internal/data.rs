@@ -75,6 +75,7 @@ fn restore_commands_rebuild_every_required_path_without_forwarding_raw_argv() {
             output: "running.json".into(),
             copy: None,
             preimage_retry: None,
+            timings: false,
         }))),
         None
     );
