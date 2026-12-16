@@ -142,8 +142,12 @@ pub(super) fn receipt(tree: &Value, suffix: &str) -> Result<PathBuf> {
 }
 
 pub(super) fn closed(request: &Value) -> Result<()> {
+    closed_with(request, common::require_closed_port)
+}
+
+fn closed_with(request: &Value, mut probe: impl FnMut(&str) -> Result<()>) -> Result<()> {
     for key in ["api_url", "console_url"] {
-        common::require_closed_port(text(request, key)?)?;
+        probe(text(request, key)?)?;
     }
     Ok(())
 }

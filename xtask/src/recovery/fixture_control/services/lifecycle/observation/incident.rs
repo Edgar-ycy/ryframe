@@ -37,11 +37,21 @@ pub(in super::super) fn rustfs_reboot_incident(
     services: &Value,
     boot: u64,
 ) -> Result<Value> {
+    observe_reboot(runtime, backend, services, boot, closed)
+}
+
+fn observe_reboot(
+    runtime: &mut dyn Runtime,
+    backend: &Path,
+    services: &Value,
+    boot: u64,
+    mut check_ports: impl FnMut(&Value) -> Result<()>,
+) -> Result<Value> {
     capture(backend, services, boot, |identities| {
         let request = &services["requests"]["rustfs"];
         for _ in 0..2 {
             absent(runtime, identities, boot)?;
-            closed(request)?;
+            check_ports(request)?;
         }
         Ok(())
     })
@@ -420,46 +430,98 @@ mod tests {
     }
 
     #[test]
-    fn live_recovery_rechecks_known_members_and_an_occupied_port_only_in_live_path() {
+    fn live_recovery_rechecks_known_members_and_ports_without_releasing_listeners() {
         let mut fixture = Fixture::new();
-        // 释放监听后还要复查端口，避开并行测试通过端口 0 分配的默认临时范围。
-        let start = 20_000 + (std::process::id() % 9_000) as u16;
-        let addresses: Vec<_> = (start..start + 64)
-            .map(|port| std::net::SocketAddr::from(([127, 0, 0, 1], port)))
-            .collect();
-        let api = TcpListener::bind(addresses.as_slice()).unwrap();
-        let console = TcpListener::bind(addresses.as_slice()).unwrap();
+        let api = TcpListener::bind("127.0.0.1:0").unwrap();
+        let console = TcpListener::bind("127.0.0.1:0").unwrap();
+        let api_address = api.local_addr().unwrap();
+        let console_address = console.local_addr().unwrap();
         let request = &mut fixture.services["requests"]["rustfs"];
-        request["api_url"] = json!(format!("http://{}", api.local_addr().unwrap()));
-        request["console_url"] = json!(format!("http://{}", console.local_addr().unwrap()));
-        let observe = |process: &mut ProcessObservation| {
-            rustfs_reboot_incident(process, &fixture.backend, &fixture.services, BOOT)
-        };
+        request["api_url"] = json!(format!("http://{api_address}"));
+        request["console_url"] = json!(format!("http://{console_address}"));
+        let request = &fixture.services["requests"]["rustfs"];
+
         assert!(fixture.history().is_ok());
         let mut process = ProcessObservation::default();
+        let error = rustfs_reboot_incident(&mut process, &fixture.backend, &fixture.services, BOOT)
+            .unwrap_err();
         assert!(
-            observe(&mut process)
-                .unwrap_err()
+            error
                 .to_string()
-                .contains("端口")
+                .contains(&format!("端口 {}", api_address.port()))
         );
-        drop(api);
+
+        let api_url = format!("http://{api_address}");
+        let mut checked = Vec::new();
+        let error = observe_reboot(
+            &mut process,
+            &fixture.backend,
+            &fixture.services,
+            BOOT,
+            |request| {
+                closed_with(request, |address| {
+                    checked.push(address.to_owned());
+                    if address == api_url {
+                        return Ok(());
+                    }
+                    common::require_closed_port(address)
+                })
+            },
+        )
+        .unwrap_err();
+        assert_eq!(checked, [api_url, format!("http://{console_address}")]);
         assert!(
-            observe(&mut process)
-                .unwrap_err()
+            error
                 .to_string()
-                .contains(&format!("端口 {}", console.local_addr().unwrap().port()))
+                .contains(&format!("端口 {}", console_address.port()))
         );
-        drop(console);
+
         process.seen.clear();
-        assert_eq!(observe(&mut process).unwrap(), fixture.history().unwrap());
+        let mut checks = 0;
+        let evidence = observe_reboot(
+            &mut process,
+            &fixture.backend,
+            &fixture.services,
+            BOOT,
+            |observed| {
+                assert_eq!(observed, request);
+                checks += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(evidence, fixture.history().unwrap());
+        assert_eq!(checks, 2);
         assert_eq!(process.seen, [1001, 1002, 1003, 1004].repeat(2));
+
+        checks = 0;
+        let error = observe_reboot(
+            &mut process,
+            &fixture.backend,
+            &fixture.services,
+            BOOT,
+            |observed| {
+                assert_eq!(observed, request);
+                checks += 1;
+                if checks == 2 {
+                    return Err("第二轮端口检查失败".into());
+                }
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "第二轮端口检查失败");
+
         process.live = true;
-        assert!(
-            observe(&mut process)
-                .unwrap_err()
-                .to_string()
-                .contains("原身份仍可见")
-        );
+        let error = observe_reboot(
+            &mut process,
+            &fixture.backend,
+            &fixture.services,
+            BOOT,
+            |_| panic!("历史成员仍在线时不能检查端口"),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("原身份仍可见"));
+        drop((api, console));
     }
 }
