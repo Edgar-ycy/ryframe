@@ -58,6 +58,7 @@ pub(crate) const FIXTURE_CONTROL_USAGE: &str = concat!(
     "  successor arm-request --successor <文件> --source-export-result <文件> --workspace <独立 B1 工作区> --id <ID> --side candidate --independent-b1 --copy-directory <新目录> [--output <新文件> --write]\n",
     "  successor arm-request --candidate-recovery --successor <文件> --source-export-result <文件> --workspace <候选工作区> --id <ID> --side candidate --copy-directory <新目录> [--output <新文件> --write]\n",
     "  successor arm-input --request <独立 B1 ARM 请求> --run-dir <新独立本地目录> --write\n",
+    "  successor close-expired --runtime-registration <原候选登记> --output <新文件> --write\n",
     "  services <rustfs|redis|buckets|close> --review <文件> --environment <文件> --write\n",
     "  services status --review <文件> --environment <文件>\n",
     "  services <reconcile|recover|restart> --review <文件> --environment <文件> --owner-binding <文件> --write\n",

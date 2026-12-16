@@ -1,5 +1,9 @@
 //! 在原运行登记锁内确认恢复目标仍保持三端零进程状态。
-use std::{error::Error, fmt, path::Path};
+use std::{
+    error::Error,
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use serde_json::{Value, json};
 
@@ -8,7 +12,15 @@ use super::{
     dataset_authority::{inputs::Inputs, reads::Window, registration::read_binding},
     registration,
 };
-use crate::recovery::clone::native::export::frozen::HeldPayloads;
+use crate::recovery::{
+    clone::native::{
+        cache::handoff::locks::{Storage, registered_target},
+        export::frozen::HeldPayloads,
+        lifecycle::state,
+    },
+    inputs::{backup::direct, bindings::with_completed_target, independent_b1::Verified},
+    source::evidence::reference_workflow::CompletedIndependentRestore,
+};
 use crate::{
     Result,
     local_test_path::{LocalTestPathKind, validate_local_test_path},
@@ -143,6 +155,179 @@ fn checked_interval<T>(
         (Err(error), Err(after)) => {
             Err(format!("{error}；恢复工作目录或导出终检也失败：{after}").into())
         }
+    }
+}
+
+/// 只观察旧正式候选。回调不可嵌套读取窗口，也不在原恢复目录内发布新文件。
+pub(in crate::recovery) fn with_completed_candidate<T>(
+    backend: &Path,
+    registration_path: &Path,
+    visit: impl FnOnce(
+        &Verified<'_>,
+        &CompletedIndependentRestore<'_>,
+        &dyn Fn() -> Result<()>,
+    ) -> Result<T>,
+) -> Result<T> {
+    let backend = registration::backend_root(backend)?;
+    let mut inputs = Inputs::new(&backend);
+    let path = registration::protocol_path(registration_path)?;
+    validate_local_test_path(&path, &backend, LocalTestPathKind::ExistingFile)?;
+    let registration = inputs.read(&path)?;
+    let bound = Bound::read(
+        &backend,
+        &path,
+        &registration.value["target_plan"],
+        &mut inputs,
+    )?;
+    let backup = inputs.bound(&bound.target.value["backup_receipt"])?;
+    let observe = CompletedCandidate {
+        backend: &backend,
+        inputs: &inputs,
+        bound: &bound,
+        backup: &backup,
+    };
+    // 先证明旧复制完整封口且原工作锁已释放，再使用该次 ARM 给出的唯一存储。
+    let original = observe.read(None, |verified, completed, _| {
+        CandidateOrigin::from_verified(&backend, verified, completed)
+    })?;
+    let operation = format!(
+        "restore:{}:{}",
+        bound.registration.sha256(),
+        bound.target.sha256()
+    );
+    Owner::with(&control_root(&backend)?, &operation, |owner| {
+        owner.check()?;
+        inputs.finish(Ok(()))?;
+        let storage = Storage::acquire_independent_target(
+            &backend,
+            &original.work,
+            &original.registration,
+            &original.generation,
+        )?;
+        let locks = Some((owner, &storage, &original));
+        let result = observe.read(locks, visit);
+        // 即使观察失败，仍在同一对锁下重开完整窗口，复核原件与动态现场。
+        let after = observe.read(locks, |_, _, _| Ok(()));
+        storage.finish(finish_candidate(result, after))
+    })
+}
+
+fn finish_candidate<T>(result: Result<T>, after: Result<()>) -> Result<T> {
+    match (result, after) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(after)) => Err(format!("{error}；已完成候选终检也失败：{after}").into()),
+    }
+}
+
+#[derive(PartialEq)]
+struct CandidateOrigin {
+    work: PathBuf,
+    registration: Value,
+    generation: Value,
+    observation: Value,
+}
+
+impl CandidateOrigin {
+    fn from_verified(
+        backend: &Path,
+        evidence: &Verified<'_>,
+        completed: &CompletedIndependentRestore<'_>,
+    ) -> Result<Self> {
+        let arm = &evidence.arm;
+        let target = arm.observed_target();
+        let export = arm.source_export();
+        // ARM 读取已按类型重验 CandidateRecovery 与关系，测量请求不能携带该绑定。
+        if !direct::is_direct(export)
+            || target.side != "candidate"
+            || !arm.target_request.document.value["candidate_relationship"].is_object()
+        {
+            return Err("超时观察只接受已绑定正式关系的直建候选".into());
+        }
+        let run = registered_target(backend, &target.registration, &target.generation)?;
+        let root = run.join("candidate-source-export");
+        let result = document::binding_shape(&export["result"], "候选原导出结果")?;
+        if result.path != state::result_path(&root, 1)
+            && result.path != state::result_path(&root.join("resumed"), 1)
+        {
+            return Err("正式候选原导出与旧目标未共用同一存储账本".into());
+        }
+        Ok(Self {
+            work: super::dataset_authority::path(&evidence.reference_plan()["work_dir"])?,
+            registration: target.registration.clone(),
+            generation: target.generation.clone(),
+            observation: completed.completion_observation()?,
+        })
+    }
+}
+
+struct CompletedCandidate<'a> {
+    backend: &'a Path,
+    inputs: &'a Inputs,
+    bound: &'a Bound,
+    backup: &'a Document,
+}
+
+impl CompletedCandidate<'_> {
+    fn read<T>(
+        &self,
+        locks: Option<(&Owner, &Storage, &CandidateOrigin)>,
+        visit: impl FnOnce(
+            &Verified<'_>,
+            &CompletedIndependentRestore<'_>,
+            &dyn Fn() -> Result<()>,
+        ) -> Result<T>,
+    ) -> Result<T> {
+        let check = || {
+            if let Some((owner, storage, _)) = locks {
+                owner.check()?;
+                storage.check()?;
+            }
+            self.inputs.finish(Ok(()))
+        };
+        check()?;
+        let window = Window::direct()?;
+        let bound = self.bound;
+        let result = with_completed_target(
+            self.backend,
+            &bound.reference,
+            &bound.target,
+            self.backup,
+            |evidence, completed| {
+                if document::binding(completed.registration()) != bound.binding["registration"] {
+                    return Err("候选完成收据与指定原运行登记不同".into());
+                }
+                if let Some((_, _, original)) = locks
+                    && CandidateOrigin::from_verified(self.backend, evidence, completed)?
+                        != *original
+                {
+                    return Err("候选原完成收据或共享存储在取锁期间变化".into());
+                }
+                let checkpoint = || {
+                    check()?;
+                    if let Some((_, _, original)) = locks {
+                        completed.check_work(&original.work, evidence.reference_plan())?;
+                    }
+                    registration::verify_independent_projection(
+                        self.backend,
+                        &bound.reference,
+                        &bound.target,
+                        &bound.registration,
+                        evidence.reference_plan(),
+                        &evidence.arm.target_request,
+                    )?;
+                    check()
+                };
+                checkpoint()?;
+                visit(evidence, completed, &checkpoint)
+            },
+        );
+        let result = match locks {
+            Some((owner, _, _)) => window.finish_runtime_owner(owner, result),
+            None => window.finish(result),
+        };
+        drop(window);
+        finish_candidate(result, check())
     }
 }
 

@@ -11,6 +11,12 @@ use crate::{
 };
 
 use super::output_value;
+#[path = "successor/expired.rs"]
+pub(super) mod expired;
+#[path = "successor/expired_product.rs"]
+mod expired_product;
+#[path = "successor/expired_registry.rs"]
+mod expired_registry;
 #[path = "successor/measurement.rs"]
 pub(crate) mod measurement;
 
