@@ -131,6 +131,7 @@ mod tests {
         let hash = digest::file(&schema).unwrap();
         let mut proofs = json!({(binding(&schema)):{"bytes":hash.bytes,"sha256":hash.sha256}});
         let bind = |proofs: &Value| GlobalProofs::bind(&root, global.clone(), &all, proofs, vec![]);
+        assert!(bind(&json!({})).is_err());
         assert!(bind(&proofs).is_err());
         proofs[binding(&object)] = json!({"bytes":0,"sha256":"0".repeat(64)});
         let mut wrong = proofs.clone();
