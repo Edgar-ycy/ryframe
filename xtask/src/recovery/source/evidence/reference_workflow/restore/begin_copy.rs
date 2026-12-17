@@ -7,7 +7,9 @@ use std::{
 use serde_json::{Value, json};
 
 use super::super::{artifact_shape, exact, files, local::Lock, native, path, text};
-use super::inputs::TargetSnapshot;
+use super::begin::BeginInputs;
+#[cfg(windows)]
+use crate::recovery::inputs::inventory::HeldArtifacts;
 use crate::{
     Result,
     cli::RestoreBeginCopy,
@@ -31,32 +33,44 @@ pub(super) struct CopyWindow {
     pub(super) copy: VerifiedCopy,
     publisher: Document,
     lock: Option<Lock>,
+    #[cfg(windows)]
+    held: Option<HeldArtifacts>,
 }
 
 impl CopyWindow {
     pub(super) fn open(
         backend: &Path,
-        snapshot: &TargetSnapshot,
-        target_work: &Path,
+        inputs: &BeginInputs<'_>,
+        existing_work: Option<&Path>,
         options: &RestoreBeginCopy,
     ) -> Result<Self> {
         let publisher = document::read(&options.publisher_plan, backend, "原正式备份发布者")?;
         validate_plan(&publisher.value, backend)?;
         let work = files::work(&json!({"plan":publisher.value}), false)?;
         let work = path(&work)?;
-        let lock = if work.canonicalize()? == target_work.canonicalize()? {
-            None
-        } else {
-            Some(Lock::claim(work)?)
+        let lock = match existing_work {
+            Some(existing) if work.canonicalize()? == existing.canonicalize()? => None,
+            _ => Some(Lock::claim(work)?),
         };
+        if existing_work.is_none()
+            && publisher.value != inputs.backup_receipt.value["result"]["reference_plan"]
+        {
+            return Err("独立失败副本发布计划与已验备份收据不同".into());
+        }
         let copy = verify_copy(
             backend,
             &publisher,
-            &snapshot.root,
-            &snapshot.manifest,
+            inputs.root,
+            inputs.manifest,
             &options.id,
         )?;
         let window = Self {
+            #[cfg(windows)]
+            held: if existing_work.is_none() {
+                Some(HeldArtifacts::open(&copy.root, &copy.manifest.value)?)
+            } else {
+                None
+            },
             copy,
             publisher,
             lock,
@@ -71,8 +85,59 @@ impl CopyWindow {
         }
         self.publisher.assert_unchanged()?;
         self.copy.receipt.assert_unchanged()?;
-        self.copy.manifest.assert_unchanged()
+        self.copy.manifest.assert_unchanged()?;
+        #[cfg(windows)]
+        if let Some(held) = &self.held {
+            held.verify(&self.copy.root, &self.copy.manifest.value)?;
+        }
+        Ok(())
     }
+
+    pub(super) fn independent_checkpoint(&self) -> Result<()> {
+        self.check()?;
+        #[cfg(not(windows))]
+        verify_artifacts(&self.copy.root, &self.copy.manifest.value)?;
+        Ok(())
+    }
+
+    pub(super) fn independent_end(&self) -> Result<()> {
+        #[cfg(windows)]
+        {
+            let held = self.held.as_ref().ok_or("缺少独立失败副本原件保护")?;
+            super::combine(self.check(), held.check_end())
+        }
+        #[cfg(not(windows))]
+        self.independent_checkpoint()
+    }
+}
+
+// 独立目标的参考目录只能首次创建。用每份副本专属的同级目录，绝不占用正例。
+pub(super) fn independent_work(
+    work: &Path,
+    backup_root: &Path,
+    copy: Option<&RestoreBeginCopy>,
+    retry: bool,
+) -> Result<()> {
+    const PREFIX: &str = "negative-copy-";
+    let name = work
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or("参考目录缺少名称")?;
+    let Some(copy) = copy else {
+        if name.to_ascii_lowercase().starts_with(PREFIX) {
+            return Err("负例保留目录不能用于正式恢复或前像接续".into());
+        }
+        return Ok(());
+    };
+    identifier(&copy.id)?;
+    let parent = backup_root
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("正式备份缺少发布者父目录")?;
+    if retry || work != parent.join(format!("{PREFIX}{}", copy.id)) {
+        return Err("独立失败副本仅允许使用发布者工作目录同级的 negative-copy-<copy-id> 新目录，禁止前像接续".into());
+    }
+    Ok(())
 }
 
 pub(super) fn directory(
@@ -217,6 +282,106 @@ fn verify_manifest(original: &Value, copied: &Value, copy_id: &str) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn independent_negative_work_never_claims_the_normal_or_other_copy_directory() -> Result<()> {
+        let base = Path::new("drill");
+        let backup = base.join("publisher/backup");
+        let normal = base.join("restore");
+        let reserved = base.join("negative-copy-missing");
+        let mut copy = RestoreBeginCopy {
+            publisher_plan: base.join("pub.json"),
+            id: "missing".into(),
+        };
+        for retry in [false, true] {
+            independent_work(&normal, &backup, None, retry)?;
+            assert!(independent_work(&normal, &backup, Some(&copy), retry).is_err());
+            assert!(independent_work(&reserved, &backup, None, retry).is_err());
+        }
+        independent_work(&reserved, &backup, Some(&copy), false)?;
+        assert!(independent_work(&reserved, &backup, Some(&copy), true).is_err());
+        for other in [
+            base.join("negative-copy-corrupt"),
+            backup.join("negative-copy-missing"),
+            base.join("other/negative-copy-missing"),
+        ] {
+            assert!(independent_work(&other, &backup, Some(&copy), false).is_err());
+        }
+        copy.id = "../escape".into();
+        assert!(independent_work(&reserved, &backup, Some(&copy), false).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn independent_copy_rechecks_receipts_lock_and_payload_until_finish() -> Result<()> {
+        use crate::recovery::inputs::domain::{BUCKETS, file_sha256};
+        let temp = tempfile::tempdir()?;
+        let backend = crate::recovery::fixture_control::portable_path(&temp.path().canonicalize()?);
+        let work = backend.join(".local-tests/publisher");
+        let root = work.join("copy");
+        fs::create_dir_all(&root)?;
+        let write = |path: PathBuf, value: Value| -> Result<Document> {
+            fs::write(&path, serde_json::to_vec(&value)?)?;
+            document::read(&path, &backend, "副本测试原件")
+        };
+        let mut artifacts = Vec::new();
+        for bucket in BUCKETS {
+            let file = root.join(bucket);
+            fs::write(&file, b"test")?;
+            artifacts.push(
+                json!({"relative_path":bucket, "resource":format!("objects:{bucket}"),
+                "bytes":4, "sha256":file_sha256(&file)?}),
+            );
+        }
+        let manifest = write(
+            root.join("manifest.json"),
+            json!({"databases":[],"artifacts":artifacts}),
+        )?;
+        let window = CopyWindow {
+            lock: Some(Lock::claim(&work)?),
+            publisher: write(work.join("publisher.json"), json!({"id":"publisher"}))?,
+            #[cfg(windows)]
+            held: Some(HeldArtifacts::open(&root, &manifest.value)?),
+            copy: VerifiedCopy {
+                root: root.clone(),
+                manifest,
+                receipt: write(work.join("copy.json"), json!({"id":"copy"}))?,
+            },
+        };
+        assert!(Lock::claim(&work).is_err());
+        window.independent_checkpoint()?;
+        window.independent_end()?;
+        let payload = root.join(BUCKETS[0]);
+        #[cfg(windows)]
+        assert!(fs::write(&payload, b"drft").is_err());
+        #[cfg(not(windows))]
+        {
+            fs::write(&payload, b"drft")?;
+            assert!(window.independent_checkpoint().is_err());
+            assert!(window.independent_end().is_err());
+            fs::write(&payload, b"test")?;
+        }
+        for document in [
+            &window.publisher,
+            &window.copy.receipt,
+            &window.copy.manifest,
+        ] {
+            fs::write(&document.path, b"{}")?;
+            assert!(window.independent_checkpoint().is_err());
+            assert!(window.independent_end().is_err());
+            fs::write(&document.path, &document.raw)?;
+        }
+        window.independent_end()?;
+        let lock = work.join(".reference-lock");
+        fs::rename(&lock, work.join("previous-lock"))?;
+        fs::create_dir(&lock)?;
+        assert!(window.independent_checkpoint().is_err());
+        assert!(window.independent_end().is_err());
+        drop(window);
+        assert!(lock.is_dir());
+        fs::write(payload, b"done")?;
+        Ok(())
+    }
 
     #[test]
     fn completed_copy_requires_the_exact_publisher_source_and_fixed_paths() {

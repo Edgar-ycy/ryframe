@@ -117,6 +117,8 @@ cargo xtask data backup status
 
 完整验收保留成功恢复及损坏或缺失备份失败演练的原始日志、校验结果、trace、截图和视频。失败不会被登记覆盖为成功，也不会自动操作原业务资源；`running`、`data_verified`、`succeeded`、`failed` 分别表示已开始、数据通过、全部通过与失败，超时未完成仍会触发告警。 参考演练的计划、数据核验与准备、备份、恢复、副本和故障注入均由 Rust 执行。它在原运行登记和存储锁下读取已登记的隔离目标，在外部复制阶段前后保留四库、五桶和 Redis 的完整资源像及原始证明。外部复制完成后继续执行 `restore-verify-data` 和浏览器业务核验。发生部分写入或结果不明时，保留原收据和资源像供对账。
 
+独立 B1 的每个失败副本都要从同一份 ARM 和完好备份单独签发参考计划、目标计划和运行登记。参考计划使用原备份 ID，工作目录与原发布者的工作目录同级，名称固定为 `negative-copy-<copy-id>`。由控制器首次创建该目录，运行记录写到目录内的新文件。正常恢复使用另一目录。副本登记不能与前像接续合用，也不能用于实际还原。收到 `negative_restore_begin_registered` 并核对运行记录为 `Running` 后才可注入故障。失败后核对来源登记库的该次运行、失败原因、完成时间与对应告警投递。
+
 使用原备份发布者的参考计划运行 `cargo xtask check recovery copy --plan <source-reference-plan> --backup-root <original-backup-root> --copy-id <copy-id> --write`，保留绑定原清单的复制收据。对隔离目标执行开始登记时，在原命令追加 `--copy-source-plan <source-reference-plan> --copy-id <copy-id>`，并让 `--backup-root` 继续指向原备份。控制器核验完好副本，按该 ID 登记备份和运行记录。登记成功后在副本上运行 `cargo xtask check recovery damage --plan <source-reference-plan> --backup-root <copy-root> --artifact <relative-artifact> [--missing] --write`，再运行 `cargo xtask data restore verify-data --id <copy-id> --backup-root <copy-root> --output <new-data-verified.json> --config-dir <source-registry-configuration> --restore-config-dir <target-configuration> --write`，核对预期失败和告警。损坏与缺失演练各使用独立副本 ID 和各自的收据。 恢复运行接线、浏览器业务测试与产品验收见[生成恢复业务证明](architecture.md#生成恢复业务证明)。
 
 ### 参考环境的外部验收驱动

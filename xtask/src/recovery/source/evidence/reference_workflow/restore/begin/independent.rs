@@ -8,8 +8,8 @@ use crate::recovery::clone::native::export::frozen::HeldPayloads;
 use super::super::super::local::OwnedWork;
 use super::super::inputs::{self, BoundBackup, RegisteredSelection};
 use super::{
-    Begin, BeginInputs, Maintenance, Result, Scope, Storage, Timing, combine, common, document,
-    finish, measure, output_file, path, receipt,
+    Begin, BeginInputs, CopyWindow, Maintenance, Result, Scope, Storage, Timing, begin_copy,
+    combine, common, document, finish, measure, output_file, path, receipt,
 };
 use crate::{
     cli::RestoreBeginOptions,
@@ -41,13 +41,15 @@ pub(super) fn run(
     request: &Value,
     selection: RegisteredSelection,
 ) -> Result<Value> {
-    if options.copy.is_some() {
-        return Err("独立 B1 当前只允许同一正式备份，不能登记失败副本".into());
-    }
+    let plan = super::independent_plan(&selection.selected.reference, &selection.selected.target)?;
+    begin_copy::independent_work(
+        path(&plan["work_dir"])?,
+        &options.backup_root,
+        options.copy.as_ref(),
+        options.preimage_retry.is_some(),
+    )?;
     let mut retry = None;
     let snapshot = if let Some(ticket) = &options.preimage_retry {
-        let plan =
-            super::independent_plan(&selection.selected.reference, &selection.selected.target)?;
         let original = receipt::directory_for(plan, &selection.selected.target.value)?;
         let prior = super::retry::Admission::before(backend, ticket, &original)?;
         let claim = OwnedWork::reenter(backend, plan, &prior.work)?;
@@ -75,10 +77,20 @@ pub(super) fn run(
     let inputs = snapshot.inputs();
     let work = path(&inputs.plan["work_dir"])?;
     let maintenance = Maintenance::open(&options.maintenance_root, &options.maintenance_build)?;
-    let directory = receipt::directory(&inputs)?;
+    let normal = receipt::directory(&inputs)?;
+    let directory = match &options.copy {
+        Some(copy) => begin_copy::directory(normal, copy, &inputs.product_plan.value)?,
+        None => normal,
+    };
     let output = output_file(backend, work, &inputs, &directory, &options.output)?;
     verify_output_name(work, &directory, &output)?;
     snapshot.check()?;
+    // 副本必须在独立参考目录被认领前通过原发布者锁及完整内容验证。
+    let copy_window = options
+        .copy
+        .as_ref()
+        .map(|copy| CopyWindow::open(backend, &inputs, None, copy))
+        .transpose()?;
     let (claim, retry, directory) = match retry {
         Some((prior, claim)) => {
             let child = prior.child();
@@ -109,7 +121,7 @@ pub(super) fn run(
         inputs: &inputs,
         maintenance: &maintenance,
         directory_created: &directory_created,
-        copy: None,
+        copy: copy_window.as_ref().map(|window| &window.copy),
         work_binding: Some(&work_binding),
         retry: retry.as_ref(),
     };
@@ -123,6 +135,9 @@ pub(super) fn run(
             |stopped| {
                 run_with_storage(&active, &snapshot, &|checks| {
                     owner(work, inputs.plan)?;
+                    if let Some(window) = &copy_window {
+                        window.independent_checkpoint()?;
+                    }
                     let runtime = stopped(checks)?;
                     snapshot.check_runtime(&runtime)?;
                     Ok(runtime)
@@ -130,7 +145,12 @@ pub(super) fn run(
             },
         )
     })();
-    finish_claimed(&active, result, &|| owner(work, inputs.plan))
+    let checked = copy_window
+        .as_ref()
+        .map_or(Ok(()), CopyWindow::independent_end);
+    finish_claimed(&active, combine(result, checked), &|| {
+        owner(work, inputs.plan)
+    })
 }
 
 fn claim_begin_work(backend: &Path, reference: &Value, evidence: &Path) -> Result<OwnedWork> {

@@ -115,7 +115,7 @@ pub(in super::super) fn run(backend: &Path, options: &RestoreBeginOptions) -> Re
     let copy_window = options
         .copy
         .as_ref()
-        .map(|copy| CopyWindow::open(backend, &snapshot, work, copy))
+        .map(|copy| CopyWindow::open(backend, &inputs, Some(work), copy))
         .transpose()?;
     let copy = copy_window.as_ref().map(|window| &window.copy);
     if copy.is_some_and(|copy| output.starts_with(&copy.root)) {
