@@ -140,8 +140,13 @@ pub(in crate::recovery) async fn verify_at_with_sessions(
             password,
             options.request_interval_ms,
         )?;
-        client.login().await?;
+        // 每个租户使用全新客户端。只有确认收到登录令牌后，才为本次会话执行一次注销。
+        let login = match client.login().await {
+            Err(error) if !client.has_login_token() => return Err(error),
+            result => result,
+        };
         let verified: Result<_> = async {
+            login?;
             let subject = options
                 .collect_subjects
                 .then(|| access_subject(client.token()?, identity, trusted_warm))
@@ -158,7 +163,12 @@ pub(in crate::recovery) async fn verify_at_with_sessions(
             .await;
         let (counts, subject) = match (verified, logout) {
             (Ok(counts), Ok(_)) => counts,
-            (Err(_), Err(_)) => return Err("已有数据验证及注销均失败；不发布验证成功".into()),
+            (Err(error), Err(cleanup)) => {
+                return Err(format!(
+                    "已有数据验证失败（{error}），注销失败（{cleanup}），保留现场，禁止重放"
+                )
+                .into());
+            }
             (Err(error), _) | (_, Err(error)) => return Err(error),
         };
         if let Some((actor, session)) = subject {

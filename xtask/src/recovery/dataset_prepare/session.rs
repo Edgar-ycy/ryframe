@@ -125,6 +125,9 @@ impl Client {
             .await
             .map_err(Into::into)
     }
+    pub(super) fn has_login_token(&self) -> bool {
+        self.session.token().is_some()
+    }
     pub fn token(&self) -> Result<&str> {
         self.session
             .token()

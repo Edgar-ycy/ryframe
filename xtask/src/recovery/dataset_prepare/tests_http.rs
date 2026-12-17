@@ -132,6 +132,59 @@ fn catalog() -> std::collections::BTreeMap<String, Value> {
 }
 
 #[test]
+fn existing_verification_closes_only_confirmed_logins_when_context_fails() {
+    for (login_status, logout_status, source) in
+        [(401, 200, false), (200, 200, true), (200, 0, false)]
+    {
+        let server = Server::new(move |headers, _| {
+            let (status, data) = if headers.starts_with("POST /login ") {
+                (login_status, json!({"access_token":"fixture-token"}))
+            } else if headers.starts_with("GET /context ") {
+                let mut context = full_context(headers);
+                context["password_change_required"] = json!(true);
+                (200, context)
+            } else if headers.starts_with("POST /logout ") {
+                (logout_status, json!({}))
+            } else {
+                (200, json!({}))
+            };
+            (
+                status,
+                serde_json::to_vec(&json!({"code":status,"data":data})).unwrap(),
+            )
+        });
+        let result = runtime().block_on(existing::verify_at(
+            &json!({"api_url":server.url, "frontend_url":server.url}),
+            &vec![json!({"tenant_id":"system","username":"admin"}); 11],
+            &catalog(),
+            "fixture-password",
+            existing::Options {
+                network: if source { 18 } else { 19 },
+                request_interval_ms: 0,
+                collect_subjects: source,
+            },
+            || Ok(()),
+        ));
+        let error = result.err().expect("身份失败不能签收").to_string();
+        assert!(!error.contains("fixture-token"));
+        let calls = server.requests.lock().unwrap();
+        let paths: Vec<_> = calls
+            .iter()
+            .map(|(headers, _)| headers.split_whitespace().nth(1).unwrap())
+            .collect();
+        if login_status == 401 {
+            assert_eq!(paths, ["/csrf", "/login"]);
+        } else {
+            assert_eq!(paths, ["/csrf", "/login", "/context", "/csrf", "/logout"]);
+            assert!(error.contains("首次改密状态"));
+            assert_eq!(error.contains("注销失败"), logout_status == 0);
+            let logout = calls.last().unwrap().0.to_ascii_lowercase();
+            assert_eq!(logout.contains("authorization: bearer "), !source);
+        }
+    }
+}
+
+#[test]
 fn existing_verification_reads_all_tenants_collects_subjects_and_clears_bearer_for_logout() {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     use sha2::{Digest, Sha256};
