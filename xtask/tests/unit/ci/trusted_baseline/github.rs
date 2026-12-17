@@ -234,6 +234,15 @@ fn jobs(run: &Value) -> Value {
     json!({"total_count":values.len(),"jobs":values})
 }
 
+const PRODUCT: &str = "crates/ryframe-api/src/lib.rs";
+
+#[derive(Clone, Copy)]
+enum CancelledChange {
+    Rename,
+    Test,
+    Product,
+}
+
 struct Checkout {
     temp: TempDir,
     context: Context,
@@ -242,9 +251,9 @@ struct Checkout {
 
 impl Checkout {
     fn new() -> Result<Self> {
-        Self::fixture(Workflow::Ordinary, true)
+        Self::fixture(Workflow::Ordinary, CancelledChange::Rename)
     }
-    fn fixture(kind: Workflow, rename: bool) -> Result<Self> {
+    fn fixture(kind: Workflow, change: CancelledChange) -> Result<Self> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         git(root, &["init", "-q", "--object-format=sha1"])?;
@@ -273,6 +282,7 @@ impl Checkout {
                 "xtask/src/ci/required.rs",
                 "README.md",
                 "src/old.rs",
+                PRODUCT,
                 "xtask/tests/internal/doctor.rs",
             ])
         {
@@ -282,13 +292,15 @@ impl Checkout {
         }
         let a = commit("A")?;
         let leaf = root.join("xtask/tests/internal/doctor.rs");
-        if rename {
-            fs::rename(root.join("src/old.rs"), root.join("src/new.rs"))?;
-        } else {
-            fs::write(&leaf, "B")?;
+        match change {
+            CancelledChange::Rename => {
+                fs::rename(root.join("src/old.rs"), root.join("src/new.rs"))?
+            }
+            CancelledChange::Test => fs::write(&leaf, "B")?,
+            CancelledChange::Product => fs::write(root.join(PRODUCT), "pub fn changed() {}\n")?,
         }
         let b = commit("B")?;
-        if kind == Workflow::Extended {
+        if kind == Workflow::Extended && !matches!(change, CancelledChange::Product) {
             fs::write(&leaf, "C")?;
         } else {
             fs::write(root.join("README.md"), "New prose\n")?;
@@ -446,16 +458,39 @@ fn github_baseline_authorization_is_single_line_bounded_and_not_echoed() -> Resu
 }
 
 #[tokio::test]
+async fn extended_docs_push_includes_cancelled_product_changes() -> Result<()> {
+    let case = Checkout::fixture(Workflow::Extended, CancelledChange::Product)?;
+    let root = case.temp.path();
+    let before = case.context.event["before"].as_str().unwrap();
+    let head = &case.context.head;
+    assert_eq!(
+        git(root, &["diff", "--name-only", before, head])?.trim(),
+        "README.md"
+    );
+    let api = Offline(|query| Ok(case.response(query)));
+    let proofs = capture(root, &case.context, &api, &[]).await?;
+    let scope = extended_history::ExtendedScope::evaluate(root, before, head, &proofs)?;
+    assert_ne!(scope.digest, "full");
+    for proof in proofs {
+        assert_eq!(proof.run_id, 1);
+        assert_eq!(proof.paths(), BTreeSet::from([PRODUCT, "README.md"]));
+        assert!(matches!(proof.impact, Impact::MustRun(_)));
+    }
+    assert_eq!(crate::ci::extended::selection(scope.isolated), (true, true));
+    Ok(())
+}
+
+#[tokio::test]
 async fn extended_baseline_tracks_both_matrices_and_cancelled_changes() -> Result<()> {
-    for renamed in [true, false] {
-        let case = Checkout::fixture(Workflow::Extended, renamed)?;
+    for change in [CancelledChange::Rename, CancelledChange::Test] {
+        let case = Checkout::fixture(Workflow::Extended, change)?;
         let api = Offline(|query| Ok(case.response(query)));
         let root = case.temp.path();
         let proofs = capture(root, &case.context, &api, &[]).await?;
         let before = case.context.event["before"].as_str().unwrap();
         let scope =
             extended_history::ExtendedScope::evaluate(root, before, &case.context.head, &proofs)?;
-        assert_eq!(scope.isolated, !renamed);
+        assert_eq!(scope.isolated, matches!(change, CancelledChange::Test));
         assert_ne!(scope.digest, "full");
         assert!(
             proofs
@@ -477,7 +512,7 @@ async fn extended_baseline_tracks_both_matrices_and_cancelled_changes() -> Resul
 
 #[tokio::test]
 async fn extended_baseline_rejects_cross_workflow_attempt_and_missing_steps() -> Result<()> {
-    let case = Checkout::fixture(Workflow::Extended, false)?;
+    let case = Checkout::fixture(Workflow::Extended, CancelledChange::Test)?;
     let tasks = Query::Jobs { run: 1, attempt: 1 };
     for (query, pointer, value) in [
         (
@@ -514,7 +549,7 @@ async fn extended_baseline_rejects_cross_workflow_attempt_and_missing_steps() ->
 
 #[tokio::test]
 async fn extended_baseline_cgroup_uses_older_success_when_latest_skipped() -> Result<()> {
-    let mut case = Checkout::fixture(Workflow::Extended, false)?;
+    let mut case = Checkout::fixture(Workflow::Extended, CancelledChange::Test)?;
     case.runs[1]["conclusion"] = json!("success");
     let api = Offline(|query| {
         let mut response = case.response(query);

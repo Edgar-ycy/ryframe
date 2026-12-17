@@ -21,6 +21,18 @@ fn extended_scope_preserves_matrix_and_recomputes_every_required_job() {
         }
     }
     let flow = workflow("extended-ci.yml");
+    // 当前推送可能只改文档，上一轮取消后仍须启动 Plan 和 Required 核对累计范围。
+    let push = flow.get("on").unwrap().get("push").unwrap();
+    for (field, expected) in [("branches", "main"), ("tags", "v*.*.*")] {
+        let values = push.get(field).unwrap().as_sequence().unwrap();
+        assert!(values.iter().map(|v| v.as_str().unwrap()).eq([expected]));
+    }
+    for filter in ["paths", "paths-ignore"] {
+        assert!(
+            push.get(filter).is_none(),
+            "Extended push 不应设置 {filter}"
+        );
+    }
     assert!(job(&flow, "full-stack-e2e").get("if").is_none());
     assert_eq!(
         text(job(&flow, "devex-cgroup"), "if"),

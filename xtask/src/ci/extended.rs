@@ -208,6 +208,18 @@ mod tests {
                     assert!(validate(&changed, HEAD, selected, DIGEST, REPOSITORY).is_err());
                 }
             }
+            if selected.0 {
+                // 累计范围命中产品代码，不能以空输出和同步缩小的计划掩盖漏跑。
+                let mut skipped = needs.clone();
+                skipped.insert("devex-cgroup".into(), job(false));
+                assert!(validate(&skipped, HEAD, selected, DIGEST, REPOSITORY).is_err());
+                skipped
+                    .get_mut("plan")
+                    .unwrap()
+                    .outputs
+                    .insert("extended_cgroup".into(), "false".into());
+                assert!(validate(&skipped, HEAD, selected, DIGEST, REPOSITORY).is_err());
+            }
             let mut conservative = needs.clone();
             conservative
                 .get_mut("plan")
