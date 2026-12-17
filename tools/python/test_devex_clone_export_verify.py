@@ -247,42 +247,77 @@ class ExportVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "对象实际载荷大小"):
             verify.verify_captures(self.fixture.backend, self.binding, *bound)
 
-    def test_full_export_keeps_real_object_relationship_validation_after_counting(self):
+    def test_export_rejects_object_relation_and_sql_drift_at_each_scan_boundary(self):
+        first_sql = self.fixture.output / self.export["databases"][0]["artifact"]["file"]
+        payload = first_sql.read_bytes()
+        payload_digest = file_digest(first_sql)
         capture = verify.verify_captures
         def wrong_relation(*args):
             captures, index, proofs = capture(*args)
             index = copy.deepcopy(index)
             index["uploads", "system/file.txt"]["sha256"] = "f" * 64
             return captures, index, proofs
-        with patch.object(verify, "verify_captures", side_effect=wrong_relation), \
-                patch.object(export, "validate_relations", wraps=export.validate_relations) as relations, \
-                self.assertRaisesRegex(ValueError, "有效文件"):
-            self.load()
-        relations.assert_called_once()
 
-    def test_dedicated_dump_change_after_semantic_scan_is_rejected(self):
-        original = export.rows
+        with self.subTest(drift="object_relation"):
+            with patch.object(verify, "verify_captures", side_effect=wrong_relation), \
+                    patch.object(export, "validate_relations", wraps=export.validate_relations) as relations, \
+                    self.assertRaisesRegex(ValueError, "有效文件"):
+                self.load()
+            relations.assert_called_once()
+
+        dedicated = self.fixture.output / "databases/dedicated-a.sql"
+        original = dedicated.read_bytes()
+        digest = file_digest(dedicated)
+        rows = export.rows
         changed = []
         def change_after(path, catalog):
-            yield from original(path, catalog)
+            yield from rows(path, catalog)
             if path.name == "dedicated-a.sql":
-                path.write_bytes(path.read_bytes() + b"-- modified after scanning\n")
+                self.assertTrue(path.samefile(dedicated))
+                self.assertEqual(path.read_bytes(), original)
+                path.write_bytes(original + b"-- modified after scanning\n")
                 changed.append(path.name)
-        with patch.object(export, "rows", side_effect=change_after), self.assertRaisesRegex(ValueError, "证据已变化"):
-            self.load()
-        self.assertEqual(changed, ["dedicated-a.sql"])
 
-    def test_dedicated_dump_change_between_declaration_and_state_scan_is_rejected(self):
-        original = verify.verify_captures
+        with self.subTest(drift="after_semantic_scan"):
+            try:
+                with patch.object(export, "rows", side_effect=change_after), self.assertRaisesRegex(ValueError, "证据已变化"):
+                    self.load()
+                self.assertEqual(changed, ["dedicated-a.sql"])
+            finally:
+                dedicated.write_bytes(original)
+                self.assertEqual(dedicated.read_bytes(), original)
+                self.assertEqual(file_digest(dedicated), digest)
+
         def change_before(*args):
-            result = original(*args)
-            path = self.fixture.output / "databases/dedicated-a.sql"
-            self.assertTrue(path.is_file())
-            path.write_bytes(b"-- changed before state scan\n")
+            result = capture(*args)
+            self.assertTrue(dedicated.is_file())
+            self.assertEqual(dedicated.read_bytes(), original)
+            dedicated.write_bytes(b"-- changed before state scan\n")
             return result
-        with patch.object(verify, "verify_captures", side_effect=change_before), \
-                self.assertRaisesRegex(ValueError, "证据已变化"):
-            self.load()
+
+        with self.subTest(drift="between_declaration_and_state_scan"):
+            try:
+                with patch.object(verify, "verify_captures", side_effect=change_before), \
+                        self.assertRaisesRegex(ValueError, "证据已变化"):
+                    self.load()
+            finally:
+                dedicated.write_bytes(original)
+                self.assertEqual(dedicated.read_bytes(), original)
+                self.assertEqual(file_digest(dedicated), digest)
+
+        with self.subTest(drift="sql_payload"):
+            path = first_sql
+            try:
+                self.assertEqual(path.read_bytes(), payload)
+                path.write_text(path.read_text(encoding="utf-8") + "-- changed\n", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    self.load()
+            finally:
+                path.write_bytes(payload)
+                self.assertEqual(path.read_bytes(), payload)
+                self.assertEqual(file_digest(path), payload_digest)
+
+        self.assertEqual(self.load()["export"], self.export)
 
     def test_unrelated_new_target_proof_does_not_mutate_bound_source(self):
         loaded = self.load()
@@ -293,12 +328,6 @@ class ExportVerificationTests(unittest.TestCase):
     def test_missing_original_evidence_cannot_be_replaced_with_empty_map(self):
         self.export["evidence"] = {}
         self.save_export()
-        with self.assertRaises(ValueError):
-            self.load()
-
-    def test_changed_sql_payload_is_rejected(self):
-        path = self.fixture.output / self.export["databases"][0]["artifact"]["file"]
-        path.write_text(path.read_text(encoding="utf-8") + "-- changed\n", encoding="utf-8")
         with self.assertRaises(ValueError):
             self.load()
 
