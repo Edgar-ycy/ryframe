@@ -47,6 +47,23 @@ pub(super) fn run(command: &FixtureArtifactCommand, root: &Path) -> Result<()> {
         FixtureArtifactCommand::Snapshot(options) => (options, true),
         FixtureArtifactCommand::VerifyDeleted(options) => (options, false),
     };
+    super::print_json(&inspect_bound(options, root, snapshot)?)
+}
+
+/// 只接受受管窗口固定的恢复参数。不能从浏览器管道访问普通全栈夹具。
+#[cfg(windows)]
+pub(crate) fn inspect_restore(
+    options: &FixtureArtifactOptions,
+    root: &Path,
+    snapshot: bool,
+) -> Result<Value> {
+    if options.restore.is_none() {
+        return Err("受管浏览器缺少恢复运行及目标".into());
+    }
+    inspect_bound(options, root, snapshot)
+}
+
+fn inspect_bound(options: &FixtureArtifactOptions, root: &Path, snapshot: bool) -> Result<Value> {
     validate(options, root, snapshot)?;
     let value = inspect_once(
         |held| authority(root, options, held),
@@ -68,8 +85,8 @@ pub(super) fn run(command: &FixtureArtifactCommand, root: &Path) -> Result<()> {
     if snapshot {
         super::write_new(&options.receipt, &value)?;
     }
-    super::print_json(
-        &json!({"state": if snapshot { "present" } else { value["state"].as_str().ok_or("缺少核验状态")? }, "job_id": options.job_id.to_string()}),
+    Ok(
+        json!({"state": if snapshot { "present" } else { value["state"].as_str().ok_or("缺少核验状态")? }, "job_id": options.job_id.to_string()}),
     )
 }
 

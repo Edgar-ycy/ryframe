@@ -18,6 +18,8 @@ use uuid::Uuid;
 
 #[path = "window/pipe.rs"]
 mod pipe;
+#[path = "window/target.rs"]
+mod target;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +30,8 @@ struct Open {
     binding: String,
     bytes: usize,
     token: String,
+    #[serde(default, deserialize_with = "target::required_if_present")]
+    restore: Option<target::Restore>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -209,22 +213,30 @@ fn serve(mut input: Open) -> Result<Value> {
         let ready = json!({"kind":"source-window-ready","attempt":input.attempt,
             "pid":std::process::id(),"binding":input.binding,"token":input.token});
         let mut check_failed = false;
-        let delivered = pipe::serve(
-            session.attempt,
-            || {
-                emit(&ready)?;
-                Ok(())
-            },
-            stop,
-            |line| {
-                session.reply(line, || {
-                    held.checkpoint().map_err(|_| {
-                        check_failed = true;
-                        "浏览器受保护来源已漂移".into()
-                    })
-                })
-            },
-        );
+        let delivered = target::with_proofs(input.restore.as_ref(), |mut bound| {
+            pipe::serve(
+                session.attempt,
+                || {
+                    emit(&ready)?;
+                    Ok(())
+                },
+                stop,
+                |line| {
+                    let mut check = || {
+                        held.checkpoint().map_err(|_| {
+                            check_failed = true;
+                            Box::<dyn std::error::Error>::from("浏览器受保护来源已漂移")
+                        })
+                    };
+                    if let Some(restore) = &mut bound
+                        && target::is_target(line)?
+                    {
+                        return restore.reply(&mut session, line, &mut check);
+                    }
+                    session.reply(line, check)
+                },
+            )
+        });
         if check_failed {
             return Err("浏览器受保护来源已漂移".into());
         }

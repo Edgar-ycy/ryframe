@@ -16,6 +16,12 @@ use crate::recovery::{
     source::evidence::reference_workflow::CompletedIndependentRestore,
 };
 
+#[cfg(windows)]
+#[path = "independent/browser.rs"]
+mod browser;
+#[cfg(windows)]
+pub(crate) use browser::with_browser_proofs;
+
 pub(super) fn build(
     backend: &Path,
     options: &BindingsInputOptions,
@@ -46,6 +52,23 @@ pub(in crate::recovery) fn with_completed_target<T>(
     backup: &Document,
     visit: impl FnOnce(&Verified<'_>, &CompletedIndependentRestore<'_>) -> Result<T>,
 ) -> Result<T> {
+    let run = |checks: crate::recovery::inputs::RestoreChecks<'_>| {
+        completed_with(backend, reference, target, backup, checks, visit)
+    };
+    #[cfg(windows)]
+    return browser::observe(backend, reference, target, backup, run);
+    #[cfg(not(windows))]
+    run(Default::default())
+}
+
+fn completed_with<T>(
+    backend: &Path,
+    reference: &Document,
+    target: &Document,
+    backup: &Document,
+    checks: crate::recovery::inputs::RestoreChecks<'_>,
+    visit: impl FnOnce(&Verified<'_>, &CompletedIndependentRestore<'_>) -> Result<T>,
+) -> Result<T> {
     let frame = Frame::published(backend, reference, target.clone())?;
     let completed = CompletedIndependentRestore::read(backend, reference, target, backup)?;
     #[cfg(windows)]
@@ -58,8 +81,7 @@ pub(in crate::recovery) fn with_completed_target<T>(
         )?;
     }
     let check_work = |selected: &Path, projected: &Value| completed.check_work(selected, projected);
-    let (evidence, _) =
-        independent::verify_owned(backend, &frame, &check_work, Default::default())?;
+    let (evidence, _) = independent::verify_owned(backend, &frame, &check_work, checks)?;
     let [original_backup, _, _, _, product] = frame.evidence.as_slice() else {
         return Err("独立 B1 数据绑定缺少原目标计划证据".into());
     };
@@ -74,6 +96,8 @@ pub(in crate::recovery) fn with_completed_target<T>(
         &product_hash(&product.value)?,
         &evidence.arm.target_request.document.value,
     )?;
+    #[cfg(windows)]
+    browser::bind(&frame, &evidence, &completed)?;
     let result = visit(&evidence, &completed);
     let after = evidence
         .check()

@@ -12,6 +12,8 @@ use crate::{Result, cli::BindingsInputOptions};
 
 #[path = "bindings/independent.rs"]
 mod independent;
+#[cfg(windows)]
+pub(crate) use independent::with_browser_proofs;
 pub(in crate::recovery) use independent::{verify_advance, with_completed_target};
 
 pub(crate) fn build(backend: &Path, options: &BindingsInputOptions) -> Result<Value> {

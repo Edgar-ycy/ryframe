@@ -23,6 +23,9 @@ use crate::{
 #[path = "fixture_control/artifact.rs"]
 pub(in crate::recovery) mod artifact;
 
+#[cfg(windows)]
+pub(crate) use artifact::inspect_restore;
+
 /// 全栈进程控制复用物理验收的文件配置、产物和源码权威核验。
 pub(crate) fn verify_full_stack_runtime(root: &Path, directory: &Path) -> Result<Value> {
     artifact::runtime::verify(root, directory).map(|binding| binding.receipt)

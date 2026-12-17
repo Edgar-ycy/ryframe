@@ -30,43 +30,62 @@ pub(super) fn serve(
         .enable_time()
         .build()
         .map_err(|_| "浏览器管道运行时创建失败")?;
-    runtime.block_on(async {
-        let mut pipe = ServerOptions::new()
+    let mut pipe = runtime.block_on(async {
+        ServerOptions::new()
             .first_pipe_instance(true)
             .max_instances(1)
             .reject_remote_clients(true)
             .create(name(attempt))
-            .map_err(|_| "浏览器本机管道未取得独占实例")?;
-        ready().map_err(|_| "浏览器管道就绪通知失败")?;
-        let mut reused = false;
-        loop {
+            .map_err(|_| "浏览器本机管道未取得独占实例")
+    })?;
+    ready().map_err(|_| "浏览器管道就绪通知失败")?;
+    let mut reused = false;
+    loop {
+        let mut frame = [0; LIMIT];
+        let len = runtime.block_on(async {
             tokio::select! {
                 biased;
                 signal = &mut stop => return match signal {
-                    Ok(true) => Ok(()),
+                    Ok(true) => Ok::<_,Box<dyn std::error::Error>>(None),
                     Ok(false) => Err("浏览器管道异常停止".into()),
                     Err(_) => Err("浏览器管道控制端失联".into()),
                 },
                 result = pipe.connect() => result.map_err(|_| "浏览器管道连接失败")?,
             }
             // 接受连接后不再对 stop 做竞争选择，避免在请求或响应中途撤销。
-            let mut frame = [0; LIMIT];
             let len = timeout(DEADLINE, request(&mut pipe, &mut frame, reused))
                 .await
                 .map_err(|_| "浏览器管道读取超时")??;
-            let response = respond(&frame[..len]).map_err(|_| "浏览器管道请求处理失败")?;
+            Ok(Some(len))
+        })?;
+        let Some(len) = len else {
+            return Ok(());
+        };
+        // 核验器可自行使用运行时；不得嵌套 Tokio，也不能换线程丢失已持有的原件。
+        let response = respond(&frame[..len]).map_err(|error| {
+            if error.is::<super::BindingStage>() {
+                error
+            } else {
+                Box::<dyn std::error::Error>::from("浏览器管道请求处理失败")
+            }
+        })?;
+        runtime.block_on(async {
             timeout(DEADLINE, reply(&mut pipe, response))
                 .await
-                .map_err(|_| "浏览器管道应答超时")??;
-            pipe.disconnect().map_err(|_| "浏览器管道断开失败")?;
-            reused = true;
-        }
-    })
+                .map_err(|_| "浏览器管道应答超时")?
+        })?;
+        pipe.disconnect().map_err(|_| "浏览器管道断开失败")?;
+        reused = true;
+    }
 }
 
 fn payload(bytes: &[u8]) -> Result<()> {
+    bounded_payload(bytes, LIMIT)
+}
+
+fn bounded_payload(bytes: &[u8], limit: usize) -> Result<()> {
     if bytes.is_empty()
-        || bytes.len() >= LIMIT
+        || bytes.len() >= limit
         || bytes.iter().any(|&byte| matches!(byte, b'\r' | b'\n' | 0))
     {
         return Err(INVALID.into());
@@ -111,7 +130,8 @@ async fn request(
 }
 
 async fn reply(pipe: &mut NamedPipeServer, mut bytes: Vec<u8>) -> Result<()> {
-    payload(&bytes)?;
+    // 限制原始结果的同时允许外层 JSON 对引号、反斜杠转义并带上认证字段。
+    bounded_payload(&bytes, 2 * 1024 * 1024 + LIMIT)?;
     // 对端等待应答期间必须保持连接且不再发送第二帧。
     let mut extra = [0; 1];
     match pipe.try_read(&mut extra) {

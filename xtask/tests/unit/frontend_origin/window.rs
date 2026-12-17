@@ -8,6 +8,7 @@ fn fixture() -> Session {
         binding: "12".repeat(32),
         bytes: 1024,
         token: "34".repeat(32),
+        restore: None,
     };
     Session::new(&request).unwrap()
 }
