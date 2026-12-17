@@ -226,7 +226,9 @@ impl RegisterPass {
 
 fn registration_reads<T>(protected: bool, operation: impl FnOnce() -> Result<T>) -> Result<T> {
     if protected {
-        crate::recovery::fixture_control::successor::arm_input::with_arm_reads(operation)
+        // 仅已发布、直建且三份来源一致的 r4 后继能选中本段。每次 independent::verify
+        // 自行持有并终检导出，关系窗口由本次显式持有者独占。
+        crate::recovery::fixture_control::successor::arm_input::with_registration_history(operation)
     } else {
         operation()
     }

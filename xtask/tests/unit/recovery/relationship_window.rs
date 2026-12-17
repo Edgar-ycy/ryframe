@@ -282,3 +282,40 @@ fn plan_backup_and_candidate_reads_cannot_hide_a_failed_arm_export() -> Result<(
     assert_eq!(error.to_string(), outside);
     within(|| Ok(()))
 }
+
+#[test]
+fn registration_history_accepts_only_fresh_explicit_relations() -> Result<()> {
+    use crate::recovery::fixture_control::successor::arm_input::{
+        with_arm_reads, with_registration_history,
+    };
+    let root = Path::new("registered");
+    let current = publication();
+    let result = &current.identity["result"];
+    // 锁前一次、持锁两次。每次观察都必须重新接收已核验的直接发布。
+    for count in [1, 2] {
+        with_registration_history(|| {
+            for _ in 0..count {
+                assert!(observed(root, &current.identity)?.is_none());
+                with_held_relations(root, result, || {
+                    remember(root, &current)?;
+                    for _ in 0..4 {
+                        assert!(observed(root, &current.identity)? == Some(publication()));
+                    }
+                    Ok(())
+                })?;
+                assert!(observed(root, &current.identity)?.is_none());
+            }
+            Ok(())
+        })?;
+    }
+    assert!(with_registration_history(|| with_held_relations(root, result, || Ok(()))).is_err());
+    // 普通 ARM 命令仍独占自己的导出窗口，禁止混入显式关系。
+    let nested = with_arm_reads(|| with_held_relations(root, result, || Ok(())));
+    assert!(
+        nested
+            .unwrap_err()
+            .to_string()
+            .contains("不能借用其他命令窗口")
+    );
+    with_arm_reads(|| Ok(()))
+}

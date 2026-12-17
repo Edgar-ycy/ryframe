@@ -101,6 +101,16 @@ pub(in crate::recovery::fixture_control) fn run(
     }
 }
 
+/// 已发布的独立后继由目标核验持有导出。锁前和持锁观察分别重建历史退出证明，
+/// 不在显式持有者外另开 ARM 命令的导出窗口。
+pub(in crate::recovery) fn with_registration_history<T>(
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    #[cfg(windows)]
+    let operation = || crate::recovery::full_stack::worker::sealed::with_arm_history(operation);
+    crate::recovery::fixture_control::services::lifecycle::readonly::with_retired_window(operation)
+}
+
 pub(in crate::recovery) fn with_arm_reads<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
     #[cfg(windows)]
     let operation = || crate::recovery::full_stack::worker::sealed::with_arm_history(operation);

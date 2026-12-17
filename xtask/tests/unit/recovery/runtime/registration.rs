@@ -536,3 +536,47 @@ fn register_arm_late_failure_preserves_cause_and_output_and_closes_both_windows(
             .map(drop)
     })
 }
+
+#[cfg(windows)]
+#[test]
+fn register_arm_explicit_successor_keeps_relation_errors_on_each_pass() -> Result<()> {
+    use crate::recovery::{
+        clone::native::cache::binding::source::relationship,
+        fixture_control::successor::arm_input::with_arm_reads,
+        full_stack::worker::sealed::with_arm_history,
+    };
+    let result =
+        json!({"sha256":"947991ec58e2ba2ceb7c769ce733fea020aff355aefef62fa6ffb460fd9f3e9e"});
+    for failure_at in 0..3 {
+        let fixture = Fixture::new();
+        let owner = fixture.control.join(REGISTRATION_LOCK).join("owner.json");
+        let calls = Cell::new(0);
+        let failure = register(&fixture.backend, &fixture.output, |pass| {
+            pass.observe(true, || {
+                let index = calls.replace(calls.get() + 1);
+                assert_eq!(owner.exists(), index != 0);
+                assert!(with_arm_history(|| Ok(())).is_err());
+                assert!(with_arm_reads(|| Ok(())).is_err());
+                if index == failure_at {
+                    return relationship::with_held_relations(&fixture.backend, &result, || {
+                        Err("本次直接发布未通过".into())
+                    });
+                }
+                let mut snapshot = fixture.snapshot()?;
+                snapshot.independent_b1 = true;
+                Ok(snapshot)
+            })
+        });
+        assert!(
+            failure
+                .unwrap_err()
+                .to_string()
+                .contains("本次直接发布未通过")
+        );
+        assert_eq!(calls.get(), failure_at + 1);
+        assert_eq!(fixture.output.exists(), failure_at == 2);
+        assert!(!fixture.control.join(REGISTRATION_LOCK).exists());
+        with_arm_reads(|| Ok(()))?;
+    }
+    Ok(())
+}
