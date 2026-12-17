@@ -97,6 +97,9 @@ pub(crate) fn with_browser_proofs<T>(
     let request = || dataset_authority::request(&arguments);
     scoped(backend, |session| {
         let original = request()?;
+        if !uses_held_target(&original, session.seed.get().is_some())? {
+            return verify_original(session, runtime, target, &original, request, operation);
+        }
         let seed = session.seed.get().ok_or("浏览器未取得独立候选正式目标")?;
         let result = (|| {
             if original["target_plan"] != seed.entry[1] || original["target"]["scope_id"] != SCOPE {
@@ -117,6 +120,49 @@ pub(crate) fn with_browser_proofs<T>(
         let terminal = request().and_then(|current| compare(&original, current));
         combine(combine(result, terminal), session.finish(seed))
     })
+}
+
+// 选择只取自完整权威核验结果。指定后继缺少原导出、范围漂移和首次校验失败都不能转入普通路径。
+fn uses_held_target(original: &Value, bound: bool) -> Result<bool> {
+    let scope = document::text(&original["target"]["scope_id"], "浏览器目标范围")?;
+    if (scope == SCOPE) != bound {
+        return Err("浏览器范围与完整核验取得的后继保护不同".into());
+    }
+    Ok(bound)
+}
+
+// 其他恢复目标保持原有全量核验。持有本轮入口以防检查间置换，不借用后继候选的证明。
+fn verify_original<T>(
+    session: &Session,
+    runtime: &Path,
+    target: &Path,
+    original: &Value,
+    request: impl FnOnce() -> Result<Value>,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let target_file = document::read_native(target, "浏览器原目标计划")?;
+    if original["target_plan"] != document::binding(&target_file) {
+        return Err("浏览器目标计划在取得保护前变化".into());
+    }
+    let held = hold_files(
+        session.backend.as_path(),
+        vec![runtime.to_owned(), target.to_owned()],
+    )?;
+    let result = (|| {
+        session.ready()?;
+        target_file.assert_unchanged()?;
+        let file = document::read_native(runtime, "浏览器原运行收据")?;
+        if original["runtime"] != document::binding(&file) {
+            return Err("浏览器原运行代次在取得保护前变化".into());
+        }
+        held.checkpoint()?;
+        operation()
+    })();
+    let terminal = request().and_then(|current| compare(original, current));
+    combine(
+        combine(result, terminal),
+        combine(held.check_identities(), session.ready()),
+    )
 }
 
 fn compare(original: &Value, current: Value) -> Result<()> {
@@ -305,12 +351,23 @@ pub(super) fn bind(
     let Some(session) = CURRENT.with_borrow(Clone::clone) else {
         return Ok(());
     };
+    let request = &evidence.arm.target_request;
+    let scope = document::text(
+        &request.document.value["target"]["scope_id"],
+        "浏览器登记范围",
+    )?;
+    if scope != SCOPE {
+        if session.stage.get() != Stage::Full || session.seed.get().is_some() || !session.busy.get()
+        {
+            return Err("已持有的浏览器后继目标不能变更范围".into());
+        }
+        return session.ready();
+    }
     let target = frame.target.as_ref().ok_or("浏览器目标未正式发布")?;
     let [backup, sources, arm, fresh, product] = frame.evidence.as_slice() else {
         return Err("浏览器目标缺少原始五项绑定".into());
     };
     let descriptor = independent::export_descriptor(frame)?.ok_or("浏览器目标不是正式直建候选")?;
-    let request = &evidence.arm.target_request;
     require_scope(&request.document.value, evidence.arm.source_export())?;
     let observed = evidence.arm.observed_target();
     let documents = [
@@ -378,6 +435,85 @@ pub(super) fn bind(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_only_selects_held_scope_from_matching_full_authority() -> Result<()> {
+        let ordinary = json!({"target":{"scope_id":"fixture-candidate-v1p14r4"}});
+        let direct = json!({"target":{"scope_id":SCOPE}});
+        assert!(!uses_held_target(&ordinary, false)?);
+        assert!(uses_held_target(&direct, true)?);
+        assert!(uses_held_target(&direct, false).is_err());
+        assert!(uses_held_target(&ordinary, true).is_err());
+        assert!(uses_held_target(&json!({"target":{}}), false).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn browser_ordinary_keeps_full_checks_and_rejects_rebinding() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let target = root.path().join("target.json");
+        let runtime = root.path().join("runtime.json");
+        std::fs::write(&target, b"{\"kind\":\"target\"}\n")?;
+        std::fs::write(&runtime, b"{\"kind\":\"runtime\"}\n")?;
+        let original = json!({
+            "target":{"scope_id":"fixture-candidate-v1p14r4"},
+            "target_plan":document::binding(&document::read_native(&target, "原目标")?),
+            "runtime":document::binding(&document::read_native(&runtime, "原运行")?),
+        });
+        let verified = Cell::new(0);
+        let run = |session: &Session, expected: &Value, finish: Value, fails: bool| {
+            verify_original(
+                session,
+                &runtime,
+                &target,
+                expected,
+                || {
+                    verified.set(verified.get() + 1);
+                    Ok(finish)
+                },
+                || {
+                    assert!(session.seed.get().is_none() && session.stage.get() == Stage::Full);
+                    assert!(std::fs::write(&target, b"{}").is_err());
+                    assert!(std::fs::write(&runtime, b"{}").is_err());
+                    if fails {
+                        Err("业务失败".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+            )
+        };
+        scoped(root.path(), |session| {
+            run(session, &original, original.clone(), false)
+        })?;
+        assert!(
+            scoped(root.path(), |session| run(
+                session,
+                &original,
+                Value::Null,
+                false
+            ))
+            .is_err()
+        );
+        let error = scoped(root.path(), |session| {
+            run(session, &original, Value::Null, true)
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("业务失败") && error.contains("权威不一致"));
+        assert_eq!(verified.get(), 3);
+        std::fs::write(&runtime, b"{}")?;
+        assert!(
+            scoped(root.path(), |session| run(
+                session,
+                &original,
+                original.clone(),
+                false
+            ))
+            .is_err()
+        );
+        Ok(())
+    }
 
     #[test]
     fn browser_requires_exact_successor_and_export() -> Result<()> {
