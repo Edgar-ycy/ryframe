@@ -20,17 +20,6 @@ KINDS = {"session": "xtask/src/recovery/clone/native/session.rs",
          "department-apply": "xtask/src/data/performance_identities/clone_bridge.rs",
          "department-reconcile": "xtask/src/data/performance_identities/clone_bridge.rs",
          "department-verify": "xtask/src/data/performance_identities/clone_bridge.rs"}
-PHASES = {"session": ("post-copy", {"schedules", "reconcile"}),
-          "existing": ("post-copy", {"verify"}),
-          "identity-apply": ("seed-runtime", {"identities-apply"}),
-          "identity-verify": ("seed-runtime", {"identities-verify"}),
-          "quota-plan": ("seed-runtime", {"quotas-plan"}),
-          "quota-apply": ("seed-runtime", {"quotas-apply"}),
-          "quota-reconcile": ("seed-runtime", {"quotas-reconcile"}),
-          "department-plan": ("seed-runtime", {"departments-plan"}),
-          "department-apply": ("seed-runtime", {"departments-apply"}),
-          "department-reconcile": ("seed-runtime", {"departments-reconcile"}),
-          "department-verify": ("seed-runtime", {"departments-verify"})}
 STAGES = {"post-copy", "seed-runtime"}
 
 

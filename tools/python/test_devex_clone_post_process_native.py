@@ -116,7 +116,6 @@ class NativeProducerTests(unittest.TestCase):
                 self.assertEqual(
                     process.KINDS[kind], "xtask/src/data/performance_identities/clone_bridge.rs"
                 )
-                self.assertEqual(process.PHASES[kind], ("seed-runtime", {"quotas-" + mode}))
                 command = process.producer_command(self.root, request, run, 4, kind, output)
                 self.assertEqual(command, [
                     str(self.tool), "__identity-bridge", "--run-dir", str(run),

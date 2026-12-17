@@ -148,22 +148,118 @@ impl<'a, 'r> Session<'a, 'r> {
         }
     }
 
+    fn frames(&mut self) -> Frames<'_, impl Fn(&Value, Instant) -> Result<Vec<u8>>> {
+        let process = &self.process;
+        let context = process.context;
+        Frames {
+            backend: context.backend,
+            run: context.run,
+            output: &context.output,
+            attempt: context.number,
+            owner: &process.owner,
+            launch: &process.launch,
+            process: &process.process,
+            number: &mut self.number,
+            attempted_login: &mut self.attempted_login,
+            ready: &mut self.ready,
+            channel: &mut self.channel,
+            exchange: move |request: &Value, deadline: Instant| {
+                process.exchange(request, false, deadline)
+            },
+        }
+    }
+
     pub(super) fn login(
         &mut self,
         tenant_ids: Option<&Value>,
         post_request: Option<&Value>,
         template_identities: Option<&Value>,
     ) -> Result<Value> {
-        if self.attempted_login || tenant_ids.is_some() || template_identities.is_some() {
+        let context = self.process.context;
+        self.frames().login(
+            &context.target,
+            &context.selected,
+            post_request.unwrap_or(&context.post.request),
+            tenant_ids,
+            template_identities,
+        )
+    }
+
+    fn initialize(
+        &mut self,
+        frontend: &Value,
+        config: &Value,
+        identity: &Value,
+        tenant_ids: Option<&Value>,
+    ) -> Result<Value> {
+        self.frames()
+            .initialize(frontend, config, identity, tenant_ids)
+    }
+
+    fn initialization_fields(
+        &mut self,
+        frontend: &Value,
+        config: &Value,
+        identity: &Value,
+    ) -> Value {
+        self.frames()
+            .initialization_fields(frontend, config, identity)
+    }
+
+    fn send_initialization(&mut self, values: Value) -> Result<Value> {
+        self.frames().send_initialization(values)
+    }
+
+    pub(super) fn call(&mut self, operation: &str, values: Value) -> Result<Value> {
+        self.frames().call(operation, values)
+    }
+
+    fn logout(&mut self, deadline: Instant) -> Result<()> {
+        if let Some(deadline) = self.channel.logout_deadline(deadline)? {
+            let _ = self.process.job.wait(deadline)?;
+            return Err("生产者已退出，自动注销未收到独立确认".into());
+        }
+        self.frames().close(deadline)
+    }
+
+    fn rpc(&mut self, operation: &str, values: Value, timeout: Duration) -> Result<Value> {
+        self.frames().rpc(operation, values, timeout)
+    }
+}
+
+// 逐次借用本代收据及会话状态。正式发送始终经过 Producer::exchange 的原件与 Job 校验。
+struct Frames<'a, F> {
+    backend: &'a Path,
+    run: &'a Path,
+    output: &'a Path,
+    attempt: u64,
+    owner: &'a Value,
+    launch: &'a Value,
+    process: &'a Value,
+    number: &'a mut u64,
+    attempted_login: &'a mut bool,
+    ready: &'a mut bool,
+    channel: &'a mut Channel,
+    exchange: F,
+}
+
+impl<F: Fn(&Value, Instant) -> Result<Vec<u8>>> Frames<'_, F> {
+    fn login(
+        &mut self,
+        target: &Value,
+        selected: &Value,
+        request: &Value,
+        tenant_ids: Option<&Value>,
+        template_identities: Option<&Value>,
+    ) -> Result<Value> {
+        if *self.attempted_login || tenant_ids.is_some() || template_identities.is_some() {
             return Err("post-copy 会话仅接受一次原管理员初始化".into());
         }
-        let context = self.process.context;
-        let request = post_request.unwrap_or(&context.post.request);
-        let directory = request::config_directory(context.backend, &context.target)?;
+        let directory = request::config_directory(self.backend, target)?;
         let config = json!({
             "contract":{"timeout_ms":120000,"pacing":request["pacing"]["contract"]},
-            "bindings":{"scope_id":context.target["target"]["scope_id"],
-                "api_url":context.selected["api_url"],"frontend_url":context.selected["frontend_url"],
+            "bindings":{"scope_id":target["target"]["scope_id"],
+                "api_url":selected["api_url"],"frontend_url":selected["frontend_url"],
                 "pacing":request["pacing"]["bindings"],"app_config_dir":directory["path"]},
         });
         let admin = &request["source_admin"];
@@ -187,25 +283,24 @@ impl<'a, 'r> Session<'a, 'r> {
     }
 
     fn initialization_fields(&self, frontend: &Value, config: &Value, identity: &Value) -> Value {
-        let context = self.process.context;
-        json!({"backend":context.backend,"frontend":frontend,
-            "config":config,"identity":identity,"artifacts":context.output.join("pacing"),
-            "run_dir":context.run,"attempt":context.number,"producer_owner":self.process.owner,
-            "launch":self.process.launch,"process":self.process.process})
+        json!({"backend":self.backend,"frontend":frontend,
+            "config":config,"identity":identity,"artifacts":self.output.join("pacing"),
+            "run_dir":self.run,"attempt":self.attempt,"producer_owner":self.owner,
+            "launch":self.launch,"process":self.process})
     }
 
     fn send_initialization(&mut self, values: Value) -> Result<Value> {
-        if self.attempted_login {
+        if *self.attempted_login {
             return Err("已尝试初始化本代会话；禁止重放".into());
         }
-        self.attempted_login = true;
+        *self.attempted_login = true;
         let result = self.rpc("initialize", values, RPC_TIMEOUT);
-        self.ready = result.is_ok();
+        *self.ready = result.is_ok();
         result
     }
 
-    pub(super) fn call(&mut self, operation: &str, values: Value) -> Result<Value> {
-        if !self.ready {
+    fn call(&mut self, operation: &str, values: Value) -> Result<Value> {
+        if !*self.ready {
             return Err("post-copy 会话尚未明确登录".into());
         }
         let fields: &[&str] = match operation {
@@ -217,16 +312,12 @@ impl<'a, 'r> Session<'a, 'r> {
         self.rpc(operation, values, RPC_TIMEOUT)
     }
 
-    fn logout(&mut self, deadline: Instant) -> Result<()> {
-        if let Some(deadline) = self.channel.logout_deadline(deadline)? {
-            let _ = self.process.job.wait(deadline)?;
-            return Err("生产者已退出，自动注销未收到独立确认".into());
-        }
+    fn close(&mut self, deadline: Instant) -> Result<()> {
         let value = self.rpc_until("close", json!({}), deadline)?;
         if value != json!({"closed":true}) {
             return Err("生产者注销响应未确认；保留证据，禁止重放".into());
         }
-        self.ready = false;
+        *self.ready = false;
         Ok(())
     }
 
@@ -238,25 +329,23 @@ impl<'a, 'r> Session<'a, 'r> {
         if !matches!(self.channel, Channel::Open) {
             return Err("生产者已终止或前次结果未知；禁止继续发送会话请求".into());
         }
-        self.number = self.number.checked_add(1).ok_or("生产者 RPC 序号耗尽")?;
-        let request = sequenced(self.number, operation, values)?;
-        self.channel = Channel::Unknown;
-        let raw = self.process.exchange(&request, false, deadline)?;
+        *self.number = self.number.checked_add(1).ok_or("生产者 RPC 序号耗尽")?;
+        let request = sequenced(*self.number, operation, values)?;
+        *self.channel = Channel::Unknown;
+        let raw = (self.exchange)(&request, deadline)?;
         let value = parse(&raw, "复制会话响应")?;
-        match response(self.number, &value) {
+        match response(*self.number, &value) {
             Reply::Data(data) => {
-                self.channel = Channel::Open;
+                *self.channel = Channel::Open;
                 Ok(data)
             }
             Reply::Failure {
                 diagnostic,
                 channel,
             } => {
-                self.channel = channel;
+                *self.channel = channel;
                 document::write_new(
                     &self
-                        .process
-                        .context
                         .output
                         .join(format!("http-failure-{}.json", self.number)),
                     &diagnostic,

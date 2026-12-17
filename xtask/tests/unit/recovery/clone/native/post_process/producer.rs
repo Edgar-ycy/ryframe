@@ -29,21 +29,39 @@ fn existing_data_failure_keeps_primary_cause_and_independent_cleanup_receipt() -
 }
 
 struct AfterWrite {
-    released: Option<mpsc::Receiver<()>>,
+    released: mpsc::Receiver<()>,
+    replies: std::vec::IntoIter<Vec<u8>>,
     bytes: Cursor<Vec<u8>>,
+}
+
+impl AfterWrite {
+    fn new(released: mpsc::Receiver<()>, replies: Vec<Vec<u8>>) -> Self {
+        Self {
+            released,
+            replies: replies.into_iter(),
+            bytes: Cursor::new(Vec::new()),
+        }
+    }
 }
 
 impl Read for AfterWrite {
     fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
-        if let Some(released) = self.released.take() {
-            let _ = released.recv();
+        if self.bytes.position() == self.bytes.get_ref().len() as u64 {
+            let Some(reply) = self.replies.next() else {
+                return Ok(0);
+            };
+            // 每次请求写完才能读到对应的下一帧，不能提前塞入整段响应。
+            if self.released.recv().is_err() {
+                return Ok(0);
+            }
+            self.bytes = Cursor::new(reply);
         }
         self.bytes.read(data)
     }
 }
 
 struct Writer {
-    release: Option<mpsc::Sender<()>>,
+    release: mpsc::Sender<()>,
     block: Option<mpsc::Receiver<()>>,
     written: Arc<Mutex<Vec<u8>>>,
 }
@@ -58,9 +76,9 @@ impl Write for Writer {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if let Some(release) = self.release.take() {
-            release.send(()).map_err(|_| io::ErrorKind::BrokenPipe)?;
-        }
+        self.release
+            .send(())
+            .map_err(|_| io::ErrorKind::BrokenPipe)?;
         Ok(())
     }
 }
@@ -69,21 +87,74 @@ fn mock(
     reply: Vec<u8>,
     block: Option<mpsc::Receiver<()>>,
 ) -> Result<(pipes::Pipes, Arc<Mutex<Vec<u8>>>)> {
+    mock_replies(vec![reply], block)
+}
+
+fn mock_replies(
+    replies: Vec<Vec<u8>>,
+    block: Option<mpsc::Receiver<()>>,
+) -> Result<(pipes::Pipes, Arc<Mutex<Vec<u8>>>)> {
     let (release, released) = mpsc::channel();
     let written = Arc::new(Mutex::new(Vec::new()));
     let pipes = pipes::Pipes::start(
         Box::new(Writer {
-            release: Some(release),
+            release,
             block,
             written: Arc::clone(&written),
         }),
-        Box::new(AfterWrite {
-            released: Some(released),
-            bytes: Cursor::new(reply),
-        }),
+        Box::new(AfterWrite::new(released, replies)),
         true,
     )?;
     Ok((pipes, written))
+}
+
+type FrameExchange<'a> = dyn Fn(&Value, Instant) -> Result<Vec<u8>> + 'a;
+
+fn capture_session(
+    backend: &Path,
+    stage: &str,
+    attempt: u64,
+    replies: &[Value],
+    exercise: impl FnOnce(&mut Frames<'_, &FrameExchange<'_>>, &Mutex<Vec<u8>>) -> Result<()>,
+) -> Result<Vec<Value>> {
+    let run = backend.join("run");
+    let output = run.join(stage).join(format!("attempt-{attempt:04}"));
+    std::fs::create_dir_all(&output)?;
+    let replies = replies
+        .iter()
+        .map(|reply| format!("{reply}\n").into_bytes())
+        .collect();
+    let (pipes, written) = mock_replies(replies, None)?;
+    let exchange: &FrameExchange<'_> = &|value, deadline| {
+        pipes.exchange(
+            value,
+            false,
+            deadline.min(Instant::now() + Duration::from_secs(2)),
+        )
+    };
+    let mut frames = Frames {
+        backend,
+        run: &run,
+        output: &output,
+        attempt,
+        owner: &json!(format!("fixture-{attempt}")),
+        launch: &json!({"path":output.join("session-launch.json"),"sha256":"a".repeat(64)}),
+        process: &json!({"path":output.join("session-process.json"),"sha256":"b".repeat(64)}),
+        number: &mut 0,
+        attempted_login: &mut false,
+        ready: &mut false,
+        channel: &mut Channel::Open,
+        exchange,
+    };
+    let result = exercise(&mut frames, &written);
+    pipes.finish()?;
+    result?;
+    let bytes = written.lock().unwrap();
+    assert_eq!(bytes.last(), Some(&b'\n'));
+    std::str::from_utf8(&bytes)?
+        .lines()
+        .map(|line| parse(line.as_bytes(), "受管管道实际发送"))
+        .collect()
 }
 
 #[test]
@@ -216,25 +287,158 @@ fn quota_login_uses_the_bound_plan_shape_and_preserves_authorization() -> Result
     );
     let auth = json!({"subject_id":"42","tenant_id":"system","username":"fixture",
         "is_super_admin":false,"permissions":["tenant:list","tenant:edit","tenant:usage:list"]});
-    let mut frame = serde_json::to_vec(&json!({"id":1,"ok":true,"data":auth}))?;
-    frame.push(b'\n');
-    let (pipes, _) = mock(frame, None)?;
-    let values = json!({"frontend":initialization.frontend,"config":initialization.configuration,
-        "identity":initialization.identity,"tenant_ids":initialization.tenants});
-    let raw = pipes.exchange(
-        &sequenced(1, "initialize", values)?,
-        false,
-        Instant::now() + Duration::from_secs(2),
-    )?;
-    let Reply::Data(returned) = response(1, &parse(&raw, "fixture")?) else {
-        panic!("配额授权回包未确认");
-    };
-    assert_eq!(returned, auth);
-    quota::authorization(&returned, &identity)?;
-    let mut wrong = returned;
-    wrong["permissions"] = json!(["tenant:list"]);
-    assert!(quota::authorization(&wrong, &identity).is_err());
-    pipes.finish()
+    let root = tempfile::tempdir_in(crate::workspace::root_dir())?;
+    let backend = crate::recovery::fixture_control::portable_path(&root.path().canonicalize()?);
+    let replies = [
+        json!({"id":1,"ok":true,"data":auth}),
+        json!({"id":2,"ok":true,"data":{"closed":true}}),
+    ];
+    let sent = capture_session(&backend, "seed-runtime", 4, &replies, |session, _| {
+        let returned = session.initialize(
+            &initialization.frontend,
+            &initialization.configuration,
+            &initialization.identity,
+            Some(&json!(initialization.tenants)),
+        )?;
+        assert_eq!(returned, auth);
+        quota::authorization(&returned, &identity)?;
+        let mut wrong = returned;
+        wrong["permissions"] = json!(["tenant:list"]);
+        assert!(quota::authorization(&wrong, &identity).is_err());
+        session.close(Instant::now() + LOGOUT_TIMEOUT)
+    })?;
+    let run = backend.join("run");
+    let output = run.join("seed-runtime").join("attempt-0004");
+    assert_eq!(
+        sent,
+        vec![
+            json!({"id":1,"operation":"initialize","backend":backend,"frontend":"fixture-frontend",
+            "config":initialization.configuration,"identity":identity,
+            "tenant_ids":["system","tenant-01","tenant-02","tenant-03","tenant-04",
+                "tenant-05","tenant-06","tenant-07","tenant-08","tenant-09","tenant-10"],
+            "artifacts":output.join("pacing"),"run_dir":run,"attempt":4,"producer_owner":"fixture-4",
+            "launch":{"path":output.join("session-launch.json"),"sha256":"a".repeat(64)},
+            "process":{"path":output.join("session-process.json"),"sha256":"b".repeat(64)}}),
+            json!({"id":2,"operation":"close"}),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn post_login_rejects_drift_before_sending_and_keeps_each_attempt_independent() -> Result<()> {
+    let root = tempfile::tempdir_in(crate::workspace::root_dir())?;
+    let backend = crate::recovery::fixture_control::portable_path(&root.path().canonicalize()?);
+    let execution = backend.join("execution");
+    let config = execution.join("config");
+    let other = backend.join("other").join("config");
+    std::fs::create_dir_all(&config)?;
+    std::fs::create_dir_all(&other)?;
+    let target = json!({"execution_backend":{"path":execution},"config_dir":config,
+        "target":{"scope_id":"fixture"}});
+    let mut drift = target.clone();
+    drift["config_dir"] = json!(other);
+    let selected =
+        json!({"api_url":"http://127.0.0.1:2001","frontend_url":"http://127.0.0.1:2002"});
+    let identity = json!({"subject_id":"42","tenant_id":"system","username":"fixture",
+        "client_address":"198.19.11.4"});
+    let mut request = json!({"source_admin":identity,"frontend_root":"fixture-frontend",
+        "pacing":{"contract":{"fixture":1},"bindings":{"fixture":2}}});
+    request["source_admin"]["unused"] = json!("not-for-transmission");
+    let replies = [
+        json!({"id":1,"ok":true,"data":{"logged_in":true}}),
+        json!({"id":2,"ok":true,"data":{"version":3}}),
+        json!({"id":3,"ok":true,"data":{"disabled":true}}),
+        json!({"id":4,"ok":true,"data":{"closed":true}}),
+    ];
+    let get = json!({"schedule_id":"fixture"});
+    let disable = json!({"schedule_id":"fixture","version":3});
+    let sent = capture_session(&backend, "post-copy", 7, &replies, |session, written| {
+        assert!(session.call("get", get.clone()).is_err());
+        let empty = json!([]);
+        assert!(
+            session
+                .login(&target, &selected, &request, Some(&empty), None)
+                .is_err()
+        );
+        assert!(
+            session
+                .login(&target, &selected, &request, None, Some(&empty))
+                .is_err()
+        );
+        let error = session
+            .login(&drift, &selected, &request, None, None)
+            .unwrap_err();
+        assert!(error.to_string().contains("config_dir"));
+        assert!(!*session.attempted_login);
+        assert!(written.lock().unwrap().is_empty());
+        assert_eq!(
+            session.login(&target, &selected, &request, None, None)?,
+            json!({"logged_in":true})
+        );
+        assert!(
+            session
+                .login(&target, &selected, &request, None, None)
+                .is_err()
+        );
+        assert_eq!(session.call("get", get.clone())?, json!({"version":3}));
+        assert_eq!(
+            session.call("disable", disable.clone())?,
+            json!({"disabled":true})
+        );
+        session.close(Instant::now() + LOGOUT_TIMEOUT)?;
+        assert!(session.call("get", get.clone()).is_err());
+        Ok(())
+    })?;
+    let run = backend.join("run");
+    let output = run.join("post-copy").join("attempt-0007");
+    assert_eq!(
+        sent,
+        vec![
+            json!({"id":1,"operation":"initialize","backend":backend,"frontend":"fixture-frontend",
+            "config":{"contract":{"timeout_ms":120000,"pacing":{"fixture":1}},
+                "bindings":{"scope_id":"fixture","api_url":selected["api_url"],
+                    "frontend_url":selected["frontend_url"],"pacing":{"fixture":2},"app_config_dir":config}},
+            "identity":identity,"artifacts":output.join("pacing"),"run_dir":run,"attempt":7,
+            "producer_owner":"fixture-7",
+            "launch":{"path":output.join("session-launch.json"),"sha256":"a".repeat(64)},
+            "process":{"path":output.join("session-process.json"),"sha256":"b".repeat(64)}}),
+            json!({"id":2,"operation":"get","schedule_id":"fixture"}),
+            json!({"id":3,"operation":"disable","schedule_id":"fixture","version":3}),
+            json!({"id":4,"operation":"close"}),
+        ]
+    );
+    let bad = [
+        replies[0].clone(),
+        json!({"id":3,"ok":true,"data":{"private":"fixture"}}),
+    ];
+    let failed = capture_session(&backend, "post-copy", 8, &bad, |session, _| {
+        session.login(&target, &selected, &request, None, None)?;
+        assert!(session.call("disable", disable.clone()).is_err());
+        assert!(session.call("disable", disable.clone()).is_err());
+        assert!(session.channel.logout_deadline(Instant::now()).is_err());
+        Ok(())
+    })?;
+    let next = run.join("post-copy").join("attempt-0008");
+    let mut init = sent[0].clone();
+    init["attempt"] = json!(8);
+    init["producer_owner"] = json!("fixture-8");
+    init["artifacts"] = json!(next.join("pacing"));
+    init["launch"]["path"] = json!(next.join("session-launch.json"));
+    init["process"]["path"] = json!(next.join("session-process.json"));
+    assert_eq!(
+        failed,
+        vec![
+            init,
+            json!({"id":2,"operation":"disable","schedule_id":"fixture","version":3})
+        ]
+    );
+    assert!(!output.join("http-failure-2.json").try_exists()?);
+    assert_eq!(
+        document::read(&next.join("http-failure-2.json"))?,
+        json!({"id":3,"ok":false,"error_type":"InvalidSessionResponse","status":null})
+    );
+    Ok(())
 }
 
 #[test]
@@ -422,10 +626,7 @@ fn identity_one_shot_closes_input_before_reading_exact_stdout() -> Result<()> {
             eof,
             written: Arc::clone(&written),
         }),
-        Box::new(AfterWrite {
-            released: Some(released),
-            bytes: Cursor::new(stdout),
-        }),
+        Box::new(AfterWrite::new(released, vec![stdout])),
         apply.session_framing(),
     )?;
     let grant = identity_producer::start_grant(
