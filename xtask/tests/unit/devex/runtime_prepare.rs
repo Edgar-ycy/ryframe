@@ -67,6 +67,90 @@ fn private_publication_is_exclusive_and_never_replaces_the_original() -> crate::
     Ok(())
 }
 
+#[test]
+fn private_publication_bootstraps_only_the_exact_directory_after_validation() -> crate::Result<()> {
+    use super::publish::exclusive;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let boundary = root.join(".local-tests");
+    let parent = boundary.join("devex");
+    assert!(exclusive(root, || panic!("禁止创建上级目录")).is_err());
+    assert!(!boundary.try_exists()?);
+    std::fs::create_dir(&boundary)?;
+    assert!(exclusive(root, || Err("输入未通过".into())).is_err());
+    assert_eq!(std::fs::read_dir(&boundary)?.count(), 0);
+    let first = json!({"test":"private-marker"});
+    exclusive(root, || {
+        assert!(!parent.try_exists()?);
+        Ok(first.clone())
+    })?;
+    let file = parent.join("runtime.json");
+    let original = std::fs::read(&file)?;
+    assert!(serde_json::from_slice::<Value>(&original)? == first);
+    assert!(exclusive(root, || panic!("禁止覆盖首份配置")).is_err());
+    assert!(std::fs::read(file)? == original);
+    Ok(())
+}
+
+#[test]
+fn private_publication_rejects_active_bootstrap_and_late_directory() -> crate::Result<()> {
+    use super::publish::exclusive;
+    use crate::recovery::clone::native::lifecycle::lock::ProcessGuard;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let boundary = root.join(".local-tests");
+    let parent = boundary.join("devex");
+    std::fs::create_dir(&boundary)?;
+    let guard = ProcessGuard::acquire_named(&boundary, "runtime-prepare.guard")?;
+    assert!(exclusive(root, || panic!("不得进入并发准备")).is_err());
+    assert!(!parent.try_exists()?);
+    drop(guard);
+    assert!(
+        exclusive(root, || {
+            std::fs::create_dir(&parent)?;
+            std::fs::write(parent.join("existing"), b"keep")?;
+            Ok(json!({}))
+        })
+        .is_err()
+    );
+    assert_eq!(std::fs::read_dir(&parent)?.count(), 1);
+    assert_eq!(std::fs::read(parent.join("existing"))?, b"keep");
+    let other = parent.join("existing");
+    std::fs::hard_link(&other, parent.join("runtime-prepare.lock"))?;
+    assert!(exclusive(root, || panic!("锁不得有额外硬链接")).is_err());
+    assert_eq!(std::fs::read(other)?, b"keep");
+    Ok(())
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn private_publication_rejects_linked_devex() -> crate::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let boundary = root.join(".local-tests");
+    let link = boundary.join("devex");
+    let outside = root.join("outside");
+    std::fs::create_dir(&boundary)?;
+    std::fs::create_dir(&outside)?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &link)?;
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .status()?
+            .success()
+    );
+    let result = super::publish::exclusive(root, || panic!("不得跟随目录链接"));
+    #[cfg(windows)]
+    std::fs::remove_dir(&link)?;
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_dir(&outside)?.count(), 0);
+    Ok(())
+}
+
 use super::project;
 use serde_json::{Value, json};
 use std::path::Path;

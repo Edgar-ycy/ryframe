@@ -2,7 +2,8 @@
 use crate::{
     Result,
     devex::job_evidence::mysql::options::permissions,
-    local_test_path::{LocalTestPathKind, validate_local_test_path},
+    local_test_path::{LocalTestPathKind, validate_absolute_path, validate_local_test_path},
+    recovery::clone::native::{lifecycle::lock::ProcessGuard, resources::common},
 };
 use serde_json::Value;
 use std::{
@@ -11,9 +12,61 @@ use std::{
     path::Path,
 };
 
+const BOOTSTRAP_LOCK: &str = "runtime-prepare.guard";
+
 pub(super) fn exclusive(backend: &Path, build: impl FnOnce() -> Result<Value>) -> Result<()> {
-    let parent = backend.join(".local-tests/devex");
-    validate_local_test_path(&parent, backend, LocalTestPathKind::ExistingDirectory)?;
+    let boundary = backend.join(".local-tests");
+    let parent = boundary.join("devex");
+    validate_absolute_path(&boundary, LocalTestPathKind::ExistingDirectory)?;
+    validate_local_test_path(&parent, backend, LocalTestPathKind::StateDirectory)?;
+    let exists = parent.try_exists()?;
+    let bootstrap = match fs::symlink_metadata(boundary.join(BOOTSTRAP_LOCK)) {
+        Ok(_) => Some(ProcessGuard::acquire_existing_named(
+            &boundary,
+            BOOTSTRAP_LOCK,
+        )?),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    if exists {
+        return publish_locked(backend, &parent, || encode(build()?));
+    }
+
+    // 首次使用先在内存完成全部输入核验，再在父级互斥下创建唯一的直接子目录。
+    validate_local_test_path(&parent, backend, LocalTestPathKind::NewDirectory)?;
+    let boundary_id = same_file::Handle::from_path(&boundary)?;
+    let data = encode(build()?)?;
+    validate_absolute_path(&boundary, LocalTestPathKind::ExistingDirectory)?;
+    if same_file::Handle::from_path(&boundary)? != boundary_id {
+        return Err("测量准备父目录已被替换".into());
+    }
+    let bootstrap = match bootstrap {
+        Some(guard) => guard,
+        None => ProcessGuard::acquire_named(&boundary, BOOTSTRAP_LOCK)?,
+    };
+    bootstrap.check_named(&boundary, BOOTSTRAP_LOCK)?;
+    validate_local_test_path(&parent, backend, LocalTestPathKind::NewDirectory)?;
+    fs::create_dir(&parent)?;
+    bootstrap.check_named(&boundary, BOOTSTRAP_LOCK)?;
+    publish_locked(backend, &parent, || Ok(data))
+}
+
+fn encode(value: Value) -> Result<Vec<u8>> {
+    let data = serde_json::to_vec(&value)?;
+    if data.len() > 16 * 1024 * 1024 {
+        return Err("测量配置超过 16 MiB".into());
+    }
+    Ok(data)
+}
+
+fn publish_locked(
+    backend: &Path,
+    parent: &Path,
+    build: impl FnOnce() -> Result<Vec<u8>>,
+) -> Result<()> {
+    validate_local_test_path(parent, backend, LocalTestPathKind::ExistingDirectory)?;
+    let output = parent.join("runtime.json");
+    validate_local_test_path(&output, backend, LocalTestPathKind::OutputFile)?;
     let lock = parent.join("runtime-prepare.lock");
     match fs::symlink_metadata(&lock) {
         Ok(_) => {
@@ -33,17 +86,24 @@ pub(super) fn exclusive(backend: &Path, build: impl FnOnce() -> Result<Value>) -
     guard
         .try_lock()
         .map_err(|_| "已有测量准备任务占用执行目录或无法取得独占锁")?;
-    validate_local_test_path(&lock, backend, LocalTestPathKind::ExistingFile)?;
-    let output = parent.join("runtime.json");
+    let verify_lock = || -> Result<()> {
+        validate_local_test_path(&lock, backend, LocalTestPathKind::ExistingFile)?;
+        if common::link_count_for(&lock, &fs::symlink_metadata(&lock)?)? != 1
+            || same_file::Handle::from_path(&lock)?
+                != same_file::Handle::from_file(guard.try_clone()?)?
+        {
+            return Err("测量准备锁身份变化或存在额外链接".into());
+        }
+        Ok(())
+    };
+    verify_lock()?;
     validate_local_test_path(&output, backend, LocalTestPathKind::OutputFile)?;
-    let data = serde_json::to_vec(&build()?)?;
-    if data.len() > 16 * 1024 * 1024 {
-        return Err("测量配置超过 16 MiB".into());
-    }
+    let data = build()?;
+    verify_lock()?;
     validate_local_test_path(&output, backend, LocalTestPathKind::OutputFile)?;
     let directory = tempfile::Builder::new()
         .prefix(".runtime-")
-        .tempdir_in(&parent)?
+        .tempdir_in(parent)?
         .keep();
     let result = publish(&directory, &output, &data);
     fs::remove_dir(&directory).map_err(|_| "私有暂存目录未能正常清理，请核对目录状态")?;
