@@ -142,6 +142,24 @@ impl Source {
         held: Option<&HeldPayloads>,
         verification: Option<&Value>,
     ) -> Result<Self> {
+        #[cfg(windows)]
+        if held.is_none() {
+            return relationship::with_arm_direct(backend, result, |read| {
+                Self::read_with(backend, binding, result, verification, read)
+            });
+        }
+        Self::read_with(backend, binding, result, verification, || {
+            candidate_direct::read_published_with_payloads(backend, result, held)
+        })
+    }
+
+    fn read_with(
+        backend: &Path,
+        binding: &Value,
+        result: &Value,
+        verification: Option<&Value>,
+        read: impl FnOnce() -> Result<candidate_direct::Published>,
+    ) -> Result<Self> {
         let result_path = common::bound_file(backend, result, "直建 ARM 原导出发布")?;
         let run = result_path
             .parent()
@@ -151,7 +169,7 @@ impl Source {
         let (device, inode) = common::device_inode_for(&run, &fs::symlink_metadata(&run)?)?;
         let directory = json!({"path":run,"device":device,"inode":inode});
         let state = common::binding(&run.join("state.json"))?;
-        let published = candidate_direct::read_published_with_payloads(backend, result, held)?;
+        let published = read()?;
         let successor = verification
             .map(|proof| -> Result<Successor> {
                 let relation = relationship::read_successor(backend, binding)?;

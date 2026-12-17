@@ -3,7 +3,7 @@ use serde_json::json;
 
 fn publication() -> Published {
     Published {
-        identity: json!({"result":{"sha256":RESULT},"export":{"path":"manifest"}}),
+        identity: json!({"result":{"sha256":RESULT,"path":"original.json","bytes":16},"export":{"path":"manifest"}}),
         request: json!({"id":1}),
         generation: json!([2]),
         inventory: json!([3]),
@@ -16,11 +16,35 @@ fn publication() -> Published {
 fn arm_projection_compares_all_fields_and_the_exact_root() -> Result<()> {
     let root = Path::new("registered");
     let full = publication();
-    require_binding(root, &full.identity, root, &publication().identity)?;
-    assert!(require_binding(root, &full.identity, Path::new("other"), &full.identity).is_err());
+    require_binding(
+        root,
+        &full.identity,
+        root,
+        &full.identity["result"],
+        Some(&publication().identity),
+    )?;
+    assert!(
+        require_binding(
+            root,
+            &full.identity,
+            Path::new("other"),
+            &full.identity["result"],
+            Some(&full.identity)
+        )
+        .is_err()
+    );
     let mut changed = publication().identity;
     changed["export"]["path"] = json!("other");
-    assert!(require_binding(root, &full.identity, root, &changed).is_err());
+    assert!(
+        require_binding(
+            root,
+            &full.identity,
+            root,
+            &full.identity["result"],
+            Some(&changed)
+        )
+        .is_err()
+    );
     compare(&full, publication())?;
     for i in 0..6 {
         let mut current = publication();
@@ -70,4 +94,68 @@ fn terminal_errors_reject_success_and_keep_the_original_cause() {
     let err = within::<()>(|| Err("observation failed".into())).unwrap_err();
     assert_eq!(err.to_string(), "observation failed");
     assert!(ACTIVE.with_borrow(Option::is_none));
+}
+
+#[test]
+fn arm_direct_checks_the_whole_result_and_relation_checks_the_whole_identity() -> Result<()> {
+    let root = Path::new("registered");
+    let original = publication().identity;
+    let result = &original["result"];
+    require_binding(root, &original, root, result, None)?;
+    require_binding(root, &original, root, result, Some(&original))?;
+    for (key, value) in [
+        ("path", json!("other.json")),
+        ("bytes", json!(17)),
+        ("sha256", json!("other")),
+        ("extra", json!(true)),
+    ] {
+        let mut changed = result.clone();
+        changed[key] = value;
+        assert!(require_binding(root, &original, root, &changed, None).is_err());
+        assert!(require_binding(root, &original, root, &changed, Some(&original)).is_err());
+    }
+    assert!(require_binding(root, &original, Path::new("other"), result, None).is_err());
+    let mut rebound = original.clone();
+    rebound["source_generation"] = json!("other");
+    assert!(require_binding(root, &original, root, result, Some(&rebound)).is_err());
+    Ok(())
+}
+
+#[test]
+fn direct_and_relationship_share_failures_but_not_the_next_window() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let original = publication().identity;
+    let descriptor = &original["result"];
+    let direct = || with_arm_direct(root.path(), descriptor, |load| load().map(drop));
+    let relation = || read(root.path(), &original).map(drop);
+    for direct_first in [true, false] {
+        let failure = within(|| {
+            let first = if direct_first { direct() } else { relation() };
+            let retry = if direct_first { relation() } else { direct() };
+            assert!(!first.unwrap_err().to_string().contains("已失去导出保护"));
+            assert!(retry.unwrap_err().to_string().contains("已失去导出保护"));
+            Ok(())
+        });
+        assert!(failure.unwrap_err().to_string().contains("核验未完成"));
+        assert!(ACTIVE.with_borrow(Option::is_none));
+    }
+    assert!(direct().is_err());
+    within(|| Ok(()))
+}
+
+#[test]
+fn direct_preflight_failure_is_sticky_only_for_the_registered_export() -> Result<()> {
+    let root = Path::new("registered");
+    let fail =
+        |descriptor: &Value| with_arm_direct::<()>(root, descriptor, |_| Err("缺少原账本".into()));
+    within(|| {
+        assert!(fail(&json!({"sha256":"other"})).is_err());
+        Ok(())
+    })?;
+    let failure = within(|| {
+        assert!(fail(&publication().identity["result"]).is_err());
+        Ok(())
+    });
+    assert!(failure.unwrap_err().to_string().contains("核验未完成"));
+    Ok(())
 }

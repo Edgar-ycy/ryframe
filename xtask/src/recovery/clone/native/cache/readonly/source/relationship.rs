@@ -14,6 +14,8 @@ mod direct_relationship;
 #[cfg(windows)]
 #[path = "relationship_window.rs"]
 mod export_window;
+#[cfg(windows)]
+pub(in crate::recovery) use export_window::with_arm_direct;
 
 pub(in crate::recovery) fn with_arm_export<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
     #[cfg(windows)]

@@ -25,13 +25,12 @@ struct Proof {
 }
 
 impl Proof {
-    fn open(root: &Path, identity: &Value) -> Result<Self> {
-        let full = measure(Phase::ArmFull, || read_published(root, &identity["result"]))?;
-        if full.identity != *identity {
-            return Err("后继 ARM 原导出身份与完整发布核验不同".into());
-        }
+    fn open(root: &Path, result: &Value, identity: Option<&Value>) -> Result<Self> {
+        let full = measure(Phase::ArmFull, || read_published(root, result))?;
+        require_binding(root, &full.identity, root, result, identity)?;
+        // 直读入口只有结果描述符。保护对象始终来自实际完整发布，不能由调用者补造。
         let held = measure(Phase::ArmBind, || {
-            HeldPayloads::for_restore(root, &identity["export"], true)
+            HeldPayloads::for_restore(root, &full.identity["export"], true)
         })?;
         Ok(Self {
             root: root.to_owned(),
@@ -40,10 +39,10 @@ impl Proof {
         })
     }
 
-    fn read(&self, root: &Path, identity: &Value) -> Result<Published> {
-        require_binding(&self.root, &self.full.identity, root, identity)?;
+    fn read(&self, root: &Path, result: &Value, identity: Option<&Value>) -> Result<Published> {
+        require_binding(&self.root, &self.full.identity, root, result, identity)?;
         let current = measure(Phase::ArmHeld, || {
-            read_published_with_payloads(root, &identity["result"], Some(&self.held))
+            read_published_with_payloads(root, result, Some(&self.held))
         })?;
         compare(&self.full, current)
     }
@@ -58,8 +57,18 @@ impl Proof {
     }
 }
 
-fn require_binding(root: &Path, original: &Value, backend: &Path, identity: &Value) -> Result<()> {
-    if root.as_os_str() != backend.as_os_str() || identity != original {
+fn require_binding(
+    root: &Path,
+    original: &Value,
+    backend: &Path,
+    result: &Value,
+    identity: Option<&Value>,
+) -> Result<()> {
+    if root.as_os_str() != backend.as_os_str()
+        || result["sha256"] != RESULT
+        || original["result"] != *result
+        || identity.is_some_and(|declared| declared != original)
+    {
         return Err("后继 ARM 导出保护期间来源或绑定变化".into());
     }
     Ok(())
@@ -89,26 +98,59 @@ impl Drop for Reset {
     }
 }
 
+impl Window {
+    fn protects(&self, result: &Value) -> bool {
+        self.proof.is_some() || result["sha256"] == RESULT
+    }
+}
+
 pub(super) fn read(root: &Path, identity: &Value) -> Result<Published> {
+    selected(root, &identity["result"], Some(identity))
+}
+
+/// 不跨直接读取和后继关系重建持有 TLS 可变借用。直接入口从原账本定位到
+/// 最终来源核对任一环节失败，同一窗口都不再允许继续或签收成功。
+pub(in crate::recovery) fn with_arm_direct<T>(
+    root: &Path,
+    result: &Value,
+    operation: impl FnOnce(&dyn Fn() -> Result<Published>) -> Result<T>,
+) -> Result<T> {
+    let observed = operation(&|| selected(root, result, None));
+    if observed.is_err() {
+        ACTIVE.with(|slot| -> Result<()> {
+            if let Some(state) = slot.try_borrow_mut()?.as_mut()
+                && state.protects(result)
+            {
+                state.failed = true;
+            }
+            Ok(())
+        })?;
+    }
+    observed
+}
+
+fn selected(root: &Path, result: &Value, identity: Option<&Value>) -> Result<Published> {
     ACTIVE.with(|slot| {
         let mut active = slot.try_borrow_mut()?;
         let Some(state) = active.as_mut() else {
             drop(active);
-            return read_published(root, &identity["result"]);
+            return read_published(root, result);
         };
         if state.failed {
             return Err("后继 ARM 已失去导出保护".into());
         }
-        if state.proof.is_none() && identity["result"]["sha256"] != RESULT {
+        if !state.protects(result) {
             drop(active);
-            return read_published(root, &identity["result"]);
+            return read_published(root, result);
         }
         state.failed = true;
         let proof = match &mut state.proof {
             Some(proof) => proof,
-            None => state.proof.insert(Box::new(Proof::open(root, identity)?)),
+            None => state
+                .proof
+                .insert(Box::new(Proof::open(root, result, identity)?)),
         };
-        let current = proof.read(root, identity)?;
+        let current = proof.read(root, result, identity)?;
         state.failed = false;
         Ok(current)
     })
