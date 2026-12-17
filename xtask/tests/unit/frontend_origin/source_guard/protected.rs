@@ -178,3 +178,66 @@ fn protected_sources_terminal_check_rejects_new_members_and_token_or_binding_dri
     fs::create_dir(root.join("xtask/src/new")).unwrap();
     assert!(held.finish().is_err());
 }
+
+#[test]
+fn compiled_local_root_accepts_only_the_bound_drive_path_before_io() {
+    let expected = Path::new(r"\\?\D:\workspace\后端");
+    let local = Path::new(r"D:\workspace\后端");
+    for accepted in [local, Path::new("d:/workspace/后端")] {
+        assert_eq!(local_root(accepted, expected).unwrap(), local);
+        assert_eq!(local_root(accepted, local).unwrap(), local);
+    }
+    for rejected in [
+        r"\\server\share\workspace\后端",
+        r"\\?\UNC\server\share\workspace\后端",
+        r"\\.\D:\workspace\后端",
+        r"\\?\D:\workspace\后端",
+        r"D:\workspace\.\后端",
+        r"D:\workspace\other\..\后端",
+        r"D:\workspace\后端\",
+        r"D:\workspace\后端\other",
+        r"D:workspace\后端",
+        r"E:\workspace\后端",
+        r"workspace\后端",
+    ] {
+        assert_eq!(
+            local_root(Path::new(rejected), expected)
+                .unwrap_err()
+                .category,
+            "root"
+        );
+    }
+    let network = Path::new(r"\\server\share\workspace");
+    assert_eq!(local_root(network, network).unwrap_err().category, "root");
+}
+
+#[test]
+fn binding_read_rejects_links_before_traversal_and_uses_the_checked_file() {
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    let path = root.join(BINDING);
+    assert_eq!(
+        ProtectedSources::read_binding(root).unwrap(),
+        fs::read(&path).unwrap()
+    );
+    let original = root.join("original");
+    fs::rename(&path, &original).unwrap();
+    fs::hard_link(&original, &path).unwrap();
+    let reject = || {
+        assert_eq!(
+            ProtectedSources::read_binding(root).unwrap_err().category,
+            "link"
+        )
+    };
+    reject();
+    fs::remove_file(&path).unwrap();
+    symlink_file(&original, &path).unwrap();
+    reject();
+    fs::remove_file(&path).unwrap();
+    let parent = path.parent().unwrap();
+    fs::remove_dir(parent).unwrap();
+    // 目标不存在时仍须先发现父目录链接，不能以目标文件打开失败代替。
+    symlink_dir(root.join("absent"), parent).unwrap();
+    reject();
+}

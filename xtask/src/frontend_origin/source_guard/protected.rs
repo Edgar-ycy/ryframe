@@ -29,7 +29,95 @@ pub(in crate::frontend_origin) struct ProtectedSources {
     active: Cell<bool>,
 }
 
+// 先在内存中比对路径。此处不能 canonicalize 输入，也不接受设备、UNC 或相对路径。
+// 调用方使用普通盘符，编译时 canonicalize 的结果可能含本机长路径前缀。
+fn local_root(requested: &Path, compiled: &Path) -> Result<PathBuf> {
+    use std::path::{Component, Prefix};
+    let mismatch = || fail("root", requested);
+    let expected = compiled.to_str().ok_or_else(mismatch)?;
+    let expected = expected.strip_prefix(r"\\?\").unwrap_or(expected);
+    let local = Path::new(expected);
+    if !local.is_absolute()
+        || !matches!(local.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+        || expected.contains(['\0', '\r', '\n'])
+        || expected.split(['/', '\\']).any(|p| matches!(p, "." | ".."))
+        || !requested
+            .to_str()
+            .ok_or_else(mismatch)?
+            .replace('/', "\\")
+            .eq_ignore_ascii_case(expected)
+    {
+        return Err(mismatch());
+    }
+    // 仅使用编译时路径访问磁盘，不跟随大小写不同的输入进入另一个区分大小写的目录。
+    Ok(local.to_owned())
+}
+
+// 逐层打开节点自身并保留所有祖先句柄，避免在检查父目录前解析子路径。
+fn binding_node(path: &Path, directory: bool) -> Result<super::Held> {
+    use crate::recovery::clone::native::resources::common::windows_path;
+    use winsafe::{HFILE, co, prelude::kernel_Hfile};
+    let name = windows_path(path).map_err(|_| fail("path", path))?;
+    let (handle, _) = HFILE::CreateFile(
+        &name,
+        if directory {
+            co::GENERIC::default()
+        } else {
+            co::GENERIC::READ
+        },
+        Some(if directory {
+            co::FILE_SHARE::READ | co::FILE_SHARE::WRITE
+        } else {
+            co::FILE_SHARE::READ
+        }),
+        None,
+        co::DISPOSITION::OPEN_EXISTING,
+        co::FILE_ATTRIBUTE::NORMAL,
+        Some(co::FILE_FLAG::BACKUP_SEMANTICS | co::FILE_FLAG::OPEN_REPARSE_POINT),
+        None,
+        None,
+    )
+    .map_err(|_| fail("read", path))?;
+    let mut info = winsafe::BY_HANDLE_FILE_INFORMATION::default();
+    handle
+        .GetFileInformationByHandle(&mut info)
+        .map_err(|_| fail("read", path))?;
+    let state = super::windows_state(&info, path, directory)?;
+    if !directory && info.nNumberOfLinks != 1 {
+        return Err(fail("link", path));
+    }
+    if !directory && state.size > LIMIT as u64 {
+        return Err(fail("size", path));
+    }
+    Ok(super::Held(handle))
+}
+
 impl ProtectedSources {
+    pub(in crate::frontend_origin) fn compiled_local_root(requested: &Path) -> Result<PathBuf> {
+        local_root(requested, &compiled()?.root)
+    }
+
+    pub(in crate::frontend_origin) fn read_binding(root: &Path) -> Result<Vec<u8>> {
+        let path = root.join(BINDING);
+        let mut parents = Vec::new();
+        for parent in path
+            .ancestors()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+        {
+            parents.push(binding_node(parent, true)?);
+        }
+        let mut file = binding_node(&path, false)?;
+        ordinary(&path, false)?;
+        let bytes = file.read(&path)?;
+        if bytes.len() > LIMIT {
+            return Err(fail("size", &path));
+        }
+        Ok(bytes)
+    }
+
     pub(in crate::frontend_origin) fn open(mut request: &[u8]) -> Result<Self> {
         let input = parse(&mut request)?;
         let executable = std::env::current_exe().map_err(|_| fail("executable", &input.root))?;

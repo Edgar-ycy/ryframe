@@ -22,6 +22,9 @@ pub(crate) mod sources;
 mod window;
 
 const INPUT_LIMIT: usize = 64 * 1024 * 1024;
+#[cfg(windows)]
+const INVALID_ARGUMENTS: &str = "参数无效：仅接受 __frontend-origin check、describe、verify-sources、hold-sources 或 prepare --write，请核对操作及明确写入授权。";
+#[cfg(not(windows))]
 const INVALID_ARGUMENTS: &str = "参数无效：仅接受 __frontend-origin check、describe、verify-sources 或 prepare --write，请核对操作及明确写入授权。";
 const INVALID_REQUEST: &str = "请求格式无效：请通过标准输入提供唯一的 JSON 对象，仅包含 format_version、value 和 allow_empty，核对字段类型并移除重复或未知字段。";
 const INVALID_VERSION: &str = "请求版本无效：请使用 format_version 为整数 1 的请求。";

@@ -34,6 +34,12 @@ impl Fixture {
     }
 
     fn invoke(&self, arguments: &[&str], input: &[u8], expected_code: i32) -> Value {
+        let value = self.invoke_raw(arguments, input, expected_code);
+        assert_eq!(value["format_version"], 1);
+        value
+    }
+
+    fn invoke_raw(&self, arguments: &[&str], input: &[u8], expected_code: i32) -> Value {
         let before = inventory(self.0.path());
         let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
         command
@@ -58,9 +64,7 @@ impl Fixture {
         assert!(output.stderr.is_empty());
         assert!(!String::from_utf8_lossy(&output.stdout).contains(SENTINEL));
         assert_eq!(inventory(self.0.path()), before);
-        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(value["format_version"], 1);
-        value
+        serde_json::from_slice(&output.stdout).unwrap()
     }
 
     fn check(&self, input: &[u8], expected_code: i32) -> Value {
@@ -203,12 +207,53 @@ fn real_binary_rejects_missing_unknown_and_extra_arguments() {
         vec!["__frontend-origin", SENTINEL],
         vec!["__frontend-origin", "check", SENTINEL],
         vec!["__frontend-origin", "describe", SENTINEL],
+        vec!["__frontend-origin", "verify-sources", SENTINEL],
+        vec!["__frontend-origin", "hold-sources", SENTINEL],
+        vec!["__frontend-origin", "hold-sources", "--write"],
+        #[cfg(not(windows))]
+        vec!["__frontend-origin", "hold-sources"],
         vec!["__frontend-origin", "prepare"],
         vec!["__frontend-origin", "prepare", "--plan"],
         vec!["__frontend-origin", "prepare", "--write", SENTINEL],
         vec!["__frontend-origin", "--help"],
     ] {
-        assert_failure(&fixture.invoke(&arguments, &[], 2));
+        let value = fixture.invoke(&arguments, &[], 2);
+        assert_failure(&value);
+        let message = value["error"].as_str().unwrap();
+        assert!(message.contains("verify-sources"));
+        assert_eq!(message.contains("hold-sources"), cfg!(windows));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn hold_sources_rejects_wrong_root_before_binding_read_without_disclosing_paths() {
+    let fixture = Fixture::new();
+    // 两次使用同一错根，一次不存在绑定，另一次存在可读且与请求摘要一致的绑定。
+    let root = fixture.0.path();
+    let binding = root.join(".local-tests/frontend-origin-tool.json");
+    let request = json!({
+        "attempt": "3c6daf14-1300-4a11-bb11-7a837839fc0f",
+        "secret": "ab".repeat(32),
+        "root": root,
+        "binding": hex::encode(Sha256::digest(SENTINEL.as_bytes())),
+        "bytes": SENTINEL.len(),
+        "token": "34".repeat(32),
+    });
+    for present in [false, true] {
+        if present {
+            fs::create_dir(binding.parent().unwrap()).unwrap();
+            fs::write(&binding, SENTINEL).unwrap();
+        }
+        let reply = fixture.invoke_raw(
+            &["__frontend-origin", "hold-sources"],
+            format!("{request}\n").as_bytes(),
+            2,
+        );
+        assert_eq!(
+            reply,
+            json!({"kind":"source-window-failed","stage":"binding_root"})
+        );
     }
 }
 

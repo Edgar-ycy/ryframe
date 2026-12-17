@@ -1,7 +1,7 @@
 //! Windows 浏览器单次恢复运行的编译来源持有与只读核验。只接受父进程管道传入的绑定。
 use super::{
     emit,
-    source_guard::{LIMIT, ProtectedSources},
+    source_guard::{Failure, LIMIT, ProtectedSources},
 };
 use crate::Result;
 use hmac::{KeyInit, Mac, SimpleHmac};
@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
-    fs,
     io::{self, BufRead, Read},
     path::PathBuf,
 };
@@ -143,25 +142,57 @@ fn first_line(input: impl BufRead) -> Result<Open> {
     serde_json::from_slice(&bytes).map_err(|_| REJECTED.into())
 }
 
+// 外层协议仅携带受控阶段，不转发来源路径、请求内容或底层错误文本。
+fn binding_error(error: Failure) -> Box<dyn std::error::Error> {
+    let stage = match error.category {
+        "root" => "binding_root",
+        "path" => "binding_path",
+        "link" => "binding_link",
+        "read" => "binding_read",
+        "size" => "binding_size",
+        "binding" => "binding_manifest",
+        "compiled_snapshot" => "binding_compiled_snapshot",
+        "input" => "binding_input",
+        "request" => "binding_request",
+        "identity" => "binding_identity",
+        "digest" => "binding_digest",
+        "source_set" => "binding_source_set",
+        "drift" => "binding_drift",
+        "executable" => "binding_executable",
+        "protection" => "binding_protection",
+        _ => "binding",
+    };
+    Box::new(BindingStage(stage))
+}
+
+#[derive(Debug)]
+struct BindingStage(&'static str);
+
+impl std::fmt::Display for BindingStage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for BindingStage {}
+
 fn binding(input: &Open) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    fs::File::open(input.root.join(".local-tests/frontend-origin-tool.json"))?
-        .take(LIMIT as u64 + 1)
-        .read_to_end(&mut bytes)?;
+    let bytes = ProtectedSources::read_binding(&input.root).map_err(binding_error)?;
     if bytes.len() != input.bytes || hex::encode(Sha256::digest(&bytes)) != input.binding {
         return Err(REJECTED.into());
     }
     Ok(bytes)
 }
 
-fn serve(input: Open) -> Result<Value> {
+fn serve(mut input: Open) -> Result<Value> {
     let mut session = Session::new(&input)?;
+    input.root = ProtectedSources::compiled_local_root(&input.root).map_err(binding_error)?;
     let bytes = binding(&input)?;
     let manifest: Value = serde_json::from_slice(&bytes)?;
     let source = serde_json::to_vec(
         &json!({"format_version":1,"root":input.root,"sources":manifest.get("sources").ok_or(REJECTED)?}),
     )?;
-    let held = ProtectedSources::open(&source).map_err(|_| "浏览器来源首次持有失败")?;
+    let held = ProtectedSources::open(&source).map_err(binding_error)?;
     let result = (|| -> Result<Value> {
         if binding(&input)? != bytes || held.token().sha256 != input.token {
             return Err(REJECTED.into());
@@ -219,13 +250,16 @@ pub(super) fn run() -> (Value, i32) {
     match first_line(io::stdin().lock()).and_then(serve) {
         Ok(value) => (value, 0),
         Err(error) => {
-            let stage = match error.to_string().as_str() {
-                "浏览器来源首次持有失败" => "binding",
-                "浏览器受保护来源已漂移" => "drift",
-                "浏览器来源完整终检失败" => "terminal",
-                "浏览器来源窗口与完整终检均失败" => "operation_and_terminal",
-                REJECTED => "identity",
-                _ => "transport_or_input",
+            let stage = if let Some(stage) = error.downcast_ref::<BindingStage>() {
+                stage.0
+            } else {
+                match error.to_string().as_str() {
+                    "浏览器受保护来源已漂移" => "drift",
+                    "浏览器来源完整终检失败" => "terminal",
+                    "浏览器来源窗口与完整终检均失败" => "operation_and_terminal",
+                    REJECTED => "identity",
+                    _ => "transport_or_input",
+                }
             };
             (json!({"kind":"source-window-failed","stage":stage}), 2)
         }
