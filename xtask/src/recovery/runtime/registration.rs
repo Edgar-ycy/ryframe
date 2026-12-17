@@ -52,8 +52,8 @@ struct Snapshot {
 
 pub(super) fn run(root: &Path, options: &RuntimeRegistrationOptions) -> Result<Value> {
     let backend = backend_root(root)?;
-    register(&backend, &options.output, || {
-        Snapshot::observe_for_register(&backend, options)
+    register(&backend, &options.output, |pass| {
+        Snapshot::observe_for_register(&backend, options, pass)
     })
 }
 
@@ -203,14 +203,57 @@ pub(super) fn verify_runtime_observation(
     Ok(())
 }
 
+/// 仅运行登记使用。锁前只传递是否适配和原有观察结果，不传保护句柄。
+enum RegisterPass {
+    Before,
+    Locked { protected: bool },
+}
+
+impl RegisterPass {
+    fn observe<T>(
+        self,
+        selected: bool,
+        operation: impl FnOnce() -> Result<T>,
+    ) -> Result<(T, bool)> {
+        let value = match self {
+            Self::Before => registration_reads(selected, operation)?,
+            Self::Locked { protected } if protected == selected => operation()?,
+            Self::Locked { .. } => return Err("恢复运行登记在取锁期间切换了独立候选来源".into()),
+        };
+        Ok((value, selected))
+    }
+}
+
+fn registration_reads<T>(protected: bool, operation: impl FnOnce() -> Result<T>) -> Result<T> {
+    if protected {
+        crate::recovery::fixture_control::successor::arm_input::with_arm_reads(operation)
+    } else {
+        operation()
+    }
+}
+
+#[cfg(windows)]
+fn r4_candidate(reference: &Value, target: &Value) -> bool {
+    const SCOPE: &str = "fixture-candidate-v1p14r4next";
+    const RESULT: &str = "947991ec58e2ba2ceb7c769ce733fea020aff355aefef62fa6ffb460fd9f3e9e";
+    reference::is_independent_b1(reference)
+        && reference["reference_plan"]["target_side"] == "candidate"
+        && reference["reference_plan"]["target"]["scope_id"] == SCOPE
+        && reference["source_export"]["result"]["sha256"] == RESULT
+        && target["target_side"] == "candidate"
+        && target["product_plan"]["scope_id"] == SCOPE
+        && target["format_version"] == 2
+        && target["candidate_sources"].is_object()
+}
+
 fn register(
     backend: &Path,
     selected_output: &Path,
-    observe: impl Fn() -> Result<Snapshot>,
+    observe: impl Fn(RegisterPass) -> Result<(Snapshot, bool)>,
 ) -> Result<Value> {
     let window = Window::direct()?;
     let result = (|| {
-        let before = observe()?;
+        let (before, protected) = observe(RegisterPass::Before)?;
         let output = validate_output(backend, selected_output)?;
         require_outside_runtime(&output, &before.directory)?;
         let configuration = configuration_registration::sidecar(&output)?;
@@ -219,7 +262,12 @@ fn register(
         let control = control_root(backend)?;
         let digest = document::digest(&before.receipt["target_plan"]["sha256"], "目标计划摘要")?;
         Owner::with(&control, &format!("register:{digest}"), |owner| {
-            let result = register_locked(backend, &output, &before, owner, &window, &observe);
+            // 锁前窗口已经完整关闭。锁内两次观察仍独立重建现场，仅共享本次 ARM 原件。
+            let result = registration_reads(protected, || {
+                register_locked(backend, &output, &before, owner, &window, &|| {
+                    observe(RegisterPass::Locked { protected }).map(|(snapshot, _)| snapshot)
+                })
+            });
             window.finish(result)
         })
     })();
@@ -308,38 +356,55 @@ impl Snapshot {
         Self::observe_ordinary(backend, reference, target, checks)
     }
 
-    fn observe_for_register(backend: &Path, options: &RuntimeRegistrationOptions) -> Result<Self> {
+    fn observe_for_register(
+        backend: &Path,
+        options: &RuntimeRegistrationOptions,
+        pass: RegisterPass,
+    ) -> Result<(Self, bool)> {
         let reference_path = protocol_path(&options.plan)?;
         let reference = document::read(&reference_path, backend, "参考恢复计划")?;
         if !reference::is_independent_b1(&reference.value) {
-            return Self::observe_ordinary(
-                backend,
-                reference,
-                &options.target_plan,
-                RestoreChecks::default(),
-            );
+            return pass.observe(false, || {
+                Self::observe_ordinary(
+                    backend,
+                    reference,
+                    &options.target_plan,
+                    RestoreChecks::default(),
+                )
+            });
         }
         let target_path = protocol_path(&options.target_plan)?;
         let target = document::read(&target_path, backend, "正式恢复目标计划")?;
         let frame = Frame::published(backend, &reference, target)?;
-        let (evidence, _) = independent::verify(backend, &frame, None)?;
-        let sidecar = configuration_registration::sidecar(&options.output)?;
-        independent::registration_paths(&evidence, &frame, &options.output, &sidecar)?;
-        let target = frame
+        // 先按三份原件核对同一正式导出。完整投影、目录、零进程和配置仍在每次观察内验证。
+        #[cfg(windows)]
+        let selected = frame
             .target
             .as_ref()
-            .ok_or("独立 B1 登记缺少原正式目标计划")?;
-        let observed = Self::from_verified(
-            backend,
-            &reference,
-            target,
-            evidence.reference_plan(),
-            &evidence.arm.target_request,
-            require_closed,
-        )?;
-        evidence.check()?;
-        frame.check()?;
-        Ok(observed)
+            .is_some_and(|target| r4_candidate(&reference.value, &target.value))
+            && independent::export_descriptor(&frame)?.is_some();
+        #[cfg(not(windows))]
+        let selected = false;
+        pass.observe(selected, || {
+            let (evidence, _) = independent::verify(backend, &frame, None)?;
+            let sidecar = configuration_registration::sidecar(&options.output)?;
+            independent::registration_paths(&evidence, &frame, &options.output, &sidecar)?;
+            let target = frame
+                .target
+                .as_ref()
+                .ok_or("独立 B1 登记缺少原正式目标计划")?;
+            let observed = Self::from_verified(
+                backend,
+                &reference,
+                target,
+                evidence.reference_plan(),
+                &evidence.arm.target_request,
+                require_closed,
+            )?;
+            evidence.check()?;
+            frame.check()?;
+            Ok(observed)
+        })
     }
 
     fn observe_ordinary(

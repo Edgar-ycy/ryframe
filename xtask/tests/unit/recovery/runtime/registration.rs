@@ -101,7 +101,7 @@ fn register_rechecks_three_times_with_the_original_owner_and_never_overwrites() 
     let expected = fixture.snapshot().unwrap();
     let calls = Cell::new(0);
     let owner = fixture.control.join(REGISTRATION_LOCK).join("owner.json");
-    let reply = register(&fixture.backend, &fixture.output, || {
+    let reply = register_original(&fixture.backend, &fixture.output, || {
         let n = calls.replace(calls.get() + 1);
         assert_eq!(fixture.output.exists(), n == 2);
         if n == 0 {
@@ -140,7 +140,7 @@ fn register_rechecks_three_times_with_the_original_owner_and_never_overwrites() 
         saved.value["observation"]["runtime"]["anchor"]["path"],
         json!(fixture.runtime.parent().unwrap())
     );
-    assert!(register(&fixture.backend, &fixture.output, || fixture.snapshot()).is_err());
+    assert!(register_original(&fixture.backend, &fixture.output, || fixture.snapshot()).is_err());
     assert_eq!(fs::read(&fixture.output).unwrap(), saved.raw);
 }
 
@@ -183,7 +183,7 @@ fn independent_registration_preserves_raw_envelope_and_only_publishes_local_evid
         }),
     )?;
     let checks = RefCell::new(Vec::new());
-    register(&fixture.backend, &fixture.output, || {
+    register_original(&fixture.backend, &fixture.output, || {
         use crate::recovery::runtime::dataset_authority::reads;
         reads::optional(&work)?;
         reads::optional(&copy)?;
@@ -257,7 +257,7 @@ fn register_rejects_output_inside_empty_runtime_before_taking_the_lock() {
     let observed = fixture.snapshot().unwrap();
     assert_eq!(observed.receipt["observation"]["runtime"]["exists"], true);
     let output = fixture.runtime.join("registration.json");
-    let error = register(&fixture.backend, &output, || fixture.snapshot()).unwrap_err();
+    let error = register_original(&fixture.backend, &output, || fixture.snapshot()).unwrap_err();
     assert!(error.to_string().contains("不能写入"));
     assert!(!fixture.control.join(REGISTRATION_LOCK).exists());
     assert!(!output.exists());
@@ -267,7 +267,7 @@ fn register_rejects_output_inside_empty_runtime_before_taking_the_lock() {
 fn register_preserves_the_published_receipt_after_a_late_observation_fails() {
     let fixture = Fixture::new();
     let before = fixture.snapshot().unwrap();
-    let error = register(&fixture.backend, &fixture.output, || {
+    let error = register_original(&fixture.backend, &fixture.output, || {
         if fixture.output.is_file() {
             return Err("端口观察失败".into());
         }
@@ -349,7 +349,7 @@ fn zero_process_observation_checks_every_role_and_rejects_a_busy_port() {
 fn register_rejects_a_changed_anchor_after_taking_the_lock() {
     let fixture = Fixture::new();
     let calls = Cell::new(0);
-    let result = register(&fixture.backend, &fixture.output, || {
+    let result = register_original(&fixture.backend, &fixture.output, || {
         let n = calls.replace(calls.get() + 1);
         if n == 1 {
             fs::create_dir(&fixture.runtime)?;
@@ -383,7 +383,8 @@ fn directory_time_preserves_signed_and_unsigned_json_integers() {
 #[test]
 fn register_rejects_using_the_missing_runtime_path_as_output() {
     let fixture = Fixture::new();
-    let error = register(&fixture.backend, &fixture.runtime, || fixture.snapshot()).unwrap_err();
+    let error =
+        register_original(&fixture.backend, &fixture.runtime, || fixture.snapshot()).unwrap_err();
     assert!(error.to_string().contains("不能写入"));
     assert!(!fixture.runtime.exists());
     assert!(!fixture.control.join(REGISTRATION_LOCK).exists());
@@ -394,13 +395,144 @@ fn register_rejects_using_the_missing_runtime_path_as_output() {
 fn register_rejects_windows_case_aliases_inside_empty_or_missing_runtime() {
     let fixture = Fixture::new();
     let alias = fixture.runtime.with_file_name("RUNTIME");
-    let error = register(&fixture.backend, &alias, || fixture.snapshot()).unwrap_err();
+    let error = register_original(&fixture.backend, &alias, || fixture.snapshot()).unwrap_err();
     assert!(error.to_string().contains("不能写入"));
     assert!(!fixture.runtime.exists());
     fs::create_dir(&fixture.runtime).unwrap();
     let output = alias.join("registration.json");
-    let error = register(&fixture.backend, &output, || fixture.snapshot()).unwrap_err();
+    let error = register_original(&fixture.backend, &output, || fixture.snapshot()).unwrap_err();
     assert!(error.to_string().contains("不能写入"));
     assert!(!output.exists());
     assert!(!fixture.control.join(REGISTRATION_LOCK).exists());
+}
+
+fn register_original(
+    backend: &Path,
+    output: &Path,
+    observe: impl Fn() -> Result<Snapshot>,
+) -> Result<Value> {
+    register(backend, output, |pass| pass.observe(false, &observe))
+}
+
+#[cfg(windows)]
+#[test]
+fn register_arm_selection_rejects_measurement_and_other_exports() {
+    let reference = json!({
+        "kind":"restore-reference-independent-b1-plan",
+        "reference_plan":{"target_side":"candidate","target":{"scope_id":"fixture-candidate-v1p14r4next"}},
+        "source_export":{"result":{"sha256":"947991ec58e2ba2ceb7c769ce733fea020aff355aefef62fa6ffb460fd9f3e9e"}}
+    });
+    let target = json!({"target_side":"candidate","format_version":2,"candidate_sources":{},
+        "product_plan":{"scope_id":"fixture-candidate-v1p14r4next"}});
+    assert!(r4_candidate(&reference, &target));
+    for (key, value) in [
+        ("kind", json!("other")),
+        ("source_export", json!({"result":{"sha256":"other"}})),
+        (
+            "reference_plan",
+            json!({"target_side":"candidate","target":{"scope_id":"fixture-candidate-v1p16r4"}}),
+        ),
+    ] {
+        let mut changed = reference.clone();
+        changed[key] = value;
+        assert!(!r4_candidate(&changed, &target));
+    }
+    for (key, value) in [
+        ("target_side", json!("base")),
+        ("format_version", json!(1)),
+        ("candidate_sources", Value::Null),
+        (
+            "product_plan",
+            json!({"scope_id":"fixture-candidate-v1p16r4"}),
+        ),
+    ] {
+        let mut changed = target.clone();
+        changed[key] = value;
+        assert!(!r4_candidate(&reference, &changed));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn register_arm_windows_restart_at_owner_and_keep_all_three_observations() -> Result<()> {
+    use crate::recovery::fixture_control::successor::arm_input::with_arm_reads;
+    let fixture = Fixture::new();
+    let lock = fixture.control.join(REGISTRATION_LOCK).join("owner.json");
+    let calls = Cell::new(0);
+    let reply = register(&fixture.backend, &fixture.output, |pass| {
+        let n = calls.replace(calls.get() + 1);
+        assert_eq!(lock.exists(), n > 0);
+        if n == 0 {
+            with_arm_reads(|| Ok(()))?;
+        }
+        pass.observe(true, || {
+            assert!(with_arm_reads(|| Ok(())).is_err());
+            assert_eq!(fixture.output.exists(), n == 2);
+            let mut snapshot = fixture.snapshot()?;
+            snapshot.independent_b1 = true;
+            Ok(snapshot)
+        })
+    })?;
+    assert_eq!(calls.get(), 3);
+    assert_eq!(reply["status"], "runtime_registered_not_started");
+    assert!(!lock.exists());
+    assert!(!fixture.runtime.exists());
+    with_arm_reads(|| Ok(()))
+}
+
+#[cfg(windows)]
+#[test]
+fn register_arm_rejects_a_mode_switch_without_observing_a_new_target() -> Result<()> {
+    use crate::recovery::fixture_control::successor::arm_input::with_arm_reads;
+    for initial in [false, true] {
+        let fixture = Fixture::new();
+        let calls = Cell::new(0);
+        let result = register(&fixture.backend, &fixture.output, |pass| {
+            let selected = if matches!(pass, RegisterPass::Before) {
+                initial
+            } else {
+                !initial
+            };
+            pass.observe(selected, || {
+                calls.set(calls.get() + 1);
+                fixture.snapshot()
+            })
+        });
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("切换了独立候选来源")
+        );
+        assert_eq!(calls.get(), 1);
+        assert!(!fixture.output.exists());
+        assert!(!fixture.control.join(REGISTRATION_LOCK).exists());
+        with_arm_reads(|| Ok(()))?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn register_arm_late_failure_preserves_cause_and_output_and_closes_both_windows() -> Result<()> {
+    use crate::recovery::fixture_control::successor::arm_input::with_arm_reads;
+    let fixture = Fixture::new();
+    let calls = Cell::new(0);
+    let failed = register(&fixture.backend, &fixture.output, |pass| {
+        pass.observe(true, || {
+            if calls.replace(calls.get() + 1) == 2 {
+                return Err("末次观察失败".into());
+            }
+            fixture.snapshot()
+        })
+    });
+    assert!(failed.unwrap_err().to_string().contains("末次观察失败"));
+    assert_eq!(calls.get(), 3);
+    assert!(fixture.output.is_file());
+    assert!(!fixture.control.join(REGISTRATION_LOCK).exists());
+    with_arm_reads(|| {
+        RegisterPass::Before
+            .observe(false, || fixture.snapshot())
+            .map(drop)
+    })
 }
