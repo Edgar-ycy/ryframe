@@ -107,6 +107,33 @@ pub(super) struct Approved<'a> {
     pub(super) generation: Option<&'a Generation>,
 }
 
+// 仅包围原三锁内的这一次续传。Scope 在首尾按原规则重建库存，运行登记的
+// Window::direct 仍独立读取，不借用这里的源码。与它重叠的调用由 Scope 拒绝。
+#[cfg(windows)]
+pub(super) fn hold_scope(
+    scope: &mut Scope,
+    execution: &Path,
+    boundary: impl Fn() -> Result<()>,
+) -> Result<()> {
+    boundary()?;
+    scope.hold_windows_sources(&[execution])?;
+    boundary()
+}
+
+#[cfg(windows)]
+pub(super) fn finish_scope<T>(result: Result<T>, scope: &Scope) -> Result<T> {
+    use crate::recovery::runtime::restore_guard::TerminalFailure;
+    match scope.assert_unchanged_full() {
+        Ok(()) => result,
+        Err(cause) => Err(TerminalFailure {
+            first: result.err(),
+            label: "续传维护源码完整终检失败",
+            cause,
+        }
+        .into()),
+    }
+}
+
 #[cfg(windows)]
 pub(super) struct Runtime<'a> {
     pub(super) approved: &'a Approved<'a>,

@@ -1,5 +1,88 @@
 use super::*;
 
+#[cfg(windows)]
+#[test]
+fn continuation_scope_checks_locks_and_keeps_window_and_terminal_failures_separate() -> Result<()> {
+    use crate::recovery::{
+        clone::native::source::git,
+        runtime::{dataset_authority::reads::Window, restore_guard::TerminalFailure},
+    };
+    use std::{
+        fs,
+        io::{Error, ErrorKind},
+    };
+
+    let local = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join(".local-tests");
+    fs::create_dir_all(&local)?;
+    let dir = tempfile::tempdir_in(local)?;
+    let repository = |name: &str| -> Result<std::path::PathBuf> {
+        let root = dir.path().join(name);
+        fs::create_dir(&root)?;
+        git(&root, &["init", "--quiet", "--template="])?;
+        fs::write(root.join("lib.rs"), b"pub fn original() {}\n")?;
+        git(&root, &["add", "--", "lib.rs"])?;
+        git(
+            &root,
+            &[
+                "-c",
+                "user.name=RyFrame",
+                "-c",
+                "user.email=test@ryframe.invalid",
+                "commit",
+                "--quiet",
+                "--no-gpg-sign",
+                "-m",
+                "fixture",
+            ],
+        )?;
+        git(&root, &["checkout", "--quiet", "--detach", "HEAD"])?;
+        Ok(root)
+    };
+    let coordinator = repository("coordinator")?;
+    let execution = repository("execution")?;
+    let mut scope = Scope::load(&coordinator, &[], &[])?;
+    assert!(hold_scope(&mut scope, &execution, || Err("原锁失效".into())).is_err());
+    {
+        let window = Window::direct()?;
+        assert!(hold_scope(&mut scope, &execution, || Ok(())).is_err());
+        window.finish(Ok(()))?;
+    }
+
+    let boundaries = Cell::new(0);
+    hold_scope(&mut scope, &execution, || {
+        boundaries.set(boundaries.get() + 1);
+        Ok(())
+    })?;
+    assert_eq!(boundaries.get(), 2);
+    for root in [&coordinator, &execution] {
+        assert!(fs::write(root.join("lib.rs"), b"changed").is_err());
+    }
+    {
+        let window = Window::direct()?;
+        assert!(scope.assert_unchanged().is_err());
+        window.finish(Ok(()))?;
+    }
+    scope.assert_unchanged()?;
+    assert_eq!(finish_scope(Ok(42), &scope)?, 42);
+
+    fs::write(execution.join("extra.rs"), b"new")?;
+    let result = Err::<(), _>(Error::from(ErrorKind::TimedOut).into());
+    let error = finish_scope(result, &scope).unwrap_err();
+    let failure = error.downcast_ref::<TerminalFailure>().unwrap();
+    let original = failure
+        .first
+        .as_ref()
+        .unwrap()
+        .downcast_ref::<Error>()
+        .unwrap();
+    assert_eq!(original.kind(), ErrorKind::TimedOut);
+    assert!(super::super::redacted_reason(error.as_ref()).contains("续传维护源码完整终检失败"));
+    Ok(())
+}
+
 fn projection() -> (Value, Value, Value, Value, Vec<Value>) {
     let entries = (1..=256)
         .map(|i| {

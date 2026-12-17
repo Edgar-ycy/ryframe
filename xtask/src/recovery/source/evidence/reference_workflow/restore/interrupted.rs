@@ -408,9 +408,33 @@ impl ObservationState<'_> {
                 &binding.registration,
                 &binding.generation,
             )?;
+            #[cfg(windows)]
+            let mut scope = scope;
+            // 只接受原批准和第五代审阅已逐字节绑定的续传。普通观察和测量签发沿用原路径。
+            #[cfg(windows)]
+            let approved = self
+                .resume
+                .as_ref()
+                .and_then(|runtime| runtime.approved.generation);
             let result = (|| {
                 self.original.check(true)?;
                 (self.check_work)()?;
+                #[cfg(windows)]
+                if let Some(generation) = approved {
+                    stage.set("续传维护源码首验与持有");
+                    // verify_execution 已将此路径与原失败执行根、请求和实际选择逐项比对。
+                    continuation_run::hold_scope(
+                        &mut scope,
+                        &snapshot.target_request().execution,
+                        || {
+                            source.check()?;
+                            storage.check()?;
+                            (self.check_work)()?;
+                            snapshot.checkpoint()?;
+                            generation.checkpoint()
+                        },
+                    )?;
+                }
                 common::ensure_new_directory(backend, self.directory, "中断观察唯一输出")?;
                 stage.set("目标代次、服务与角色停机");
                 let target = ReferenceTarget::open_independent(
@@ -422,11 +446,7 @@ impl ObservationState<'_> {
                 )?;
                 let check_work = self.check_work;
                 #[cfg(windows)]
-                let generation = self
-                    .resume
-                    .as_ref()
-                    .and_then(|runtime| runtime.approved.generation)
-                    .or_else(|| self.measurement.map(|m| m.generation));
+                let generation = approved.or_else(|| self.measurement.map(|m| m.generation));
                 #[cfg(windows)]
                 let archive = self.measurement.map(|m| m.archive);
                 #[cfg(windows)]
@@ -484,6 +504,10 @@ impl ObservationState<'_> {
                 result
             })();
             let result = combine(result, self.original.check(true));
+            #[cfg(windows)]
+            if approved.is_some() {
+                return storage.finish(continuation_run::finish_scope(result, &scope));
+            }
             storage.finish(combine(result, scope.assert_unchanged()))
         })();
         #[cfg(windows)]
