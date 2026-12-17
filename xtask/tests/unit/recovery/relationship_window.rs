@@ -1,6 +1,73 @@
 use super::*;
 use serde_json::json;
 
+#[test]
+fn held_relations_bind_every_read_and_expire_after_one_observation() -> Result<()> {
+    let root = Path::new("backend");
+    let current = publication();
+    let result = &current.identity["result"];
+    assert!(observed(root, &current.identity)?.is_none());
+    with_held_relations(root, result, || {
+        remember(root, &current)?;
+        for _ in 0..4 {
+            assert!(observed(root, &current.identity)? == Some(publication()));
+        }
+        Ok(())
+    })?;
+    assert!(observed(root, &current.identity)?.is_none());
+    assert!(with_held_relations(root, result, || observed(root, &current.identity)).is_err());
+    assert!(with_held_relations(root, result, || remember(root, &current)).is_err());
+    Ok(())
+}
+
+#[test]
+fn held_relations_reject_wrong_root_drift_and_nested_or_failed_operations() -> Result<()> {
+    let root = Path::new("root");
+    let published = publication();
+    let result = &published.identity["result"];
+    let mut drift = published.identity.clone();
+    drift["export"]["path"] = json!("new");
+    for (path, identity) in [(Path::new("other"), &published.identity), (root, &drift)] {
+        assert!(
+            with_held_relations(root, result, || {
+                remember(root, &published)?;
+                observed(root, &published.identity)?;
+                assert!(observed(path, identity).is_err());
+                Ok(())
+            })
+            .is_err()
+        );
+    }
+    assert!(
+        with_held_relations(root, result, || {
+            remember(root, &published)?;
+            observed(root, &published.identity)?;
+            assert!(with_held_relations(root, result, || Ok(())).is_err());
+            Ok(())
+        })
+        .is_err()
+    );
+    assert!(
+        with_held_relations(root, result, || {
+            remember(root, &published)?;
+            observed(root, &published.identity)?;
+            remember(root, &published)
+        })
+        .is_err()
+    );
+    let err = with_held_relations::<()>(root, result, || {
+        remember(root, &published)?;
+        Err("原始错误".into())
+    })
+    .unwrap_err();
+    assert_eq!(err.to_string(), "原始错误");
+    assert!(observed(root, &published.identity)?.is_none());
+    with_held_relations(root, &json!({"sha256":"unrelated"}), || {
+        assert!(observed(root, &published.identity)?.is_none());
+        Ok(())
+    })
+}
+
 fn publication() -> Published {
     Published {
         identity: json!({"result":{"sha256":RESULT,"path":"original.json","bytes":16},"export":{"path":"manifest"}}),

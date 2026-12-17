@@ -41,6 +41,36 @@ impl<'a> IndependentB1Receipt<'a> {
         checks: RestoreChecks<'_>,
     ) -> Result<Self> {
         let recorded = Recorded::read(backend, result)?;
+        #[cfg(windows)]
+        if let Some(held) = checks.export
+            && held.runtime().is_some()
+        {
+            let (_, request) = document::bound_file(
+                backend,
+                &recorded.result.value["request"],
+                "原独立 ARM 请求",
+            )?;
+            if request.value["kind"] == super::direct::SUCCESSOR_KIND {
+                use crate::recovery::clone::native::cache::binding::source::relationship;
+                return relationship::with_held_relations(
+                    backend,
+                    &request.value["source_export"]["result"],
+                    || {
+                        let current = Self::read_recorded(backend, recorded, checks)?;
+                        request.assert_unchanged()?;
+                        Ok(current)
+                    },
+                );
+            }
+        }
+        Self::read_recorded(backend, recorded, checks)
+    }
+
+    fn read_recorded(
+        backend: &'a Path,
+        recorded: Recorded,
+        checks: RestoreChecks<'_>,
+    ) -> Result<Self> {
         let request =
             document::binding_shape(&recorded.result.value["request"], "原独立 ARM 请求")?;
         let bound = at(

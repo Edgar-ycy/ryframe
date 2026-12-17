@@ -16,6 +16,125 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// 一次同步 ARM 观察只需要一份刚通过 STOP、账本、库存及受保护原件核验的发布。
+// 窗口不跨越读取、写入、锁切换或下一次检查。仅下游四处关系重建借用结果，
+// 直接入口每次都重新进入 read_published_with_payloads。
+struct Observation {
+    root: PathBuf,
+    result: Value,
+    published: Option<Published>,
+    failed: bool,
+    used: bool,
+}
+
+thread_local! {
+    static OBSERVATION: RefCell<Option<Observation>> = const { RefCell::new(None) };
+}
+
+struct ReleaseObservation;
+
+impl Drop for ReleaseObservation {
+    fn drop(&mut self) {
+        OBSERVATION.take();
+    }
+}
+
+pub(in crate::recovery) fn with_held_relations<T>(
+    backend: &Path,
+    result: &Value,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    if result["sha256"] != RESULT {
+        return operation();
+    }
+    OBSERVATION.with(|cell| -> Result<()> {
+        let mut slot = cell.try_borrow_mut()?;
+        if let Some(active) = slot.as_mut() {
+            active.failed = true;
+            return Err("同次 ARM 关系重建禁止嵌套".into());
+        }
+        if ACTIVE.with_borrow(Option::is_some) {
+            return Err("同次 ARM 关系不能借用其他命令窗口".into());
+        }
+        *slot = Some(Observation {
+            root: backend.to_owned(),
+            result: result.clone(),
+            published: None,
+            failed: false,
+            used: false,
+        });
+        Ok(())
+    })?;
+    let _release = ReleaseObservation;
+    let value = operation()?;
+    let check = OBSERVATION.take().ok_or("同次 ARM 关系窗口失效")?;
+    if check.failed || !check.used {
+        return Err("同次 ARM 关系未使用已核验的直接发布".into());
+    }
+    Ok(value)
+}
+
+fn observe<T>(action: impl FnOnce(&mut Observation) -> Result<T>) -> Result<Option<T>> {
+    OBSERVATION.with(|cell| {
+        let mut slot = cell.try_borrow_mut()?;
+        let Some(active) = slot.as_mut() else {
+            return Ok(None);
+        };
+        if active.failed {
+            return Err("同次 ARM 关系已失效".into());
+        }
+        active.failed = true;
+        let value = action(active)?;
+        active.failed = false;
+        Ok(Some(value))
+    })
+}
+
+pub(in crate::recovery) fn read_held_direct(
+    backend: &Path,
+    result: &Value,
+    held: &HeldPayloads,
+) -> Result<Published> {
+    let published = read_published_with_payloads(backend, result, Some(held))?;
+    remember(backend, &published)?;
+    Ok(published)
+}
+
+fn remember(backend: &Path, published: &Published) -> Result<()> {
+    observe(|active| {
+        require_binding(
+            &active.root,
+            &published.identity,
+            backend,
+            &active.result,
+            None,
+        )?;
+        if active.published.replace(published.clone()).is_some() {
+            return Err("同次 ARM 直接发布不能重绑".into());
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn observed(root: &Path, identity: &Value) -> Result<Option<Published>> {
+    observe(|active| {
+        let current = active
+            .published
+            .as_ref()
+            .ok_or("ARM 关系缺少本次直接发布")?;
+        require_binding(
+            &active.root,
+            &current.identity,
+            root,
+            &active.result,
+            Some(identity),
+        )?;
+        active.used = true;
+        Ok(current.clone())
+    })
+}
+
 const RESULT: &str = "947991ec58e2ba2ceb7c769ce733fea020aff355aefef62fa6ffb460fd9f3e9e";
 
 struct Proof {
@@ -105,6 +224,9 @@ impl Window {
 }
 
 pub(super) fn read(root: &Path, identity: &Value) -> Result<Published> {
+    if let Some(published) = observed(root, identity)? {
+        return Ok(published);
+    }
     selected(root, &identity["result"], Some(identity))
 }
 
@@ -165,6 +287,9 @@ fn combine<T>(result: Result<T>, end: Result<()>) -> Result<T> {
 }
 
 pub(super) fn within<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
+    if OBSERVATION.with_borrow(Option::is_some) {
+        return Err("ARM 命令窗口不能嵌套在直接关系观察内".into());
+    }
     ACTIVE.with(|cell| -> Result<()> {
         let mut slot = cell.try_borrow_mut()?;
         if slot.is_some() {

@@ -149,6 +149,10 @@ impl Source {
             });
         }
         Self::read_with(backend, binding, result, verification, || {
+            #[cfg(windows)]
+            if let Some(held) = held {
+                return relationship::read_held_direct(backend, result, held);
+            }
             candidate_direct::read_published_with_payloads(backend, result, held)
         })
     }
