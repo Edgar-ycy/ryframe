@@ -1,4 +1,8 @@
-use super::{evidence, receipt, run_lock::RunLock, state};
+use super::{
+    evidence, receipt,
+    run_lock::{RunLock, finish},
+    state,
+};
 use crate::{
     Result,
     local_test_path::{LocalTestPathKind, validate_local_test_path},
@@ -18,6 +22,7 @@ pub(super) struct Ledger {
     plan: Value,
     persisted: Vec<u8>,
     lock: Option<RunLock>,
+    expected: Vec<(String, String)>,
     cursor: usize,
 }
 impl Ledger {
@@ -48,8 +53,7 @@ impl Ledger {
         let (state, persisted) = match opened {
             Ok(value) => value,
             Err(error) => {
-                lock.release()?;
-                return Err(error);
+                return finish(Err(error), lock.release(), "身份锁释放");
             }
         };
         let mut ledger = Self {
@@ -58,12 +62,12 @@ impl Ledger {
             plan: plan.clone(),
             persisted,
             lock: Some(lock),
+            expected: Vec::new(),
             cursor: 0,
         };
-        let checked = ledger.initialize(mode);
+        let checked = ledger.initialize(mode).and_then(|()| ledger.current());
         if let Err(error) = checked {
-            ledger.close()?;
-            return Err(error);
+            return finish(Err(error), ledger.close(), "身份锁释放");
         }
         Ok(ledger)
     }
@@ -89,12 +93,18 @@ impl Ledger {
                 return Err("身份账本含未知写入，需要人工核对，禁止重放".into());
             }
             reconcile::require_finalized(self)?;
-            state::validate(&self.plan, &self.state, false)
-        } else {
-            state::validate(&self.plan, &self.state, true)
         }
+        self.expected = state::expected(&self.plan)?;
+        self.validate(mode != "apply")
+    }
+    fn validate(&self, complete: bool) -> Result<()> {
+        state::validate_sequence(&self.plan, &self.state, complete, &self.expected)
+    }
+    fn check_lock(&self) -> Result<()> {
+        self.lock.as_ref().ok_or("身份账本锁已释放")?.check()
     }
     pub(super) fn current(&self) -> Result<()> {
+        self.check_lock()?;
         if evidence::regular(&self.root.join("ledger.json"))?.as_deref()
             != Some(self.persisted.as_slice())
         {
@@ -103,13 +113,14 @@ impl Ledger {
         Ok(())
     }
     pub(super) fn persist(&mut self) -> Result<()> {
+        self.check_lock()?;
         self.persisted =
             evidence::replace(&self.root.join("ledger.json"), &self.state, &self.persisted)?;
-        Ok(())
+        self.check_lock()
     }
     pub(super) fn take(&mut self, operation: &str, slot: &str) -> Result<Option<Value>> {
-        let expected = state::expected(&self.plan)?;
-        if expected
+        if self
+            .expected
             .get(self.cursor)
             .map(|(op, key)| (op.as_str(), key.as_str()))
             != Some((operation, slot))
@@ -121,6 +132,10 @@ impl Ledger {
             .ok_or("身份账本缺少写入列表")?
             .get(self.cursor)
             .cloned();
+        if entry.is_some() {
+            // 已确认前缀不经过 persist，仍要核对同一锁和账本原件。
+            self.current()?;
+        }
         self.cursor += 1;
         Ok(entry)
     }
@@ -162,7 +177,7 @@ impl Ledger {
             return Err("身份执行没有走完全部确定性操作".into());
         }
         self.state["status"] = json!("prepared");
-        state::validate(&self.plan, &self.state, true)?;
+        self.validate(true)?;
         self.persist()?;
         Ok(
             json!({"status":"prepared","plan_sha256":self.plan["plan_sha256"],"entries":622,"roles":11,"users":200}),
@@ -215,7 +230,7 @@ impl Ledger {
         if self.state["status"] != "verifying" {
             return Err("身份验证起点不是 verifying 会话".into());
         }
-        state::validate(&self.plan, &self.state, true)
+        self.validate(true)
     }
     fn projection(&self) -> Value {
         let mut value = self.state.clone();
@@ -268,7 +283,7 @@ impl Ledger {
         } else if self.state["verified_receipt"] != receipt_name {
             return Err("verified 账本没有指向确定性收据".into());
         }
-        state::validate(&self.plan, &self.state, true)?;
+        self.validate(true)?;
         Ok(Some(receipt))
     }
     pub(super) fn publish(
@@ -279,7 +294,7 @@ impl Ledger {
         if self.state["status"] != "verifying" || self.inventory()?.0 {
             return Err("身份发布起点不是唯一 verifying 账本".into());
         }
-        state::validate(&self.plan, &self.state, true)?;
+        self.validate(true)?;
         receipt::validate(value, &self.plan, &self.state, &self.root)?;
         let (intent, receipt) = self.names();
         let value = json!({"format_version":1,"kind":"devex-identity-verification-publication","plan_sha256":self.plan["plan_sha256"],"identity_state":self.root,"publication_nonce":self.state["publication_nonce"],"ledger_sha256":evidence::encoded_hash(&self.projection())?,"receipt_file":receipt,"receipt_sha256":evidence::encoded_hash(value)?,"receipt":value});

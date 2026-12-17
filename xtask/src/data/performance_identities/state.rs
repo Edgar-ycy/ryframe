@@ -41,6 +41,15 @@ pub(crate) fn expected(plan: &Value) -> Result<Vec<(String, String)>> {
 }
 
 pub(crate) fn validate(plan: &Value, state: &Value, complete: bool) -> Result<()> {
+    validate_sequence(plan, state, complete, &expected(plan)?)
+}
+
+pub(super) fn validate_sequence(
+    plan: &Value,
+    state: &Value,
+    complete: bool,
+    expected: &[(String, String)],
+) -> Result<()> {
     let status = text(state, "status")?;
     let mut fields = vec![
         "format_version",
@@ -64,14 +73,13 @@ pub(crate) fn validate(plan: &Value, state: &Value, complete: bool) -> Result<()
     {
         return Err("身份账本不属于当前可恢复计划或仍有未知写入；禁止重放".into());
     }
-    let expected = expected(plan)?;
     let entries = array(&state["entries"])?;
     if entries.len() > expected.len()
         || ((complete || status != "applying") && entries.len() != expected.len())
     {
         return Err("身份账本不是完整写入序列或合法前缀".into());
     }
-    let (roles, users) = entries_projection(entries, &expected)?;
+    let (roles, users) = entries_projection(entries, expected)?;
     let actual_roles = json::object(&state["roles"], "已确认角色")?;
     let actual_users = json::object(&state["users"], "已确认用户")?;
     let record = |expected: &BTreeMap<String, String>, actual: &serde_json::Map<String, Value>| {

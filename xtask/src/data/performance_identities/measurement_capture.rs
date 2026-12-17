@@ -1,7 +1,12 @@
 //! 独立测量配额只采集前像。封口链不授予更新权限。
 use super::{
-    clone_bridge::quota, evidence, execution::Context, inspection, measurement_plan,
-    measurement_quota, native::NativeContext, plan, run_lock::RunLock,
+    clone_bridge::quota,
+    evidence,
+    execution::Context,
+    inspection, measurement_plan, measurement_quota,
+    native::NativeContext,
+    plan,
+    run_lock::{RunLock, finish},
 };
 use crate::{
     Result,
@@ -13,6 +18,10 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{fs, path::Path};
+
+#[cfg(test)]
+#[path = "../../../tests/unit/data/performance_identities/identity_window.rs"]
+mod tests;
 
 pub(super) fn single_file(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path)?;
@@ -71,6 +80,28 @@ pub(super) fn unstarted(root: &Path, state: &Path) -> Result<()> {
     Ok(())
 }
 
+fn with_binding(
+    lock: &RunLock,
+    binding: &Document,
+    held: &same_file::Handle,
+    execute: impl FnOnce() -> Result<Value>,
+) -> Result<Value> {
+    let check_binding = || -> Result<()> {
+        single_file(&binding.path)?;
+        binding.assert_unchanged()?;
+        if held != &same_file::Handle::from_path(&binding.path)?
+            || evidence::regular(&binding.path)?.as_deref() != Some(binding.raw.as_slice())
+            || held != &same_file::Handle::from_path(&binding.path)?
+        {
+            return Err("测量目标的账本绑定文件在锁内被替换或修改".into());
+        }
+        single_file(&binding.path)
+    };
+    let check = || finish(lock.check(), check_binding(), "测量账本绑定核验");
+    check()?;
+    finish(execute(), check(), "测量窗口终检")
+}
+
 /// 与独立测量 apply/verify 共用同一目标锁；同一目标只能认领一次身份账本路径。
 pub(super) fn locked(
     root: &Path,
@@ -102,37 +133,43 @@ pub(super) fn locked(
         let expected = json!({"format_version":1,"scope_id":scope,"identity_state":state,
             "plan_sha256":identity["plan_sha256"],"restore_receipt":environment["runtime"]["restore_receipt"]});
         let path = directory.join("state.json");
-        let binding = if created {
+        let (binding, held) = if created {
             unstarted(root, state)?;
-            record(root, &path, &expected)?
+            (
+                record(root, &path, &expected)?,
+                same_file::Handle::from_path(&path)?,
+            )
         } else {
             single_file(&path)?;
-            document::read(&path, root, "测量身份账本绑定")?
+            let held = same_file::Handle::from_path(&path)?;
+            (document::read(&path, root, "测量身份账本绑定")?, held)
         };
         if binding.raw != evidence::encode(&expected)? {
             return Err("测量目标的账本、身份计划或恢复代次已变化".into());
         }
-        let output = execute(&directory)?;
-        binding.assert_unchanged()?;
-        single_file(&path)?;
-        Ok(output)
+        with_binding(&lock, &binding, &held, || execute(&directory))
     })();
     let mut release = Value::Null;
-    lock.release_with(&mut |stage, path| {
-        if stage == "released" {
-            single_file(path)?;
-            let proof = document::read(path, root, "测量锁释放")?;
-            if proof.value["lock"]["owner_token"] != owner {
-                return Err("测量锁释放 owner 不符".into());
+    let released = lock
+        .release_with(&mut |stage, path| {
+            if stage == "released" {
+                single_file(path)?;
+                let proof = document::read(path, root, "测量锁释放")?;
+                if proof.value["lock"]["owner_token"] != owner {
+                    return Err("测量锁释放 owner 不符".into());
+                }
+                release = document::binding(&proof);
             }
-            release = document::binding(&proof);
-        }
-        Ok(())
-    })?;
-    if release.is_null() {
-        return Err("测量锁释放未确认".into());
-    }
-    Ok((result?, release))
+            Ok(())
+        })
+        .and_then(|()| {
+            if release.is_null() {
+                return Err("测量锁释放未确认".into());
+            }
+            Ok(())
+        });
+    let value = finish(result, released, "测量锁释放")?;
+    Ok((value, release))
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@ use super::{
     ledger::Ledger,
     plan::{array, text},
     receipt,
+    run_lock::finish,
 };
 use crate::Result;
 use serde_json::{Value, json};
@@ -82,22 +83,17 @@ pub(super) async fn execute(
         }
     }
     .await;
-    let closed = ledger.close();
-    match (result, closed) {
-        (Err(error), _) | (Ok(_), Err(error)) => Err(error),
-        (Ok(mut value), Ok(())) => {
-            // 身份账本已解锁，独立副本仍由外层测量锁保护。首次发布和接续均重读同一组原件。
-            if mode == "verify"
-                && plan["environment"]["runtime"]
-                    .get("restore_receipt")
-                    .is_some()
-            {
-                value["proof"] =
-                    super::seed_evidence::verify(&crate::workspace::root_dir(), plan, root)?;
-            }
-            Ok(value)
-        }
+    let result = finish(result, ledger.current(), "身份账本终检");
+    let mut value = finish(result, ledger.close(), "身份锁释放")?;
+    // 身份账本已解锁，独立副本仍由外层测量锁保护。首次发布和接续均重读同一组原件。
+    if mode == "verify"
+        && plan["environment"]["runtime"]
+            .get("restore_receipt")
+            .is_some()
+    {
+        value["proof"] = super::seed_evidence::verify(&crate::workspace::root_dir(), plan, root)?;
     }
+    Ok(value)
 }
 fn summary(plan: &Value, receipt: &Value) -> Value {
     json!({"status":receipt["status"],"plan_sha256":plan["plan_sha256"],"users":200,"tenants":10,"message_audience":10})

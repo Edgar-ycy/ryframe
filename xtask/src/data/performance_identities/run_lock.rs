@@ -23,6 +23,14 @@ pub(super) fn uuid(value: &str) -> bool {
     })
 }
 
+pub(super) fn finish<T>(result: Result<T>, checked: Result<()>, stage: &str) -> Result<T> {
+    match (result, checked) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Err(other)) => Err(format!("{error}；{stage}也失败：{other}").into()),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+    }
+}
+
 impl RunLock {
     pub(super) fn acquire(root: &Path, plan: &Value, token: &str) -> Result<Self> {
         if !uuid(token) {
@@ -50,10 +58,14 @@ impl RunLock {
         inventory(root)?;
         Ok(owner)
     }
+    pub(super) fn check(&self) -> Result<()> {
+        self.owned(&self.root.join("lock"))
+    }
     fn owned(&self, path: &Path) -> Result<()> {
         if self.identity != same_file::Handle::from_file(self.file.try_clone()?)?
             || self.identity != same_file::Handle::from_path(path)?
             || evidence::regular(path)?.as_deref() != Some(self.bytes.as_slice())
+            || self.identity != same_file::Handle::from_path(path)?
         {
             return Err("身份运行锁被替换；拒绝释放其他 owner 的锁".into());
         }
@@ -76,6 +88,7 @@ impl RunLock {
         if tombstone.exists() || marker.exists() {
             return Err("身份锁随机释放名称已存在".into());
         }
+        self.check()?;
         fs::rename(path, &tombstone)?;
         self.owned(&tombstone)?;
         checkpoint("claimed", &tombstone)?;
