@@ -445,6 +445,64 @@ fn quota_requires_active_exact_limits_placement_and_current_capacity() {
 }
 
 #[test]
+fn quota_exact_prefix_requires_more_than_aggregate_counts() -> Result<()> {
+    use super::{inspection::quota, measurement_quota, plan, state};
+
+    let mut fixture = Fixture::new();
+    let root = crate::workspace::root_dir();
+    let mut private = plan::load(&fixture.plan, &root)?;
+    let targets = measurement_quota::targets(&fixture.plan)?;
+    let system_limit = measurement_quota::required_limit(&targets[0], &json!(100), &json!(1))?;
+    let tenant_limit = measurement_quota::required_limit(&targets[1], &json!(20), &json!(1))?;
+    assert_eq!((system_limit, tenant_limit), (101, 111));
+    private["quota"]["system_max_users"] = json!(system_limit);
+    private["quota"]["tenant_max_users"] = json!(tenant_limit);
+    let source = fixture.directory.join("exact-private.json");
+    evidence::new(&source, &private)?;
+    fixture.plan = plan::create(&private, &root, &source)?;
+    fixture.context.plan = fixture.plan.clone();
+
+    // 十一组预检后，首个用户已完成改密，关闭该会话时中断。
+    fixture.context.data.borrow_mut().fail_close_at = Some(12);
+    assert!(execute(&mut fixture, "apply", &mut |_| Ok(())).is_err());
+    let prefix = fixture.ledger();
+    state::validate(&fixture.plan, &prefix, false)?;
+    assert_eq!(prefix["status"], "applying");
+    assert_eq!(prefix["entries"].as_array().unwrap().len(), 5);
+    assert_eq!(prefix["users"].as_object().unwrap().len(), 1);
+    let environment = &fixture.plan["environment"];
+    let system = &fixture.plan["groups"][0];
+    let user = &system["users"][0];
+    let id = prefix["users"][user["user_slot"].as_str().unwrap()]
+        .as_str()
+        .unwrap();
+    let data = fixture.context.data.borrow();
+    assert_eq!(data.users[id]["tenant_id"], system["tenant_id"]);
+    assert_eq!(data.users[id]["username"], user["username"]);
+
+    // 配额行无法区分已确认用户和外来用户，不得仅按多出的人数抵扣。
+    let mut row = json!({"tenant_id":"system","status":"enabled","max_users":system_limit,
+        "users":1,"roles":1,"max_roles":10});
+    quota(&row, system, environment, "apply")?;
+    row["users"] = json!(2);
+    row["roles"] = json!(2);
+    quota(&row, system, environment, "verify")?;
+    assert!(quota(&row, system, environment, "apply").is_err());
+
+    let tenant = &fixture.plan["groups"][1];
+    let mut row = json!({"tenant_id":tenant["tenant_id"],"status":"enabled","max_users":tenant_limit,
+        "users":1,"roles":1,"max_roles":10,"target_key":"shared","placement_state":"active"});
+    quota(&row, tenant, environment, "apply")?;
+    row["users"] = json!(2);
+    assert!(quota(&row, tenant, environment, "apply").is_err());
+    row["users"] = json!(12);
+    assert!(quota(&row, tenant, environment, "verify").is_err());
+    assert_eq!(data.writes, 5);
+    assert_eq!(fixture.ledger(), prefix);
+    Ok(())
+}
+
+#[test]
 fn quota_bridge_observes_different_limits_while_identity_keeps_exact_limits() {
     use super::inspection::{QUOTA_PHASE, quota};
 
