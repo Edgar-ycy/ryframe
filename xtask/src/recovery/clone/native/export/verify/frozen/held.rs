@@ -9,7 +9,10 @@ use crate::{Result, recovery::fixture_control::artifact::runtime::HeldRuntime};
 #[cfg(windows)]
 use {
     crate::recovery::clone::native::target_verify::guard::{HeldSourceTree, Inputs},
-    std::{collections::BTreeMap, os::windows::fs::MetadataExt},
+    std::{
+        collections::{BTreeMap, BTreeSet},
+        os::windows::fs::MetadataExt,
+    },
 };
 
 #[cfg(windows)]
@@ -90,6 +93,8 @@ pub(crate) struct HeldPayloads {
     #[cfg(windows)]
     tree: HeldSourceTree,
     #[cfg(windows)]
+    proof_paths: Vec<PathBuf>,
+    #[cfg(windows)]
     tools: Option<Inputs>,
     #[cfg(windows)]
     request: Value,
@@ -165,7 +170,11 @@ impl HeldPayloads {
             "原请求路径",
         )?);
         let protected = proof_paths(&inputs.root, request, &proofs)?;
-        let tree = HeldSourceTree::open(&inputs.root, paths().cloned().chain(protected), &[])?;
+        let tree = HeldSourceTree::open(
+            &inputs.root,
+            paths().cloned().chain(protected.iter().cloned()),
+            &[],
+        )?;
         let metadata = paths()
             .map(|path| Ok((path.clone(), Metadata::read(path)?)))
             .collect::<Result<_>>()?;
@@ -181,7 +190,18 @@ impl HeldPayloads {
         } else {
             None
         };
-        let full = super::verify(backend, descriptor)?;
+        let full = if hold_proofs {
+            verify_bound(
+                backend,
+                descriptor,
+                &inputs.root,
+                &tree,
+                &protected,
+                &payloads,
+            )?
+        } else {
+            super::verify(backend, descriptor)?
+        };
         if full.request != inputs.request || full.inventory != inputs.inventory {
             return Err("源导出请求或库存与取得文件句柄前不同".into());
         }
@@ -205,6 +225,7 @@ impl HeldPayloads {
             payloads,
             metadata,
             tree,
+            proof_paths: protected,
             tools,
             request: full.request.clone(),
             inventory: full.inventory.clone(),
@@ -345,7 +366,19 @@ impl HeldPayloads {
         #[cfg(windows)]
         {
             let before = self.check_tree();
-            let full = super::verify(&self.backend, &self.descriptor).and_then(|full| {
+            let full = if self.frozen.is_some() && before.is_ok() {
+                verify_bound(
+                    &self.backend,
+                    &self.descriptor,
+                    &self.root,
+                    &self.tree,
+                    &self.proof_paths,
+                    &self.payloads,
+                )
+            } else {
+                super::verify(&self.backend, &self.descriptor)
+            }
+            .and_then(|full| {
                 if let Some((original, _)) = &self.frozen
                     && (full.proof_files.value() != original.proof_files.value()
                         || full.captures != original.captures
@@ -360,7 +393,7 @@ impl HeldPayloads {
             });
             let after = self.check_tree();
             let runtime = self.runtime.as_ref().map_or(Ok(()), HeldRuntime::check_end);
-            before.and(full).and(after).and(runtime)
+            finish(finish(finish(before, full), after), runtime)
         }
         #[cfg(not(windows))]
         match self.impossible {}
@@ -378,6 +411,76 @@ impl HeldPayloads {
             }
         }
         Ok(())
+    }
+}
+
+// 只在完整重建的调用栈上借用本轮的原树，不能用这项借用取得已验内容。
+#[cfg(windows)]
+pub(in crate::recovery) struct CaptureProofs<'a> {
+    root: &'a Path,
+    tree: &'a HeldSourceTree,
+    files: BTreeSet<&'a Path>,
+}
+
+#[cfg(windows)]
+impl CaptureProofs<'_> {
+    pub(in crate::recovery) fn require_root(&self, root: &Path) -> Result<()> {
+        if self.root != root {
+            return Err("对象采集原件不属于本轮导出根".into());
+        }
+        Ok(())
+    }
+
+    pub(in crate::recovery) fn require_files(
+        &self,
+        paths: impl IntoIterator<Item = PathBuf>,
+    ) -> Result<()> {
+        for path in paths {
+            if !self.files.contains(path.as_path()) {
+                return Err("对象采集证明或正文未由本轮完整导出保护".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn with_checked<T>(&self, verify: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        let check = || self.tree.check_selected_paths(self.root, &self.files);
+        let result = check().and_then(|()| verify(self));
+        finish(result, check())
+    }
+}
+
+#[cfg(windows)]
+fn verify_bound(
+    backend: &Path,
+    descriptor: &Value,
+    root: &Path,
+    tree: &HeldSourceTree,
+    proofs: &[PathBuf],
+    payloads: &BTreeMap<PathBuf, digest::FileDigest>,
+) -> Result<super::FrozenExport> {
+    // 证明清单不含正文。只从已登记载荷补入正文，SQL 仍按原规则验收。
+    let bodies = payloads
+        .keys()
+        .filter(|file| file.file_name().is_some_and(|name| name == "object.bin"));
+    let files = proofs.iter().chain(bodies).map(PathBuf::as_path).collect();
+    CaptureProofs { root, tree, files }.with_checked(|checked| {
+        super::verify_saved(
+            backend,
+            descriptor,
+            Some(super::SavedProtection::Rebuild(checked)),
+        )
+    })
+}
+
+#[cfg(windows)]
+fn finish<T>(result: Result<T>, end: Result<()>) -> Result<T> {
+    match (result, end) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(primary), Err(terminal)) => {
+            Err(format!("{primary}；导出保护终检也失败：{terminal}").into())
+        }
     }
 }
 
@@ -440,6 +543,81 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn windows_held_export_rebuild_limits_reuse_to_exact_originals() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let capture = root.join("capture");
+        fs::create_dir(&capture)?;
+        let proof = capture.join("head-before.json");
+        let body = capture.join("object.bin");
+        let retained = root.join("retained.log");
+        for path in [&proof, &body, &retained] {
+            fs::write(path, b"same")?;
+        }
+        let paths = [proof.clone(), body.clone()];
+        let tree = HeldSourceTree::open(&root, paths.clone(), &[])?;
+        let files = BTreeSet::from([proof.as_path(), body.as_path()]);
+        let protected = CaptureProofs {
+            root: &root,
+            tree: &tree,
+            files,
+        };
+        protected.with_checked(|source| {
+            source.require_root(&root)?;
+            assert!(source.require_root(&capture).is_err());
+            source.require_files(paths.clone())?;
+            assert!(source.require_files([retained.clone()]).is_err());
+            assert!(fs::rename(&retained, &body).is_err());
+            assert!(fs::write(&proof, b"changed").is_err());
+            fs::write(&retained, b"retained separately")?;
+            Ok(())
+        })?;
+        let missing = CaptureProofs {
+            files: BTreeSet::from([proof.as_path()]),
+            ..protected
+        };
+        assert!(
+            missing
+                .with_checked(|source| source.require_files(paths))
+                .is_err()
+        );
+        let unheld = CaptureProofs {
+            files: BTreeSet::from([retained.as_path()]),
+            ..missing
+        };
+        assert!(
+            unheld
+                .with_checked::<()>(|_| panic!("未持有文件不得进入重建"))
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn windows_held_export_rebuild_keeps_failure_and_checks_final_membership() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let body = root.join("object.bin");
+        fs::write(&body, b"body")?;
+        let tree = HeldSourceTree::open(&root, [body.clone()], &[])?;
+        let protected = CaptureProofs {
+            root: &root,
+            tree: &tree,
+            files: BTreeSet::from([body.as_path()]),
+        };
+        let error = protected
+            .with_checked::<()>(|_| {
+                fs::write(root.join("new"), b"changed")?;
+                Err("原始证明不匹配".into())
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("原始证明不匹配"));
+        assert!(error.contains("导出保护终检也失败"));
+        Ok(())
+    }
 
     #[test]
     fn windows_held_export_protects_proofs_and_rejects_unbound_paths() {

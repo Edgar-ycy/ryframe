@@ -29,7 +29,17 @@ mod objects;
 
 pub(in crate::recovery::clone::native::export) use interrupted::inspect_dumps;
 
+#[cfg(windows)]
+pub(in crate::recovery) use held::CaptureProofs;
 pub(crate) use held::HeldPayloads;
+
+/// 已验载荷可借用摘要。首尾重建只借用文件保护，所有内容仍须重读。
+#[derive(Clone, Copy)]
+pub(in crate::recovery) enum SavedProtection<'a> {
+    Payloads(&'a HeldPayloads),
+    #[cfg(windows)]
+    Rebuild(&'a CaptureProofs<'a>),
+}
 
 pub(crate) struct FrozenExport {
     pub(crate) request: Value,
@@ -105,6 +115,18 @@ pub(in crate::recovery) fn verify_with_payloads(
     descriptor: &Value,
     held: Option<&HeldPayloads>,
 ) -> Result<FrozenExport> {
+    verify_saved(backend, descriptor, held.map(SavedProtection::Payloads))
+}
+
+fn verify_saved(
+    backend: &Path,
+    descriptor: &Value,
+    protection: Option<SavedProtection<'_>>,
+) -> Result<FrozenExport> {
+    let held = match protection {
+        Some(SavedProtection::Payloads(payloads)) => Some(payloads),
+        _ => None,
+    };
     #[cfg(windows)]
     let tools = held.and_then(HeldPayloads::tools);
     #[cfg(not(windows))]
@@ -162,7 +184,7 @@ pub(in crate::recovery) fn verify_with_payloads(
         )
     };
     let proof_files = read_proofs()?;
-    let authority = verify_saved_object_captures(backend, descriptor, held)?;
+    let authority = verify_saved_object_captures(backend, descriptor, protection)?;
     dumps(&inputs, &catalog, held)?;
     let captures = objects::verify(
         backend,

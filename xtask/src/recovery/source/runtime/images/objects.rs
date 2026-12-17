@@ -123,6 +123,8 @@ enum BodyEvidence<'a> {
     File,
     Export(&'a HeldPayloads),
     #[cfg(windows)]
+    Rebuild(&'a crate::recovery::clone::native::export::frozen::CaptureProofs<'a>),
+    #[cfg(windows)]
     Image(&'a super::held::Image),
 }
 
@@ -166,6 +168,11 @@ fn verify_evidence(
     #[cfg(windows)]
     let reuse_receipts = match body_evidence {
         BodyEvidence::Image(image) => image.reuse_receipts(receipt_paths())?,
+        BodyEvidence::Rebuild(proofs) => {
+            // 正文也要受保护。这里只省重复打开的 Inputs，后续正文和证明摘要均重算。
+            proofs.require_files(files.iter().map(|name| directory.join(name)))?;
+            true
+        }
         _ => false,
     };
     #[cfg(not(windows))]
@@ -187,7 +194,10 @@ fn verify_evidence(
     let get = document::read(&directory.join("get.json"))?;
     let repeated = document::read(&directory.join("head-after.json"))?;
     let actual = match body_evidence {
+        #[cfg(not(windows))]
         BodyEvidence::File => digest::file(&body)?,
+        #[cfg(windows)]
+        BodyEvidence::File | BodyEvidence::Rebuild(_) => digest::file(&body)?,
         BodyEvidence::Export(held) => held.body_digest(&body)?,
         #[cfg(windows)]
         BodyEvidence::Image(image) => image.object_body(&body, bytes)?,

@@ -63,6 +63,41 @@ impl HeldSourceTree {
         self.checkpoint()
     }
 
+    /// 逐路径重开指定原件，其他普通文件仍按目录成员核对，不授予其内容复用资格。
+    pub(in crate::recovery) fn check_selected_paths(
+        &self,
+        root: &Path,
+        selected: &BTreeSet<&Path>,
+    ) -> Result<()> {
+        if self.root.entry.path.as_os_str() != root.as_os_str() {
+            return Err("指定原件不属于受保护的来源根".into());
+        }
+        self.checkpoint()?;
+        let mut pending = vec![&self.root];
+        let mut verified = 0;
+        while let Some(directory) = pending.pop() {
+            for (_, member) in directory.members.values() {
+                match member {
+                    Member::SkippedDirectory(_) => return Err("完整导出不能跳过目录".into()),
+                    Member::Directory(child) => pending.push(child),
+                    Member::HeldFile(file) if selected.contains(file.path.as_path()) => {
+                        if file.identity.links != 1 {
+                            return Err("导出原件必须只有一个硬链接".into());
+                        }
+                        // 每级目录由 checkpoint 绑定，不为每个文件重走全部祖先。
+                        file.check_identity_with(path_handle_identity)?;
+                        verified += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if verified != selected.len() {
+            return Err("导出原件缺失或未按原路径持有".into());
+        }
+        Ok(())
+    }
+
     pub(in crate::recovery) fn checkpoint(&self) -> Result<()> {
         self.root.entry.check_identity()?;
         self.root.check()?;
@@ -274,6 +309,24 @@ mod tests {
         assert!(held.checkpoint().is_err());
         drop(held);
         fs::write(file, b"later").unwrap();
+    }
+
+    #[test]
+    fn held_source_selected_paths_require_no_skips_and_single_links() -> Result<()> {
+        let (temporary, file) = fixture();
+        let root = temporary.path();
+        let selected = BTreeSet::from([file.as_path()]);
+        let other = root.join("other");
+        fs::create_dir(&other)?;
+        let skipped = HeldSourceTree::open(root, [file.clone()], &["other"])?;
+        assert!(skipped.check_selected_paths(root, &selected).is_err());
+        drop(skipped);
+
+        fs::hard_link(&file, other.join("duplicate"))?;
+        let linked = HeldSourceTree::open(root, [file.clone()], &[])?;
+        linked.checkpoint()?;
+        assert!(linked.check_selected_paths(root, &selected).is_err());
+        Ok(())
     }
 
     #[test]

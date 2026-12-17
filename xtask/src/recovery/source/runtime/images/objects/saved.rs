@@ -8,7 +8,7 @@ use crate::{
     Result,
     recovery::clone::native::{
         digest,
-        export::{SavedObjectInputs, bound_relative, frozen::HeldPayloads, inventory},
+        export::{SavedObjectInputs, bound_relative, frozen::SavedProtection, inventory},
         input::BUCKETS,
         json as document,
     },
@@ -43,14 +43,23 @@ pub(in crate::recovery) fn request(args: &Value) -> Result<Value> {
 pub(in crate::recovery) fn verify(
     backend: &Path,
     descriptor: &Value,
-    held: Option<&HeldPayloads>,
+    protection: Option<SavedProtection<'_>>,
 ) -> Result<Value> {
     let inputs = SavedObjectInputs::load(backend, descriptor)?;
     let result = (|| {
-        if let Some(held) = held {
-            held.require_binding(backend, descriptor, &inputs)?;
-        }
-        verify_captures(backend, &inputs, held)
+        let body = match protection {
+            Some(SavedProtection::Payloads(held)) => {
+                held.require_binding(backend, descriptor, &inputs)?;
+                super::BodyEvidence::Export(held)
+            }
+            #[cfg(windows)]
+            Some(SavedProtection::Rebuild(proofs)) => {
+                proofs.require_root(&inputs.root)?;
+                super::BodyEvidence::Rebuild(proofs)
+            }
+            None => super::BodyEvidence::File,
+        };
+        verify_captures(backend, &inputs, body)
     })();
     let checked = inputs.check();
     match (result, checked) {
@@ -65,7 +74,7 @@ pub(in crate::recovery) fn verify(
 fn verify_captures(
     backend: &Path,
     inputs: &SavedObjectInputs,
-    held: Option<&HeldPayloads>,
+    body: super::BodyEvidence<'_>,
 ) -> Result<ProofDigest> {
     let source = &inputs.request["source"];
     let scope = document::text(&source["scope_id"], "来源 scope")?;
@@ -112,7 +121,7 @@ fn verify_captures(
                 name,
                 &binding,
                 max,
-                (&mut proofs, held),
+                (&mut proofs, body),
             )?;
         }
     }
@@ -129,7 +138,7 @@ fn verify_entry(
     bucket: &str,
     expected: &Value,
     max: u64,
-    (proofs, held): (&mut ProofDigest, Option<&HeldPayloads>),
+    (proofs, evidence): (&mut ProofDigest, super::BodyEvidence<'_>),
 ) -> Result<()> {
     let root = &inputs.root;
     let receipt_name = document::text(&entry["capture"]["file"], "对象采集路径")?;
@@ -137,9 +146,9 @@ fn verify_entry(
     let directory = receipt.parent().ok_or("对象采集缺少目录")?;
     let artifact = &entry["artifact"];
     document::exact(artifact, &["file", "bytes", "sha256"], "源导出对象载荷")?;
-    let body = match held {
-        Some(held) => held.bound_file(root, artifact)?,
-        None => digest::safe_file(root, document::text(&artifact["file"], "对象载荷路径")?)?,
+    let body = match evidence {
+        super::BodyEvidence::Export(held) => held.bound_file(root, artifact)?,
+        _ => digest::safe_file(root, document::text(&artifact["file"], "对象载荷路径")?)?,
     };
     if receipt.file_name().and_then(|name| name.to_str()) != Some("capture.json")
         || directory == root
@@ -155,7 +164,7 @@ fn verify_entry(
         expected,
         max,
         Some(proofs),
-        held.map_or(super::BodyEvidence::File, super::BodyEvidence::Export),
+        evidence,
     )?;
     if value["bucket"] != bucket
         || value["key"] != entry["key"]
