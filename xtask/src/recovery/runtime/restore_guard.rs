@@ -83,6 +83,33 @@ pub(in crate::recovery) fn with_independent_entry<T>(
         Option<&HeldPayloads>,
     ) -> Result<T>,
 ) -> Result<T> {
+    with_session_entry(
+        backend,
+        registration_path,
+        target_binding,
+        check_work_owner,
+        #[cfg(windows)]
+        retained,
+        #[cfg(windows)]
+        || {},
+        body,
+    )
+}
+
+// 接管只表示终检责任转移。窗口拒绝、原件失败和终检完成由结果区分，均不重试。
+pub(in crate::recovery) fn with_session_entry<T>(
+    backend: &Path,
+    registration_path: &Path,
+    target_binding: &Value,
+    check_work_owner: &CheckWorkOwner<'_>,
+    #[cfg(windows)] retained: Option<&HeldPayloads>,
+    #[cfg(windows)] delegate_end: impl FnOnce(),
+    body: impl FnOnce(
+        &Value,
+        &dyn Fn(RestoreChecks<'_>) -> Result<Value>,
+        Option<&HeldPayloads>,
+    ) -> Result<T>,
+) -> Result<T> {
     let backend = registration::backend_root(backend)?;
     let mut inputs = Inputs::new(&backend);
     let bound = Bound::read(&backend, registration_path, target_binding, &mut inputs)?;
@@ -144,7 +171,10 @@ pub(in crate::recovery) fn with_independent_entry<T>(
                     Ok(frame)
                 },
                 || run(Some(held)),
-                || Window::direct()?.finish(held.check_end()),
+                || {
+                    delegate_end();
+                    finish_session_export(|| held.check_end())
+                },
                 Frame::check,
             );
         }
@@ -177,8 +207,59 @@ pub(in crate::recovery) fn with_independent_entry<T>(
     run(None)
 }
 
+// 保留原始错误类型，供中断会话逐项脱敏。正常调用者仍收到完整的错误链。
 #[cfg(windows)]
-fn borrowed_entry<F, T>(
+#[derive(Debug)]
+pub(in crate::recovery) struct TerminalFailure {
+    pub(in crate::recovery) first: Option<Box<dyn Error>>,
+    pub(in crate::recovery) label: &'static str,
+    pub(in crate::recovery) cause: Box<dyn Error>,
+}
+
+#[cfg(windows)]
+impl fmt::Display for TerminalFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(first) = &self.first {
+            write!(formatter, "{first}；")?;
+        }
+        write!(formatter, "{}：{}", self.label, self.cause)
+    }
+}
+
+#[cfg(windows)]
+impl Error for TerminalFailure {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(self.first.as_deref().unwrap_or(self.cause.as_ref()))
+    }
+}
+
+#[cfg(windows)]
+pub(in crate::recovery) fn finish_session_export(check: impl FnOnce() -> Result<()>) -> Result<()> {
+    let failure = |label: &'static str, cause: Box<dyn Error>| -> Box<dyn Error> {
+        TerminalFailure {
+            first: None,
+            label,
+            cause,
+        }
+        .into()
+    };
+    let window =
+        Window::direct().map_err(|error| failure("持有导出终检未执行，读取窗口打开失败", error))?;
+    let result = check().map_err(|error| failure("持有导出终检执行失败", error));
+    let label = if result.is_ok() {
+        "持有导出原件已核对，读取窗口终检失败"
+    } else {
+        "读取窗口终检失败"
+    };
+    // 分别保留原件和窗口的错误，避免窗口终检把两项合并成无法脱敏的字符串。
+    checked_interval(
+        || result,
+        || window.finish(Ok(())).map_err(|error| failure(label, error)),
+    )
+}
+
+#[cfg(windows)]
+pub(in crate::recovery) fn borrowed_entry<F, T>(
     owner: impl Fn() -> Result<()>,
     verify: impl FnOnce() -> Result<F>,
     run: impl FnOnce() -> Result<T>,
@@ -187,11 +268,11 @@ fn borrowed_entry<F, T>(
 ) -> Result<T> {
     let frame = match owner().and_then(|()| verify()) {
         Ok(frame) => frame,
-        Err(error) => return checked_interval(|| Err(error), || finish().and(owner())),
+        Err(error) => return checked_interval(|| Err(error), || checked_interval(finish, owner)),
     };
     checked_interval(
         || owner().and_then(|()| run()),
-        || finish().and(check_frame(&frame)).and(owner()),
+        || checked_interval(|| checked_interval(finish, || check_frame(&frame)), &owner),
     )
 }
 
@@ -203,9 +284,12 @@ fn checked_interval<T>(
     match (run(), after()) {
         (Ok(value), Ok(())) => Ok(value),
         (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
-        (Err(error), Err(after)) => {
-            Err(format!("{error}；恢复工作目录或导出终检也失败：{after}").into())
+        (Err(error), Err(after)) => Err(TerminalFailure {
+            first: Some(error),
+            label: "恢复工作目录或导出终检也失败",
+            cause: after,
         }
+        .into()),
     }
 }
 

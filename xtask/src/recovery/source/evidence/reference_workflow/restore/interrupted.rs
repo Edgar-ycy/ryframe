@@ -11,7 +11,7 @@ use super::{
 };
 use crate::recovery::{
     inputs::{document::Document, target},
-    runtime::restore_guard::with_independent_entry,
+    runtime::restore_guard::with_session_entry,
 };
 use native::resources::common;
 use serde_json::{Value, json};
@@ -39,6 +39,8 @@ mod projection;
 pub(in crate::recovery) use projection::verify_interrupted_projection;
 #[path = "interrupted/original.rs"]
 mod original;
+#[path = "interrupted/terminal.rs"]
+mod terminal;
 use crate::utc_timestamp::{UtcOrderKey, now_order_key};
 use original::Original;
 
@@ -114,6 +116,7 @@ fn session(
     #[cfg(windows)] operation: Operation<'_>,
 ) -> Result<(Value, Original)> {
     let stage = Cell::new("原终态和意图原件");
+    let checks = terminal::Checks::new(&stage);
     let result = (|| {
         let original = Original::read(backend, &input.value, directory)?;
         let history = History {
@@ -124,85 +127,108 @@ fn session(
         stage.set("原运行登记和开始交接");
         let request = &original.request;
         let selection = RegisteredSelection::read(backend, request)?;
+        let plan = super::begin::independent_plan(
+            &selection.selected.reference,
+            &selection.selected.target,
+        )?
+        .clone();
+        let declared = path(&plan["work_dir"])?;
         let pending = PendingApply::read(backend, request, selection)?;
         check()?;
         original.check(false)?;
         stage.set("短期工作目录锁");
-        let claim = pending.claim(backend)?;
-        original.check(true)?;
-        stage.set("独立目标、原备份和运行登记投影");
         #[cfg(windows)]
         let mut retained = None;
-        let snapshot = pending.verify_for(
-            backend,
-            request,
-            &claim,
-            Some(&history),
-            #[cfg(windows)]
-            Some(&mut retained),
-        )?;
-        stage.set("测量审阅和执行根");
-        verify_execution(backend, &snapshot, &original)?;
-        let failed = &original.failed.value;
-        let work = path(&snapshot.plan()["work_dir"])?;
-        let owner = |selected: &Path, plan: &Value| claim.check(selected, plan);
-        let check_work = || owner(work, snapshot.plan());
-        stage.set("原运行控制锁及零角色登记");
-        let observed = with_independent_entry(
-            backend,
-            &snapshot.registration().path,
-            &document::binding(snapshot.target()),
-            &owner,
-            #[cfg(windows)]
-            retained.as_ref(),
-            |runtime, checkpoint, _export| {
-                snapshot.check_runtime(runtime)?;
-                check()?;
-                let state = ObservationState {
+        let (snapshot, observed) = checks.claimed(
+            pending.claim(backend),
+            |claim| {
+                stage.set("独立目标、原备份和运行登记投影");
+                let snapshot = pending.verify_for(
                     backend,
-                    directory,
-                    original: &original,
-                    snapshot: &snapshot,
-                    check_work: &check_work,
+                    request,
+                    claim,
+                    Some(&history),
                     #[cfg(windows)]
-                    resume: match operation {
-                        Operation::Resume(approved) => Some(continuation_run::Runtime {
-                            approved,
-                            checkpoint,
-                            export: _export,
-                            check,
-                        }),
-                        _ => None,
+                    Some(&mut retained),
+                );
+                checks.projected(
+                    snapshot,
+                    |snapshot, _delegate_end| {
+                        stage.set("测量审阅和执行根");
+                        verify_execution(backend, snapshot, &original)?;
+                        let work = path(&snapshot.plan()["work_dir"])?;
+                        let owner = |selected: &Path, plan: &Value| claim.check(selected, plan);
+                        let check_work = || owner(work, snapshot.plan());
+                        stage.set("原运行控制锁及零角色登记");
+                        with_session_entry(
+                            backend,
+                            &snapshot.registration().path,
+                            &document::binding(snapshot.target()),
+                            &owner,
+                            #[cfg(windows)]
+                            retained.as_ref(),
+                            #[cfg(windows)]
+                            _delegate_end,
+                            |runtime, checkpoint, _export| {
+                                snapshot.check_runtime(runtime)?;
+                                check()?;
+                                let state = ObservationState {
+                                    backend,
+                                    directory,
+                                    original: &original,
+                                    snapshot,
+                                    check_work: &check_work,
+                                    #[cfg(windows)]
+                                    resume: match operation {
+                                        Operation::Resume(approved) => {
+                                            Some(continuation_run::Runtime {
+                                                approved,
+                                                checkpoint,
+                                                export: _export,
+                                                check,
+                                            })
+                                        }
+                                        _ => None,
+                                    },
+                                    #[cfg(windows)]
+                                    measurement: match operation {
+                                        Operation::Measure(value) => Some(value),
+                                        _ => None,
+                                    },
+                                };
+                                let result = state.observe(&stage, &|| {
+                                    snapshot.check_runtime(&checkpoint(Default::default())?)
+                                });
+                                if result.is_ok() {
+                                    stage.set("运行控制锁后验和零角色登记");
+                                }
+                                result
+                            },
+                        )
                     },
-                    #[cfg(windows)]
-                    measurement: match operation {
-                        Operation::Measure(value) => Some(value),
-                        _ => None,
+                    || {
+                        #[cfg(windows)]
+                        if let Some(held) = retained.as_ref() {
+                            use crate::recovery::runtime::restore_guard::finish_session_export;
+                            return finish_session_export(|| held.check_end());
+                        }
+                        Ok(())
                     },
-                };
-                let result = state.observe(&stage, &|| {
-                    snapshot.check_runtime(&checkpoint(Default::default())?)
-                });
-                if result.is_ok() {
-                    stage.set("运行控制锁后验和零角色登记");
-                }
-                result
+                    |snapshot| snapshot.check_final_for(backend, request, claim, Some(&history)),
+                )
             },
+            |claim| claim.check(declared, &plan),
+            |locked| original.check(locked),
+            check,
         )?;
-        stage.set("原始绑定与控制器退出后验");
-        snapshot.check_final_for(backend, request, &claim, Some(&history))?;
-        check_work()?;
-        original.check(true)?;
-        drop(claim);
-        original.check(false)?;
-        check()?;
+        let failed = &original.failed.value;
         let report = json!({"failed":document::binding(&original.failed),"writes":original.writes,
             "bindings":snapshot.bindings(),"before":failed["resource_images"]["before"],
             "manifest":document::binding(snapshot.manifest()),"observed":observed});
         Ok((report, original))
     })();
     result.map_err(|error: Box<dyn std::error::Error>| {
-        let detail = redacted_reason(error.as_ref());
+        let detail = checks.detail(error.as_ref());
         #[cfg(windows)]
         if matches!(operation, Operation::Measure(_)) {
             return format!(
@@ -243,6 +269,20 @@ fn redacted_reason(error: &(dyn std::error::Error + 'static)) -> String {
     #[cfg(windows)]
     use crate::recovery::fixture_control::services::lifecycle::incident::RetiredHandleError;
     #[cfg(windows)]
+    if let Some(failure) =
+        error.downcast_ref::<crate::recovery::runtime::restore_guard::TerminalFailure>()
+    {
+        let detail = format!(
+            "{}（{}）",
+            failure.label,
+            redacted_reason(failure.cause.as_ref())
+        );
+        return match &failure.first {
+            Some(first) => format!("{}；{detail}", redacted_reason(first.as_ref())),
+            None => detail,
+        };
+    }
+    #[cfg(windows)]
     if let Some(handle) = error.downcast_ref::<RetiredHandleError>() {
         return handle.to_string();
     }
@@ -250,6 +290,7 @@ fn redacted_reason(error: &(dyn std::error::Error + 'static)) -> String {
         format!("{:?}", io.kind())
     } else {
         match error.to_string().as_str() {
+            "恢复静态读取窗口不能嵌套" => "恢复静态读取窗口不能嵌套",
             "中断复制的 Running 原件不同或观察时钟回退" => "历史记录或时钟变化",
             "中断复制未在原恢复期限后失败收口或观察时钟回退"
             | "恢复操作尚未开始、时钟回退或已超过60分钟" => "原复制时间窗口不符",
