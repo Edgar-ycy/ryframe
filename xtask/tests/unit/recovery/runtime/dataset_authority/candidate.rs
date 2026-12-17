@@ -123,6 +123,39 @@ fn candidate_manifest_requires_one_bound_original_and_rebuilds_after_failure() -
 }
 
 #[test]
+fn failed_rebind_rechecks_held_files_after_the_owner_cleared_the_manifest() -> Result<()> {
+    let root = fixture()?;
+    let path = root.path().join(".local-tests").join("sources.json");
+    let window = Window::begin()?;
+    enable_restore_digests()?;
+    let source = document::read(&path, root.path(), "来源")?;
+    super::bind_completed(&source, &document::binding(&source))?;
+    assert!(read(&path)?.is_some());
+    window.finish(Ok(()))?;
+    assert!(read(&path)?.is_none());
+    // 后验尚未重新绑定候选，先遇到来源漂移。模拟仍持有的文件身份也已不符。
+    with_set(|set| {
+        let Some(ReadGuard::Held { identity, .. }) = set.files.get_mut(&path) else {
+            return Err("原候选文件未继续持有".into());
+        };
+        identity.1 ^= 1;
+        Ok(())
+    })?;
+    let error = Window::finish_checked::<()>(Err("原观察失败".into()), Err("来源漂移".into()))
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("原观察失败"), "{error}");
+    assert!(
+        error.contains("来源漂移") && error.contains("文件身份发生变化"),
+        "{error}"
+    );
+    assert!(read(&path)?.is_none());
+    drop(window);
+    fs::write(&path, b"{}")?;
+    Ok(())
+}
+
+#[test]
 fn candidate_manifest_rejects_link_or_identity_drift_on_lookup_and_close() -> Result<()> {
     let directory = fixture()?;
     let path = directory.path().join(".local-tests").join("sources.json");

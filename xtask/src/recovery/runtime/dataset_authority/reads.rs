@@ -127,8 +127,8 @@ impl Window {
                 // 其他输入或 owner 先失败时，原检查可能在大文件终检前退出。
                 // 补查持有的静态原件，不借用先前的哈希，也不重访任何在线服务。
                 let mut terminal = Ok(());
-                if checked.is_err() && set.track_directories && set.candidate.is_some() && set.reuse
-                {
+                // 短锁结束会清空候选绑定。重新绑定前失败也须核对仍在窗口中的原件。
+                if checked.is_err() && set.track_directories && set.reuse {
                     for (path, guard) in &set.files {
                         if matches!(guard, ReadGuard::Held { .. }) {
                             let verified = guard.assert_unchanged(path);
