@@ -341,6 +341,12 @@ fn reconciled_before_allows_only_new_attempt_and_plan_replay_keeps_exact_raw_pla
     port.reply = Reply::MissingBefore;
     assert!(run.execute("quotas-apply", &mut port).is_err());
     let old_intent = fs::read(run.attempt(1).join("intent.json")).unwrap();
+    let calls = (port.admin_checks, port.logins, port.reads);
+    let blocked = run.execute("quotas-apply", &mut port).unwrap_err();
+    assert!(blocked.to_string().contains("必须先显式核对"));
+    assert_eq!((port.admin_checks, port.logins, port.reads), calls);
+    assert_eq!(port.updates, ["system"]);
+    assert!(!run.attempt(2).exists());
     let result = run.execute("quotas-reconcile", &mut port).unwrap();
     assert_eq!(result["status"], "seed_quotas_reconciled");
     assert_eq!(result["confirmed"], json!([]));
@@ -357,6 +363,12 @@ fn reconciled_before_allows_only_new_attempt_and_plan_replay_keeps_exact_raw_pla
     );
     let confirm = document::read(&run.attempt(2).join("confirmed.json")).unwrap();
     assert_eq!(confirm["api_response_proven"], true);
+    let mut attempts = fs::read_dir(run.attempt(1).parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>();
+    attempts.sort();
+    assert_eq!(attempts, [run.attempt(1), run.attempt(2)]);
 }
 
 #[test]
@@ -375,4 +387,37 @@ fn mismatched_observation_is_saved_and_cannot_unlock_apply() {
     assert!(run.execute("quotas-apply", &mut port).is_err());
     assert_eq!(port.logins, logins);
     assert_eq!(port.updates, ["system"]);
+}
+
+#[test]
+fn reconciled_before_rejects_identical_observation_borrowed_from_another_path() {
+    let run = Run::new();
+    let mut port = Fake::new();
+    run.execute("quotas-plan", &mut port).unwrap();
+    port.reply = Reply::MissingBefore;
+    let lost = run.execute("quotas-apply", &mut port).unwrap_err();
+    assert_eq!(lost.to_string(), "模拟未知 PUT");
+    port.reply = Reply::Normal;
+    let result = run.execute("quotas-reconcile", &mut port).unwrap();
+    assert_eq!(result["remote_writes"], 0);
+    let attempt = run.attempt(1);
+    let path = attempt.join("reconcile-0004.json");
+    let mut receipt = document::read(&path).unwrap();
+    assert_eq!(receipt["state"], "before");
+    let observed = attempt.join("observed-0004.json");
+    assert_eq!(receipt["observed"], common::binding(&observed).unwrap());
+    let borrowed = run.run.join("borrowed.json");
+    fs::copy(&observed, &borrowed).unwrap();
+    let binding = common::binding(&borrowed).unwrap();
+    assert_eq!(binding["sha256"], receipt["observed"]["sha256"]);
+    receipt["observed"] = binding;
+    document::write_replace(&path, &receipt).unwrap();
+
+    let calls = (port.admin_checks, port.logins, port.reads);
+    let blocked = run.execute("quotas-apply", &mut port).unwrap_err();
+    assert!(blocked.to_string().contains("同次意图的原完整前像"));
+    assert_eq!((port.admin_checks, port.logins, port.reads), calls);
+    assert_eq!(port.updates, ["system"]);
+    assert!(!run.attempt(2).exists());
+    assert_eq!(document::read(&path).unwrap(), receipt);
 }

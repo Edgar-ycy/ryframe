@@ -9,7 +9,6 @@ from unittest.mock import patch, Mock
 import devex_clone_quota as quota
 import devex_clone_quota_model as model
 import devex_clone_seed_runtime as runtime
-from devex_clone_capture import read_json
 from devex_clone_run_state import binding, begin, finish
 from restore_reference_plan import plan_hash
 import test_devex_clone_seed as fixtures
@@ -47,8 +46,6 @@ class FakeBridge:
                 "usage": self.usage(tenant), "expiration_status": "never", "capacity_status": "normal"}}
         if operation == "usage":
             return {"code": 200, "message": "成功", "data": self.usage(tenant)}
-        if self.failure == "before":
-            raise TimeoutError("未知 PUT")
         self.rows[tenant].update(copy.deepcopy(values["body"]))
         if self.failure == "after":
             raise TimeoutError("PUT 后响应未知")
@@ -111,16 +108,6 @@ class QuotaTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.run_mode("quotas-plan")
         self.assertEqual(binding(model.plan_path(self.directory)), original)
 
-    def test_unknown_before_needs_explicit_reconcile_and_new_attempt(self):
-        plan = self.plan_actions()
-        self.bridge.failure = "before"
-        with self.assertRaises(TimeoutError): self.run_mode("quotas-apply")
-        with self.assertRaises(ValueError): self.run_mode("quotas-apply")
-        self.bridge.failure = None
-        self.run_mode("quotas-reconcile")
-        self.run_mode("quotas-apply")
-        self.assertEqual(len(model.directories(self.directory, plan["actions"][0])[1]), 2)
-
     def test_mismatch_after_unknown_blocks_without_put_retry(self):
         self.plan_actions()
         self.bridge.failure = "after"
@@ -160,19 +147,6 @@ class QuotaTests(unittest.TestCase):
             with self.assertRaises(ValueError): self.run_mode("quotas-apply")
         self.run_mode("quotas-apply")
         self.assertFalse(any(call[0] == "update" for call in self.bridge.calls))
-
-    def test_reconcile_cannot_borrow_observation_from_another_intent(self):
-        plan = self.plan_actions()
-        self.bridge.failure = "before"
-        with self.assertRaises(TimeoutError): self.run_mode("quotas-apply")
-        self.bridge.failure = None
-        self.run_mode("quotas-reconcile")
-        attempt = model.directories(self.directory, plan["actions"][0])[1][-1]
-        filename = sorted(attempt.glob("reconcile-*.json"))[-1]
-        value = read_json(filename)
-        value["observed"] = self.file("borrowed-observation", quota.observe(self.bridge, plan["actions"][0]))
-        filename.write_text(json.dumps(value), encoding="utf-8")
-        with self.assertRaises(ValueError): quota.reconciled_before(self.context, plan, plan["actions"][0], attempt)
 
     def test_fixture_uses_current_http_dto_instead_of_application_internal_shape(self):
         backend = next(parent for parent in Path(__file__).resolve().parents if (parent / "openapi/openapi.json").is_file())
