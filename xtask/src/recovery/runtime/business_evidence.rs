@@ -15,16 +15,17 @@ use crate::{
     },
 };
 
-const REQUIRED_SCENARIOS: [&str; 9] = [
-    "login",
-    "session",
-    "post",
-    "notice",
-    "tenant",
-    "export",
-    "message",
-    "schedule",
-    "restored-data",
+// 主证明按此顺序汇总。明细按文件认领各自的断言，不依赖 Playwright 完成顺序。
+const REQUIRED_SCENARIOS: [(&str, &str); 9] = [
+    ("login", "full-stack.spec.ts"),
+    ("session", "session.spec.ts"),
+    ("post", "post-export.spec.ts"),
+    ("notice", "notice.spec.ts"),
+    ("tenant", "product-tenant.spec.ts"),
+    ("export", "post-export.spec.ts"),
+    ("message", "notice.spec.ts"),
+    ("schedule", "schedule.spec.ts"),
+    ("restored-data", "restore-existing.spec.ts"),
 ];
 
 pub(in crate::recovery) struct Evidence<'a> {
@@ -170,8 +171,12 @@ fn verify_tests(
 
 fn verify_runs(value: &Value) -> Result<()> {
     let runs = document::array(value, "恢复浏览器测试明细")?;
-    if runs.is_empty() {
-        return Err("恢复浏览器测试明细不能为空".into());
+    let mut pending = REQUIRED_SCENARIOS
+        .into_iter()
+        .map(|(_, file)| file)
+        .collect::<BTreeSet<_>>();
+    if runs.len() != pending.len() {
+        return Err("恢复浏览器测试明细必须逐一覆盖登记的测试文件".into());
     }
     let mut observed = BTreeSet::new();
     for run in runs {
@@ -181,19 +186,26 @@ fn verify_runs(value: &Value) -> Result<()> {
             "恢复浏览器测试明细",
         )?;
         let title = document::array(&run["title"], "恢复浏览器测试标题")?;
-        if title.is_empty()
-            || title
-                .iter()
-                .any(|part| part.as_str().is_none_or(|part| part.trim().is_empty()))
+        if title.len() < 2
+            || title.iter().any(|part| {
+                part.as_str().is_none_or(|text| {
+                    text.chars()
+                        .all(|ch| ch.is_whitespace() || ch == '\u{feff}')
+                })
+            })
             || run["status"] != "passed"
             || run["retry"].as_u64() != Some(0)
         {
             return Err("恢复浏览器测试包含失败、重试或无效标题".into());
         }
+        let file = document::text(&title[0], "恢复浏览器测试文件")?;
+        if !pending.remove(file) {
+            return Err("恢复浏览器测试文件未登记或重复".into());
+        }
         for scenario in document::array(&run["scenarios"], "恢复浏览器测试场景")? {
             let name = document::text(scenario, "恢复浏览器测试场景")?;
-            if !REQUIRED_SCENARIOS.contains(&name) || !observed.insert(name) {
-                return Err("恢复浏览器测试场景额外或重复".into());
+            if !REQUIRED_SCENARIOS.contains(&(name, file)) || !observed.insert(name) {
+                return Err("恢复浏览器测试场景与文件不符或重复".into());
             }
         }
     }
@@ -210,7 +222,7 @@ fn expected_proof(
     sources: &Value,
 ) -> Value {
     let tests = &evidence.tests.value;
-    let scenarios = REQUIRED_SCENARIOS.map(|name| json!({"name": name, "succeeded": true}));
+    let scenarios = REQUIRED_SCENARIOS.map(|(name, _)| json!({"name": name, "succeeded": true}));
     json!({
         "restore_id": restore["id"],
         "plan_hash": restore["plan_hash"],
