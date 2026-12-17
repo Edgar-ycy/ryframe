@@ -41,8 +41,19 @@ impl WindowId {
     }
 }
 
+#[cfg(windows)]
+#[derive(Default)]
+enum ArmScope {
+    #[default]
+    Unused,
+    Bound(std::rc::Rc<()>),
+    Closed,
+}
+
 #[derive(Default)]
 struct ReadSet {
+    #[cfg(windows)]
+    arm: ArmScope,
     id: WindowId,
     #[cfg(windows)]
     candidate: Option<candidate::Manifest>,
@@ -128,7 +139,12 @@ impl Window {
                 // 补查持有的静态原件，不借用先前的哈希，也不重访任何在线服务。
                 let mut terminal = Ok(());
                 // 短锁结束会清空候选绑定。重新绑定前失败也须核对仍在窗口中的原件。
-                if checked.is_err() && set.track_directories && set.reuse {
+                // direct 的作用域开关在退出导出调用时已恢复。无论前序检查是否失败，
+                // 终检后都不能再用本段的摘要。普通成功路径已在 check_inputs 逐件重读。
+                if matches!(set.arm, ArmScope::Bound(_)) {
+                    set.arm = ArmScope::Closed;
+                }
+                if checked.is_err() && (set.reuse || matches!(set.arm, ArmScope::Closed)) {
                     for (path, guard) in &set.files {
                         if matches!(guard, ReadGuard::Held { .. }) {
                             let verified = guard.assert_unchanged(path);
@@ -276,6 +292,51 @@ pub(in crate::recovery) fn enable_restore_digests() -> Result<()> {
         set.reuse = true;
         Ok(())
     })
+}
+
+// 同一读取窗口只接受第一个 ARM 段。重取锁或完成终检后仍保留原件供复核，
+// 但再次读取按原路径重算。已显式启用恢复保护的调用保持原有作用域。
+#[cfg(windows)]
+pub(in crate::recovery) fn with_arm_digests<T>(
+    owner: &std::rc::Rc<()>,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    if !is_active() || history::is_active() {
+        return operation();
+    }
+    let mut selected = false;
+    with_set(|set| {
+        if set.track_directories || set.reuse {
+            return Ok(());
+        }
+        match &set.arm {
+            ArmScope::Unused => set.arm = ArmScope::Bound(std::rc::Rc::clone(owner)),
+            ArmScope::Bound(original) if std::rc::Rc::ptr_eq(original, owner) => {}
+            _ => {
+                set.arm = ArmScope::Closed;
+                return Ok(());
+            }
+        }
+        selected = true;
+        Ok(())
+    })?;
+    if !selected {
+        return operation();
+    }
+    // 进入前 reuse 必为 false。不要把选定段的摘要借给其他读取或命令终检。
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            ACTIVE.with_borrow_mut(|slot| {
+                if let Some(set) = slot {
+                    set.reuse = false;
+                }
+            });
+        }
+    }
+    let _reset = Reset;
+    enable_restore_digests()?;
+    operation()
 }
 
 // 备份清单只在同时保护目录成员的独立候选读取窗口中复用。
@@ -429,3 +490,7 @@ fn names(path: &Path) -> Result<Directory> {
     }
     Ok(Directory { names, identity })
 }
+
+#[cfg(all(test, windows))]
+#[path = "../../../../tests/unit/recovery/runtime/dataset_authority/arm_digests.rs"]
+mod arm_digest_tests;

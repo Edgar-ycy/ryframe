@@ -22,6 +22,11 @@ use crate::{
     utc_timestamp::{now_order_key, rfc3339_order_key},
 };
 
+#[cfg(windows)]
+#[path = "publication/arm.rs"]
+mod arm;
+#[cfg(windows)]
+pub(in crate::recovery) use arm::{close_arm_publication, open_arm_publication};
 #[path = "publication/continuation.rs"]
 mod continuation;
 #[path = "publication/prefix.rs"]
@@ -78,25 +83,24 @@ pub(super) fn validated_capture(
     supplied: Option<&Value>,
     snapshot: &Value,
 ) -> Result<Captured> {
-    validated_capture_with_payloads(backend, paths, supplied, snapshot, None)
+    validated_capture_using(backend, paths, supplied, snapshot, |export| {
+        frozen::verify_with_payloads(backend, export, None)
+    })
 }
 
-fn validated_capture_with_payloads(
+fn validated_capture_using(
     backend: &Path,
     paths: &Paths,
     supplied: Option<&Value>,
     snapshot: &Value,
-    held: Option<&HeldPayloads>,
+    verify: impl FnOnce(&Value) -> Result<FrozenExport>,
 ) -> Result<Captured> {
     let file = paths.output().join("export.json");
     let export = common::binding(&common::common_file(backend, &file, "首次导出原候选")?)?;
     if supplied.is_some_and(|binding| *binding != export) {
         return Err("候选原冻结导出路径或字节发生替换".into());
     }
-    let verified = at(
-        "导出正文、库存和对象证明",
-        frozen::verify_with_payloads(backend, &export, held),
-    )?;
+    let verified = at("导出正文、库存和对象证明", verify(&export))?;
     let public = common::read_bound(backend, &export, "候选原冻结导出")?;
     let request = common::binding(&paths.request())?;
     if public["request"] != request
@@ -329,6 +333,18 @@ fn read_published_from(
     stopped: Option<&StoppedCandidate<'_>>,
     held: Option<&HeldPayloads>,
 ) -> Result<Published> {
+    read_published_using(backend, descriptor, stopped, held, |export| {
+        frozen::verify_with_payloads(backend, export, held)
+    })
+}
+
+fn read_published_using(
+    backend: &Path,
+    descriptor: &Value,
+    stopped: Option<&StoppedCandidate<'_>>,
+    held: Option<&HeldPayloads>,
+    verify: impl FnOnce(&Value) -> Result<FrozenExport>,
+) -> Result<Published> {
     let file = common::bound_file(backend, descriptor, "唯一候选正式导出")?;
     let root = file
         .parent()
@@ -364,7 +380,7 @@ fn read_published_from(
     }
     let captured = at(
         "导出完整采集及后像",
-        validated_capture_with_payloads(backend, &paths, Some(&stored["export"]), snapshot, held),
+        validated_capture_using(backend, &paths, Some(&stored["export"]), snapshot, verify),
     )?;
     let mut expected = result(&paths, &launch, snapshot, &captured)?;
     if sealed {

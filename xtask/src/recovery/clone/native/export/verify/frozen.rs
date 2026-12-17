@@ -41,6 +41,7 @@ pub(in crate::recovery) enum SavedProtection<'a> {
     Rebuild(&'a CaptureProofs<'a>),
 }
 
+#[derive(Clone)]
 pub(crate) struct FrozenExport {
     pub(crate) request: Value,
     pub(crate) generation: Value,

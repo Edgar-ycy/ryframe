@@ -34,11 +34,13 @@ mod guard;
 #[path = "candidate_direct/publication.rs"]
 mod publication;
 
-#[cfg(windows)]
-pub(in crate::recovery) use publication::RestoreHistory;
 pub(in crate::recovery) use publication::{
     Continuation, IDENTIFICATION, Published, check_seal, inspect_complete, inspect_failed,
     read_published, read_published_stopped, read_published_with_payloads, restart_rustfs, seal,
+};
+#[cfg(windows)]
+pub(in crate::recovery) use publication::{
+    RestoreHistory, close_arm_publication, open_arm_publication,
 };
 
 const ROOT: &str = "candidate-source-export";

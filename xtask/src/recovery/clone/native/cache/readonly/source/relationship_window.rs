@@ -1,6 +1,8 @@
 //! 仅在同一后继 ARM 观察段或独立计划读取窗口内持有导出原件。
 //! 每次仍重建发布账本、STOP、配置、库存关系并检查受保护树。
-use crate::recovery::clone::native::export::candidate_direct::{Published, read_published};
+use crate::recovery::clone::native::export::candidate_direct::{
+    Published, close_arm_publication, open_arm_publication, read_published,
+};
 use crate::{
     Result,
     recovery::{
@@ -145,12 +147,10 @@ struct Proof {
 
 impl Proof {
     fn open(root: &Path, result: &Value, identity: Option<&Value>) -> Result<Self> {
-        let full = measure(Phase::ArmFull, || read_published(root, result))?;
-        require_binding(root, &full.identity, root, result, identity)?;
-        // 直读入口只有结果描述符。保护对象始终来自实际完整发布，不能由调用者补造。
-        let held = measure(Phase::ArmBind, || {
-            HeldPayloads::for_restore(root, &full.identity["export"], true)
-        })?;
+        let (full, held) = measure(Phase::ArmFull, || open_arm_publication(root, result))?;
+        if let Err(error) = require_binding(root, &full.identity, root, result, identity) {
+            return combine(Err(error), held.check_end());
+        }
         Ok(Self {
             root: root.to_owned(),
             full,
@@ -168,10 +168,7 @@ impl Proof {
 
     fn finish(&self) -> Result<()> {
         measure(Phase::ArmTerminal, || {
-            let full = read_published(&self.root, &self.full.identity["result"])
-                .and_then(|value| compare(&self.full, value))
-                .map(drop);
-            combine(full, self.held.check_end())
+            close_arm_publication(&self.root, &self.full, &self.held)
         })
     }
 }
@@ -202,6 +199,8 @@ fn compare(full: &Published, current: Published) -> Result<Published> {
 
 #[derive(Default)]
 struct Window {
+    // 每次 within 独有。与 Window::direct 的存续区间相交才可复用。
+    digest_owner: std::rc::Rc<()>,
     proof: Option<Box<Proof>>,
     failed: bool,
 }
@@ -266,13 +265,21 @@ fn selected(root: &Path, result: &Value, identity: Option<&Value>) -> Result<Pub
             return read_published(root, result);
         }
         state.failed = true;
-        let proof = match &mut state.proof {
-            Some(proof) => proof,
-            None => state
-                .proof
-                .insert(Box::new(Proof::open(root, result, identity)?)),
-        };
-        let current = proof.read(root, result, identity)?;
+        if result["sha256"] != RESULT {
+            return Err("后继 ARM 导出保护期间来源或绑定变化".into());
+        }
+        let current = crate::recovery::runtime::dataset_authority::reads::with_arm_digests(
+            &state.digest_owner,
+            || {
+                let proof = match &mut state.proof {
+                    Some(proof) => proof,
+                    None => state
+                        .proof
+                        .insert(Box::new(Proof::open(root, result, identity)?)),
+                };
+                proof.read(root, result, identity)
+            },
+        )?;
         state.failed = false;
         Ok(current)
     })

@@ -365,38 +365,62 @@ impl HeldPayloads {
     pub(in crate::recovery) fn check_end(&self) -> Result<()> {
         #[cfg(windows)]
         {
-            let before = self.check_tree();
-            let full = if self.frozen.is_some() && before.is_ok() {
-                verify_bound(
-                    &self.backend,
-                    &self.descriptor,
-                    &self.root,
-                    &self.tree,
-                    &self.proof_paths,
-                    &self.payloads,
-                )
-            } else {
-                super::verify(&self.backend, &self.descriptor)
-            }
-            .and_then(|full| {
-                if let Some((original, _)) = &self.frozen
-                    && (full.proof_files.value() != original.proof_files.value()
-                        || full.captures != original.captures
-                        || full.generation != original.generation)
-                {
-                    return Err("导出终检与写入前的证明、对象或代次不同".into());
-                }
-                if full.request != self.request || full.inventory != self.inventory {
-                    return Err("源导出完整终检的请求或库存不同".into());
-                }
-                Ok(())
-            });
-            let after = self.check_tree();
-            let runtime = self.runtime.as_ref().map_or(Ok(()), HeldRuntime::check_end);
-            finish(finish(finish(before, full), after), runtime)
+            self.finish_export(|_, _, _| Ok(()))
         }
         #[cfg(not(windows))]
         match self.impossible {}
+    }
+
+    /// 仅供首次发布读取使用。返回的是刚在完整文件保护下重新计算的正文及证明。
+    #[cfg(windows)]
+    pub(in crate::recovery::clone::native::export) fn first_export(
+        &self,
+    ) -> Result<super::FrozenExport> {
+        self.frozen
+            .as_ref()
+            .map(|(original, _)| original.clone())
+            .ok_or_else(|| "ARM 首验未取得完整的源导出证明".into())
+    }
+
+    /// 先独立重建全部载荷，再让发布校验使用本次结果，最后核对保护及运行来源。
+    #[cfg(windows)]
+    pub(in crate::recovery::clone::native::export) fn finish_export<T>(
+        &self,
+        project: impl FnOnce(&Path, &Value, super::FrozenExport) -> Result<T>,
+    ) -> Result<T> {
+        let before = self.check_tree();
+        let full = if self.frozen.is_some() && before.is_ok() {
+            verify_bound(
+                &self.backend,
+                &self.descriptor,
+                &self.root,
+                &self.tree,
+                &self.proof_paths,
+                &self.payloads,
+            )
+        } else {
+            super::verify(&self.backend, &self.descriptor)
+        }
+        .and_then(|full| {
+            if let Some((original, _)) = &self.frozen
+                && (full.proof_files.value() != original.proof_files.value()
+                    || full.captures != original.captures
+                    || full.generation != original.generation)
+            {
+                return Err("导出终检与写入前的证明、对象或代次不同".into());
+            }
+            if full.request != self.request || full.inventory != self.inventory {
+                return Err("源导出完整终检的请求或库存不同".into());
+            }
+            Ok(full)
+        });
+        let projected = match before {
+            Ok(()) => full.and_then(|verified| project(&self.backend, &self.descriptor, verified)),
+            Err(error) => finish(Err(error), full.map(drop)),
+        };
+        let after = self.check_tree();
+        let runtime = self.runtime.as_ref().map_or(Ok(()), HeldRuntime::check_end);
+        finish(finish(projected, after), runtime)
     }
 
     #[cfg(windows)]
