@@ -65,13 +65,18 @@ enum Mode<'a> {
     Projection(&'a ProjectionReport),
 }
 
-fn execute(
+struct ApprovedInputs {
+    approval: document::Document,
+    report: document::Document,
+    review: document::Document,
+    input: document::Document,
+}
+
+fn read_approved_inputs(
     backend: &Path,
     approval_path: &Path,
     approved_sha: &str,
-    output: &Path,
-    mode: Mode<'_>,
-) -> Result<()> {
+) -> Result<ApprovedInputs> {
     let approval = document::read(approval_path, backend, "对象接续授权")?;
     let value = &approval.value;
     document::exact(
@@ -108,6 +113,27 @@ fn execute(
     {
         return Err("批准范围、原观察和签收报告不一致".into());
     }
+    Ok(ApprovedInputs {
+        approval,
+        report,
+        review,
+        input,
+    })
+}
+
+fn execute(
+    backend: &Path,
+    approval_path: &Path,
+    approved_sha: &str,
+    output: &Path,
+    mode: Mode<'_>,
+) -> Result<()> {
+    let ApprovedInputs {
+        approval,
+        report,
+        review,
+        input,
+    } = read_approved_inputs(backend, approval_path, approved_sha)?;
     let authority = Controller::read(backend, &input.value["controller"])?;
     let diagnostic =
         document::binding_shape(&input.value["reconciliation_diagnostic"], "原未决诊断")?;
