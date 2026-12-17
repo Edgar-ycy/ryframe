@@ -63,6 +63,7 @@ pub(crate) enum ReferenceInputMode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReferenceInputOptions {
+    pub(crate) timings: bool,
     pub(crate) arm_input: PathBuf,
     pub(crate) mode: ReferenceInputMode,
     pub(crate) side: RestoreInputSide,
@@ -84,6 +85,7 @@ pub(crate) struct CandidateBackupReferenceOptions {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ProductInputOptions {
+    pub(crate) timings: bool,
     pub(crate) reference_plan: PathBuf,
     pub(crate) backup_receipt: PathBuf,
     pub(crate) sources: RestoreSources,

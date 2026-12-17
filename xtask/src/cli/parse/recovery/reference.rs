@@ -196,8 +196,10 @@ fn build_plan(plan: PathBuf, mut options: Options) -> Result<RecoveryReferenceCo
         }
     };
     options.write = false;
+    let timings = std::mem::take(&mut options.timings);
     ensure_empty(&options, "plan")?;
     Ok(RecoveryReferenceCommand::Plan(ReferencePlanOptions {
+        timings,
         plan,
         action,
     }))

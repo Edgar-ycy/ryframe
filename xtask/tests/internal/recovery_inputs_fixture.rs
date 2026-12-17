@@ -953,6 +953,7 @@ pub(crate) fn reference_options(
     publication: Option<RestoreInputPublication>,
 ) -> ReferenceInputOptions {
     ReferenceInputOptions {
+        timings: false,
         arm_input: arm_input.to_path_buf(),
         mode: crate::cli::ReferenceInputMode::Successor {
             fresh_target_verify: fresh_verify.to_path_buf(),
@@ -974,6 +975,7 @@ pub(crate) fn product_options(
     publication: Option<RestoreInputPublication>,
 ) -> ProductInputOptions {
     ProductInputOptions {
+        timings: false,
         reference_plan: reference_plan.to_path_buf(),
         backup_receipt: backup_receipt.to_path_buf(),
         sources: crate::cli::RestoreSources::Comparison(comparison_sources.to_path_buf()),

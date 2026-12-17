@@ -379,6 +379,7 @@ fn candidate_backup_reference_uses_only_published_source_and_catalog_inputs() {
         strings(&["--output", &output]),
         strings(&["--source-generation", &stop]),
         strings(&["--candidate-backup"]),
+        strings(&["--timings"]),
         strings(&["--candidate-relationship", &work]),
         strings(&[
             "--candidate-relationship",
@@ -1038,5 +1039,171 @@ fn verify_interrupted_projection_requires_exact_inputs_and_excludes_write() {
         mixed.insert(index, extra.to_owned());
         assert!(parse_recovery_owned(mixed).is_err());
     }
+    assert!(!std::path::Path::new(&output).exists());
+}
+
+#[test]
+fn plan_timings_preserve_the_exact_private_request_and_write_policy() {
+    let fixture = RecoveryArgumentFixture::new("plan-timings");
+    let plan = fixture.file("plan.json");
+    let target = fixture.file("target.json");
+    let output = fixture.new_path("output.json");
+    let root = super::workspace::root_dir();
+    let inputs = strings(&[
+        "--backup-receipt",
+        &target,
+        "--candidate-sources",
+        &target,
+        "--arm-input",
+        &target,
+        "--fresh-target-verify",
+        &target,
+        "--product-plan",
+        &target,
+    ]);
+    for (extra, writes) in [
+        (vec![], false),
+        (strings(&["--target-plan", &target]), false),
+        (inputs.clone(), false),
+        (
+            [inputs, strings(&["--output", &output, "--write"])].concat(),
+            true,
+        ),
+    ] {
+        let mut args = [strings(&["plan", "--plan", &plan]), extra].concat();
+        let protocol = |args, enabled| {
+            let RecoveryCommand::Reference(command) = parse_recovery_owned(args).unwrap() else {
+                panic!("未解析出参考计划")
+            };
+            assert!(
+                matches!(&command, RecoveryReferenceCommand::Plan(options) if options.timings == enabled)
+            );
+            assert_eq!(command.writes(), writes);
+            super::recovery::reference::protocol_at(&command, &root).unwrap()
+        };
+        let plain = protocol(args.clone(), false);
+        args.push("--timings".into());
+        assert_eq!(protocol(args.clone(), true), plain);
+        args.push("--timings".into());
+        assert!(parse_recovery_owned(args).is_err());
+    }
+    for args in [
+        strings(&["plan", "--plan", &plan, "--timings", "--write"]),
+        strings(&["plan", "--plan", &plan, "--timings", "1"]),
+        strings(&["check-dataset", "--plan", &plan, "--timings"]),
+    ] {
+        assert!(parse_recovery_owned(args).is_err());
+    }
+    assert!(!std::path::Path::new(&output).exists());
+}
+
+#[test]
+fn recovery_input_timings_only_accept_independent_candidate_plans() {
+    let fixture = RecoveryArgumentFixture::new("input-timings");
+    let file = fixture.file("evidence.json");
+    let work = fixture.new_path("work");
+    let output = fixture.new_path("output.json");
+    let candidate = strings(&[
+        "--arm-input",
+        &file,
+        "--side",
+        "candidate",
+        "--id",
+        "candidate-r1",
+    ]);
+    let reference = [
+        strings(&["inputs", "reference", "--work-dir", &work]),
+        candidate.clone(),
+    ]
+    .concat();
+    let product = [
+        strings(&[
+            "inputs",
+            "product",
+            "--reference-plan",
+            &file,
+            "--backup-receipt",
+            &file,
+            "--fresh-target-verify",
+            &file,
+            "--fault-at",
+            "2026-09-12T00:00:00.000Z",
+        ]),
+        candidate,
+    ]
+    .concat();
+    for (prefix, source, other) in [
+        (
+            reference,
+            strings(&["--independent-b1"]),
+            strings(&["--fresh-target-verify", &file]),
+        ),
+        (
+            product,
+            strings(&["--candidate-sources", &file]),
+            strings(&["--comparison-sources", &file]),
+        ),
+    ] {
+        let legacy = [prefix.clone(), other].concat();
+        assert!(parse_recovery_owned(legacy.clone()).is_ok());
+        assert!(parse_recovery_owned([legacy, strings(&["--timings"])].concat()).is_err());
+        let mut args = [prefix, source].concat();
+        let read = |args| match parse_recovery_owned(args).unwrap() {
+            RecoveryCommand::Inputs(RecoveryInputsCommand::Reference(options)) => {
+                (options.timings, options.publication.is_some())
+            }
+            RecoveryCommand::Inputs(RecoveryInputsCommand::Product(options)) => {
+                (options.timings, options.publication.is_some())
+            }
+            _ => panic!("不是恢复输入"),
+        };
+        assert_eq!(read(args.clone()), (false, false));
+        args.push("--timings".into());
+        assert_eq!(read(args.clone()), (true, false));
+        for extra in [
+            strings(&["--timings"]),
+            strings(&["1"]),
+            strings(&["--write"]),
+            strings(&["--output", &output]),
+        ] {
+            assert!(parse_recovery_owned([args.clone(), extra].concat()).is_err());
+        }
+        args.extend(strings(&["--output", &output, "--write"]));
+        assert_eq!(read(args), (true, true));
+    }
+    assert!(!std::path::Path::new(&work).exists());
+    assert!(!std::path::Path::new(&output).exists());
+}
+
+#[test]
+fn runtime_register_timings_never_substitute_for_write() {
+    use super::cli::RuntimeCommand;
+    let fixture = RecoveryArgumentFixture::new("register-timings");
+    let plan = fixture.file("reference.json");
+    let target = fixture.file("target.json");
+    let output = fixture.new_path("registration.json");
+    let args = strings(&[
+        "runtime",
+        "register",
+        "--plan",
+        &plan,
+        "--target-plan",
+        &target,
+        "--output",
+        &output,
+    ]);
+    let parse = |extra: &[&str]| parse_recovery_owned([args.clone(), strings(extra)].concat());
+    for (extra, enabled) in [
+        (&["--write"][..], false),
+        (&["--timings", "--write"][..], true),
+    ] {
+        assert!(
+            matches!(parse(extra), Ok(RecoveryCommand::Runtime(RuntimeCommand::Register(options)))
+            if options.timings == enabled)
+        );
+    }
+    assert!(parse(&["--timings"]).is_err());
+    assert!(parse(&["--timings", "--write", "--timings"]).is_err());
+    assert!(parse(&["--timings", "1", "--write"]).is_err());
     assert!(!std::path::Path::new(&output).exists());
 }

@@ -43,6 +43,7 @@ pub(crate) enum ReferencePlanAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReferencePlanOptions {
+    pub(crate) timings: bool,
     pub(crate) plan: PathBuf,
     pub(crate) action: ReferencePlanAction,
 }

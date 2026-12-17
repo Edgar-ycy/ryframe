@@ -31,6 +31,7 @@ struct Options {
     continuation_sha256: Option<String>,
     output: Option<PathBuf>,
     write: bool,
+    timings: bool,
     independent_b1: bool,
     candidate_backup: bool,
     candidate_relationship: Option<PathBuf>,
@@ -163,6 +164,7 @@ fn parse_options(args: &[String]) -> Result<Options, CliError> {
         let name = args[index].as_str();
         if let Some(flag) = match name {
             "--write" => Some(&mut options.write),
+            "--timings" => Some(&mut options.timings),
             "--independent-b1" => Some(&mut options.independent_b1),
             "--review-expired-registration" => Some(&mut options.review_expired_registration),
             "--candidate-backup" => Some(&mut options.candidate_backup),
@@ -230,8 +232,11 @@ fn build_reference(mut options: Options) -> Result<RecoveryInputsCommand, CliErr
         "--work-dir",
     )?;
     let publication = publication(&mut options)?;
+    let timings =
+        matches!(mode, ReferenceInputMode::IndependentB1) && std::mem::take(&mut options.timings);
     ensure_empty(&options, "reference")?;
     Ok(RecoveryInputsCommand::Reference(ReferenceInputOptions {
+        timings,
         arm_input,
         mode,
         side,
@@ -309,8 +314,11 @@ fn build_product(mut options: Options) -> Result<RecoveryInputsCommand, CliError
     let fault_at = required(&mut options.fault_at, "--fault-at")?;
     validate_fault_at(&fault_at)?;
     let publication = publication(&mut options)?;
+    let timings =
+        matches!(sources, RestoreSources::Candidate(_)) && std::mem::take(&mut options.timings);
     ensure_empty(&options, "product")?;
     Ok(RecoveryInputsCommand::Product(ProductInputOptions {
+        timings,
         reference_plan,
         backup_receipt,
         sources,
@@ -430,6 +438,7 @@ fn ensure_empty(options: &Options, operation: &str) -> Result<(), CliError> {
         ),
         ("--output", options.output.is_some()),
         ("--write", options.write),
+        ("--timings", options.timings),
         ("--independent-b1", options.independent_b1),
         (
             "--review-expired-registration",

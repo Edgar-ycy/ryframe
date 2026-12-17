@@ -249,3 +249,81 @@ fn reference_restore_rejects_copied_and_changed_registered_inputs_before_writes(
     fs::write(&target, changed_target).unwrap();
     assert_rejected(&plan, &target, "登记目标计划与登记摘要不一致");
 }
+
+#[test]
+fn recovery_plan_timing_reports_only_add_one_stderr_line_on_dispatch_failure() {
+    let fixture = Fixture::new();
+    let plan = fixture.file("plan.json");
+    let input = fixture.file("input.json");
+    let output = fixture.directory.join("registration.json");
+    let work = fixture.directory.join("work");
+    let plan = plan.to_str().unwrap();
+    let input = input.to_str().unwrap();
+    let before = fixture.image();
+    for args in [
+        strings(&[
+            "inputs",
+            "reference",
+            "--independent-b1",
+            "--arm-input",
+            input,
+            "--side",
+            "candidate",
+            "--id",
+            "candidate-r1",
+            "--work-dir",
+            work.to_str().unwrap(),
+        ]),
+        strings(&[
+            "inputs",
+            "product",
+            "--reference-plan",
+            plan,
+            "--backup-receipt",
+            input,
+            "--candidate-sources",
+            input,
+            "--arm-input",
+            input,
+            "--fresh-target-verify",
+            input,
+            "--side",
+            "candidate",
+            "--id",
+            "candidate-r1",
+            "--fault-at",
+            "2026-09-12T00:00:00.000Z",
+        ]),
+        strings(&["plan", "--plan", plan]),
+        strings(&[
+            "runtime",
+            "register",
+            "--plan",
+            plan,
+            "--target-plan",
+            input,
+            "--output",
+            output.to_str().unwrap(),
+            "--write",
+        ]),
+    ] {
+        let mut command = [strings(&["check", "recovery"]), args].concat();
+        let plain = invoke(&command);
+        assert_eq!(plain.status.code(), Some(1));
+        assert!(plain.stdout.is_empty());
+        assert!(plain.stderr.starts_with("任务失败：".as_bytes()));
+        command.push("--timings".into());
+        let timed = invoke(&command);
+        assert_eq!(timed.status, plain.status);
+        assert_eq!(timed.stdout, plain.stdout);
+        let stderr = std::str::from_utf8(&timed.stderr).unwrap();
+        let (line, error) = stderr.split_once('\n').unwrap();
+        assert_eq!(error.as_bytes(), plain.stderr);
+        let report: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(report["kind"], "ryframe_recovery_timing");
+        assert!(report["wall_ns"].is_u64());
+        assert!(report["phases"]["inventory"]["calls"].is_u64());
+        assert!(!line.contains(plan) && !line.contains(input));
+        assert_eq!(fixture.image(), before);
+    }
+}

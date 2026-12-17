@@ -64,7 +64,11 @@ pub(super) fn run(command: &RuntimeCommand, root: &Path, frontend: &Path) -> Res
             local(&options.plan, root, LocalTestPathKind::ExistingFile)?;
             local(&options.target_plan, root, LocalTestPathKind::ExistingFile)?;
             local(&options.output, root, LocalTestPathKind::OutputFile)?;
-            registration::run(root, options)?
+            if options.timings {
+                super::timing::with_report(true, || registration::run(root, options))?
+            } else {
+                registration::run(root, options)?
+            }
         }
         RuntimeCommand::Start(options) => {
             validate_start(options, root)?;

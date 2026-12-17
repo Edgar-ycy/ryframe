@@ -85,9 +85,14 @@ fn build(values: &BTreeMap<&str, &str>) -> Result<RuntimeCommand, CliError> {
 }
 
 fn register(values: &BTreeMap<&str, &str>) -> Result<RuntimeCommand, CliError> {
-    ensure_only(values, &["--plan", "--target-plan", "--output"], "register")?;
+    ensure_only(
+        values,
+        &["--plan", "--target-plan", "--output", "--timings"],
+        "register",
+    )?;
     let root = root_dir();
     Ok(RuntimeCommand::Register(RuntimeRegistrationOptions {
+        timings: values.contains_key("--timings"),
         plan: coordinator_path(
             required(values, "--plan")?,
             &root,
