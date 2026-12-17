@@ -40,8 +40,16 @@ pub(super) fn run(root: &Path, options: &RuntimeBindOptions) -> Result<Value> {
     };
     validate_output_boundary(&output, &before.directory)?;
     Owner::with(&control_root, &before.operation, |owner| {
-        let window = Window::direct()?;
         let mut inputs = Inputs::new(root);
+        #[cfg(windows)]
+        if let Some(source) = super::status::service_source(
+            &before.snapshot["binding"],
+            &before.launch.value["request"],
+            &mut inputs,
+        )? {
+            verify::check_services(root, &source, owner)?;
+        }
+        let window = Window::direct()?;
         let result = bind_locked(root, options, &output, &before, owner, &mut inputs, &window);
         if result.is_err() {
             window.finish(inputs.finish(result))

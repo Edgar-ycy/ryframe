@@ -2,6 +2,55 @@ use super::*;
 use std::fs;
 
 #[test]
+fn live_fifth_requires_the_issued_source_and_the_same_copy_and_registration() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let file = |name: &str, value: Value| -> Result<Document> {
+        let path = root.path().join(name);
+        std::fs::write(&path, document::canonical_bytes(&value)?)?;
+        document::read_native(&path, "测量来源测试")
+    };
+    let result = file("result.json", json!({"completed":true}))?;
+    let original =
+        json!({"target_plan":{"id":1},"runtime_registration":{"id":2},"backup_receipt":{"id":3}});
+    let review = file(
+        "review.json",
+        json!({"scope":"test","reference_plan":{"id":4},"original_bindings":original}),
+    )?;
+    let source = file(
+        "source.json",
+        json!({
+            "format_version":2,"kind":KIND,"restore_qualified":false,"scope_id":"test",
+            "copy":{"continuation":binding(&result)},"reference_plan":review.value["reference_plan"],
+            "target_plan":original["target_plan"],"runtime_registration":original["runtime_registration"],
+            "backup_receipt":original["backup_receipt"]
+        }),
+    )?;
+    check_runtime_binding(&source, &result, &review)?;
+    for key in [
+        "format_version",
+        "kind",
+        "restore_qualified",
+        "scope_id",
+        "copy",
+        "reference_plan",
+        "runtime_registration",
+        "target_plan",
+        "backup_receipt",
+    ] {
+        let mut drift = source.clone();
+        drift.value[key] = Value::Null;
+        assert!(
+            check_runtime_binding(&drift, &result, &review).is_err(),
+            "{key}"
+        );
+    }
+    let mut other = result.clone();
+    other.raw.push(b' ');
+    assert!(check_runtime_binding(&source, &other, &review).is_err());
+    Ok(())
+}
+
+#[test]
 fn missing_success_receipt_rejects_single_link_output_after_failed_postcheck() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let output = temp.path().join("source.json");

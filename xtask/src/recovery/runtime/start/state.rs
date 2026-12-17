@@ -61,6 +61,14 @@ impl State {
 
         let result = match before {
             Before::First(empty) => {
+                #[cfg(windows)]
+                if let Some(source) = super::super::status::service_source(
+                    &prepared.bound.binding,
+                    &prepared.request,
+                    inputs,
+                )? {
+                    super::super::verify::check_services(backend, &source, owner)?;
+                }
                 runtime.first(&prepared.request, &prepared.commands, empty, owner, inputs)
             }
             Before::Later(previous) => {

@@ -32,12 +32,29 @@ pub(crate) fn observe(
 ) -> Result<Value> {
     let window = Window::direct()?;
     let mut inputs = Inputs::new(driver);
-    let result = (|| {
+    #[cfg(windows)]
+    let mut source = None;
+    let selected: Result<_> = (|| {
         validate_absolute_path(driver, LocalTestPathKind::ExistingDirectory)?;
         let explicit = Explicit::read(&mut inputs, receipts)?;
         let before = explicit.control(driver, &mut inputs)?;
-        let observed = explicit.online(driver, backend, frontend, &before, &mut inputs);
-        let after = explicit.control(driver, &mut inputs).and_then(|current| {
+        #[cfg(windows)]
+        {
+            source = super::status::service_source(
+                &before.snapshot["binding"],
+                &before.launch.value["request"],
+                &mut inputs,
+            )?;
+        }
+        Ok((explicit, before))
+    })();
+    let (explicit, before) = match selected {
+        Ok(value) => value,
+        Err(error) => return window.finish(inputs.finish(Err(error))),
+    };
+    let observe = |inputs: &mut Inputs| -> Result<Value> {
+        let observed = explicit.online(driver, backend, frontend, &before, inputs);
+        let after = explicit.control(driver, inputs).and_then(|current| {
             check(
                 current.same_generation_as(&before),
                 "性能核验期间恢复运行生命周期或代次发生变化",
@@ -49,7 +66,28 @@ pub(crate) fn observe(
             "lifecycle":before.snapshot["lifecycle"],
             "verification":observed.reply(&explicit.runtime),
         }))
-    })();
+    };
+    #[cfg(windows)]
+    if let Some(source) = source {
+        use super::bind::ownership::{Owner, control_root};
+        // 慢速构建来源与业务探针不占服务锁。每次只在短锁内验证第五代活体。
+        window.finish(inputs.finish(Ok(())))?;
+        drop(window);
+        let control = control_root(driver)?;
+        let services = || {
+            Owner::with(&control, &before.operation, |owner| {
+                verify::check_services(driver, &source, owner)
+            })
+        };
+        services()?;
+        let result = (|| {
+            let window = Window::direct()?;
+            let verified = observe(&mut inputs);
+            window.finish(inputs.finish(verified))
+        })();
+        return inputs.finish(finish(result, services()));
+    }
+    let result = observe(&mut inputs);
     window.finish(inputs.finish(result))
 }
 

@@ -233,7 +233,7 @@ pub(super) fn canonical(doc: &Document) -> Result<()> {
     Ok(())
 }
 
-fn check_publication(
+pub(super) fn check_publication(
     result: &Document,
     seal: &Document,
     approval: &Document,

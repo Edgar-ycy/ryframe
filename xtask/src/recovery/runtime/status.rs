@@ -300,6 +300,26 @@ pub(super) fn require_measurement_continuity(
     Ok(())
 }
 
+/// 只接受已绑定的 Windows 续传测量。首代普通测量与正式恢复沿用原有路径。
+#[cfg(windows)]
+pub(super) fn service_source(
+    binding: &Value,
+    request: &Value,
+    inputs: &mut Inputs,
+) -> Result<Option<document::Document>> {
+    use super::dataset_authority::request_shape;
+    if request["authority"]["kind"] != request_shape::MEASUREMENT {
+        return Ok(None);
+    }
+    let source = inputs.read(&path(&request["paths"]["bindings"])?)?;
+    if source.value["format_version"] == 1 {
+        return Ok(None);
+    }
+    request_shape::launch_authority(&request["authority"])?;
+    require_materialized_launch(binding, request, &source)?;
+    Ok(Some(source))
+}
+
 #[cfg(any(windows, test))]
 fn require_materialized_launch(
     binding: &Value,

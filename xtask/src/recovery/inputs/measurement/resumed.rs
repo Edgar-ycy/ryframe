@@ -4,6 +4,7 @@ use document::{Document, binding};
 use std::{cell::RefCell, rc::Rc};
 pub(in crate::recovery) mod archive;
 pub(super) mod publication;
+pub(in crate::recovery) use publication::check_runtime_services;
 
 pub(in crate::recovery::inputs) fn finish<T>(operation: Result<T>, end: Result<()>) -> Result<T> {
     match (operation, end) {

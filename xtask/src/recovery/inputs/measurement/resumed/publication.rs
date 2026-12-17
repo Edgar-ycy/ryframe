@@ -230,6 +230,75 @@ fn publication_guard(source: &Document) -> Result<Inputs> {
     Ok(held)
 }
 
+/// 静态重建由调用方的正式入口独立执行。本次仅沿两份签收绑定第五代，不读取业务后像。
+pub(in crate::recovery) fn check_runtime_services(
+    backend: &Path,
+    source: &Document,
+    owner: &dyn Fn() -> Result<()>,
+) -> Result<()> {
+    use crate::recovery::runtime::dataset_authority::reads;
+    if reads::is_active() || reads::history::is_active() {
+        return Err("测量服务短锁不允许嵌套读取窗口".into());
+    }
+    owner()?;
+    let publication = publication_guard(source)?;
+    let read = |descriptor: &Value| {
+        document::bound_file(backend, descriptor, "测量服务来源").map(|(_, file)| file)
+    };
+    let result = read(&source.value["copy"]["continuation"])?;
+    let seal = document::read(
+        &result.path.with_added_extension("published.json"),
+        backend,
+        "续传成功签收",
+    )?;
+    let approval = read(&result.value["authority"])?;
+    let review = read(&result.value["review"])?;
+    let report = read(&result.value["observation"])?;
+    let request = read(&report.value["request"])?;
+    let reference = read(&request.value["reference_plan"])?;
+    let begin = read(&report.value["observation"]["bindings"]["begin_receipt"])?;
+    let files = [&result, &seal, &request, &reference, &begin];
+    let held = Inputs::open(files.map(|file| file.path.clone()))?;
+    for file in files {
+        file.assert_unchanged()?;
+    }
+    super::archive::canonical(&result)?;
+    super::archive::canonical(&seal)?;
+    super::archive::check_publication(&result, &seal, &approval, &report, &review, &request)?;
+    check_runtime_binding(source, &result, &review)?;
+    let current = Approved::open(backend, &approval, &review, &report)?;
+    let boundary = || {
+        owner()?;
+        publication.check_identities()?;
+        held.check_identities()?;
+        current.checkpoint()
+    };
+    let observed = current.runtime_services(backend, &reference, &begin, &boundary);
+    let verified = finish(observed, current.finish());
+    let verified = finish(verified, held.check());
+    let verified = finish(verified, publication.check());
+    finish(verified, owner())
+}
+
+fn check_runtime_binding(source: &Document, result: &Document, review: &Document) -> Result<()> {
+    let value = &source.value;
+    let original = &review.value["original_bindings"];
+    if value["format_version"] != 2
+        || value["kind"] != KIND
+        || value["restore_qualified"] != false
+        || value["copy"]["continuation"] != binding(result)
+        || source.path.parent() != result.path.parent()
+        || value["scope_id"] != review.value["scope"]
+        || value["reference_plan"] != review.value["reference_plan"]
+        || value["runtime_registration"] != original["runtime_registration"]
+        || value["target_plan"] != original["target_plan"]
+        || value["backup_receipt"] != original["backup_receipt"]
+    {
+        return Err("测量来源与第五代原登记、范围或续传结果不同".into());
+    }
+    Ok(())
+}
+
 /// 调用方已持有本次读取窗口。禁止以运行后的可变数据代替签发时的实像。
 pub(in crate::recovery) fn verify_materialized<T>(
     backend: &Path,

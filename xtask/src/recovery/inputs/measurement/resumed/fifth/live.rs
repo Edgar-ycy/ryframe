@@ -206,6 +206,70 @@ impl Approved {
         Ok(monitor)
     }
 
+    /// 与测量重启观察相同的顺序。借用运行控制锁，短持服务锁，再取得原工作目录锁。
+    pub(in crate::recovery::inputs::measurement::resumed) fn runtime_services(
+        &self,
+        backend: &Path,
+        reference: &document::Document,
+        begin: &document::Document,
+        boundary: &dyn Fn() -> Result<()>,
+    ) -> Result<()> {
+        use crate::recovery::{
+            clone::native::{
+                lifecycle::lock::{ProcessGuard, RunLock},
+                resources::common,
+            },
+            source::evidence::reference_workflow::OwnedWork,
+        };
+        let plan = &reference.value["reference_plan"];
+        let work = Path::new(document::text(&plan["work_dir"], "测量原工作目录")?);
+        let run = self.state.path.parent().ok_or("第五代服务目录缺失")?;
+        let storage = &self.registration.value["storage_run"];
+        if plan["target_side"] != "candidate"
+            || !work.is_absolute()
+            || work.parent() != reference.path.parent()
+            || begin.path != work.join("restore-begin-candidate/result.json")
+            || storage["path"] != json!(run)
+            || self.state.value["manifest"] != storage["manifest"]
+            || common::bound_file(backend, &storage["manifest"], "测量服务清单")?
+                != run.join("manifest.json")
+        {
+            return Err("第五代服务目录、工作目录或开始签收不符".into());
+        }
+        boundary()?;
+        common::local_directory(backend, run, "测量服务目录")?;
+        let guard = ProcessGuard::acquire_existing(run)?;
+        let lock = RunLock::claim(run)?;
+        let control = || {
+            boundary()?;
+            guard.check_named(run, "run-control.guard")?;
+            lock.verify()?;
+            if lock.owner["manifest_sha256"] != storage["manifest"]["sha256"] {
+                return Err("第五代服务锁清单与原登记不符".into());
+            }
+            Ok(())
+        };
+        let result = (|| {
+            control()?;
+            let claimed = OwnedWork::reenter(backend, plan, &begin.value["reference_work"])?;
+            let check = || {
+                control()?;
+                claimed.check(work, plan)
+            };
+            let observed = checked_runtime(&check, || self.live(backend));
+            drop(claimed);
+            let released = match std::fs::symlink_metadata(work.join(".reference-lock")) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error.into()),
+                Ok(_) => Err("测量服务检查结束后原工作锁未释放".into()),
+            };
+            finish(observed, released)
+        })();
+        let result = finish(result, control());
+        let result = finish(result, lock.release());
+        finish(result, guard.check())
+    }
+
     /// 调用方在原三锁内使用。此处不取得锁、推进账本或发布写入证明。
     pub(in crate::recovery) fn live(&self, backend: &Path) -> Result<()> {
         self.projection(backend).map(drop)
@@ -250,6 +314,15 @@ impl Approved {
         finish(observed, guard)?;
         Ok((context, services))
     }
+}
+
+#[cfg(windows)]
+fn checked_runtime(
+    check: &dyn Fn() -> Result<()>,
+    observe: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let observed = check().and_then(|()| observe());
+    finish(observed, check())
 }
 
 fn finish(observed: Result<()>, guard: Result<()>) -> Result<()> {

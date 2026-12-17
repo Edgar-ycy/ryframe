@@ -176,6 +176,18 @@ fn online_checked(
     })
 }
 
+/// 在静态读取窗口之外借用调用方的运行控制锁，不能再次申请该锁。
+#[cfg(windows)]
+pub(super) fn check_services(
+    root: &Path,
+    source: &document::Document,
+    owner: &super::bind::ownership::Owner,
+) -> Result<()> {
+    crate::recovery::inputs::measurement::resumed::check_runtime_services(root, source, &|| {
+        owner.check()
+    })
+}
+
 fn verify_role_configuration(inputs: &mut Inputs, request: &Value, directory: &Path) -> Result<()> {
     environment::verify(inputs, request)?;
     environment::verify_projected(inputs, request, directory)

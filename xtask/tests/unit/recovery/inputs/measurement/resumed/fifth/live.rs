@@ -178,6 +178,49 @@ fn measurement_monitor_limits_digest_reuse_to_the_signed_file_and_observation() 
     Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+fn runtime_services_require_the_same_lock_and_live_pair_even_on_failure() {
+    use std::cell::Cell;
+    for fault in [
+        "before",
+        "configuration",
+        "offline",
+        "after",
+        "both",
+        "none",
+    ] {
+        let (bound, mut current) = service();
+        if fault == "configuration" {
+            current["requests"]["redis"]["port"] = json!(12002);
+        }
+        let checks = Cell::new(0);
+        let calls = Cell::new(0);
+        let guard = || -> Result<()> {
+            checks.set(checks.get() + 1);
+            if matches!((fault, checks.get()), ("before", 1) | ("after" | "both", 2)) {
+                return Err("owner drift".into());
+            }
+            Ok(())
+        };
+        let result = checked_runtime(&guard, || {
+            calls.set(calls.get() + 1);
+            bound.requests(&current)?;
+            if matches!(fault, "offline" | "both") {
+                return Err("offline".into());
+            }
+            Ok(())
+        });
+        assert_eq!(result.is_ok(), fault == "none", "{fault}");
+        assert_eq!(checks.get(), 2);
+        assert_eq!(calls.get(), i32::from(fault != "before"));
+        if fault == "both" {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("offline") && error.contains("owner drift"));
+        }
+    }
+}
+
 #[test]
 fn postcheck_failure_rejects_and_preserves_the_first_error() {
     assert!(finish(Ok(()), Err("post".into())).is_err());
