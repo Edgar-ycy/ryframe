@@ -117,7 +117,7 @@ fn build_independent_b1(backend: &Path, options: &ReferenceInputOptions) -> Resu
         return Err("独立 B1 参考计划只允许 candidate 侧".into());
     }
     let window = Window::direct()?;
-    let result = (|| {
+    let result = crate::recovery::fixture_control::successor::arm_input::with_arm_reads(|| {
         let arm = IndependentB1Receipt::read(backend, &options.arm_input, Default::default())?;
         if let Some(publication) = &options.publication {
             // 通用发布器会在写后重建计划，此时输出已存在。
@@ -136,7 +136,7 @@ fn build_independent_b1(backend: &Path, options: &ReferenceInputOptions) -> Resu
             "reference_plan":reference,
             "arm_input":arm.result_binding(), "source_export":arm.source_export(),
         }))
-    })();
+    });
     window.finish(result)
 }
 

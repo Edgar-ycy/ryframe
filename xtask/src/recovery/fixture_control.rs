@@ -93,7 +93,9 @@ pub(super) fn run(command: &FixtureControlCommand, root: &Path) -> Result<()> {
                 print_json(&successor::arm::run(root, options)?)
             }
             FixtureSuccessorCommand::ArmInput(options) => {
-                print_json(&successor::arm_input::run(root, options)?)
+                print_json(&super::timing::with_report(options.timings, || {
+                    successor::arm_input::run(root, options)
+                })?)
             }
             FixtureSuccessorCommand::DualReconcile { run_dir, write } => {
                 #[cfg(windows)]

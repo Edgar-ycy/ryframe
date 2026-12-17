@@ -71,18 +71,16 @@ pub(in crate::recovery::fixture_control) fn run(
     options: &FixtureSuccessorArmInput,
 ) -> Result<Value> {
     let directory = new_directory(backend, &options.run_dir)?;
-    let bound = Bound::read(backend, &options.request, None)?;
-    source_history::require_ready(&bound)?;
-    let initial =
-        crate::recovery::fixture_control::services::lifecycle::readonly::with_retired_window(
-            || {
-                bound.observe(
-                    false,
-                    #[cfg(windows)]
-                    None,
-                )
-            },
+    let (bound, initial) = with_arm_reads(|| {
+        let bound = Bound::read(backend, &options.request, None)?;
+        source_history::require_ready(&bound)?;
+        let initial = bound.observe(
+            false,
+            #[cfg(windows)]
+            None,
         )?;
+        Ok((bound, initial))
+    })?;
     let storage = registered_target(
         backend,
         &initial.target.registration,
@@ -101,6 +99,12 @@ pub(in crate::recovery::fixture_control) fn run(
         Ok(result) => Ok(result),
         Err(error) => finish(Err(error), run.record_failure(&bound)),
     }
+}
+
+pub(in crate::recovery) fn with_arm_reads<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
+    crate::recovery::fixture_control::services::lifecycle::readonly::with_retired_window(|| {
+        relationship::with_arm_export(operation)
+    })
 }
 
 #[derive(PartialEq)]
@@ -438,29 +442,28 @@ impl Registration {
             &initial.target.registration,
             &initial.target.generation,
         )?;
-        let result =
-            crate::recovery::fixture_control::services::lifecycle::readonly::with_retired_window(
-                || {
-                    let check = || {
-                        local()?;
-                        storage.check()?;
-                        if bound.observe(
-                            true,
-                            #[cfg(windows)]
-                            None,
-                        )? != *initial
-                        {
-                            return Err("独立 B1 ARM 取得目标锁后的观察与原登记不同".into());
-                        }
-                        local()?;
-                        storage.check()
-                    };
-                    check()?;
-                    let (_, owner) =
-                        owner_observation(&self.directory)?.ok_or("独立 B1 ARM 缺少本地控制锁")?;
-                    self.publish(bound, initial, manifest, &owner, &check)
-                },
-            );
+        let result = with_arm_reads(|| {
+            let check = || {
+                local()?;
+                storage.check()?;
+                if bound.observe(
+                    true,
+                    #[cfg(windows)]
+                    None,
+                )? != *initial
+                {
+                    return Err("独立 B1 ARM 取得目标锁后的观察与原登记不同".into());
+                }
+                local()?;
+                storage.check()
+            };
+            check()?;
+            let (_, owner) =
+                owner_observation(&self.directory)?.ok_or("独立 B1 ARM 缺少本地控制锁")?;
+            self.publish(bound, initial, manifest, &owner, &check)
+        });
+        let result = finish(result, local());
+        let result = finish(result, storage.check());
         storage.finish(result)
     }
 

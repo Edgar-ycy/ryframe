@@ -49,6 +49,9 @@ pub(in crate::recovery) fn publish(
 
 pub(in crate::recovery) fn direct(backend: &Path, descriptor: &Value) -> Result<Value> {
     let original = read_relation(backend, descriptor)?;
+    #[cfg(windows)]
+    let export = super::export_window::read(backend, &original["source_export"])?;
+    #[cfg(not(windows))]
     let export = read_published(backend, &original["source_export"]["result"])?;
     check_bound(backend, descriptor, &original, &export)
 }

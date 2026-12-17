@@ -107,6 +107,7 @@ pub(crate) enum FixtureArmMode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FixtureSuccessorArmInput {
+    pub(crate) timings: bool,
     pub(crate) request: PathBuf,
     pub(crate) run_dir: PathBuf,
 }

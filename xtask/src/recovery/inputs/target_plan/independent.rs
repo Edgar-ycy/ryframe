@@ -32,14 +32,22 @@ pub(in crate::recovery) fn verify<'a>(
     frame: &Frame<'a>,
     output: Option<&Path>,
 ) -> Result<(Verified<'a>, Value)> {
-    verify_with(
-        backend,
-        frame,
-        Verification::Unowned(output),
-        RestoreChecks::default(),
-        #[cfg(windows)]
-        None,
-    )
+    let verify = || {
+        verify_with(
+            backend,
+            frame,
+            Verification::Unowned(output),
+            RestoreChecks::default(),
+            #[cfg(windows)]
+            None,
+        )
+    };
+    if frame.target.is_none() && matches!(frame.sources, crate::cli::RestoreSources::Candidate(()))
+    {
+        crate::recovery::fixture_control::successor::arm_input::with_arm_reads(verify)
+    } else {
+        verify()
+    }
 }
 
 /// 开始登记控制器只重读已发布目标，回调借用本次占有的目录。

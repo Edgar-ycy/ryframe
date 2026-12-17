@@ -300,10 +300,12 @@ fn paired_output(
 }
 
 fn arm_input(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
-    let options = ParsedOptions::parse(args, &["--request", "--run-dir"])?;
+    let (options, timings) =
+        ParsedOptions::parse_with_switch(args, &["--request", "--run-dir"], Some("--timings"))?;
     require_write(&options, "successor arm-input")?;
     Ok(FixtureSuccessorCommand::ArmInput(
         FixtureSuccessorArmInput {
+            timings,
             request: input(&options, "--request")?,
             run_dir: new_directory(options.require("--run-dir")?, "--run-dir")?,
         },
@@ -599,12 +601,20 @@ mod tests {
         assert_eq!(
             parsed,
             FixtureSuccessorCommand::ArmInput(FixtureSuccessorArmInput {
+                timings: false,
                 request: request.clone(),
                 run_dir: directory.clone(),
             })
         );
         assert!(!directory.exists());
+        assert!(matches!(
+            parse(&[args.clone(), vec!["--timings".into()]].concat()),
+            Ok(FixtureSuccessorCommand::ArmInput(
+                FixtureSuccessorArmInput { timings: true, .. }
+            ))
+        ));
         for extra in [
+            vec!["--timings".into(), "--timings".into()],
             vec![
                 "--run-dir".to_owned(),
                 directory.to_string_lossy().into_owned(),

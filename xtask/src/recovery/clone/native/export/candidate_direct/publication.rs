@@ -54,6 +54,7 @@ pub(in crate::recovery) fn restart_rustfs(_: &Path, _: &Path, _: &Path) -> Resul
 pub(in crate::recovery) const IDENTIFICATION: &str = "restore-candidate-direct-source-export";
 const INTENT: &str = "restore-candidate-direct-export-intent";
 
+#[derive(PartialEq)]
 pub(in crate::recovery) struct Published {
     pub(in crate::recovery) identity: Value,
     pub(in crate::recovery) request: Value,

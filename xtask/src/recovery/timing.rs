@@ -21,6 +21,14 @@ pub(crate) enum Phase {
     StatusClose,
     SourceCapture,
     BuildEnvironment,
+    #[cfg(windows)]
+    ArmFull,
+    #[cfg(windows)]
+    ArmBind,
+    #[cfg(windows)]
+    ArmHeld,
+    #[cfg(windows)]
+    ArmTerminal,
 }
 
 #[derive(Default, Serialize)]

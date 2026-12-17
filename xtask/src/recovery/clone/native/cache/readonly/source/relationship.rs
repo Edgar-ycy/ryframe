@@ -11,6 +11,21 @@ mod candidate;
 pub(in crate::recovery) use candidate::{build_candidate, candidate_environment, is_candidate};
 #[path = "relationship_direct.rs"]
 mod direct_relationship;
+#[cfg(windows)]
+#[path = "relationship_window.rs"]
+mod export_window;
+
+pub(in crate::recovery) fn with_arm_export<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
+    #[cfg(windows)]
+    {
+        export_window::within(operation)
+    }
+    #[cfg(not(windows))]
+    {
+        operation()
+    }
+}
+
 #[path = "relationship_successor.rs"]
 mod successor_relationship;
 pub(in crate::recovery) use direct_relationship::{

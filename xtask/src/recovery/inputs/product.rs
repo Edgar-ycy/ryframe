@@ -25,9 +25,10 @@ pub(crate) fn build(backend: &Path, options: &ProductInputOptions) -> Result<Val
     let reference = document::read(&options.reference_plan, backend, "参考计划")?;
     if reference::is_independent_b1(&reference.value) {
         let window = Window::direct()?;
-        let result = reference
-            .assert_unchanged()
-            .and_then(|()| build_independent_b1(backend, options, &reference, fault));
+        let result = crate::recovery::fixture_control::successor::arm_input::with_arm_reads(|| {
+            reference.assert_unchanged()?;
+            build_independent_b1(backend, options, &reference, fault)
+        });
         return window.finish(result);
     }
     let RestoreSources::Comparison(comparison) = &options.sources else {
