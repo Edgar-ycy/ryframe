@@ -294,6 +294,13 @@ fn combine<T>(result: Result<T>, end: Result<()>) -> Result<T> {
 }
 
 pub(super) fn within<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
+    within_checked(operation, |proof| proof.map_or(Ok(()), Proof::finish))
+}
+
+fn within_checked<T>(
+    operation: impl FnOnce() -> Result<T>,
+    terminal: impl FnOnce(Option<&Proof>) -> Result<()>,
+) -> Result<T> {
     if OBSERVATION.with_borrow(Option::is_some) {
         return Err("ARM 命令窗口不能嵌套在直接关系观察内".into());
     }
@@ -306,15 +313,18 @@ pub(super) fn within<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
         Ok(())
     })?;
     let _reset = Reset;
-    let result = operation();
-    let state = ACTIVE.take().ok_or("后继 ARM 导出保护窗口失效")?;
-    let terminal = state.proof.as_deref().map_or(Ok(()), Proof::finish);
-    let result = if state.failed && result.is_ok() {
-        Err("后继 ARM 导出核验未完成".into())
-    } else {
-        result
-    };
-    combine(result, terminal)
+    // 导出终检也会重建 STOP。先停用导出复用，直到终检结束才复核并释放历史退出原件。
+    crate::recovery::full_stack::worker::sealed::with_arm_history(|| {
+        let result = operation();
+        let state = ACTIVE.take().ok_or("后继 ARM 导出保护窗口失效")?;
+        let after = terminal(state.proof.as_deref());
+        let result = if state.failed && result.is_ok() {
+            Err("后继 ARM 导出核验未完成".into())
+        } else {
+            result
+        };
+        combine(result, after)
+    })
 }
 
 #[cfg(test)]

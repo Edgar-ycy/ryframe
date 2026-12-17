@@ -112,8 +112,6 @@ pub(in crate::recovery) fn with_registration_history<T>(
 }
 
 pub(in crate::recovery) fn with_arm_reads<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
-    #[cfg(windows)]
-    let operation = || crate::recovery::full_stack::worker::sealed::with_arm_history(operation);
     crate::recovery::fixture_control::services::lifecycle::readonly::with_retired_window(|| {
         relationship::with_arm_export(operation)
     })

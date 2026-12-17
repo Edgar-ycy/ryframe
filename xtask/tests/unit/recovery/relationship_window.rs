@@ -152,6 +152,44 @@ fn failed_binding_cannot_be_hidden_or_carried_across_a_new_window() -> Result<()
 }
 
 #[test]
+fn arm_terminal_keeps_stop_history_until_success_or_combined_failure() -> Result<()> {
+    use crate::recovery::full_stack::worker::sealed::{with_arm_history, with_history};
+    for (fail, fail_end) in [(false, false), (true, false), (false, true), (true, true)] {
+        let called = std::cell::Cell::new(false);
+        let output = within_checked(
+            || {
+                assert!(with_history(|| Ok(())).is_err());
+                if fail {
+                    Err("操作异常".into())
+                } else {
+                    Ok(())
+                }
+            },
+            |_| {
+                called.set(true);
+                assert!(ACTIVE.with_borrow(Option::is_none));
+                assert!(with_arm_history(|| Ok(())).is_err());
+                assert!(with_history(|| Ok(())).is_err());
+                if fail_end {
+                    Err("终检异常".into())
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert!(called.get());
+        assert_eq!(output.is_err(), fail || fail_end);
+        if let Err(error) = output {
+            assert_eq!(error.to_string().contains("操作异常"), fail);
+            assert_eq!(error.to_string().contains("终检异常"), fail_end);
+        }
+        with_arm_history(|| Ok(()))?;
+        assert!(ACTIVE.with_borrow(Option::is_none));
+    }
+    Ok(())
+}
+
+#[test]
 fn terminal_errors_reject_success_and_keep_the_original_cause() {
     assert!(combine(Ok(()), Err("tree changed".into())).is_err());
     let err = combine::<()>(Err("observation failed".into()), Err("tree changed".into()))
