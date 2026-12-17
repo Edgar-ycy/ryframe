@@ -74,6 +74,18 @@ impl Projection {
             .ok_or_else(|| "独立恢复缺少原目标运行锁保护".into())
     }
 
+    /// 续传只借用本次 hold_prepare 已绑定的原树，不能走下方普通 ARM 的懒加载。
+    pub(in crate::recovery) fn measurement_tree(
+        &self,
+        backend: &Path,
+        target: &Path,
+        storage: &Path,
+    ) -> Result<Option<&HeldTree>> {
+        self.fresh_inventory(backend)?.check_end()?;
+        let tree = self.target_tree.get().ok_or("续传缺少原目标初始化保护")?;
+        Ok(tree.measurement_prepare(target, storage)?.then_some(tree))
+    }
+
     pub(super) fn tree(&self, backend: &Path, target: &Path) -> Result<&HeldTree> {
         if backend.as_os_str() != self.root.as_os_str() {
             return Err("初始化树与持有的协调根不一致".into());

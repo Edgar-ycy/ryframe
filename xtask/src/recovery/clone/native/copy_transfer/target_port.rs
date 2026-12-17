@@ -27,6 +27,8 @@ use super::super::{
 use crate::Result;
 
 mod history;
+#[cfg(windows)]
+mod measurement;
 pub(in crate::recovery) use history::IndependentTargetBinding;
 use history::{History, TargetBinding, verify_arm_storage};
 
@@ -275,7 +277,10 @@ impl<S: Borrow<Scope>> Target<S> {
     }
 
     fn history(&self, owner: Option<&Generation>) -> Result<History> {
-        let history = History::read(&self.evidence_root, &self.binding, owner)?;
+        self.require_history(History::read(&self.evidence_root, &self.binding, owner)?)
+    }
+
+    fn require_history(&self, history: History) -> Result<History> {
         if history.target != self.target_directory
             || history.initialized != self.initialized
             || history.request != self.request
@@ -286,8 +291,20 @@ impl<S: Borrow<Scope>> Target<S> {
     }
 
     fn check_current(&self, owner: Option<&Generation>, window: PortWindow<'_>) -> Result<()> {
+        self.check_observed(owner, window, || {
+            History::read(&self.evidence_root, &self.binding, owner)
+        })
+        .map(drop)
+    }
+
+    fn check_observed(
+        &self,
+        owner: Option<&Generation>,
+        window: PortWindow<'_>,
+        read: impl Fn() -> Result<History>,
+    ) -> Result<History> {
         self.check_inputs()?;
-        let history = self.history(owner)?;
+        let history = self.require_history(read()?)?;
         let (generation, selected, cache) = observe(
             &self.storage_inputs(&self.observation_directory),
             &self.binding,
@@ -304,10 +321,11 @@ impl<S: Borrow<Scope>> Target<S> {
         {
             return Err("复制目标停止证明、配置或已登记存储代次变化".into());
         }
-        history.unchanged(&self.evidence_root, &self.binding, owner)?;
+        history.require_same(&read()?)?;
         self.protected.check()?;
         self.registered.check()?;
-        self.check_inputs()
+        self.check_inputs()?;
+        Ok(history)
     }
 }
 

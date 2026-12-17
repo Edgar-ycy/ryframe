@@ -69,6 +69,7 @@ impl TargetBinding {
     }
 }
 
+#[derive(PartialEq)]
 pub(super) struct History {
     pub(super) target: PathBuf,
     pub(super) initialized: Value,
@@ -82,6 +83,22 @@ impl History {
         binding: &TargetBinding,
         owner: Option<&Generation>,
     ) -> Result<Self> {
+        Self::read_with(backend, binding, |filename| {
+            if let Some(successor) = binding.successor() {
+                successor.read(backend, filename, owner)
+            } else if let Some(owner) = owner {
+                published::owned_history(backend, filename, owner)
+            } else {
+                published::unlocked_history(backend, filename)
+            }
+        })
+    }
+
+    pub(super) fn read_with(
+        backend: &Path,
+        binding: &TargetBinding,
+        observe: impl FnOnce(&Path) -> Result<(Value, Value)>,
+    ) -> Result<Self> {
         let initialized_binding = binding.initialized();
         let filename = common::bound_file(backend, initialized_binding, "原复制目标初始化")?;
         let target = filename.parent().ok_or("复制目标缺少初始化目录")?;
@@ -89,13 +106,7 @@ impl History {
         if filename != target.join("initialized.json") || target != workspace.join("target") {
             return Err("复制目标初始化不属于固定 fresh 工作区".into());
         }
-        let (initialized, request) = if let Some(successor) = binding.successor() {
-            successor.read(backend, &filename, owner)?
-        } else if let Some(owner) = owner {
-            published::owned_history(backend, &filename, owner)?
-        } else {
-            published::unlocked_history(backend, &filename)?
-        };
+        let (initialized, request) = observe(&filename)?;
         let registration = document::read(&workspace.join("registration.json"))?;
         let prepared = document::read(&target.join("prepare.json"))?;
         if registration["format_version"] != 1
@@ -142,12 +153,11 @@ impl History {
         binding: &TargetBinding,
         owner: Option<&Generation>,
     ) -> Result<()> {
-        let observed = Self::read(backend, binding, owner)?;
-        if observed.target != self.target
-            || observed.initialized != self.initialized
-            || observed.request != self.request
-            || observed.registration != self.registration
-        {
+        self.require_same(&Self::read(backend, binding, owner)?)
+    }
+
+    pub(super) fn require_same(&self, observed: &Self) -> Result<()> {
+        if self != observed {
             return Err("复制目标完整初始化历史在代次观察期间变化".into());
         }
         Ok(())

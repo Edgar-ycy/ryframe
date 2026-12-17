@@ -67,6 +67,22 @@ impl HeldTree {
         Ok(held)
     }
 
+    /// 仅在选择读取路径前判断一次。已持有的 prepare 必须属于同一存储运行。
+    pub(in crate::recovery) fn measurement_prepare(
+        &self,
+        target: &Path,
+        storage: &Path,
+    ) -> Result<bool> {
+        self.checkpoint(target)?;
+        let Some(history) = &self.prepare else {
+            return Ok(false);
+        };
+        if history.storage().as_os_str() != storage.as_os_str() {
+            return Err("续传保护与原 prepare 存储目录不一致".into());
+        }
+        Ok(true)
+    }
+
     pub(super) fn history_source(&self) -> super::HistorySource<'_> {
         self.prepare
             .as_ref()

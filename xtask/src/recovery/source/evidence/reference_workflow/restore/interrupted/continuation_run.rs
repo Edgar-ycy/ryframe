@@ -380,25 +380,38 @@ impl Runtime<'_> {
                     let timings = super::super::independent::checkpoints::Checkpoints::new(
                         "measurement-continuation",
                     );
-                    let guard = || {
-                        live()?;
-                        let runtime = timings.check(
-                            || (self.checkpoint)(RestoreChecks::default()),
-                            || {
-                                history.checkpoint(|| {
-                                    source.with_restore_checkpoint(|| (self.checkpoint)(checks))
-                                })
-                            },
-                        )?;
-                        super::super::inputs::check_runtime(
-                            snapshot.registration(),
-                            snapshot.target(),
-                            &runtime,
-                        )?;
-                        target.check()?;
-                        live()
+                    let execute = |check_target: &dyn Fn() -> Result<()>| {
+                        let guard = || {
+                            live()?;
+                            let runtime = timings.check(
+                                || (self.checkpoint)(RestoreChecks::default()),
+                                || {
+                                    history.checkpoint(|| {
+                                        source.with_restore_checkpoint(|| (self.checkpoint)(checks))
+                                    })
+                                },
+                            )?;
+                            super::super::inputs::check_runtime(
+                                snapshot.registration(),
+                                snapshot.target(),
+                                &runtime,
+                            )?;
+                            check_target()?;
+                            live()
+                        };
+                        write(&guard)
                     };
-                    combine(write(&guard), projection.check_end())
+                    let outcome = match self.approved.generation {
+                        Some(generation) => target.with_fifth_history(
+                            storage,
+                            &projection,
+                            generation,
+                            live,
+                            execute,
+                        ),
+                        None => execute(&|| target.check()),
+                    };
+                    combine(outcome, projection.check_end())
                 })();
                 combine(result, candidate.check_end())
             });

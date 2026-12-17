@@ -320,3 +320,120 @@ fn independent_candidate_requires_the_complete_registered_redis_successor() -> R
     assert!(check(&original, Some(&cache)).is_err());
     Ok(())
 }
+
+#[cfg(windows)]
+#[test]
+fn fifth_target_compares_before_admission_and_after_the_last_checkpoint() -> Result<()> {
+    use std::cell::RefCell;
+    let calls = RefCell::new(Vec::new());
+    let full = || {
+        calls.borrow_mut().push("full");
+        Ok(5)
+    };
+    let held = || {
+        calls.borrow_mut().push("held");
+        Ok(5)
+    };
+    measurement::compared(full, held, |checkpoint| {
+        calls.borrow_mut().push("admitted");
+        checkpoint()?;
+        checkpoint()
+    })?;
+    assert_eq!(
+        calls.into_inner(),
+        ["full", "held", "admitted", "held", "held", "full"]
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn fifth_target_rejects_mismatched_entry_drift_and_terminal_failure() {
+    use std::cell::Cell;
+    for fail_at in [1, 2, 3] {
+        let tick = Cell::new(0);
+        let sample = || {
+            let index = tick.get();
+            tick.set(index + 1);
+            Ok(if index == fail_at { 6 } else { 5 })
+        };
+        let admitted = Cell::new(false);
+        let result = measurement::compared(sample, sample, |check| {
+            admitted.set(true);
+            check()
+        });
+        assert!(result.is_err());
+        assert_eq!(admitted.get(), fail_at != 1);
+        assert_eq!(tick.get(), if fail_at == 1 { 3 } else { 4 });
+    }
+    let calls = Cell::new(0);
+    let full = || {
+        calls.set(calls.get() + 1);
+        if calls.get() == 1 {
+            Ok(5)
+        } else {
+            Err("end-failed".into())
+        }
+    };
+    let error = measurement::compared(full, || Ok(5), |_| Err::<(), _>("body-failed".into()))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("body-failed") && error.contains("end-failed"));
+    assert_eq!(calls.get(), 2);
+}
+
+#[cfg(windows)]
+#[test]
+fn fifth_target_rechecks_real_tree_members_and_cannot_borrow_another_directory() -> Result<()> {
+    use crate::recovery::clone::native::target_verify::published::{self, held_tree::HeldTree};
+    let fixture = crate::published_target_fixture::complete();
+    let path = fixture.target.join("initialized.json");
+    let tree = HeldTree::open(&fixture.backend, &fixture.target)?;
+    assert!(!tree.measurement_prepare(&fixture.target, &fixture.backend)?);
+    assert!(
+        tree.measurement_prepare(&fixture.backend, &fixture.backend)
+            .is_err()
+    );
+    let full = || published::unlocked_history(&fixture.backend, &path);
+    let held = || {
+        published::observe_arm_history(&fixture.backend, &path, Some(&tree), |init, request| {
+            Ok((init, request))
+        })
+    };
+    let late = fixture.target.join("fifth-unexpected-member");
+    let result = measurement::compared(full, held, |checkpoint| {
+        checkpoint()?;
+        fs::create_dir(&late)?;
+        checkpoint()
+    });
+    assert!(late.is_dir());
+    assert!(result.is_err());
+    assert!(tree.check_end(&fixture.backend).is_err());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn fifth_target_never_replaces_a_lost_protection_with_another_full_read() {
+    use std::cell::Cell;
+    let full = Cell::new(0);
+    let held = Cell::new(0);
+    let error = measurement::compared(
+        || {
+            full.set(full.get() + 1);
+            Ok(5)
+        },
+        || {
+            held.set(held.get() + 1);
+            if held.get() == 1 {
+                Ok(5)
+            } else {
+                Err("lost-protection".into())
+            }
+        },
+        |checkpoint| checkpoint(),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("lost-protection"));
+    assert_eq!((full.get(), held.get()), (2, 2));
+}
