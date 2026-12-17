@@ -340,6 +340,7 @@ mod online_probes {
         Unchanged,
         ReplaceReceipt,
         CloseWorkerListener,
+        ListenerAndConfiguration,
         StaleWorkerIdentity,
         AddWorkerConfiguration,
     }
@@ -350,6 +351,7 @@ mod online_probes {
             DuringProbe::Unchanged,
             DuringProbe::ReplaceReceipt,
             DuringProbe::CloseWorkerListener,
+            DuringProbe::ListenerAndConfiguration,
             DuringProbe::StaleWorkerIdentity,
             DuringProbe::AddWorkerConfiguration,
         ] {
@@ -451,7 +453,10 @@ mod online_probes {
         let api_response = respond(&api, API_RESPONSES, || {});
         let worker_response = respond(&worker, WORKER_RESPONSES, || {});
         let mut worker = Some(worker);
-        let close_during_probe = if matches!(change, DuringProbe::CloseWorkerListener) {
+        let close_during_probe = if matches!(
+            change,
+            DuringProbe::CloseWorkerListener | DuringProbe::ListenerAndConfiguration
+        ) {
             worker.take()
         } else {
             None
@@ -471,7 +476,7 @@ mod online_probes {
             drop(close_during_probe);
             match change {
                 DuringProbe::ReplaceReceipt => Some(fs::write(worker_receipt, changed_receipt)),
-                DuringProbe::AddWorkerConfiguration => {
+                DuringProbe::AddWorkerConfiguration | DuringProbe::ListenerAndConfiguration => {
                     Some(fs::write(new_config, b"unselected = true\n"))
                 }
                 _ => None,
@@ -485,7 +490,10 @@ mod online_probes {
         worker_response.join().unwrap();
         let write_result = frontend_response.join().unwrap();
         let result = window.finish(inputs.finish(readiness));
-        if matches!(change, DuringProbe::AddWorkerConfiguration) {
+        if matches!(
+            change,
+            DuringProbe::AddWorkerConfiguration | DuringProbe::ListenerAndConfiguration
+        ) {
             assert_eq!(fs::read(additional_config).unwrap(), b"unselected = true\n");
         }
         if matches!(change, DuringProbe::StaleWorkerIdentity) {
@@ -615,6 +623,12 @@ mod online_probes {
                     attempt.unwrap();
                     assert!(result.unwrap_err().to_string().contains("被替换或修改"));
                 }
+            }
+            DuringProbe::ListenerAndConfiguration => {
+                write_result.unwrap().unwrap();
+                let error = result.unwrap_err().to_string();
+                assert!(error.starts_with("监听所有者不同于登记内核进程"), "{error}");
+                assert!(error.contains("恢复启动角色配置快照发生漂移"), "{error}");
             }
             DuringProbe::CloseWorkerListener => {
                 assert_eq!(

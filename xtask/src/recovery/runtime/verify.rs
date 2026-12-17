@@ -154,18 +154,20 @@ fn online_checked(
     require_frontend_files(files)?;
     let processes = observe_processes(runtime, &commands, inputs)?;
     let readiness = probe_and_recheck(runtime, files, &processes, || {
-        frontend.verify()?;
-        check(
-            backend_sources(
-                root,
-                sources,
-                &documents.backend,
-                supplied,
-                &build_environment,
-            )? == backend,
-            "恢复运行核验期间后端源码发生变化",
-        )?;
-        verify_role_configuration(inputs, request, &generation_directory)
+        // 探针已发出，独立后验都要完成，不能让一项漂移掩盖另一项。
+        let frontend_check = frontend.verify();
+        let backend_check = backend_sources(
+            root,
+            sources,
+            &documents.backend,
+            supplied,
+            &build_environment,
+        )
+        .and_then(|current| check(current == backend, "恢复运行核验期间后端源码发生变化"));
+        finish(
+            finish(frontend_check, backend_check),
+            verify_role_configuration(inputs, request, &generation_directory),
+        )
     })?;
     Ok(Observed {
         documents,
@@ -439,11 +441,15 @@ struct Processes {
 
 impl Processes {
     fn verify(&self, runtime: &Value) -> Result<()> {
+        let mut result = Ok(());
         for (role, executable) in generation::ROLES.into_iter().zip(&self.executables) {
-            executable.verify()?;
-            observe_listener(runtime, role, &self.value[role]["identity"])?;
+            result = finish(result, executable.verify());
+            result = finish(
+                result,
+                observe_listener(runtime, role, &self.value[role]["identity"]),
+            );
         }
-        Ok(())
+        result
     }
 }
 
@@ -516,7 +522,7 @@ fn probe_and_recheck(
     verify_sources: impl FnOnce() -> Result<()>,
 ) -> Result<Value> {
     let observation = probe(runtime, files);
-    let after = processes.verify(runtime).and_then(|()| verify_sources());
+    let after = finish(processes.verify(runtime), verify_sources());
     finish(observation, after)
 }
 
