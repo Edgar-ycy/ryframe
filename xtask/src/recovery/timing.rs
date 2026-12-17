@@ -1,4 +1,6 @@
 //! 单线程恢复窗口的可选计时。仅输出固定阶段及数字，不读取业务参数或执行结果。
+#[path = "timing/projection.rs"]
+pub(in crate::recovery) mod projection;
 use std::{
     cell::RefCell,
     collections::BTreeMap,

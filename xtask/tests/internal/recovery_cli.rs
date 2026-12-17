@@ -985,3 +985,58 @@ fn continuation_requires_exact_approval_and_explicit_write() {
         assert!(parse_recovery_owned(invalid).is_err());
     }
 }
+
+#[test]
+fn verify_interrupted_projection_requires_exact_inputs_and_excludes_write() {
+    let fixture = RecoveryArgumentFixture::new("inputs-projection");
+    let approval = fixture.file("approval.json");
+    let output = fixture.new_path("unused-result.json");
+    let digest = "b".repeat(64);
+    let args = strings(&[
+        "inputs",
+        "continue-interrupted-copy",
+        "--approval",
+        &approval,
+        "--approval-sha256",
+        &digest,
+        "--output",
+        &output,
+        "--verify-projection",
+    ]);
+    assert!(matches!(
+        parse_recovery_owned(args.clone()).unwrap(),
+        RecoveryCommand::Inputs(RecoveryInputsCommand::VerifyInterruptedProjection {
+            approval: source, approval_sha256, output: target
+        }) if source == std::path::Path::new(&approval)
+            && approval_sha256 == digest && target == std::path::Path::new(&output)
+    ));
+    for index in 2..args.len() {
+        let mut incomplete = args.clone();
+        incomplete.remove(index);
+        assert!(parse_recovery_owned(incomplete).is_err());
+    }
+    let uppercase = digest.to_ascii_uppercase();
+    for (index, value) in [
+        (1, "observe-interrupted-copy"),
+        (1, "review-interrupted-copy"),
+        (2, "--request"),
+        (3, output.as_str()),
+        (5, "unchecked"),
+        (5, uppercase.as_str()),
+        (7, approval.as_str()),
+        (8, "--verify-projections"),
+    ] {
+        let mut changed = args.clone();
+        changed[index] = value.to_owned();
+        assert!(parse_recovery_owned(changed).is_err());
+    }
+    let mut reordered = args.clone();
+    reordered[2..6].rotate_left(2);
+    assert!(parse_recovery_owned(reordered).is_err());
+    for (index, extra) in [(8, "--write"), (9, "--write"), (9, "--verify-projection")] {
+        let mut mixed = args.clone();
+        mixed.insert(index, extra.to_owned());
+        assert!(parse_recovery_owned(mixed).is_err());
+    }
+    assert!(!std::path::Path::new(&output).exists());
+}

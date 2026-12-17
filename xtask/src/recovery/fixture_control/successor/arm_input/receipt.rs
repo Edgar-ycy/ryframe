@@ -1,4 +1,5 @@
 //! 独立 B1 参考计划只读取已收尾的原 ARM 登记。
+use crate::recovery::timing::projection::at;
 use std::io::ErrorKind;
 
 use super::{
@@ -42,14 +43,23 @@ impl<'a> IndependentB1Receipt<'a> {
         let recorded = Recorded::read(backend, result)?;
         let request =
             document::binding_shape(&recorded.result.value["request"], "原独立 ARM 请求")?;
-        let bound = Bound::read(backend, &request.path, checks.export)?;
+        let bound = at(
+            "ARM 来源与唯一正式导出",
+            Bound::read(backend, &request.path, checks.export),
+        )?;
         reads::optional(&bound.copy)?;
         validate_history(&recorded, &bound)?;
-        let source_history = source_history::verify(&bound, &recorded.intent.value, &recorded.run)?;
-        let observed = bound.observe(
-            false,
-            #[cfg(windows)]
-            checks.projection,
+        let source_history = at(
+            "ARM 来源历史",
+            source_history::verify(&bound, &recorded.intent.value, &recorded.run),
+        )?;
+        let observed = at(
+            "ARM 初始化与服务代次",
+            bound.observe(
+                false,
+                #[cfg(windows)]
+                checks.projection,
+            ),
         )?;
         let intent = &recorded.intent.value;
         let expected = bound.intent(
@@ -60,7 +70,10 @@ impl<'a> IndependentB1Receipt<'a> {
             &source_history,
         );
         #[cfg(windows)]
-        crate::recovery::inputs::measurement::resumed::check_arm(&recorded.intent, &expected)?;
+        at(
+            "ARM 第五代与原意图",
+            crate::recovery::inputs::measurement::resumed::check_arm(&recorded.intent, &expected),
+        )?;
         #[cfg(not(windows))]
         if *intent != expected {
             return Err("独立 B1 ARM 意图与当前源历史、目标初始化或存储账本不同".into());
@@ -84,7 +97,10 @@ impl<'a> IndependentB1Receipt<'a> {
         } else if bound.is_candidate() {
             validate_candidate_recovery(backend, target_request, checks.source)?
         } else {
-            validate_b1_measurement(backend, target_request, checks.source)?
+            at(
+                "ARM 测量执行根",
+                validate_b1_measurement(backend, target_request, checks.source),
+            )?
         };
         let (_, source_request) = document::bound_file(
             backend,

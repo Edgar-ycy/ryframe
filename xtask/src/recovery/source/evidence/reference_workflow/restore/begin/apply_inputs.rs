@@ -134,14 +134,22 @@ impl PendingApply {
         self.check()?;
         let owner = |selected: &Path, plan: &Value| claim.check(selected, plan);
         stage("独立目标、原备份和运行登记投影");
-        let snapshot = independent::Snapshot::from_plan(
-            backend,
-            request,
-            self.selection,
-            Some(&owner),
-            #[cfg(windows)]
-            retained,
-        )?;
+        let read = || {
+            independent::Snapshot::from_plan(
+                backend,
+                request,
+                self.selection,
+                Some(&owner),
+                #[cfg(windows)]
+                retained,
+            )
+        };
+        let snapshot = match history {
+            Some(history) => {
+                crate::recovery::timing::projection::track(|phase| history.mark(phase), read)
+            }
+            None => read(),
+        }?;
         let inputs = snapshot.inputs();
         stage("开始登记目录及工作锁归属");
         if super::retry::select(receipt::directory(&inputs)?)? != self.begin.directory

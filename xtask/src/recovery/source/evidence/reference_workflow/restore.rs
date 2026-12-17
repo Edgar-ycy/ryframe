@@ -45,7 +45,8 @@ mod interrupted;
 pub(in crate::recovery) use interrupted::observe_interrupted;
 #[cfg(windows)]
 pub(in crate::recovery) use interrupted::{
-    ReviewScope, continue_interrupted, measure_interrupted, with_materialized,
+    ReviewScope, continue_interrupted, measure_interrupted, verify_interrupted_projection,
+    with_materialized,
 };
 #[path = "restore/inputs.rs"]
 mod inputs;

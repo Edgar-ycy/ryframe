@@ -57,17 +57,16 @@ pub(super) fn parse(args: &[String]) -> Result<RecoveryInputsCommand, CliError> 
             sha256,
             target,
             output,
-            write,
+            mode,
         ] = values
         else {
             return Err(CliError::new(
-                "接续需要 --approval <文件> --approval-sha256 <摘要> --output <新文件> --write",
+                "接续需要 --approval <文件> --approval-sha256 <摘要> --output <新文件> (--write | --verify-projection)",
             ));
         };
         if authorization != "--approval"
             || digest != "--approval-sha256"
             || target != "--output"
-            || write != "--write"
             || !valid_value(approval)
             || !valid_value(output)
             || !valid_sha256(sha256)
@@ -76,11 +75,23 @@ pub(super) fn parse(args: &[String]) -> Result<RecoveryInputsCommand, CliError> 
                 "接续仅接受已授权原文件、精确小写摘要和唯一新输出",
             ));
         }
-        return Ok(RecoveryInputsCommand::ContinueInterruptedCopy {
-            approval: input(&mut Some(PathBuf::from(approval)), "--approval")?,
-            approval_sha256: sha256.clone(),
-            output: output_path(PathBuf::from(output))?,
-        });
+        let approval = input(&mut Some(PathBuf::from(approval)), "--approval")?;
+        let output = output_path(PathBuf::from(output))?;
+        return match mode.as_str() {
+            "--write" => Ok(RecoveryInputsCommand::ContinueInterruptedCopy {
+                approval,
+                approval_sha256: sha256.clone(),
+                output,
+            }),
+            "--verify-projection" => Ok(RecoveryInputsCommand::VerifyInterruptedProjection {
+                approval,
+                approval_sha256: sha256.clone(),
+                output,
+            }),
+            _ => Err(CliError::new(
+                "仅允许 --write 或 --verify-projection，必须且只能指定一个",
+            )),
+        };
     }
     if operation == "review-interrupted-copy" {
         if matches!(values, [help] if matches!(help.as_str(), "--help" | "-h")) {

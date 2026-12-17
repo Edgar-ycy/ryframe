@@ -32,6 +32,11 @@ pub(in crate::recovery) use continuation_review::ReviewScope;
 mod continuation_run;
 #[cfg(windows)]
 pub(in crate::recovery) use continuation_run::continue_interrupted;
+#[cfg(windows)]
+#[path = "interrupted/projection.rs"]
+mod projection;
+#[cfg(windows)]
+pub(in crate::recovery) use projection::verify_interrupted_projection;
 #[path = "interrupted/original.rs"]
 mod original;
 use crate::utc_timestamp::{UtcOrderKey, now_order_key};
@@ -137,19 +142,8 @@ fn session(
             Some(&mut retained),
         )?;
         stage.set("测量审阅和执行根");
-        let request_file = snapshot.target_request();
-        let selected =
-            target::validate_b1_measurement(backend, request_file.document.clone(), None)?;
+        verify_execution(backend, &snapshot, &original)?;
         let failed = &original.failed.value;
-        if selected.execution != original.execution
-            || selected.execution != request_file.execution
-            || selected.selected != request_file.selected
-            || document::object(&snapshot.bindings(), "原登记")?
-                .iter()
-                .any(|(name, binding)| failed.get(name) != Some(binding))
-        {
-            return Err("测量目标或开始收据错配".into());
-        }
         let work = path(&snapshot.plan()["work_dir"])?;
         let owner = |selected: &Path, plan: &Value| claim.check(selected, plan);
         let check_work = || owner(work, snapshot.plan());
@@ -227,6 +221,22 @@ fn session(
         }
         format!("中断复制观察拒绝发布；{}；{detail}", stage.get()).into()
     })
+}
+
+fn verify_execution(backend: &Path, snapshot: &ApplySnapshot, original: &Original) -> Result<()> {
+    let request_file = snapshot.target_request();
+    let selected = target::validate_b1_measurement(backend, request_file.document.clone(), None)?;
+    let failed = &original.failed.value;
+    if selected.execution != original.execution
+        || selected.execution != request_file.execution
+        || selected.selected != request_file.selected
+        || document::object(&snapshot.bindings(), "原登记")?
+            .iter()
+            .any(|(name, binding)| failed.get(name) != Some(binding))
+    {
+        return Err("测量目标或开始收据错配".into());
+    }
+    Ok(())
 }
 
 fn redacted_reason(error: &(dyn std::error::Error + 'static)) -> String {

@@ -53,7 +53,7 @@ pub(in crate::recovery) struct RestoreChecks<'a> {
 #[path = "../../../tests/internal/recovery_inputs_backup.rs"]
 mod backup_tests;
 
-pub(crate) const USAGE: &str = "cargo xtask check recovery inputs review-interrupted-copy --marker-close <已签收的标记结果> --output <新审阅> --write\n  cargo xtask check recovery inputs continue-interrupted-copy --approval <已批准文件> --approval-sha256 <精确摘要> --output <新文件> --write\n  cargo xtask check recovery inputs observe-interrupted-copy --request <文件> --output <新文件> --write\n  cargo xtask check recovery inputs reference --arm-input <文件> --fresh-target-verify <文件> --side <base|candidate> --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs reference --independent-b1 --arm-input <原结果文件> --side candidate --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs reference --candidate-backup [--candidate-relationship <直建导出必填的关系收据，历史导出禁用>] --source-export-result <正式导出结果> --source-generation <同代停止结果> --inventory <原始库存> --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs product --reference-plan <文件> --backup-receipt <文件> (--comparison-sources <文件> | --candidate-sources <文件>) --arm-input <文件> --fresh-target-verify <文件> --side <base|candidate> --id <ID> --fault-at <UTC Z 时间> [--output <新文件> --write]\n  cargo xtask check recovery inputs bindings --reference-plan <文件> --target-plan <文件> --backup-receipt <文件> --record <文件> [--output <新文件> --write]\n  cargo xtask check recovery inputs measurement-bindings --reference-plan <reference-plan> --target-plan <target-plan> --backup-receipt <backup-receipt> --runtime-registration <runtime-registration> [--continuation-result <absolute-result-path> --continuation-sha256 <sha256> [--review-expired-registration]] --output <measurement-bindings> --write";
+pub(crate) const USAGE: &str = "cargo xtask check recovery inputs review-interrupted-copy --marker-close <已签收的标记结果> --output <新审阅> --write\n  cargo xtask check recovery inputs continue-interrupted-copy --approval <已批准文件> --approval-sha256 <精确摘要> --output <新文件> --write\n  cargo xtask check recovery inputs continue-interrupted-copy --approval <已批准文件> --approval-sha256 <精确摘要> --output <未使用的结果路径> --verify-projection\n  cargo xtask check recovery inputs observe-interrupted-copy --request <文件> --output <新文件> --write\n  cargo xtask check recovery inputs reference --arm-input <文件> --fresh-target-verify <文件> --side <base|candidate> --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs reference --independent-b1 --arm-input <原结果文件> --side candidate --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs reference --candidate-backup [--candidate-relationship <直建导出必填的关系收据，历史导出禁用>] --source-export-result <正式导出结果> --source-generation <同代停止结果> --inventory <原始库存> --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs product --reference-plan <文件> --backup-receipt <文件> (--comparison-sources <文件> | --candidate-sources <文件>) --arm-input <文件> --fresh-target-verify <文件> --side <base|candidate> --id <ID> --fault-at <UTC Z 时间> [--output <新文件> --write]\n  cargo xtask check recovery inputs bindings --reference-plan <文件> --target-plan <文件> --backup-receipt <文件> --record <文件> [--output <新文件> --write]\n  cargo xtask check recovery inputs measurement-bindings --reference-plan <reference-plan> --target-plan <target-plan> --backup-receipt <backup-receipt> --runtime-registration <runtime-registration> [--continuation-result <absolute-result-path> --continuation-sha256 <sha256> [--review-expired-registration]] --output <measurement-bindings> --write";
 
 pub(crate) fn run(command: &RecoveryInputsCommand, root: &Path) -> Result<()> {
     let (operation, output, value) = match command {
@@ -107,6 +107,13 @@ pub(crate) fn run(command: &RecoveryInputsCommand, root: &Path) -> Result<()> {
         } => {
             return interrupted::continue_authorized(root, approval, approval_sha256, output);
         }
+        RecoveryInputsCommand::VerifyInterruptedProjection {
+            approval,
+            approval_sha256,
+            output,
+        } => {
+            return interrupted::verify_projection(root, approval, approval_sha256, output);
+        }
         RecoveryInputsCommand::ObserveInterruptedCopy { request, output } => {
             return interrupted::run(root, request, output);
         }
@@ -141,6 +148,9 @@ fn rebuild(command: &RecoveryInputsCommand, root: &Path) -> Result<Value> {
         RecoveryInputsCommand::ObserveInterruptedCopy { .. } => Err("禁止自动重放中断观察".into()),
         RecoveryInputsCommand::ReviewInterruptedCopy { .. } => Err("禁止自动重放续传审阅".into()),
         RecoveryInputsCommand::ContinueInterruptedCopy { .. } => Err("禁止自动重放对象接续".into()),
+        RecoveryInputsCommand::VerifyInterruptedProjection { .. } => {
+            Err("禁止自动重放对象接续投影核验".into())
+        }
         RecoveryInputsCommand::Bindings(options) => bindings::build(root, options),
     }
 }

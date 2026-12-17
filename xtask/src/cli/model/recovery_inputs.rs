@@ -136,4 +136,9 @@ pub(crate) enum RecoveryInputsCommand {
         approval_sha256: String,
         output: PathBuf,
     },
+    VerifyInterruptedProjection {
+        approval: PathBuf,
+        approval_sha256: String,
+        output: PathBuf,
+    },
 }

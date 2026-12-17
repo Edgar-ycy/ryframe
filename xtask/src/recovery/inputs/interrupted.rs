@@ -39,6 +39,22 @@ pub(super) fn continue_authorized(
     }
 }
 
+pub(super) fn verify_projection(
+    backend: &Path,
+    approval: &Path,
+    sha256: &str,
+    output: &Path,
+) -> Result<()> {
+    #[cfg(windows)]
+    return authority::verify_projection(backend, approval, sha256, output);
+
+    #[cfg(not(windows))]
+    {
+        let _ = (backend, approval, sha256, output);
+        Err("对象接续投影核验仅支持原 Windows 本机".into())
+    }
+}
+
 pub(super) fn run(backend: &Path, request: &Path, output: &Path) -> Result<()> {
     if !cfg!(windows) {
         return Err("中断复制观察仅支持原 Windows 本机".into());

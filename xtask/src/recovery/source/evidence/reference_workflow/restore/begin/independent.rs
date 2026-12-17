@@ -330,10 +330,14 @@ impl Snapshot {
         owner: Option<&CheckWorkOwner<'_>>,
         #[cfg(windows)] retained: Option<&mut Option<HeldPayloads>>,
     ) -> Result<Self> {
-        let frame = Frame::published(
-            backend,
-            &selection.selected.reference,
-            selection.selected.target.clone(),
+        use crate::recovery::timing::projection::at;
+        let frame = at(
+            "独立目标计划原件",
+            Frame::published(
+                backend,
+                &selection.selected.reference,
+                selection.selected.target.clone(),
+            ),
         )?;
         let (evidence, _) = match owner {
             Some(owner) => {
@@ -350,22 +354,28 @@ impl Snapshot {
             }
             None => independent::verify(backend, &frame, None)?,
         };
-        verify_independent_projection(
-            backend,
-            &selection.selected.reference,
-            &selection.selected.target,
-            &selection.registration,
-            evidence.reference_plan(),
-            &evidence.arm.target_request,
+        at(
+            "独立运行登记与端口",
+            verify_independent_projection(
+                backend,
+                &selection.selected.reference,
+                &selection.selected.target,
+                &selection.registration,
+                evidence.reference_plan(),
+                &evidence.arm.target_request,
+            ),
         )?;
         let [backup_receipt, comparison, _, _, product_plan] = frame.evidence.as_slice() else {
             return Err("独立 B1 开始登记缺少五项原目标计划证据".into());
         };
-        let backup = BoundBackup::read(
-            backend,
-            path(&request["backup_root"])?,
-            backup_receipt,
-            &evidence.backup,
+        let backup = at(
+            "独立备份目录与清单",
+            BoundBackup::read(
+                backend,
+                path(&request["backup_root"])?,
+                backup_receipt,
+                &evidence.backup,
+            ),
         )?;
         let observed = evidence.arm.observed_target();
         let binding = IndependentTargetBinding {
@@ -378,7 +388,10 @@ impl Snapshot {
         };
         let plan = evidence.reference_plan().clone();
         let build_bridges = evidence.arm.build_bridges()?.to_vec();
-        let provenance = inputs::hold_provenance(comparison, product_plan)?;
+        let provenance = at(
+            "独立构建来源保护",
+            inputs::hold_provenance(comparison, product_plan),
+        )?;
         #[cfg(windows)]
         let candidate = (comparison.value["kind"]
             == crate::recovery::inputs::comparison::candidate::KIND)

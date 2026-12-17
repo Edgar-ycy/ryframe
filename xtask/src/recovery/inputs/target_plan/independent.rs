@@ -1,4 +1,5 @@
 //! 独立 B1 目标计划的只读重投影；读取窗口由调用方持有。
+use crate::recovery::timing::projection::at;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -127,7 +128,7 @@ fn verify_with<'a>(
     frame.check()?;
     #[cfg(windows)]
     if checks.export.is_none()
-        && let Some(held) = hold_export(backend, frame)?
+        && let Some(held) = at("正式导出与 STOP 原件保护", hold_export(backend, frame))?
     {
         let result = project(
             backend,
@@ -138,7 +139,7 @@ fn verify_with<'a>(
                 ..checks
             },
         );
-        return match (result, held.check_end()) {
+        return match (result, at("正式导出保护终检", held.check_end())) {
             (Err(error), Err(after)) => Err(format!("{error}；导出原件终检也失败：{after}").into()),
             (Ok(value), Ok(())) => {
                 if let Some(slot) = retained {
@@ -232,16 +233,28 @@ fn project<'a>(
         verification,
         checks,
     )?;
-    let value = capture_independent_b1(backend, &evidence, product)?;
-    require_readback(frame.target.as_ref(), &value)?;
-    frame.check_bindings(&value)?;
-    evidence.verify_backup_and_sources(checks)?;
+    let value = at(
+        "产品计划快照",
+        capture_independent_b1(backend, &evidence, product),
+    )?;
+    at(
+        "独立目标计划完整回读",
+        require_readback(frame.target.as_ref(), &value),
+    )?;
+    at("独立目标五项绑定", frame.check_bindings(&value))?;
+    at(
+        "备份与构建来源核对",
+        evidence.verify_backup_and_sources(checks),
+    )?;
     let request = &evidence.arm.target_request.document.value;
     #[cfg(windows)]
     if let Some(window) = inventory {
         frame.verify_held_inventory(backend, request, window)?;
     } else {
-        frame.verify_fresh_inventory(backend, request)?;
+        at(
+            "目标初始化库存",
+            frame.verify_fresh_inventory(backend, request),
+        )?;
     }
     #[cfg(not(windows))]
     frame.verify_fresh_inventory(backend, request)?;

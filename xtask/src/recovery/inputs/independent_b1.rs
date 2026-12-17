@@ -1,4 +1,5 @@
 //! 复用独立 B1 产品和目标计划的只读权威输入。调用方持有静态读取窗口。
+use crate::recovery::timing::projection::at;
 use std::path::Path;
 
 use serde_json::{Map, Value};
@@ -83,7 +84,10 @@ impl<'a> Verified<'a> {
         if let Some(output) = output {
             reference::validate_publication_path(work_dir, output)?;
         }
-        let arm = IndependentB1Receipt::read(backend, arm, checks)?;
+        let arm = at(
+            "独立 ARM 登记重建",
+            IndependentB1Receipt::read(backend, arm, checks),
+        )?;
         if envelope["arm_input"] != arm.result_binding() {
             return Err("独立 B1 产品计划未绑定原独立 ARM 结果".into());
         }
@@ -91,21 +95,33 @@ impl<'a> Verified<'a> {
         if let Some(output) = output {
             arm.require_disjoint(output)?;
         }
-        let reference = reference::project_independent_b1(backend, id, work_dir, &arm, work)?;
+        let reference = at(
+            "参考计划与工作归属",
+            reference::project_independent_b1(backend, id, work_dir, &arm, work),
+        )?;
         if reference != envelope["reference_plan"] {
             return Err("独立 B1 参考计划与原 ARM 重新投影不同".into());
         }
         let backup_document = document::read(backup, backend, "备份收据")?;
-        let backup = backup::validate(backend, &reference, &backup_document, checks.backup)?;
+        let backup = at(
+            "备份收据与清单",
+            backup::validate(backend, &reference, &backup_document, checks.backup),
+        )?;
         require_same_export(arm.source_export(), &backup.result["source_export"])?;
-        let sources = load_sources(backend, sources, arm.source_export())?;
-        let (initialized_binding, initialized) = arm.initialized()?;
-        let fresh = fresh::validate(
-            backend,
-            fresh,
-            initialized_binding,
-            &initialized.value,
-            &arm.target_request.document.value,
+        let sources = at(
+            "独立产品来源清单",
+            load_sources(backend, sources, arm.source_export()),
+        )?;
+        let (initialized_binding, initialized) = at("目标初始化原件", arm.initialized())?;
+        let fresh = at(
+            "目标复验与准入",
+            fresh::validate(
+                backend,
+                fresh,
+                initialized_binding,
+                &initialized.value,
+                &arm.target_request.document.value,
+            ),
         )?;
         Ok(Self {
             backend,
@@ -130,7 +146,10 @@ impl<'a> Verified<'a> {
 
     pub(super) fn verify_backup_and_sources(&self, checks: RestoreChecks<'_>) -> Result<()> {
         use crate::recovery::source::evidence::comparison as live;
-        backup::verify_frozen_source_with_payloads(self.backend, &self.backup, checks.export)?;
+        at(
+            "原备份导出与 STOP",
+            backup::verify_frozen_source_with_payloads(self.backend, &self.backup, checks.export),
+        )?;
         match &self.sources {
             RestoreSources::Comparison(document) => {
                 live::verify(self.backend, &document.value, true)?;
@@ -151,7 +170,10 @@ impl<'a> Verified<'a> {
                     )?;
                     return document.assert_unchanged();
                 }
-                live::verify_candidate(self.backend, &document.value, checks)?;
+                at(
+                    "候选产品与维护来源",
+                    live::verify_candidate(self.backend, &document.value, checks),
+                )?;
             }
         }
         self.sources.as_ref().value().assert_unchanged()

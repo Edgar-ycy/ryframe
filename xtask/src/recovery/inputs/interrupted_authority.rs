@@ -14,6 +14,64 @@ pub(super) fn run(
     approved_sha: &str,
     output: &Path,
 ) -> Result<()> {
+    execute(backend, approval_path, approved_sha, output, Mode::Continue)
+}
+
+pub(super) fn verify_projection(
+    backend: &Path,
+    approval_path: &Path,
+    approved_sha: &str,
+    output: &Path,
+) -> Result<()> {
+    let report = ProjectionReport::default();
+    execute(
+        backend,
+        approval_path,
+        approved_sha,
+        output,
+        Mode::Projection(&report),
+    )
+    .map_err(|error| report.failure(error.as_ref()).into())
+}
+
+#[derive(Default)]
+struct ProjectionReport {
+    phase: std::cell::Cell<&'static str>,
+    detail: std::cell::Cell<Option<String>>,
+    terminal: std::cell::Cell<bool>,
+}
+
+impl ProjectionReport {
+    fn failure(&self, error: &(dyn std::error::Error + 'static)) -> String {
+        let mut detail = self.detail.take().unwrap_or_else(|| {
+            let stage = match self.phase.get() {
+                "" => "批准文件、原观察与输出前检",
+                phase => phase,
+            };
+            match error.downcast_ref::<std::io::Error>() {
+                Some(io) => format!("{stage}（{:?}）", io.kind()),
+                None => format!("{stage}未通过"),
+            }
+        });
+        if self.terminal.get() {
+            detail.push_str("；授权原件或输出终检失败");
+        }
+        format!("中断复制只读投影未通过；{detail}；未进入资源写入，保留现场只读核对")
+    }
+}
+
+enum Mode<'a> {
+    Continue,
+    Projection(&'a ProjectionReport),
+}
+
+fn execute(
+    backend: &Path,
+    approval_path: &Path,
+    approved_sha: &str,
+    output: &Path,
+    mode: Mode<'_>,
+) -> Result<()> {
     let approval = document::read(approval_path, backend, "对象接续授权")?;
     let value = &approval.value;
     document::exact(
@@ -95,6 +153,62 @@ pub(super) fn run(
         check()
     };
     verify()?;
+    if let Mode::Projection(diagnostic) = mode {
+        let absent = || {
+            for path in [&output, &seal, &output_evidence] {
+                match std::fs::symlink_metadata(path) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(error) => return Err(error.into()),
+                    Ok(_) => return Err("投影核验不得采用或生成接续输出".into()),
+                }
+            }
+            check()
+        };
+        absent()?;
+        diagnostic.phase.set("第五代批准和后继原件");
+        let result = crate::recovery::inputs::measurement::resumed::with_approval(
+            backend,
+            &approval,
+            &review,
+            &report,
+            |generation| {
+                let held = generation.ok_or("投影核验仅接受原第五代批准")?;
+                diagnostic.phase.set("第五代原件终检");
+                let inspected = reference_workflow::verify_interrupted_projection(
+                    backend,
+                    &input,
+                    &output_evidence,
+                    &|| {
+                        held.checkpoint()?;
+                        absent()
+                    },
+                );
+                if let Err(message) = inspected {
+                    diagnostic.detail.set(Some(message));
+                    return Err(ProjectionRejected.into());
+                }
+                Ok(())
+            },
+        );
+        let end = crate::recovery::inputs::measurement::resumed::finish(verify(), absent());
+        diagnostic.terminal.set(
+            end.is_err()
+                || result.as_ref().is_err_and(|err| {
+                    !err.is::<ProjectionRejected>() && diagnostic.phase.get() == "第五代原件终检"
+                }),
+        );
+        if result.is_ok() {
+            diagnostic.phase.set("原件与输出复核");
+        }
+        crate::recovery::inputs::measurement::resumed::finish(result, end)?;
+        println!(
+            "{}",
+            json!({"status":"interrupted_projection_verified",
+            "remote_writes":0,"continuation_issued":false,"automatic_retry_permitted":false,
+            "restore_qualified":false,"measurement_qualified":false})
+        );
+        return Ok(());
+    }
     let report_sha = report.sha256();
     let data = crate::recovery::inputs::measurement::resumed::with_approval(
         backend,
@@ -145,6 +259,35 @@ pub(super) fn run(
         json!({"status":"continued_objects_verified","result":binding,"seal":seal})
     );
     Ok(())
+}
+
+#[derive(Debug)]
+struct ProjectionRejected;
+
+impl std::fmt::Display for ProjectionRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("只读投影失败")
+    }
+}
+
+impl std::error::Error for ProjectionRejected {}
+
+#[cfg(test)]
+#[test]
+fn verify_interrupted_projection_redacts_approval_paths_and_keeps_terminal_failure() {
+    let report = ProjectionReport::default();
+    let error = std::io::Error::new(std::io::ErrorKind::InvalidData, "private-path");
+    let text = report.failure(&error);
+    assert!(
+        text.contains("批准文件") && text.contains("InvalidData") && !text.contains("private-path")
+    );
+    report
+        .detail
+        .set(Some("原目标投影失败；工作锁释放后核验失败".to_owned()));
+    report.terminal.set(true);
+    let text = report.failure(&error);
+    assert!(text.contains("原目标投影失败；工作锁释放后核验失败；授权原件或输出终检失败"));
+    assert!(!text.contains("private-path"));
 }
 
 fn sibling(path: &Path, suffix: &str) -> Result<PathBuf> {

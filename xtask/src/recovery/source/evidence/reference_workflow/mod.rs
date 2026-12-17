@@ -31,7 +31,7 @@ pub(in crate::recovery) use restore::{Phase as ObjectPhase, object_images};
 #[cfg(windows)]
 pub(in crate::recovery) use restore::{
     ReviewScope, continue_interrupted, measure_interrupted, response_identity,
-    verify_measurement_inventory, with_materialized,
+    verify_interrupted_projection, verify_measurement_inventory, with_materialized,
 };
 #[cfg(test)]
 #[path = "../../../../../tests/unit/recovery/source/evidence/reference_workflow/tests.rs"]
