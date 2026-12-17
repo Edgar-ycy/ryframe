@@ -53,6 +53,15 @@ impl Run {
     }
 
     fn execute(&self, mode: &str, port: &mut Fake) -> Result<Value> {
+        self.execute_with_outer_error(mode, port, None)
+    }
+
+    fn execute_with_outer_error(
+        &self,
+        mode: &str,
+        port: &mut Fake,
+        outer_error: Option<&str>,
+    ) -> Result<Value> {
         let number = state::begin(&self.run, "seed-runtime", mode, &json!({}))
             .unwrap()
             .0;
@@ -72,7 +81,7 @@ impl Run {
         )
         .and_then(|prepared| prepared.run(port));
         match &result {
-            Ok(value) => state::finish(&self.run, number, Some(value), None).unwrap(),
+            Ok(value) => state::finish(&self.run, number, Some(value), outer_error).unwrap(),
             Err(_) => state::finish(&self.run, number, None, Some("QuotaFailure")).unwrap(),
         }
         result
@@ -102,11 +111,14 @@ enum Reply {
     Normal,
     MissingBefore,
     MissingAfter,
+    WrongSubject,
 }
 
 struct Fake {
     quotas: BTreeMap<String, u64>,
     reply: Reply,
+    renamed_system: bool,
+    fail_on_observation: Option<PathBuf>,
     admin_checks: usize,
     logins: usize,
     reads: usize,
@@ -126,6 +138,8 @@ impl Fake {
         Self {
             quotas,
             reply: Reply::Normal,
+            renamed_system: false,
+            fail_on_observation: None,
             admin_checks: 0,
             logins: 0,
             reads: 0,
@@ -162,6 +176,11 @@ fn auth() -> Value {
 
 impl Port for Fake {
     fn check(&self) -> Result<()> {
+        if let Some(path) = &self.fail_on_observation
+            && path.try_exists()?
+        {
+            return Err("模拟更新后观察已落盘、确认前守卫失败".into());
+        }
         Ok(())
     }
     fn verify_administrator(&mut self) -> Result<()> {
@@ -175,7 +194,11 @@ impl Port for Fake {
     }
     fn get(&mut self, tenant: &str) -> Result<Value> {
         self.reads += 1;
-        Ok(observed(tenant, self.quotas[tenant])["tenant"].clone())
+        let mut response = observed(tenant, self.quotas[tenant])["tenant"].clone();
+        if self.renamed_system && tenant == "system" {
+            response["data"]["name"] = json!("变化");
+        }
+        Ok(response)
     }
     fn usage(&mut self, tenant: &str) -> Result<Value> {
         self.reads += 1;
@@ -195,10 +218,16 @@ impl Port for Fake {
         if self.reply != Reply::MissingBefore {
             self.quotas.insert(tenant.into(), maximum);
         }
-        if self.reply != Reply::Normal {
+        if matches!(self.reply, Reply::MissingBefore | Reply::MissingAfter) {
             return Err("模拟未知 PUT".into());
         }
-        Ok(json!({"response":{"code":200,"data":self.tenant(tenant)},"authorization":auth()}))
+        let mut authorization = auth();
+        if self.reply == Reply::WrongSubject {
+            authorization["subject_id"] = json!("999");
+        }
+        Ok(
+            json!({"response":{"code":200,"data":self.tenant(tenant)},"authorization":authorization}),
+        )
     }
 }
 
@@ -236,6 +265,61 @@ fn plan_preserves_raw_tenant_images_and_apply_updates_all_eleven_only_once() {
     }
     assert_eq!(run.execute("quotas-apply", &mut port).unwrap(), applied);
     assert_eq!(port.updates, tenants());
+}
+
+#[test]
+fn failed_outer_plan_can_publish_only_the_original_unchanged_before_images() {
+    let run = Run::new();
+    let mut port = Fake::all_pending();
+    let first = run
+        .execute_with_outer_error("quotas-plan", &mut port, Some("Interrupted"))
+        .unwrap();
+    let path = run.run.join("seed-runtime/quota-plan.json");
+    let raw = fs::read(&path).unwrap();
+    let saved = state::load(&run.run, true).unwrap();
+    let error = super::super::load_plan(
+        &mut super::Reads::new(&run.backend),
+        &run.run,
+        &run.request,
+        &saved,
+        None,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("最新必需阶段尚未通过外层"));
+    assert_eq!(run.execute("quotas-plan", &mut port).unwrap(), first);
+    assert_eq!(fs::read(&path).unwrap(), raw);
+    port.renamed_system = true;
+    let error = run.execute("quotas-plan", &mut port).unwrap_err();
+    assert!(error.to_string().contains("已有配额计划的完整前像变化"));
+    assert_eq!(fs::read(&path).unwrap(), raw);
+    assert_eq!(common::binding(&path).unwrap(), first["plan"]);
+    assert!(port.updates.is_empty());
+}
+
+#[test]
+fn failed_outer_apply_and_later_failed_reconcile_block_confirmed_capacity() {
+    let run = Run::new();
+    let mut port = Fake::all_pending();
+    run.execute("quotas-plan", &mut port).unwrap();
+    let first = run
+        .execute_with_outer_error("quotas-apply", &mut port, Some("Interrupted"))
+        .unwrap();
+    assert_eq!(first["confirmed"].as_array().unwrap().len(), 11);
+    assert_eq!(port.updates, tenants());
+    let require_blocked = || {
+        let error = super::evidence(&run.backend, &run.run, &run.request, None).unwrap_err();
+        assert!(error.to_string().contains("最新必需阶段尚未通过外层"));
+    };
+    require_blocked();
+    let retried = run.execute("quotas-apply", &mut port).unwrap();
+    assert_eq!(retried, first);
+    assert_eq!(run.confirmations(&retried).len(), 11);
+    assert_eq!(port.updates, tenants());
+    let number = state::begin(&run.run, "seed-runtime", "quotas-reconcile", &json!({}))
+        .unwrap()
+        .0;
+    state::finish(&run.run, number, None, Some("Interrupted")).unwrap();
+    require_blocked();
 }
 
 #[test]
@@ -294,6 +378,167 @@ fn lost_first_response_requires_readonly_reconciliation_then_only_ten_remaining_
         assert_eq!(confirmation["api_response_proven"], true);
     }
     assert!(!run.attempt(2).exists());
+}
+
+#[test]
+fn lost_put_followed_by_a_rename_rejects_reconciliation_and_never_retries() {
+    let run = Run::new();
+    let mut port = Fake::all_pending();
+    run.execute("quotas-plan", &mut port).unwrap();
+    port.reply = Reply::MissingAfter;
+    let lost = run.execute("quotas-apply", &mut port).unwrap_err();
+    assert_eq!(lost.to_string(), "模拟未知 PUT");
+    assert_eq!(port.quotas["system"], 200);
+    let attempt = run.attempt(1);
+    let intent = common::binding(&attempt.join("intent.json")).unwrap();
+    assert!(!attempt.join("api-response.json").exists());
+    port.reply = Reply::Normal;
+    port.renamed_system = true;
+    let mismatch = run.execute("quotas-reconcile", &mut port).unwrap_err();
+    assert!(mismatch.to_string().contains("既非完整前像也非完整后像"));
+    let proof = document::read(&attempt.join("reconcile-0004.json")).unwrap();
+    assert_eq!(proof["state"], "mismatch");
+    assert_eq!(proof["intent"], intent);
+    let observed = common::read_bound(&run.backend, &proof["observed"], "改名后的观察").unwrap();
+    assert_eq!(observed["tenant"]["data"]["name"], "变化");
+    assert_eq!(observed["tenant"]["data"]["max_users"], 200);
+    let calls = (port.admin_checks, port.logins, port.reads);
+    let blocked = run.execute("quotas-apply", &mut port).unwrap_err();
+    assert!(blocked.to_string().contains("禁止新写入"));
+    assert_eq!((port.admin_checks, port.logins, port.reads), calls);
+    assert_eq!(port.updates, ["system"]);
+    assert_eq!(
+        common::binding(&attempt.join("intent.json")).unwrap(),
+        intent
+    );
+    assert!(!attempt.join("confirmed.json").exists());
+    assert!(!run.attempt(2).exists());
+}
+
+#[test]
+fn wrong_put_subject_leaves_the_original_intent_unknown_without_retry() {
+    let run = Run::new();
+    let mut port = Fake::all_pending();
+    run.execute("quotas-plan", &mut port).unwrap();
+    port.reply = Reply::WrongSubject;
+    let error = run.execute("quotas-apply", &mut port).unwrap_err();
+    assert!(error.to_string().contains("必须保持登记的系统管理员"));
+    assert_eq!(port.quotas["system"], 200);
+    let attempt = run.attempt(1);
+    let intent = common::binding(&attempt.join("intent.json")).unwrap();
+    let response = common::binding(&attempt.join("api-response.json")).unwrap();
+    let value = common::read_bound(&run.backend, &response, "错误主体的响应").unwrap();
+    assert_eq!(value["authorization"]["subject_id"], "999");
+    assert_eq!(value["response"]["data"], port.tenant("system"));
+    port.reply = Reply::Normal;
+    let calls = (port.admin_checks, port.logins, port.reads);
+    let blocked = run.execute("quotas-apply", &mut port).unwrap_err();
+    assert!(blocked.to_string().contains("必须先显式核对"));
+    assert_eq!((port.admin_checks, port.logins, port.reads), calls);
+    assert_eq!(port.updates, ["system"]);
+    assert_eq!(
+        common::binding(&attempt.join("intent.json")).unwrap(),
+        intent
+    );
+    assert_eq!(
+        common::binding(&attempt.join("api-response.json")).unwrap(),
+        response
+    );
+    assert!(!attempt.join("confirmed.json").exists());
+    assert!(!run.attempt(2).exists());
+}
+
+#[test]
+fn guard_failure_after_put_observation_requires_readonly_reconcile_before_remaining_writes() {
+    let run = Run::new();
+    let mut port = Fake::all_pending();
+    run.execute("quotas-plan", &mut port).unwrap();
+    let attempt = run.attempt(1);
+    let observed_path = attempt.join("observed-0003.json");
+    port.fail_on_observation = Some(observed_path.clone());
+    let error = run.execute("quotas-apply", &mut port).unwrap_err();
+    assert!(error.to_string().contains("观察已落盘、确认前守卫失败"));
+    assert_eq!(port.updates, ["system"]);
+    assert!(!attempt.join("confirmed.json").exists());
+    let response = common::binding(&attempt.join("api-response.json")).unwrap();
+    let observation = common::binding(&observed_path).unwrap();
+    assert_eq!(
+        document::read(&observed_path).unwrap(),
+        observed("system", 200)
+    );
+    port.fail_on_observation = None;
+    let reconciled = run.execute("quotas-reconcile", &mut port).unwrap();
+    assert_eq!(reconciled["remote_writes"], 0);
+    assert_eq!(port.updates, ["system"]);
+    assert_eq!(reconciled["confirmed"].as_array().unwrap().len(), 1);
+    let first = common::read_bound(&run.backend, &reconciled["confirmed"][0], "首项核对").unwrap();
+    assert_eq!(first["put_attempted"], true);
+    assert_eq!(first["api_response_proven"], false);
+    assert!(first["evidence"].get("api-response").is_none());
+    assert_eq!(
+        first["evidence"]["reconcile"],
+        common::binding(&attempt.join("reconcile-0004.json")).unwrap()
+    );
+    let applied = run.execute("quotas-apply", &mut port).unwrap();
+    assert_eq!(port.updates, tenants());
+    assert_eq!(applied["confirmed"][0], reconciled["confirmed"][0]);
+    assert_eq!(run.confirmations(&applied).len(), 11);
+    assert_eq!(
+        common::binding(&attempt.join("api-response.json")).unwrap(),
+        response
+    );
+    assert_eq!(common::binding(&observed_path).unwrap(), observation);
+    assert!(!run.attempt(2).exists());
+}
+
+#[test]
+fn interrupted_readonly_observation_resumes_in_a_new_attempt_without_put() {
+    let run = Run::new();
+    let mut port = Fake::new();
+    port.quotas.insert("system".into(), 200);
+    let planned = run.execute("quotas-plan", &mut port).unwrap();
+    let plan = common::read_bound(&run.backend, &planned["plan"], "只读计划").unwrap();
+    let item = &plan["actions"][0];
+    assert_eq!(item["target"]["tenant_id"], "system");
+    assert_eq!(item["before"], item["after"]);
+    // 只读路径在保存观察后直接发布确认。单独构造已写观察、尚未发布确认的中断现场。
+    let number = state::begin(&run.run, "seed-runtime", "quotas-apply", &json!({}))
+        .unwrap()
+        .0;
+    let output = run.run.join(format!("seed-runtime/attempt-{number:04}"));
+    fs::create_dir(&output).unwrap();
+    document::write_new(&output.join("authentication.json"), &auth()).unwrap();
+    let first = run.attempt(1);
+    fs::create_dir_all(&first).unwrap();
+    let before = first.join("before.json");
+    let observation = first.join(format!("observed-{number:04}.json"));
+    document::write_new(&before, &item["observed"]).unwrap();
+    document::write_new(&observation, &item["observed"]).unwrap();
+    let original = [
+        common::binding(&before).unwrap(),
+        common::binding(&observation).unwrap(),
+    ];
+    state::finish(&run.run, number, None, Some("Interrupted")).unwrap();
+    let resumed = run.execute("quotas-apply", &mut port).unwrap();
+    assert!(port.updates.is_empty());
+    for confirmation in run.confirmations(&resumed) {
+        assert_eq!(confirmation["put_attempted"], false);
+        assert_eq!(confirmation["api_response_proven"], false);
+    }
+    assert_eq!(
+        resumed["confirmed"][0],
+        common::binding(&run.attempt(2).join("confirmed.json")).unwrap()
+    );
+    assert!(!first.join("confirmed.json").exists());
+    assert!(!first.join("intent.json").exists());
+    assert!(!run.attempt(2).join("intent.json").exists());
+    assert_eq!(
+        [
+            common::binding(&before).unwrap(),
+            common::binding(&observation).unwrap()
+        ],
+        original
+    );
 }
 
 #[test]

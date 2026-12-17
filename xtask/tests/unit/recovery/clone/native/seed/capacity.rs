@@ -318,6 +318,20 @@ fn complete_images_and_raw_evidence_bindings_cannot_be_replaced() {
 }
 
 #[test]
+fn replaced_api_response_blocks_capacity_without_rebinding_the_confirmation() {
+    let fixture = Fixture::new(Mode::Proven);
+    assert_eq!(
+        fixture.evidence().unwrap()["confirmed"],
+        json!(fixture.confirmed)
+    );
+    let path = fixture.attempt().join("api-response.json");
+    fs::write(&path, b"{}").unwrap();
+    let error = fixture.evidence().unwrap_err();
+    assert!(error.to_string().contains("配额确认证据与登记摘要不一致"));
+    assert_eq!(fs::read(path).unwrap(), b"{}");
+}
+
+#[test]
 fn proven_put_and_unknown_after_reconciliation_require_their_exact_authorization_chain() {
     for mode in [Mode::Proven, Mode::Reconciled] {
         let fixture = Fixture::new(mode);

@@ -149,6 +149,17 @@ fn quota_stage_binds_the_effective_amended_request_and_its_exact_descriptor() {
 #[test]
 fn every_identity_session_artifact_blocks_quota_even_when_its_stage_failed() {
     let mut fixture = Fixture::new();
+    let saved = state::load(&fixture.run, true).unwrap();
+    let check = || before_identities(&fixture.backend, &fixture.run, &fixture.request, &saved);
+    check().unwrap();
+    for name in ["identities", "runtime"] {
+        let directory = fixture.run.join("seed-runtime").join(name);
+        fs::create_dir_all(&directory).unwrap();
+        let error = check().unwrap_err();
+        assert!(error.to_string().contains("身份准备或新 runtime 已开始"));
+        fs::remove_dir(&directory).unwrap();
+        check().unwrap();
+    }
     for mode in ["identities-apply", "identities-verify"] {
         fixture.stage("seed-runtime", mode, None, Some("Interrupted"));
         let saved = state::load(&fixture.run, true).unwrap();

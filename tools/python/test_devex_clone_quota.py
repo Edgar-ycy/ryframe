@@ -1,4 +1,4 @@
-"""配额准备的纯前后像、未知结果和外层阶段门禁；不访问服务。"""
+"""配额 DTO、身份前置检查和清理失败；不访问服务。"""
 import copy
 import json
 from pathlib import Path
@@ -9,26 +9,19 @@ from unittest.mock import patch, Mock
 import devex_clone_quota as quota
 import devex_clone_quota_model as model
 import devex_clone_seed_runtime as runtime
-from devex_clone_run_state import binding, begin, finish
+from devex_clone_run_state import binding
 from restore_reference_plan import plan_hash
 import test_devex_clone_seed as fixtures
 
 
 class FakeBridge:
-    def __init__(self, targets, *, satisfied=False):
-        self.calls = []
-        self.auth = {"subject_id": "101", "tenant_id": "system", "username": "admin", "is_super_admin": True, "permissions": []}
+    def __init__(self, targets):
         self.rows = {}
-        self.failure = None
         self.clock = 0
         for target in targets:
             self.rows[target["tenant_id"]] = {"tenant_id": target["tenant_id"], "status": "enabled", "name": "原租户",
-                "domain": None, "expire_at": None, "max_users": target["max_users"] if satisfied else 20,
+                "domain": None, "expire_at": None, "max_users": 20,
                 "max_roles": 10, "max_storage_mb": 1024, "max_requests_per_min": 1000}
-
-    def login(self, **_kwargs):
-        self.calls.append(("login", None))
-        return self.auth
 
     def usage(self, tenant):
         self.clock += 1
@@ -38,22 +31,12 @@ class FakeBridge:
 
     def call(self, operation, **values):
         tenant = values.get("tenant_id")
-        self.calls.append((operation, tenant))
-        if operation == "close":
-            return {"closed": True}
         if operation == "get":
             return {"code": 200, "message": "成功", "data": {**copy.deepcopy(self.rows[tenant]),
                 "usage": self.usage(tenant), "expiration_status": "never", "capacity_status": "normal"}}
         if operation == "usage":
             return {"code": 200, "message": "成功", "data": self.usage(tenant)}
-        self.rows[tenant].update(copy.deepcopy(values["body"]))
-        if self.failure == "after":
-            raise TimeoutError("PUT 后响应未知")
-        auth = {**self.auth, "subject_id": "999"} if self.failure == "wrong-auth" else self.auth
-        return {"response": {"code": 200, "message": "成功", "data": copy.deepcopy(self.rows[tenant])}, "authorization": auth}
-
-    def close(self):
-        self.calls.append(("producer-close", None))
+        raise AssertionError(operation)
 
 
 class QuotaTests(unittest.TestCase):
@@ -82,102 +65,12 @@ class QuotaTests(unittest.TestCase):
         self.guard.start()
         self.addCleanup(self.guard.stop)
 
-    def run_mode(self, mode, *, fail_outer=False):
-        number = begin(self.directory, "seed-runtime", mode, {})
-        self.context.output = self.directory / "seed-runtime" / f"attempt-{number:04d}"
-        self.context.output.mkdir(parents=True)
-        try:
-            result = quota.execute_body(self.context, self.request, self.bridge, mode)
-        except BaseException as error:
-            finish(self.directory, number, error=error)
-            raise
-        finish(self.directory, number, result=result, error=ValueError("外层失败") if fail_outer else None)
-        return result
-
-    def plan_actions(self):
-        self.run_mode("quotas-plan")
-        return model.load_plan(self.backend, self.directory, self.request)
-
-    def test_plan_publication_retry_keeps_original_bytes_and_rejects_new_before(self):
-        self.run_mode("quotas-plan", fail_outer=True)
-        original = binding(model.plan_path(self.directory))
-        with self.assertRaises(ValueError): model.load_plan(self.backend, self.directory, self.request)
-        self.run_mode("quotas-plan")
-        self.assertEqual(binding(model.plan_path(self.directory)), original)
-        self.bridge.rows["system"]["name"] = "变化"
-        with self.assertRaises(ValueError): self.run_mode("quotas-plan")
-        self.assertEqual(binding(model.plan_path(self.directory)), original)
-
-    def test_mismatch_after_unknown_blocks_without_put_retry(self):
-        self.plan_actions()
-        self.bridge.failure = "after"
-        with self.assertRaises(TimeoutError): self.run_mode("quotas-apply")
-        self.bridge.failure = None
-        self.bridge.rows["system"]["name"] = "其他写入"
-        with self.assertRaises(ValueError): self.run_mode("quotas-reconcile")
-        with self.assertRaises(ValueError): self.run_mode("quotas-apply")
-        self.assertEqual(len([c for c in self.bridge.calls if c[0] == "update"]), 1)
-
-    def test_wrong_response_identity_remains_unknown(self):
-        self.plan_actions()
-        self.bridge.failure = "wrong-auth"
-        with self.assertRaises(ValueError): self.run_mode("quotas-apply")
-        with self.assertRaises(ValueError): self.run_mode("quotas-apply")
-        self.assertEqual(len([c for c in self.bridge.calls if c[0] == "update"]), 1)
-
-    def test_confirmation_evidence_tampering_blocks_capacity(self):
-        plan = self.plan_actions()
-        self.run_mode("quotas-apply")
-        first = model.directories(self.directory, plan["actions"][0])[1][-1]
-        (first / "api-response.json").write_text('{}', encoding="utf-8")
-        with self.assertRaises(ValueError): model.capacity_evidence(self.backend, self.directory, self.request)
-
-    def test_unpublished_confirmation_after_guard_failure_can_reconcile(self):
-        self.plan_actions()
-        with patch.object(quota, "confirm", side_effect=ValueError("写入后守卫失败")):
-            with self.assertRaises(ValueError): self.run_mode("quotas-apply")
-        self.run_mode("quotas-reconcile")
-        self.run_mode("quotas-apply")
-        self.assertEqual(len([c for c in self.bridge.calls if c[0] == "update"]), 11)
-
-    def test_interrupted_noop_confirmation_can_resume_without_put(self):
-        self.bridge = FakeBridge(model.targets(self.plan), satisfied=True)
-        self.plan_actions()
-        with patch.object(quota, "confirm", side_effect=ValueError("只读确认中断")):
-            with self.assertRaises(ValueError): self.run_mode("quotas-apply")
-        self.run_mode("quotas-apply")
-        self.assertFalse(any(call[0] == "update" for call in self.bridge.calls))
-
     def test_fixture_uses_current_http_dto_instead_of_application_internal_shape(self):
         backend = next(parent for parent in Path(__file__).resolve().parents if (parent / "openapi/openapi.json").is_file())
         schema = json.loads((backend / "openapi/openapi.json").read_text(encoding="utf-8"))["components"]["schemas"]
         observed = quota.observe(self.bridge, model.targets(self.plan)[0])
         self.assertEqual(set(observed["tenant"]["data"]), set(schema["TenantCapacityVo"]["properties"]))
         self.assertEqual(model.FIELDS | {"tenant_id", "status"}, set(schema["TenantVo"]["properties"]))
-
-    def test_failed_outer_cannot_use_old_success_or_confirmed_inner_receipts(self):
-        self.plan_actions()
-        self.run_mode("quotas-apply", fail_outer=True)
-        with self.assertRaises(ValueError): model.capacity_evidence(self.backend, self.directory, self.request)
-        self.run_mode("quotas-apply")
-        model.capacity_evidence(self.backend, self.directory, self.request)
-        self.stage("seed-runtime", "quotas-reconcile", error=ValueError("最新失败"))
-        with self.assertRaises(ValueError): model.capacity_evidence(self.backend, self.directory, self.request)
-
-    def test_identity_or_new_runtime_history_closes_all_quota_actions(self):
-        model.before_identities(self.backend, self.directory, self.request)
-        root = Path(self.request["identity_state"])
-        root.mkdir(parents=True)
-        with self.assertRaises(ValueError): model.before_identities(self.backend, self.directory, self.request)
-        root.rmdir()
-        self.stage("seed-runtime", "identities-apply", error=ValueError("容量门禁提前拒绝，无生产者"))
-        model.before_identities(self.backend, self.directory, self.request)
-        number = begin(self.directory, "seed-runtime", "identities-apply", {})
-        output = self.directory / "seed-runtime" / f"attempt-{number:04d}"
-        output.mkdir(parents=True)
-        (output / "session-launch.json").write_text('{}', encoding="utf-8")
-        finish(self.directory, number, error=ValueError("未知身份生产者"))
-        with self.assertRaises(ValueError): model.before_identities(self.backend, self.directory, self.request)
 
     def test_identity_verify_department_gate_runs_before_any_guard_or_producer(self):
         with patch.object(runtime, "current_guard") as guard, patch.object(runtime, "Producer") as producer:
