@@ -18,7 +18,7 @@ use crate::{
     local_test_path::{LocalTestPathKind, validate_local_test_path},
     recovery::{
         fixture_control::successor::arm_input::IndependentB1Receipt,
-        runtime::dataset_authority::reads::{self, Window},
+        runtime::dataset_authority::reads,
     },
 };
 
@@ -75,6 +75,14 @@ pub(crate) fn source_projection(backend: &Path, descriptor: &Value) -> Result<Va
 }
 
 pub(crate) fn build(backend: &Path, options: &ReferenceInputOptions) -> Result<Value> {
+    build_in(backend, options, None)
+}
+
+pub(super) fn build_in(
+    backend: &Path,
+    options: &ReferenceInputOptions,
+    publication: Option<&super::publish::ArmPublication>,
+) -> Result<Value> {
     identifier(&options.id)?;
     if let Some(publication) = &options.publication {
         validate_publication_path(&options.work_dir, &publication.output)?;
@@ -83,7 +91,7 @@ pub(crate) fn build(backend: &Path, options: &ReferenceInputOptions) -> Result<V
         ReferenceInputMode::Successor {
             fresh_target_verify,
         } => build_successor(backend, options, fresh_target_verify),
-        ReferenceInputMode::IndependentB1 => build_independent_b1(backend, options),
+        ReferenceInputMode::IndependentB1 => build_independent_b1(backend, options, publication),
     }
 }
 
@@ -112,12 +120,15 @@ fn build_successor(backend: &Path, options: &ReferenceInputOptions, fresh: &Path
     Ok(plan)
 }
 
-fn build_independent_b1(backend: &Path, options: &ReferenceInputOptions) -> Result<Value> {
+fn build_independent_b1(
+    backend: &Path,
+    options: &ReferenceInputOptions,
+    publication: Option<&super::publish::ArmPublication>,
+) -> Result<Value> {
     if options.side != RestoreInputSide::Candidate {
         return Err("独立 B1 参考计划只允许 candidate 侧".into());
     }
-    let window = Window::direct()?;
-    let result = crate::recovery::fixture_control::successor::arm_input::with_arm_reads(|| {
+    super::publish::project(publication, || {
         let arm = IndependentB1Receipt::read(backend, &options.arm_input, Default::default())?;
         if let Some(publication) = &options.publication {
             // 通用发布器会在写后重建计划，此时输出已存在。
@@ -136,8 +147,7 @@ fn build_independent_b1(backend: &Path, options: &ReferenceInputOptions) -> Resu
             "reference_plan":reference,
             "arm_input":arm.result_binding(), "source_export":arm.source_export(),
         }))
-    });
-    window.finish(result)
+    })
 }
 
 pub(super) fn project_independent_b1(
@@ -328,6 +338,7 @@ fn plain_path(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reads::Window;
 
     #[test]
     fn independent_reference_work_separates_absence_and_owned_read_windows() -> Result<()> {

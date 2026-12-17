@@ -15,21 +15,26 @@ use super::{
 use crate::{
     Result,
     cli::{ProductInputOptions, RestoreSources},
-    recovery::runtime::dataset_authority::reads::Window,
     utc_timestamp::{UtcOrderKey, now_order_key},
 };
 
 pub(crate) fn build(backend: &Path, options: &ProductInputOptions) -> Result<Value> {
+    build_in(backend, options, None)
+}
+
+pub(super) fn build_in(
+    backend: &Path,
+    options: &ProductInputOptions,
+    publication: Option<&super::publish::ArmPublication>,
+) -> Result<Value> {
     identifier(&options.id)?;
     let fault = product_fault_time::parse(&options.fault_at)?;
     let reference = document::read(&options.reference_plan, backend, "参考计划")?;
     if reference::is_independent_b1(&reference.value) {
-        let window = Window::direct()?;
-        let result = crate::recovery::fixture_control::successor::arm_input::with_arm_reads(|| {
+        return super::publish::project(publication, || {
             reference.assert_unchanged()?;
             build_independent_b1(backend, options, &reference, fault)
         });
-        return window.finish(result);
     }
     let RestoreSources::Comparison(comparison) = &options.sources else {
         return Err("独立候选来源必须使用独立参考计划".into());
