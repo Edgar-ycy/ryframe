@@ -14,6 +14,9 @@ use crate::{
 
 use super::git;
 
+#[path = "held_git/abbreviation.rs"]
+mod abbreviation;
+
 const UNSUPPORTED: &str = "Git 元数据布局或配置不支持持续保护，需要原完整来源核验";
 const GIT_ENVIRONMENT: &[&str] = &[
     "HOME",
@@ -58,7 +61,7 @@ impl HeldGit {
         {
             return Err("Git 路径、HEAD 或配置来源在取得保护期间发生变化".into());
         }
-        verify_configuration(&root)?;
+        abbreviation::verify(&before, &root, verify_configuration(&root)?)?;
         verify_index_and_attributes(&root)?;
         held.checkpoint()?;
         Ok(held)
@@ -197,6 +200,9 @@ fn collect(layout: &Layout, external: &ExternalFiles, root: &Path) -> Result<Met
     let mut metadata = Metadata::default();
     layout.collect(root, &mut metadata)?;
     external.collect(&mut metadata)?;
+    if verify_configuration(root)? {
+        abbreviation::collect(layout, &mut metadata)?;
+    }
     Ok(metadata)
 }
 
@@ -309,7 +315,8 @@ fn external_files(root: &Path) -> Result<ExternalFiles> {
     })
 }
 
-fn verify_configuration(root: &Path) -> Result<()> {
+fn verify_configuration(root: &Path) -> Result<bool> {
+    let mut conditional = false;
     let names = git::observation(
         root,
         &["config", "--null", "--name-only", "--list", "--no-includes"],
@@ -318,6 +325,11 @@ fn verify_configuration(root: &Path) -> Result<()> {
         let name = name.to_ascii_lowercase();
         let (section, _) = name.split_once('.').ok_or(UNSUPPORTED)?;
         let accepted = match section {
+            // 只登记存在性。实际条件、来源和生效值都须在受保护的原件下精确复核。
+            "includeif" if !conditional => {
+                conditional = true;
+                true
+            }
             "core" => matches!(
                 name.as_str(),
                 "core.repositoryformatversion"
@@ -343,7 +355,7 @@ fn verify_configuration(root: &Path) -> Result<()> {
             return Err(UNSUPPORTED.into());
         }
     }
-    Ok(())
+    Ok(conditional)
 }
 
 fn verify_index_and_attributes(root: &Path) -> Result<()> {
