@@ -119,7 +119,7 @@ pub(crate) struct Inputs {
 }
 
 #[cfg(windows)]
-pub(in crate::recovery) struct BackupInputs {
+pub(crate) struct BackupInputs {
     root: FrozenEntry,
     directories: Vec<FrozenEntry>,
     files: Vec<FrozenEntry>,
@@ -127,7 +127,7 @@ pub(in crate::recovery) struct BackupInputs {
 
 #[cfg(windows)]
 impl BackupInputs {
-    pub(in crate::recovery) fn open(
+    pub(crate) fn open(
         root: &Path,
         directories: impl IntoIterator<Item = PathBuf>,
         files: impl IntoIterator<Item = PathBuf>,
@@ -152,7 +152,7 @@ impl BackupInputs {
         self.check(path_identity)
     }
 
-    pub(in crate::recovery) fn checkpoint(&self) -> Result<()> {
+    pub(crate) fn checkpoint(&self) -> Result<()> {
         self.check(path_handle_identity)
     }
 

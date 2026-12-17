@@ -17,6 +17,9 @@ pub(crate) mod manifest;
 mod source_guard;
 #[path = "frontend_origin/sources.rs"]
 pub(crate) mod sources;
+#[cfg(windows)]
+#[path = "frontend_origin/window.rs"]
+mod window;
 
 const INPUT_LIMIT: usize = 64 * 1024 * 1024;
 const INVALID_ARGUMENTS: &str = "参数无效：仅接受 __frontend-origin check、describe、verify-sources 或 prepare --write，请核对操作及明确写入授权。";
@@ -62,6 +65,8 @@ pub(crate) fn run_hidden_if_requested() -> Option<i32> {
         match operation {
             Some("check") => run_check(),
             Some("verify-sources") => source_guard::run(),
+            #[cfg(windows)]
+            Some("hold-sources") => window::run(),
             Some("prepare") => prepare(),
             Some("describe") => match describe() {
                 Ok(value) => (value, 0),

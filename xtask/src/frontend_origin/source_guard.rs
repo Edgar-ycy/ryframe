@@ -10,6 +10,12 @@ use sha2::{Digest, Sha256};
 
 use super::sources;
 
+#[cfg(windows)]
+#[path = "source_guard/protected.rs"]
+mod protected;
+#[cfg(windows)]
+pub(super) use protected::ProtectedSources;
+
 pub(super) const LIMIT: usize = 4 * 1024 * 1024;
 const FILE_LIMIT: usize = 16 * 1024 * 1024;
 
@@ -70,7 +76,7 @@ pub(super) struct Token {
     format_version: u32,
     kind: &'static str,
     source_count: usize,
-    sha256: String,
+    pub(super) sha256: String,
 }
 
 pub(super) fn run() -> (serde_json::Value, i32) {
@@ -88,12 +94,16 @@ pub(super) fn run() -> (serde_json::Value, i32) {
     }
 }
 
-pub(super) fn execute(input: &mut impl Read) -> Result<Token> {
-    let compiled: Compiled = serde_json::from_str(include_str!(concat!(
+fn compiled() -> Result<Compiled> {
+    serde_json::from_str(include_str!(concat!(
         env!("OUT_DIR"),
         "/frontend-origin-sources.json"
     )))
-    .map_err(|_| fail("compiled_snapshot", Path::new(sources::POLICY)))?;
+    .map_err(|_| fail("compiled_snapshot", Path::new(sources::POLICY)))
+}
+
+pub(super) fn execute(input: &mut impl Read) -> Result<Token> {
+    let compiled = compiled()?;
     let request = parse(input)?;
     verify(&request, &compiled.root, &compiled.files, |_, _| {})
 }
