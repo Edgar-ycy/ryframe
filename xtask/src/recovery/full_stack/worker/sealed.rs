@@ -1,4 +1,4 @@
-//! 仅在同一恢复控制锁内记住原 STOP 已经证实的历史退出事实。
+//! 在同一恢复控制锁内，或原 r4 单次 ARM 观察内，记住已由完整 STOP 收据证实的历史退出事实。
 use crate::{
     Result,
     recovery::clone::native::{resources::common, target_verify::guard::Inputs},
@@ -17,11 +17,37 @@ struct Stopped {
     original: Inputs,
 }
 
+struct History {
+    entries: BTreeMap<PathBuf, Stopped>,
+    arm: bool,
+}
+
 thread_local! {
-    static SEALED: RefCell<Option<BTreeMap<PathBuf, Stopped>>> = const { RefCell::new(None) };
+    static SEALED: RefCell<Option<History>> = const { RefCell::new(None) };
 }
 
 pub(in crate::recovery) fn with_history<T>(action: impl FnOnce() -> Result<T>) -> Result<T> {
+    within(false, action)
+}
+
+// 仅 ARM 无锁读取或持锁阶段各自的连续窗口可调用。原角色锁、控制器、产品与
+// 端口仍逐次核实，首次必须逐个证实历史成员退出。其他来源不在此入口复用。
+pub(in crate::recovery) fn with_arm_history<T>(action: impl FnOnce() -> Result<T>) -> Result<T> {
+    within(true, action)
+}
+
+fn arm_receipt(binding: &Value, proof: &Value) -> bool {
+    let digest = match proof["role"].as_str() {
+        Some("api") => "577e7fc2bb0e216a9948d5092405eaa0351974416897455a3510969c58e2b645",
+        Some("worker") => "10a7aa21fcb96003e29189c9706ba700aa6042803ddf5f8b7df2f0b270f7aff7",
+        _ => return false,
+    };
+    proof["scope_id"] == "fixture-seed-v1p14r4"
+        && proof["status"] == "stopped"
+        && binding["sha256"] == digest
+}
+
+fn within<T>(arm: bool, action: impl FnOnce() -> Result<T>) -> Result<T> {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -31,13 +57,20 @@ pub(in crate::recovery) fn with_history<T>(action: impl FnOnce() -> Result<T>) -
     if SEALED.with_borrow(Option::is_some) {
         return Err("历史退出证明窗口不可嵌套".into());
     }
-    SEALED.set(Some(BTreeMap::new()));
+    SEALED.set(Some(History {
+        entries: BTreeMap::new(),
+        arm,
+    }));
     let _reset = Reset;
     let result = action();
     let originals = SEALED.take().ok_or("历史退出证明窗口缺失")?;
-    let after = originals
-        .values()
-        .try_for_each(|entry| entry.original.check());
+    let mut after = Ok(());
+    for entry in originals.entries.values() {
+        let checked = entry.original.check();
+        if after.is_ok() {
+            after = checked;
+        }
+    }
     match (result, after) {
         (Ok(value), Ok(())) => Ok(value),
         (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
@@ -57,11 +90,14 @@ pub(super) fn verify(
         let Some(history) = slot.as_mut() else {
             return observe();
         };
-        if let Some(entry) = history.get(file) {
+        if let Some(entry) = history.entries.get(file) {
             if entry.binding != *binding || entry.tree != *tree || entry.proof != *proof {
                 return Err("已封口的历史进程树、成员身份或 STOP 绑定发生变化".into());
             }
             return entry.original.check_identities();
+        }
+        if history.arm && !arm_receipt(binding, proof) {
+            return observe();
         }
         let original = Inputs::hold_file(file)?;
         if common::binding(file)? != *binding || super::operation::read(file)? != *proof {
@@ -69,7 +105,7 @@ pub(super) fn verify(
         }
         observe()?;
         original.check()?;
-        history.insert(
+        history.entries.insert(
             file.to_owned(),
             Stopped {
                 binding: binding.clone(),

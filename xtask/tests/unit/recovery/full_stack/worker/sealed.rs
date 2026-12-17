@@ -43,3 +43,64 @@ fn stopped_members_require_success_and_the_exact_receipt_in_one_lock() -> Result
     assert_eq!(checks.get(), 4);
     Ok(())
 }
+
+#[test]
+fn arm_members_only_select_exact_completed_original_pair() {
+    let api = json!({"sha256":"577e7fc2bb0e216a9948d5092405eaa0351974416897455a3510969c58e2b645"});
+    let worker =
+        json!({"sha256":"10a7aa21fcb96003e29189c9706ba700aa6042803ddf5f8b7df2f0b270f7aff7"});
+    let mut proof = json!({"role":"worker","scope_id":"fixture-seed-v1p14r4","status":"stopped"});
+    assert!(arm_receipt(&worker, &proof));
+    assert!(!arm_receipt(&api, &proof));
+    proof["role"] = json!("api");
+    assert!(arm_receipt(&api, &proof));
+    for (key, value) in [
+        ("role", "other"),
+        ("status", "failed"),
+        ("scope_id", "fixture-candidate-v1p14r4next"),
+    ] {
+        let mut changed = proof.clone();
+        changed[key] = json!(value);
+        assert!(!arm_receipt(&api, &changed));
+    }
+    assert!(!arm_receipt(&json!({"sha256":"changed"}), &proof));
+}
+
+#[test]
+fn arm_members_cannot_borrow_another_window_or_unrelated_receipt() -> Result<()> {
+    use crate::recovery::fixture_control::successor::arm_input::with_arm_reads;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("members-stopped.json");
+    let proof = json!({"role":"worker","scope_id":"fixture-seed-v1p14r4","status":"stopped"});
+    std::fs::write(&file, serde_json::to_vec(&proof)?)?;
+    let binding = common::binding(&file)?;
+    let calls = std::cell::Cell::new(0);
+    let read = || {
+        verify(&file, &binding, &json!({}), &proof, || {
+            calls.set(calls.get() + 1);
+            Ok(())
+        })
+    };
+    with_history(|| {
+        read()?;
+        read()
+    })?;
+    assert_eq!(calls.get(), 1);
+    with_arm_reads(|| {
+        assert!(with_history(|| Ok(())).is_err());
+        assert!(with_arm_history(|| Ok(())).is_err());
+        read()?;
+        read()?;
+        Ok(())
+    })?;
+    assert_eq!(calls.get(), 3);
+    let failed = with_arm_reads(|| {
+        verify(&file, &binding, &json!({}), &proof, || {
+            Err("首次未证实".into())
+        })
+    });
+    assert!(failed.is_err());
+    with_arm_reads(read)?;
+    assert_eq!(calls.get(), 4);
+    Ok(())
+}
