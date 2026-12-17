@@ -252,6 +252,73 @@ fn managed_protocol_bounds_blocked_writes_and_rejects_oversized_or_truncated_fra
 }
 
 #[test]
+fn quota_unknown_write_keeps_original_timeout_through_logout_and_close_failures() -> Result<()> {
+    let root = tempfile::tempdir_in(crate::workspace::root_dir())?;
+    let backend = root.path();
+    let output = backend.join("attempt-0001");
+    std::fs::create_dir(&output)?;
+    let timeout = Box::new(io::Error::new(io::ErrorKind::TimedOut, "PUT 未知"));
+    let original = std::ptr::from_ref(timeout.as_ref());
+    let pending = std::cell::Cell::new(Some(timeout));
+    let mut frames = Frames {
+        backend,
+        run: backend,
+        output: &output,
+        attempt: 1,
+        owner: &Value::Null,
+        launch: &Value::Null,
+        process: &Value::Null,
+        number: &mut 0,
+        attempted_login: &mut true,
+        ready: &mut true,
+        channel: &mut Channel::Open,
+        exchange: |request: &Value, _: Instant| -> Result<Vec<u8>> {
+            assert_eq!(request["operation"], "update");
+            Err(pending.take().expect("写入结果未知时禁止重发"))
+        },
+    };
+    let primary = frames.rpc("update", json!({"body":{"name":"原租户"}}), RPC_TIMEOUT);
+    assert!(pending.take().is_none());
+    let deadline = Instant::now() + LOGOUT_TIMEOUT;
+    let logout = frames.channel.logout_deadline(deadline).map(|_| ());
+    assert!(logout.is_err());
+    assert!(frames.close(deadline).is_err());
+    assert_eq!(*frames.number, 1);
+    let result = protocol::retain_cleanup(
+        backend,
+        &output,
+        "quota-logout",
+        "ProducerLogoutError",
+        primary,
+        logout,
+    );
+    let error = protocol::retain_cleanup(
+        backend,
+        &output,
+        "quota-producer-close",
+        "ProducerCleanupError",
+        result,
+        Err("关闭失败".into()),
+    )
+    .unwrap_err();
+    let cause = error.source().unwrap().source().unwrap();
+    let timeout = cause.downcast_ref::<io::Error>().unwrap();
+    assert!(std::ptr::eq(original, timeout));
+    assert_eq!(timeout.kind(), io::ErrorKind::TimedOut);
+    for (label, category) in [
+        ("quota-logout", "ProducerLogoutError"),
+        ("quota-producer-close", "ProducerCleanupError"),
+    ] {
+        assert_eq!(
+            document::read(&output.join(format!("{label}-error.json")))?,
+            json!({"error_type":category})
+        );
+    }
+    assert!(!output.join("http-failure-1.json").try_exists()?);
+    Ok(())
+}
+
+#[test]
 fn quota_login_uses_the_bound_plan_shape_and_preserves_authorization() -> Result<()> {
     let tenants = (1..=10)
         .map(|number| json!({"tenant_id":format!("tenant-{number:02}")}))

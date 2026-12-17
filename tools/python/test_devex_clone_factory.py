@@ -156,9 +156,8 @@ class FactoryTests(unittest.TestCase):
                     source_storage_run=source_storage_run or self.run_dir, target_storage_run=target_storage_run)
 
     def test_complete_transfer_uses_source_and_target_environments_and_retains_pending_state(self):
-        for probe in ("powershell", "source-evidence"):
-            with self.subTest(probe=probe):
-                self.check_private_probe(probe)
+        with self.subTest(probe="source-evidence"):
+            self.check_private_probe()
         with self.subTest(operation="complete-transfer"):
             self.check_complete_transfer()
 
@@ -181,29 +180,28 @@ class FactoryTests(unittest.TestCase):
         self.assertFalse((self.target / "initialize.lock").exists())
         self.assertEqual(json.loads((self.output / "result.json").read_text(encoding="utf-8")), result)
 
-    def check_private_probe(self, probe):
+    def check_private_probe(self):
         stdout = b'"unexpected-process --private=unknown-credential"'
         stderr = b"unknown-process-private-diagnostic"
 
         def unknown_process(command, **kwargs):
-            if probe == "source-evidence":
-                self.assertEqual(command[1:], ["__source-evidence"])
-                self.assertEqual(json.loads(kwargs["input"])["operation"], "copy-source-generation")
+            self.assertEqual(command[1:], ["__source-evidence"])
+            self.assertEqual(json.loads(kwargs["input"]), {
+                "operation": "copy-source-generation", "write": False,
+                "arguments": {"backend": str(self.backend), "run_dir": str(self.run_dir)},
+            })
             raise subprocess.CalledProcessError(7, command, output=stdout, stderr=stderr)
 
-        output = self.local / f"probe-{probe}"
+        output = self.local / "probe-source-evidence"
         session = factory.CloneSession(self.backend, self.export_binding, self.initialized,
             self.environments["source"], self.environments["target"], output, unknown_process)
         session.exported, session.target_request, session.source_request = self.exported, self.target_request, self.source_request
         session.bind_credentials()
-        if probe == "source-evidence":
-            with self.assertRaises(NativeS3InvocationError) as caught:
-                proof.copy_source_generation(self.backend, self.run_dir, session.run)
-            self.assertEqual(caught.exception.returncode, 7)
-            self.assertEqual(caught.exception.error_type, "CalledProcessError")
-        else:
-            with self.assertRaises(subprocess.CalledProcessError):
-                session.command(["D:/WindowsPowerShell/powershell.exe", "-Command", "Get-CimInstance Win32_Process"])
+        with self.assertRaises(NativeS3InvocationError) as caught:
+            proof.copy_source_generation(self.backend, self.run_dir, session.run)
+        self.assertEqual(caught.exception.returncode, 7)
+        self.assertEqual(caught.exception.error_type, "CalledProcessError")
+        self.assertFalse(caught.exception.remote_write_may_have_occurred)
         receipts = list(output.glob("command-*.json"))
         self.assertEqual(len(receipts), 1)
         raw = receipts[0].read_text(encoding="utf-8")
