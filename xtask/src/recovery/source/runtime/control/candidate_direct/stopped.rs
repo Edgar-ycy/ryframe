@@ -55,9 +55,19 @@ pub(in crate::recovery) fn verify_frozen_stop(
     descriptor: &Value,
     held: Option<&crate::recovery::fixture_control::artifact::runtime::HeldRuntime>,
 ) -> Result<Value> {
-    let stop = common::read_bound(backend, descriptor, "候选冻结 STOP")?;
-    let selection = Selection::read(backend, &stop["source_runtime"])?;
-    let stage = ledger::read_passed(&selection, descriptor)?;
+    use crate::recovery::timing::projection::at;
+    let stop = at(
+        "STOP 冻结原件",
+        common::read_bound(backend, descriptor, "候选冻结 STOP"),
+    )?;
+    let selection = at(
+        "STOP 原运行登记",
+        Selection::read(backend, &stop["source_runtime"]),
+    )?;
+    let stage = at(
+        "STOP 已签收账本",
+        ledger::read_passed(&selection, descriptor),
+    )?;
     let source_runtime = common::read_bound(backend, selection.descriptor, "候选冻结 v4 封口")?;
     let directory = selection
         .source
@@ -80,25 +90,31 @@ pub(in crate::recovery) fn verify_frozen_stop(
         "候选原生运行归档",
     )?;
     let execution = Path::new(document::text(&runtime["backend_root"], "原候选执行后端")?);
-    let guards = crate::recovery::timing::measure(crate::recovery::timing::Phase::Lock, || {
-        Locks::acquire_roles(&selection)
-    })?;
+    let guards = at(
+        "STOP 原 API 与 Worker 角色互斥",
+        crate::recovery::timing::measure(crate::recovery::timing::Phase::Lock, || {
+            Locks::acquire_roles(&selection)
+        }),
+    )?;
     let checkpoint = || {
         if ledger::read_passed(&selection, descriptor)? != stage {
             return Err("候选冻结 STOP 原账本变化".into());
         }
         Ok(())
     };
-    if crate::recovery::timing::measure(crate::recovery::timing::Phase::Identity, || {
-        archive::verify_pair(
-            &selection,
-            execution,
-            &guards,
-            &checkpoint,
-            Some(&stop["runtime_roles"]),
-            held,
-        )
-    })? != stop["runtime_roles"]
+    if at(
+        "STOP 原 API 与 Worker 退出归档",
+        crate::recovery::timing::measure(crate::recovery::timing::Phase::Identity, || {
+            archive::verify_pair(
+                &selection,
+                execution,
+                &guards,
+                &checkpoint,
+                Some(&stop["runtime_roles"]),
+                held,
+            )
+        }),
+    )? != stop["runtime_roles"]
     {
         return Err("候选冻结 STOP 与两角色完整退出归档不同".into());
     }

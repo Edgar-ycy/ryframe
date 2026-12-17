@@ -160,7 +160,11 @@ impl Source {
         verification: Option<&Value>,
         read: impl FnOnce() -> Result<candidate_direct::Published>,
     ) -> Result<Self> {
-        let result_path = common::bound_file(backend, result, "直建 ARM 原导出发布")?;
+        use crate::recovery::timing::projection::at;
+        let result_path = at(
+            "ARM 直建发布原件",
+            common::bound_file(backend, result, "直建 ARM 原导出发布"),
+        )?;
         let run = result_path
             .parent()
             .and_then(Path::parent)
@@ -169,10 +173,13 @@ impl Source {
         let (device, inode) = common::device_inode_for(&run, &fs::symlink_metadata(&run)?)?;
         let directory = json!({"path":run,"device":device,"inode":inode});
         let state = common::binding(&run.join("state.json"))?;
-        let published = read()?;
+        let published = at("ARM 直建导出封口", read())?;
         let successor = verification
             .map(|proof| -> Result<Successor> {
-                let relation = relationship::read_successor(backend, binding)?;
+                let relation = at(
+                    "ARM 直建后继关系",
+                    relationship::read_successor(backend, binding),
+                )?;
                 if relation["source_export"] != published.identity {
                     return Err("后继 ARM 未绑定原 STOP 与唯一导出".into());
                 }
@@ -185,7 +192,10 @@ impl Source {
         let original = successor
             .as_ref()
             .map_or(binding, |s| &s.relation["original_relationship"]);
-        let relation = relationship::direct_bound(backend, original, &published)?;
+        let relation = at(
+            "ARM 原直建关系与配置",
+            relationship::direct_bound(backend, original, &published),
+        )?;
         if relation["kind"] != RELATIONSHIP_KIND || relation["source_export"] != published.identity
         {
             return Err("直建 ARM 关系与原候选唯一导出不同".into());
@@ -219,7 +229,7 @@ impl Source {
             inputs: Inputs::open(paths)?,
             binding: binding.clone(),
         };
-        source.check(backend)?;
+        at("ARM 直建来源持有及后验", source.check(backend))?;
         Ok(source)
     }
 

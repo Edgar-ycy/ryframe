@@ -194,12 +194,18 @@ impl Source {
 
 impl<'a> Bound<'a> {
     fn read(backend: &'a Path, path: &Path, held: Option<&HeldPayloads>) -> Result<Self> {
-        let request = document::read(path, backend, "独立 B1 ARM 私有请求")?;
-        validate_request(&request.value)?;
+        use crate::recovery::timing::projection::at;
+        let request = at(
+            "ARM 私有请求原件",
+            document::read(path, backend, "独立 B1 ARM 私有请求"),
+        )?;
+        at("ARM 请求结构", validate_request(&request.value))?;
         let value = &request.value;
-        let source = Source::read(backend, value, held)?;
-        let target =
-            common::bound_file(backend, &value["target_registration"], "独立 B1 目标登记")?;
+        let source = at("ARM 来源身份或请求绑定", Source::read(backend, value, held))?;
+        let target = at(
+            "ARM 目标登记原件",
+            common::bound_file(backend, &value["target_registration"], "独立 B1 目标登记"),
+        )?;
         if target
             .file_name()
             .is_none_or(|name| name != "registration.json")
@@ -207,7 +213,10 @@ impl<'a> Bound<'a> {
             return Err("独立 B1 ARM 必须使用原目标 registration.json".into());
         }
         let work = target.parent().ok_or("独立 B1 目标缺少工作区")?.to_owned();
-        let copy = new_directory(backend, value_path(&value["copy_directory"])?)?;
+        let copy = at(
+            "ARM 复制目录缺席",
+            new_directory(backend, value_path(&value["copy_directory"])?),
+        )?;
         let export = common::bound_file(backend, &source.identity()["export"], "原共享导出原件")?;
         let inputs = Inputs::open([request.path.clone(), export])?;
         let bound = Self {
@@ -218,7 +227,7 @@ impl<'a> Bound<'a> {
             copy,
             inputs,
         };
-        bound.check()?;
+        at("ARM 来源和目录后验", bound.check())?;
         Ok(bound)
     }
 

@@ -1,6 +1,7 @@
 //! 只读核对唯一冻结导出、原数据库存和本次确切停止后的原件。
 use std::path::Path;
 
+use crate::recovery::timing::projection::at;
 use serde_json::{Value, json};
 
 use super::super::{
@@ -92,7 +93,10 @@ fn validated_capture_with_payloads(
     if supplied.is_some_and(|binding| *binding != export) {
         return Err("候选原冻结导出路径或字节发生替换".into());
     }
-    let verified = frozen::verify_with_payloads(backend, &export, held)?;
+    let verified = at(
+        "导出正文、库存和对象证明",
+        frozen::verify_with_payloads(backend, &export, held),
+    )?;
     let public = common::read_bound(backend, &export, "候选原冻结导出")?;
     let request = common::binding(&paths.request())?;
     if public["request"] != request
@@ -104,10 +108,19 @@ fn validated_capture_with_payloads(
     {
         return Err("候选完整导出没有绑定本次原请求、原生产者或库存".into());
     }
-    authority::check_frozen_request(backend, paths, snapshot, &verified.request)?;
+    at(
+        "导出冻结请求与原配置",
+        authority::check_frozen_request(backend, paths, snapshot, &verified.request),
+    )?;
     let quiescence = common::read_bound(backend, &snapshot["quiescence"], "候选原真实停止观察")?;
-    require_order(backend, snapshot, &public, &verified.inventory, &quiescence)?;
-    compare_stop(backend, paths, snapshot, &verified)?;
+    at(
+        "导出与 STOP 时间顺序",
+        require_order(backend, snapshot, &public, &verified.inventory, &quiescence),
+    )?;
+    at(
+        "导出与 STOP 原像",
+        compare_stop(backend, paths, snapshot, &verified),
+    )?;
     Ok(Captured {
         export,
         inventory: common::binding(&paths.output().join("inventory-before.json"))?,
@@ -325,7 +338,7 @@ fn read_published_from(
     if file != state::result_path(root, ATTEMPT) || owner_observation(root)?.is_some() {
         return Err("候选正式来源导出结果不属于已关闭首条账本阶段".into());
     }
-    let (launch, intent, entry) = history(backend, &paths)?;
+    let (launch, intent, entry) = at("导出发布账本", history(backend, &paths))?;
     let sealed = entry["status"] == "failed";
     if !sealed && (entry["status"] != "passed" || entry["result"] != *descriptor) {
         return Err("候选正式来源导出没有正向封口的唯一发布结果".into());
@@ -339,15 +352,20 @@ fn read_published_from(
     }
     match stopped {
         Some(active) => authority::check_stopped(backend, &paths, snapshot, active)?,
-        None => authority::check_frozen_stop(
-            backend,
-            &paths,
-            snapshot,
-            held.and_then(HeldPayloads::runtime),
+        None => at(
+            "导出冻结 STOP 绑定",
+            authority::check_frozen_stop(
+                backend,
+                &paths,
+                snapshot,
+                held.and_then(HeldPayloads::runtime),
+            ),
         )?,
     }
-    let captured =
-        validated_capture_with_payloads(backend, &paths, Some(&stored["export"]), snapshot, held)?;
+    let captured = at(
+        "导出完整采集及后像",
+        validated_capture_with_payloads(backend, &paths, Some(&stored["export"]), snapshot, held),
+    )?;
     let mut expected = result(&paths, &launch, snapshot, &captured)?;
     if sealed {
         expected["seal"] = seal::verify(backend, &paths, &intent, &entry, &stored["seal"])?;
