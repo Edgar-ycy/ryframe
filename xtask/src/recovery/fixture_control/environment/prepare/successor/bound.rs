@@ -89,7 +89,7 @@ impl SuccessorConfiguration {
 
     pub(in crate::recovery) fn finish(&self, root: &Path) -> Result<()> {
         plan::inputs(&json!({"backend":root,"plan":self.context.bootstrap.value["plan"]}))?;
-        self.context.verify_maintenance()?;
+        self.context.verify_maintenance(root)?;
         self.check(root)
     }
 

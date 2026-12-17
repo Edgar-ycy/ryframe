@@ -185,7 +185,17 @@ pub(super) fn with_checks<T>(
                             || {
                                 guarded(&check_locks, || {
                                     history.checkpoint(|| {
-                                        source.with_restore_checkpoint(|| stopped(held))
+                                        source.with_restore_checkpoint(|| {
+                                            if target["target"]["scope_id"] == "fixture-candidate-v1p14r4next"
+                                                && snapshot.build_bridges.is_empty()
+                                            {
+                                                use crate::recovery::fixture_control::environment::SuccessorConfiguration;
+                                                return SuccessorConfiguration::with_restore_maintenance(
+                                                    backend, request, &projection, storage, || stopped(held),
+                                                );
+                                            }
+                                            stopped(held)
+                                        })
                                     })
                                 })
                             },

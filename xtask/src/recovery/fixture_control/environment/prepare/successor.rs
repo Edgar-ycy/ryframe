@@ -36,6 +36,10 @@ use std::{
 #[path = "successor/bound.rs"]
 pub(in crate::recovery::fixture_control) mod bound;
 
+#[cfg(windows)]
+#[path = "successor/held.rs"]
+mod held;
+
 struct Context {
     review: Document,
     origin: VerifiedOrigin,
@@ -107,6 +111,10 @@ impl Context {
         review_path: &Path,
         options: Option<&SuccessorEnvironment>,
     ) -> Result<Self> {
+        #[cfg(windows)]
+        if options.is_some() {
+            held::reject_publish()?;
+        }
         let path = validate_local_test_path(review_path, root, LocalTestPathKind::ExistingFile)?;
         let review = document::read(&path, root, "后继审阅")?;
         let origin = open_origin(root, &review.value)?;
@@ -189,12 +197,22 @@ impl Context {
             held,
         };
         context.check()?;
-        context.verify_maintenance()?;
+        context.verify_maintenance(root)?;
         Ok(context)
     }
 
-    fn verify_maintenance(&self) -> Result<()> {
-        let verified = maintenance::verify(&self.execution, &self.maintenance)?;
+    fn verify_maintenance(&self, root: &Path) -> Result<()> {
+        #[cfg(windows)]
+        let protected = held::verify(root, self)?;
+        #[cfg(not(windows))]
+        let protected = {
+            let _ = root;
+            None
+        };
+        let verified = match protected {
+            Some(receipt) => receipt,
+            None => maintenance::verify(&self.execution, &self.maintenance)?,
+        };
         if verified["source"] != self.bootstrap.value["maintenance_source"] {
             return Err("维护构建来源与原候选不同".into());
         }
@@ -388,7 +406,7 @@ fn publish(root: &Path, context: &Context, directory: &Path) -> Result<Value> {
         return Err("后继配置收据回读不一致".into());
     }
     plan::inputs(&json!({"backend":root,"plan":context.bootstrap.value["plan"]}))?;
-    context.verify_maintenance()?;
+    context.verify_maintenance(root)?;
     check(true)?;
     written.assert_unchanged()?;
     Ok(

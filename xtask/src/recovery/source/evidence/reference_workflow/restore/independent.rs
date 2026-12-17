@@ -188,7 +188,18 @@ fn execute(
                             || source_storage.as_ref().map_or(Ok(()), Storage::check);
                         check_source()?;
                         let observed = history.checkpoint(|| match held.source {
-                            Some(source) => source.with_restore_checkpoint(|| checkpoint(held)),
+                            Some(source) => source.with_restore_checkpoint(|| {
+                                let target = snapshot.target_request();
+                                if let Some(projection) = held.projection
+                                    && target.document.value["target"]["scope_id"] == "fixture-candidate-v1p14r4next"
+                                {
+                                    use crate::recovery::fixture_control::environment::SuccessorConfiguration;
+                                    return SuccessorConfiguration::with_restore_maintenance(
+                                        stage.backend, target, projection, &storage, || checkpoint(held),
+                                    );
+                                }
+                                checkpoint(held)
+                            }),
                             None => checkpoint(held),
                         });
                         combine(observed, check_source())
