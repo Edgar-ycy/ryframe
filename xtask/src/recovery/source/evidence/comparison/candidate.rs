@@ -129,9 +129,10 @@ fn candidate_identity(
     use crate::recovery::clone::native::export::candidate_direct;
     let selected = common::read_bound(backend, descriptor, "候选原正式导出")?;
     if selected["kind"] == candidate_direct::IDENTIFICATION {
-        return Ok(
-            candidate_direct::read_published_with_payloads(backend, descriptor, held)?.identity,
-        );
+        use crate::recovery::clone::native::cache::binding::source::relationship;
+        return relationship::with_plan_direct(backend, descriptor, held, |published| {
+            Ok(published.identity)
+        });
     }
     published::identity(backend, descriptor)
 }

@@ -226,3 +226,59 @@ fn direct_preflight_failure_is_sticky_only_for_the_registered_export() -> Result
     assert!(failure.unwrap_err().to_string().contains("核验未完成"));
     Ok(())
 }
+
+#[test]
+fn plan_backup_and_candidate_reads_cannot_hide_a_failed_arm_export() -> Result<()> {
+    use crate::recovery::inputs::backup::{Backup, verify_frozen_source};
+    let root = tempfile::tempdir()?;
+    let original = publication().identity;
+    let result = &original["result"];
+    let check_backup = |descriptor: &Value| {
+        let backup = Backup {
+            result: json!({"source_export":{
+                "kind":"restore-candidate-direct-source-export","result":descriptor
+            }}),
+            manifest: json!({}),
+            incident_captured_at: None,
+        };
+        verify_frozen_source(root.path(), &backup)
+    };
+    let check_candidate =
+        || {
+            super::super::with_plan_direct(root.path(), result, None, |published| {
+                Ok(published.identity)
+            })
+            .map(drop)
+        };
+    // 无现场原件。普通缺件应保留底层错误，仅本代窗口内的后续读取才因失效被拒绝。
+    let outside = check_backup(result).unwrap_err().to_string();
+    assert!(!outside.contains("已失去导出保护"));
+    for backup_first in [true, false] {
+        let failed = within(|| {
+            let first = if backup_first {
+                check_backup(result)
+            } else {
+                check_candidate()
+            };
+            assert_eq!(first.unwrap_err().to_string(), outside);
+            let retry = if backup_first {
+                check_candidate()
+            } else {
+                check_backup(result)
+            };
+            assert!(retry.unwrap_err().to_string().contains("已失去导出保护"));
+            Ok(())
+        });
+        assert!(failed.unwrap_err().to_string().contains("核验未完成"));
+        assert_eq!(check_candidate().unwrap_err().to_string(), outside);
+    }
+    let mut other = result.clone();
+    other["sha256"] = json!("f".repeat(64));
+    within(|| {
+        assert!(check_backup(&other).is_err());
+        Ok(())
+    })?;
+    let error = within(|| check_backup(result)).unwrap_err();
+    assert_eq!(error.to_string(), outside);
+    within(|| Ok(()))
+}

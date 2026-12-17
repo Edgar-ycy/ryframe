@@ -32,41 +32,38 @@ pub(super) fn verify_frozen_source_with_payloads(
         inventory.remove(field);
     }
     let inventory = Value::Object(inventory);
-    let verified = if direct::is_direct(&result["source_export"]) {
-        let published =
-            crate::recovery::clone::native::export::candidate_direct::read_published_with_payloads(
-                backend,
-                &result["source_export"]["result"],
-                held,
-            )?;
-        direct::verify_published_with_payloads(
-            backend,
-            &result["reference_plan"],
-            &inventory,
-            &result["source_generation"],
-            &published,
-            held,
-        )?
-    } else {
-        let published = crate::recovery::source::evidence::comparison::published::verified(
-            backend,
-            &result["source_export"]["result"],
-            None,
-        )?;
-        verify_published_source_with_payloads(
-            backend,
-            &result["reference_plan"],
-            &inventory,
-            &result["source_generation"],
-            &published,
-            false,
-            held,
-        )?
+    let descriptor = &result["source_export"]["result"];
+    let check = |verified: Value| -> Result<()> {
+        if verified["source_export"] != result["source_export"] {
+            return Err("备份引用的共享导出与已发布来源不同".into());
+        }
+        Ok(())
     };
-    if verified["source_export"] != result["source_export"] {
-        return Err("备份引用的共享导出与已发布来源不同".into());
+    if direct::is_direct(&result["source_export"]) {
+        use crate::recovery::clone::native::cache::binding::source::relationship;
+        return relationship::with_plan_direct(backend, descriptor, held, |published| {
+            check(direct::verify_published_with_payloads(
+                backend,
+                &result["reference_plan"],
+                &inventory,
+                &result["source_generation"],
+                &published,
+                held,
+            )?)
+        });
     }
-    Ok(())
+    let published = crate::recovery::source::evidence::comparison::published::verified(
+        backend, descriptor, None,
+    )?;
+    check(verify_published_source_with_payloads(
+        backend,
+        &result["reference_plan"],
+        &inventory,
+        &result["source_generation"],
+        &published,
+        false,
+        held,
+    )?)
 }
 
 pub(crate) fn verify_source(

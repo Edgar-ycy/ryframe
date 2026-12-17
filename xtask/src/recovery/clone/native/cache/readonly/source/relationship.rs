@@ -30,6 +30,23 @@ pub(in crate::recovery) fn with_arm_export<T>(operation: impl FnOnce() -> Result
     }
 }
 
+/// 计划投影只借用已有的 ARM 窗口。显式持有者属于恢复锁，不借用或改写 ARM 的证明。
+pub(in crate::recovery) fn with_plan_direct<T>(
+    backend: &Path,
+    result: &Value,
+    held: Option<&export::frozen::HeldPayloads>,
+    verify: impl FnOnce(export::candidate_direct::Published) -> Result<T>,
+) -> Result<T> {
+    #[cfg(windows)]
+    if held.is_none() {
+        // 仍逐次重建 STOP 和发布账本。窗口外及未命中的导出由原入口完整读取。
+        return with_arm_direct(backend, result, |read| verify(read()?));
+    }
+    verify(export::candidate_direct::read_published_with_payloads(
+        backend, result, held,
+    )?)
+}
+
 #[path = "relationship_successor.rs"]
 mod successor_relationship;
 pub(in crate::recovery) use direct_relationship::{
