@@ -45,6 +45,47 @@ fn stopped_members_require_success_and_the_exact_receipt_in_one_lock() -> Result
 }
 
 #[test]
+fn candidate_stop_keeps_roles_separate_and_rechecks_both_after_an_error() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let original = |role: &str| -> Result<_> {
+        let file = dir.path().join(format!("{role}-stopped.json"));
+        let proof = json!({"role":role,"status":"stopped","members":[{"pid":32,"started":"42","executable":"git.exe"}]});
+        std::fs::write(&file, serde_json::to_vec(&proof)?)?;
+        let binding = common::binding(&file)?;
+        Ok((file, binding, proof))
+    };
+    let api = original("api")?;
+    let worker = original("worker")?;
+    let calls = std::cell::RefCell::new(Vec::new());
+    let observe = |(file, binding, proof): &(PathBuf, Value, Value), allow: bool| {
+        let tree = json!({"role":proof["role"],"scope_id":"fixture-seed"});
+        verify(file, binding, &tree, proof, || {
+            calls.borrow_mut().push(proof["role"].clone());
+            if !allow {
+                return Err("成员退出未确认".into());
+            }
+            Ok(())
+        })
+    };
+
+    let failure = with_history(|| {
+        observe(&api, true)?;
+        observe(&api, true)?;
+        observe(&worker, false)
+    });
+    assert_eq!(failure.unwrap_err().to_string(), "成员退出未确认");
+    with_history(|| {
+        for _ in 0..3 {
+            observe(&api, true)?;
+            observe(&worker, true)?;
+        }
+        Ok(())
+    })?;
+    assert_eq!(*calls.borrow(), ["api", "worker", "api", "worker"]);
+    Ok(())
+}
+
+#[test]
 fn arm_members_only_select_exact_completed_original_pair() {
     let api = json!({"sha256":"577e7fc2bb0e216a9948d5092405eaa0351974416897455a3510969c58e2b645"});
     let worker =

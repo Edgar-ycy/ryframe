@@ -1,4 +1,4 @@
-//! 在同一恢复控制锁内，或原 r4 单次 ARM 观察内，记住已由完整 STOP 收据证实的历史退出事实。
+//! 在同一恢复控制锁或候选 STOP 互斥内，或原 r4 单次 ARM 观察内，复用已证实的历史退出事实。
 use crate::{
     Result,
     recovery::clone::native::{resources::common, target_verify::guard::Inputs},

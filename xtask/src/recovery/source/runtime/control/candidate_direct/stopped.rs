@@ -35,13 +35,19 @@ pub(in crate::recovery) fn with_stopped<T>(
     let selection = Selection::read(backend, &stop["source_runtime"])?;
     ledger::read_passed(&selection, descriptor)?;
     let locks = Locks::acquire(&selection)?;
-    let result = (|| {
+    let operation = || {
         let frame = Frame::open(&selection, &locks, &SystemTransport)?;
         let stopped = StoppedCandidate::open(frame, descriptor, &stop, successor)?;
         stopped.boundary()?;
         let result = body(&stopped);
         finish(result, stopped.boundary())
-    })();
+    };
+    // 只有两个角色与夹具同时持锁时，已核实的同一份退出证明才能跨边界复用。
+    // 每次仍检查原件、监督器、产品进程及存储。异常终检也必须早于解锁。
+    #[cfg(windows)]
+    let result = crate::recovery::full_stack::worker::sealed::with_history(operation);
+    #[cfg(not(windows))]
+    let result = operation();
     let checked = selection
         .check()
         .and_then(|()| locks.check(&selection))
