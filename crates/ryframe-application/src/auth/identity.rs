@@ -19,8 +19,8 @@ pub(super) struct AuthorizationProfile {
 impl AuthService {
     /// 校验一次性 WebSocket 票据绑定的会话仍处于有效状态。
     ///
-    /// 票据在 Redis 中只有 60 秒寿命，但登出、租户会话版本变更或用户权限变更都应当
-    /// 在握手前立即生效，因此这里同时校验持久化身份版本和刷新会话族状态。
+    /// 握手时只消费一次票据。握手、发送文本帧和确认消息送达前，均使用绑定的身份
+    /// 核验持久化身份版本和刷新会话族状态，避免已建立的连接在登出或撤权后继续使用。
     pub async fn validate_websocket_session(
         &self,
         tenant_id: &str,
