@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- The production image uses a digest-pinned Rust Alpine builder and a Distroless Static runtime. The build verifies static linking for the API, migration and Worker binaries and removes the runtime dependency on glibc affected by CVE-2026-146838.
+
 - Backup inventory, registration and health checks cover every configured database target, including empty databases without tenants, and still check actual tenant placements.
 
 - On Windows, candidate dataset preparation now waits up to one second within the stage deadline for the original Job to report zero active processes and an empty member list after the producer exits successfully.

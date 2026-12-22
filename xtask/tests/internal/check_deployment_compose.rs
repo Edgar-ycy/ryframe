@@ -42,6 +42,29 @@ impl Fixture {
 }
 
 #[test]
+fn production_build_checks_all_three_static_binaries_before_packaging() {
+    for (before, after) in [
+        ("+crt-static", "-crt-static"),
+        (r#"--target "$target""#, "--target x86_64-unknown-linux-gnu"),
+        ("-eq 3", "-eq 2"),
+        ("INTERP", "UNUSED"),
+        ("NEEDED", "UNUSED"),
+        (
+            "/workspace/out/ryframe-worker >",
+            "/workspace/out/ryframe >",
+        ),
+    ] {
+        let fixture = Fixture::new();
+        fixture.replace("deploy/Dockerfile", before, after);
+        let violations = fixture.violations();
+        assert!(
+            violations.iter().any(|item| item.contains("静态 musl")),
+            "{before}: {violations:?}"
+        );
+    }
+}
+
+#[test]
 fn deployment_source_checks_the_actual_pinned_builder_and_runtime_stages() {
     for (before, after, expected) in [
         (

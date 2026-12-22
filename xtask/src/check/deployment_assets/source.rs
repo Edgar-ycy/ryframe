@@ -15,11 +15,11 @@ const ALERT_RULES: &str = "deploy/prometheus/ryframe-alerts.yml";
 const EXPECTED_BASE_IMAGES: [(&str, &str); 2] = [
     (
         "RUST_IMAGE",
-        "rust:1.100.0-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea",
+        "rust:1.100.0-alpine3.24@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33",
     ),
     (
         "RUNTIME_IMAGE",
-        "gcr.io/distroless/base-nossl-debian13:nonroot@sha256:a6d287ece9070d33e24682f426e24c95f3ee30ca5a5ffc0826d6be87aba0441b",
+        "gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5",
     ),
 ];
 
@@ -81,6 +81,17 @@ fn check_dockerfile(root: &Path, violations: &mut Vec<String>) -> Result<()> {
     }
     if !normalized.contains("--no-default-features") {
         violations.push("生产构建必须禁用默认 feature".to_owned());
+    }
+    let static_build = r#"cargo build --locked --release --target "$target" --no-default-features"#;
+    if normalized.matches(static_build).count() != expected.len()
+        || !normalized.contains(r#"test "${target##*-}" = musl"#)
+        || !normalized.contains(r#"export RUSTFLAGS="-Ctarget-feature=+crt-static""#)
+        || !normalized.contains("readelf -W -l -d /workspace/out/ryframe /workspace/out/ryframe-migrate /workspace/out/ryframe-worker")
+        || !normalized.contains(r#"test "$(grep -c '^Elf file type is ' /workspace/elf.txt)" -eq 3"#)
+        || !normalized.contains(r#"test "$(grep -Ec '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)' /workspace/elf.txt)" -eq 0"#)
+        || normalized.contains("libgcc_s.so")
+    {
+        violations.push("生产镜像必须对三个静态 musl 产物拒绝 ELF 解释器与动态依赖".to_owned());
     }
     for forbidden in ["ryframe-generator", "ryframe-reset", "ryframe-db-reset"] {
         if source.contains(forbidden) {
