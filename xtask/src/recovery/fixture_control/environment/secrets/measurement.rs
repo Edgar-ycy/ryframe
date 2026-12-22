@@ -224,7 +224,7 @@ pub(in crate::recovery::fixture_control) fn verify_review(
     {
         return Err("测量秘密收据与审阅不一致".into());
     }
-    Ok(())
+    crate::recovery::fixture_control::review::registered::verify(root, review, &binding)
 }
 
 pub(in crate::recovery::fixture_control) fn verify(

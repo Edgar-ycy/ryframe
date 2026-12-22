@@ -578,7 +578,21 @@ fn parses_review_operations() {
     measurement.push(text(&fixture.controlled_dir));
     let parse_measurement = |values| parse_control(command("review", Some("measurement"), values));
     assert!(matches!(parse_measurement(measurement.clone()).unwrap(),
-        FixtureControlCommand::Review(FixtureReviewCommand::Measurement(_, db)) if db.port==54521 && db.secrets_dir==fixture.controlled_dir));
+        FixtureControlCommand::Review(FixtureReviewCommand::Measurement(_, db)) if db.port==54521 && db.secrets_dir==fixture.controlled_dir && db.registered_databases.is_none()));
+    let flag = "--registered-databases".to_owned();
+    let mut registered = measurement.clone();
+    registered.extend([flag.clone(), text(&fixture.input)]);
+    assert!(matches!(parse_measurement(registered.clone()).unwrap(),
+        FixtureControlCommand::Review(FixtureReviewCommand::Measurement(_, db)) if db.registered_databases.as_ref()==Some(&fixture.input)));
+    registered.extend([flag.clone(), text(&fixture.input_two)]);
+    assert!(parse_measurement(registered).is_err());
+    let mut invalid = measurement.clone();
+    invalid.extend([flag.clone(), text(&fixture.controlled_dir)]);
+    assert!(parse_measurement(invalid).is_err());
+    let mut other = review.clone();
+    other.extend([flag, text(&fixture.input)]);
+    assert!(parse_control(command("review", Some("candidate"), other.clone())).is_err());
+    assert!(parse_control(command("review", None, other)).is_err());
     assert!(parse_control(command("review", Some("candidate"), measurement.clone())).is_err());
     for flag in [
         "--mysql-port",

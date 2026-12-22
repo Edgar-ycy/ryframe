@@ -15,6 +15,7 @@ pub(crate) struct MeasurementDatabase {
     pub(crate) port: u16,
     pub(crate) server_uuid: uuid::Uuid,
     pub(crate) secrets_dir: PathBuf,
+    pub(crate) registered_databases: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

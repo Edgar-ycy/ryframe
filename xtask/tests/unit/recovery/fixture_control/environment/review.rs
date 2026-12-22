@@ -315,6 +315,7 @@ fn measurement_review_publishes_only_fresh_isolated_candidate_before_preflight()
         port: 18306,
         server_uuid: "4d7235aa-c71c-4bc3-a397-e635c34c9265".parse().unwrap(),
         secrets_dir: secrets,
+        registered_databases: None,
     };
     let publish = |o: &FixtureReviewOptions, d: &MeasurementDatabase| {
         review::run(

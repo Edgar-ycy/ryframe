@@ -64,7 +64,12 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureReviewCommand, CliError> {
     }
     let mut allowed = OPTIONS.to_vec();
     if sides == 1 {
-        allowed.extend(["--mysql-port", "--mysql-server-uuid", "--secrets-dir"]);
+        allowed.extend([
+            "--mysql-port",
+            "--mysql-server-uuid",
+            "--secrets-dir",
+            "--registered-databases",
+        ]);
     }
     let options = ParsedOptions::parse(args, &allowed)?;
     require_write(&options, operation)?;
@@ -109,6 +114,8 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureReviewCommand, CliError> {
                 port,
                 server_uuid,
                 secrets_dir,
+                registered_databases: options
+                    .optional_path("--registered-databases", LocalTestPathKind::ExistingFile)?,
             },
         )
     } else if sides == 2 {

@@ -51,7 +51,7 @@ pub(crate) const FIXTURE_CONTROL_USAGE: &str = concat!(
     "  request --environment <文件> --service-run <目录> --id <ID> --side seed|base|candidate [--candidate-relationship <文件>] --output <新文件> --write\n",
     "  review candidate <与 review 相同的选项>\n",
     "  review candidate-successor --original-review <原审阅> --failed-output <原外部复制失败收据> --measurement-review <测量审阅> --id <ID> --candidate-root <新目录> --api-port <端口> --worker-port <端口> --frontend-port <端口> --output <新文件> --write\n",
-    "  review measurement <与 review 相同的选项> --mysql-port <端口> --mysql-server-uuid <UUID> --secrets-dir <独立秘密集目录>\n",
+    "  review measurement <与 review 相同的选项> --mysql-port <端口> --mysql-server-uuid <UUID> --secrets-dir <独立秘密集目录> [--registered-databases <已登记四库描述文件>]\n",
     "  review after-reconcile --workspace <原已收尾目录> --execution-source <新发布收据> --future-root <新目录> --output <新文件> --write\n",
     "  source-pair --output <新文件> --write\n",
     "  source-pair publish-execution --output-dir <新目录> --write\n",
