@@ -149,6 +149,52 @@ async fn transaction_commit_and_rollback_use_real_mysql() {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transaction_run_commits_and_rolls_back_preserving_the_business_error() {
+    use ryframe_db::transaction::Transaction;
+
+    const COMMITTED: &str =
+        "SELECT COUNT(*) AS value FROM protocol_tx_run WHERE id = 1 AND amount = 10";
+    const UPDATED: &str =
+        "SELECT COUNT(*) AS value FROM protocol_tx_run WHERE id = 1 AND amount = 20";
+    const REASON: &str = "业务复核未通过";
+
+    run_mysql_test("tx-run", |database| async move {
+        execute(
+            &database,
+            "CREATE TABLE protocol_tx_run (id BIGINT PRIMARY KEY, amount BIGINT NOT NULL) ENGINE=InnoDB",
+        )
+        .await?;
+
+        Transaction::run(&database, async |tx| {
+            execute(tx, "INSERT INTO protocol_tx_run (id, amount) VALUES (1, 10)")
+                .await
+                .map_err(AppError::Database)?;
+            require_count(tx, COMMITTED, 1).await.map_err(AppError::Database)
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+        require_count(&database, COMMITTED, 1).await?;
+
+        let result = Transaction::run(&database, async |tx| {
+            execute(tx, "UPDATE protocol_tx_run SET amount = 20 WHERE id = 1 AND amount = 10")
+                .await
+                .map_err(AppError::Database)?;
+            require_count(tx, UPDATED, 1).await.map_err(AppError::Database)?;
+            Err(AppError::RetryableConflict(REASON.into(), 7))
+        })
+        .await;
+        match result {
+            Err(AppError::RetryableConflict(reason, 7)) if reason == REASON => {}
+            Err(error) => return Err(format!("事务未保留原业务错误及重试间隔，实际返回 {error}")),
+            Ok(()) => return Err("事务忽略了回调的业务错误".into()),
+        }
+        require_count(&database, COMMITTED, 1).await?;
+        require_count(&database, UPDATED, 0).await
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_writes_enforce_unique_constraint() {
     run_mysql_test("unique", |database| async move {
