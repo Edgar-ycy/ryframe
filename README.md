@@ -109,6 +109,8 @@ cargo xtask build
 
 `--plan` 的只读约束作用于工具启动后的任务：不执行任务、不编译业务描述符、不连接数据库、不创建锁、生成缓存或报告。`cargo generate` 和 `cargo xtask` 通过现有 Cargo 别名启动，首次使用或工具源码变化时仍可能先编译工具并写入构建目录。需要避免启动构建写入时，先显式构建，再直接运行 Cargo 返回的同一二进制及 `--plan`。
 
+生产部署前先选定管理端与 API 的访问地址。`deploy/nginx/ryframe.conf` 示例使用同站的两个 HTTPS 子域名，前端构建时须把 `api_origin` 设为 API 来源。若留空，页面站点须同时代理 API 和 WebSocket。两种方式都要把页面来源加入 `cors.allow_origins`。参见[部署与发布](docs/operations.md#部署与发布)。
+
 ## 文档
 
 - [架构与扩展](docs/architecture.md)：模块边界、SDK 和业务装配。

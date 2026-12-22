@@ -16,6 +16,19 @@ docker compose -f "D:/deployments/ryframe/compose.prod.yml" up -d
 ```
 四角色部署顺序是先更新控制库与租户库，再启动 Worker 和 API；模板结构检查不替代真实环境的启动和升级验收。启动后检查 API `/livez`、`/readyz`，以及 Worker 健康端口的 `/readyz`。Nginx 只代理 API 的 edge 网络端口，MySQL、Redis 和对象存储保持在内部网络。直接在主机运行时，先创建空数据库并设置 `APP_ENV` 与配置，再按 `control up`、`control verify`、`tenant-data up --target shared-control`、`tenant-data verify --target shared-control`、`cargo serve` 的顺序执行。默认单租户也有控制库和 `shared-control` 两套迁移账本；`verify` 只校验，新空库必须先 `up`。完整步骤见[数据指南](data.md#全新环境初始化)；完整 SQL 导入同一物理控制库后，直接执行 `control verify` 与 `tenant-data verify --target shared-control`，无需补 `up`；其他独立 MySQL 租户目标仍须各自 `tenant-data up/verify`。生产默认且只允许 `jobs.mode="external"`，不能只启动 API；为 API、Worker 分别准备含 `app.prod.toml` 的私有目录，在两个终端均显式设置 `APP_ENV=prod`，以各自的 `--config-dir <directory>` 先启动 Worker 再启动 API；两角色使用不同 `snowflake_worker_id`，指向同一控制库和 scope。 本机沿用 README 的仓库外配置目录时，本文默认 `config` 的 Cargo 别名示例须在 `--` 后传 `--config-dir ../ryframe-dev-config`，例如 `cargo migrate -- --config-dir ../ryframe-dev-config control verify` 或 `cargo serve -- --config-dir ../ryframe-dev-config`；后续校验、导出和运行继续选择同一目录，避免连接另一份未初始化配置。 完整 SQL 的结构断言失败会输出迁移、阶段与类别；保存原始结果和现场，不因账本仍为空就认定 DDL 已回滚。先只读核对，禁止自动重放或补写完成标记。 当前版本只接受全新生产库。已有真实生产旧库需要先设计并演练非破坏升级方案，不能使用 reset 代替升级。 生产 API 还必须通过 TOML 的 `app.locales_dir` 提供完整 `zh-CN.toml` 与 `en-US.toml`；默认目录为 `locales`，普通应用相对进程当前工作目录解析，不读取 `APP_LOCALES_DIR`。缺失或加载失败会严格拒绝生产启动；开发环境的内嵌回退不能替代生产资源部署。
 
+### 管理端与 API 的访问地址
+
+使用 [Nginx 模板](../deploy/nginx/ryframe.conf) 时，先在部署副本中替换域名、证书路径、静态目录和后端地址。前端只填写公开地址，数据库、认证和监控凭据仅保留在后端私有配置中。
+
+- **同站分域**。模板的 `admin.example.com` 提供页面和静态文件，`api.example.com` 代理 API 与 WebSocket。在前端公开配置 `app.prod.toml` 顶层设置 `api_origin = "https://api.example.com"` 后重新构建。在后端 API 的私有配置中将 `cors.allow_origins` 设为实际页面来源，例如 `["https://admin.example.com"]`。两个域名均须使用 HTTPS 并属于同一站点，以便浏览器发送 `SameSite=Lax` Cookie。将 `OPTIONS` 预检交给后端处理，保持带凭据的跨域访问。替换页面内容安全策略中的 API 和 `wss://api.example.com` 地址。
+- **同源**。前端保持 `api_origin = ""`，在页面站点为 `/api/` 配置独立的转发规则。保留路径和浏览器的 `Origin`，为 `/api/v1/ws` 转发 `Upgrade` 和 `Connection`，避免在访问日志中记录含票据的地址。后端仍须允许实际页面来源。仅页面导航可回退到 `index.html`，避免把 API 错误或缺失静态文件改为成功响应。
+
+两种部署都保留登录、上传、导入、WebSocket 和普通 API 的请求速率、连接数及请求体限制，保留监控来源限制和鉴权。检查 `429` 时区分代理与应用返回的限流响应，核对 `Retry-After`，避免立即重试。
+
+用真实浏览器直接打开并刷新 `/login`，确认 `GET /api/v1/auth/csrf` 返回 `200` 和 JSON、登录与会话刷新成功、消息连接返回 `101`。分域时还要确认浏览器接受预检及带凭据的响应。遇到 `403` 时核对请求实际携带的 `Origin`、允许列表和 Cookie，禁止伪造来源。
+
+同源部署应保留 `Referer`、`Sec-Fetch-Site` 和 `Sec-Fetch-Mode`。页面可设置 `Referrer-Policy: strict-origin-when-cross-origin`，让浏览器在同源读取挑战时提供可核验的来源。登录、刷新和注销仍需要 `Origin`。
+
 ## 非生产重建
 
 重建仅用于非生产环境。完整配置、双阶段命令、账本及失败恢复规则见[架构说明：非生产重建](architecture.md#非生产重建)；生产环境永久拒绝该入口。重建核验保留每个当前租户唯一的规范数据范围投影 bootstrap outbox 种子，严格核对版本、载荷和未投递状态；其他运行时资源表仍须为空。种子不符时保留现场，不通过清空事件绕过核验。 参考夹具的 `environment prepare` 配置输出应选择保留服务根旁的独立新目录，例如服务根 `run-copy-<id>` 与配置目录 `env-copy-<id>`。配置输出不得等于 `review.future_root` 或位于其内部；工具在创建配置文件或输出目录前拒绝该布局，且不会启动服务。发生错误后保留已有环境和失败证据，通过正式审阅入口确定新布局，不覆盖或自动重放原现场。 环境准备由原生入口直接生成本机文件，成功前重验来源、维护构建和秘密文件，最后发布 `bootstrap.json`；不启动服务或写入数据库。除下文的独立 Windows B1 测量外，显式 `--secrets-dir` 必须属于 `execution-source.json` 中 `original.paths.backend` 指向的原生成业务树 G，而配置输出属于发布执行树 P。非默认秘密集需要完整的 `secret-set.json`；用 `cargo xtask check recovery fixture environment rotate-secrets --fixture <fixture.json> --output <new-secret-set> --write` 创建。 夹具计划与已准备环境的每次只读核验使用一个输入窗口：读取前后分别完整核对原生成与发布的前后端四个源码根，并在首读前保护 `execution-source.json` 与原 `fixture.json` 的字节和文件身份。没有活动的静态权威读取窗口时，四个源码根的完整观察最多使用四个线程并行；活动权威窗口内仍由所有者线程串行消费并保护全部实际输入。所有已创建的观察线程都会结束并收集其结果，单根或线程失败仍保留其余来源与文件后验；来源检查、跨调用边界和既有期限不变。 中间只复算同一纯计划，不跨调用缓存；原计划 JSON、SHA-256 与输入投影保持不变。bootstrap 从首读前受保护，配置目录、私有环境和秘密文件在读取后重新核对；同字节替换也会被阻止或拒绝。已建立有效窗口后，即使业务读取或某一来源失败，仍执行其余可做的来源和文件后验，并保留同时失败的原因。原输入无效、缺失或无法建立完整来源前像时直接拒绝，不生成文件、启动服务或重放操作；既有期限不变。 各启动角色独立执行读取窗口，既有时限和失败不重放规则保持不变。

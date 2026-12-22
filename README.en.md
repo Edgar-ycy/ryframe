@@ -109,6 +109,8 @@ Contract synchronization exports the current backend candidate OpenAPI and atomi
 
 The read-only `--plan` guarantee applies to tasks after the tool starts: no task execution, business-descriptor compilation, database connections, locks, generation caches or reports. `cargo generate` and `cargo xtask` use existing Cargo aliases, so first use or tool source changes may first compile the tool and write to its build directory. To avoid bootstrap build writes, build explicitly first and then run the same executable reported by Cargo with `--plan`.
 
+Choose the administration site and API addresses before deployment. The `deploy/nginx/ryframe.conf` example uses two HTTPS subdomains on the same site. Set `api_origin` to the API origin when building the frontend. If you leave it empty, the site serving the pages must also proxy the API and WebSocket. In either setup, add the page origin to `cors.allow_origins`. See [Deployment and Releases](docs/operations.en.md#deployment-and-releases).
+
 ## Documentation
 
 - [Architecture and extension points](docs/architecture.en.md): module boundaries, SDK and assembly.
