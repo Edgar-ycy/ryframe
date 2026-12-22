@@ -6,6 +6,10 @@ use time::{Duration, OffsetDateTime, PrimitiveDateTime, macros::offset};
 use super::mysql::{execute, require_count, run_mysql_test};
 
 #[cfg(feature = "migration")]
+#[path = "linked_job_states/config_retry.rs"]
+mod config_retry;
+
+#[cfg(feature = "migration")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn outbox_delivery_keeps_utc_lease_and_atomic_queue_boundaries() {
     use ryframe_application::{
