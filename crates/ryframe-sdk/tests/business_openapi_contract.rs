@@ -289,6 +289,22 @@ fn omitted_extra_and_conflicting_access_definitions_fail_closed() {
 }
 
 #[test]
+fn resource_module_requires_an_openapi_fragment() {
+    let empty = BusinessModuleBuilder::new("empty").build();
+    let order = BusinessModuleBuilder::new("order")
+        .resources([resource("order", "biz_order")])
+        .access_catalog(ORDER)
+        .build();
+    let Err(ryframe_sdk::AppError::Config(reason)) =
+        compose_openapi(ryframe_api::openapi::document(), &[empty, order])
+    else {
+        panic!("声明资源的模块遗漏 OpenAPI 时必须拒绝装配");
+    };
+    assert!(reason.contains("order"));
+    assert!(reason.contains("OpenAPI") && reason.contains(".openapi("));
+}
+
+#[test]
 fn empty_modules_keep_the_official_document_unchanged() {
     let original = ryframe_api::openapi::document();
     let after = compose_openapi(

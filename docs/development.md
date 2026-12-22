@@ -96,6 +96,8 @@ Rust 业务模型用 `ryframe_sdk::time::Date` 声明 MySQL `DATE` 字段，可�
 
 在自己的业务 crate 的 `extensions/` 中编写模型、用例、Repository 和 Handler；业务复杂后可自行拆成多个 crate。通过 `ryframe-sdk` 使用事务、数据库和 HTTP 扩展接口，在该 crate 的 `module()` 中注册路由、OpenAPI 和迁移。生成骨架已通过 `.control_tables(generated::CONTROL_TABLES)` 装配当前控制库业务结构；手写模块用 `BusinessControlTableDescriptor` 提供完整规范化结构，必须与控制库资源一一对应，不能只登记表名。测试覆盖业务成功和失败路径，同步前端契约并联调；模块选择和请求流见[架构说明](architecture.md)。
 
+启用 `api` 特性时，声明资源的模块必须在 `module()` 中调用 `.openapi(...)`，为所有资源注册完整的 OpenAPI 片段。缺少片段时，API 启动和契约导出都会报出模块名。未声明资源的模块可以省略这一步。
+
 ## 生产构建
 
 `cargo xtask build` 从同一构建计划依次运行三个任务：关闭默认 feature 后分别定向构建 API 和 Worker，再通过 Corepack 构建前端生产目录。每项完成后输出 Cargo 实际报告的可执行文件或完整前端目录的路径、字节数和 SHA-256；`--profile dev` 只改变构建 profile，任务边界保持不变。 `cargo xtask build --plan` 渲染这份计划的依赖、有效参数、输入范围、编译覆盖和允许写入，不启动 Cargo、Corepack 或服务，也不创建目录、缓存和报告。实际执行在首个任务前和全部任务后核对前后端工作树指纹；任一来源在构建期间变化都会失败，已生成文件不能作为同源成功产物。

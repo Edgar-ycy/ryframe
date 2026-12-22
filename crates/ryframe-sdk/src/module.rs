@@ -193,7 +193,13 @@ pub fn compose_openapi(
         .unwrap_or_default();
     for module in modules {
         let Some(fragment) = module.openapi() else {
-            continue;
+            if module.resources().is_empty() {
+                continue;
+            }
+            return Err(AppError::Config(format!(
+                "业务模块 {} 已声明资源但缺少 OpenAPI 片段，请在 module() 中调用 .openapi(...) 注册",
+                module.name()
+            )));
         };
         for operation in document_keys(&fragment)? {
             if !operations.insert(operation.clone()) {
