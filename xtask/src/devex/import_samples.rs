@@ -7,7 +7,7 @@ use std::{
 };
 
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::Result;
 
@@ -122,6 +122,88 @@ pub(super) fn valid_dimensions(concurrency: u16, cycles: u16) -> bool {
     (1..=100).contains(&concurrency)
         && (1..=10_000).contains(&cycles)
         && u32::from(concurrency) * u32::from(cycles) <= 10_000
+}
+
+pub(crate) const JOB_CONCURRENCIES: [u16; 3] = [10, 50, 100];
+const TENANTS: u16 = 10;
+
+/// 计入每档六次正式采样和一次暖场。只计算一个租户完整成功时的新增人数。
+pub(crate) fn import_headroom(cycles: &Value) -> Result<u64> {
+    const SAMPLES: u64 = 6;
+    const WARMUPS: u64 = 1;
+    let cycles = cycles
+        .as_u64()
+        .and_then(|v| u16::try_from(v).ok())
+        .filter(|n| {
+            *n >= 10
+                && JOB_CONCURRENCIES.iter().all(|&workers| {
+                    workers.is_multiple_of(TENANTS) && valid_dimensions(workers, *n)
+                })
+        })
+        .ok_or("导入工作流每人周期数或并发规模超出正式测量范围")?;
+    let workers: u64 = JOB_CONCURRENCIES
+        .into_iter()
+        .map(|n| u64::from(n / TENANTS))
+        .sum();
+    workers
+        .checked_mul(u64::from(cycles))
+        .and_then(|count| count.checked_mul(SAMPLES + WARMUPS))
+        .and_then(|count| count.checked_mul(u64::from(model().rows_per_file)))
+        .filter(|count| *count > 0 && *count <= i32::MAX as u64)
+        .ok_or_else(|| "导入人数超出产品配额范围".into())
+}
+
+fn import_workflow(workloads: &Value) -> Result<&Value> {
+    let mut matches = workloads["jobs"]
+        .as_array()
+        .ok_or("登记模板缺少任务场景")?
+        .iter()
+        .filter(|row| row["name"] == "import");
+    let import = matches.next().ok_or("登记模板缺少导入场景")?;
+    if matches.next().is_some() || import["identity_pool"] != "tenants" {
+        return Err("导入场景必须唯一并使用普通租户池".into());
+    }
+    Ok(import)
+}
+
+/// 原件只提供负载参数，不使用历史绑定中的账号、地址或客户端。
+pub(crate) fn registered_cycles(template: &Value) -> Result<u64> {
+    let contract = &template["contract"];
+    let current: Value = serde_json::from_str(include_str!("runtime_workloads.json"))?;
+    if template["schema_version"] != 1
+        || contract["measurement_model"]["import_rows_per_file"] != model().rows_per_file
+        || import_workflow(&contract["workloads"])? != import_workflow(&current)?
+    {
+        return Err("导入工作流或文件行数与现行测量模型不符".into());
+    }
+    let pool = &contract["identity_pools"]["tenants"];
+    let slots = pool["slots"]
+        .as_array()
+        .filter(|s| s.len() == 100)
+        .ok_or("导入场景缺少一百个普通租户槽位")?;
+    let selections = pool["selections"]
+        .as_object()
+        .filter(|s| s.len() == JOB_CONCURRENCIES.len())
+        .ok_or("导入场景并发档不完整")?;
+    for workers in JOB_CONCURRENCIES {
+        let mut counts = BTreeMap::<&str, u16>::new();
+        for slot in slots
+            .get(..usize::from(workers))
+            .ok_or("并发档超出租户槽位数")?
+        {
+            let tenant = slot["tenant_slot"].as_str().ok_or("导入租户槽位缺失")?;
+            *counts.entry(tenant).or_default() += 1;
+        }
+        if !(1..=TENANTS).all(|i| {
+            counts.get(format!("tenant-{i:02}").as_str()).copied() == Some(workers / TENANTS)
+        }) || selections.get(&workers.to_string()) != Some(&serde_json::to_value(counts)?)
+        {
+            return Err("导入负载或槽位未按登记并发均分十个租户".into());
+        }
+    }
+    let cycles = &contract["cycles"];
+    import_headroom(cycles)?;
+    cycles.as_u64().ok_or_else(|| "导入场景周期无效".into())
 }
 
 pub(crate) fn prepare_performance(request: &PerformanceRequest) -> Result<ImportSampleManifest> {

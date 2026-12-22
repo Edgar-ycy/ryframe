@@ -25,6 +25,15 @@ pub(super) fn environment(value: &Value, private: bool) -> Result<()> {
     if private {
         fields.push("passwords");
     }
+    if let Some(workload) = value.get("import_workload") {
+        fields.push("import_workload");
+        if !value["runtime"]["restore_receipt"].is_object()
+            || value["quota"]["import_headroom_per_tenant"]
+                != super::super::measurement_plan::effective_headroom(workload)?
+        {
+            return Err("导入负载只能绑定独立副本的精确导入余量".into());
+        }
+    }
     json::exact(value, &fields, "身份环境清单")?;
     if value["format_version"] != 1
         || !identifier(text(value, "plan_id")?, 32)

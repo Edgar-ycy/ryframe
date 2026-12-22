@@ -13,30 +13,33 @@ use std::{fs::OpenOptions, io::Write, path::Path};
 pub(super) mod refine;
 #[path = "measurement_inputs/source.rs"]
 mod source;
+pub(super) use source::template_source;
 
 #[cfg(test)]
 #[path = "../../../tests/unit/data/performance_identities/measurement_inputs.rs"]
 mod tests;
 
 fn decode(request: &Value) -> Result<&Path> {
-    document::exact(
-        request,
-        &[
-            "format_version",
-            "plan_id",
-            "restore_receipt",
-            "dataset",
-            "original_root",
-            "reserve_plan",
-            "environment_document",
-            "pacing",
-            "output",
-        ],
-        "首轮测量输入请求",
-    )?;
-    if request["format_version"].as_u64() != Some(1) {
-        return Err("首轮测量输入请求版本无效".into());
+    let mut fields = vec![
+        "format_version",
+        "plan_id",
+        "restore_receipt",
+        "dataset",
+        "original_root",
+        "reserve_plan",
+        "environment_document",
+        "pacing",
+        "output",
+    ];
+    match request["format_version"].as_u64() {
+        Some(1) => {}
+        Some(2) => {
+            fields.push("import_workload");
+            measurement_plan::workload_root(&request["import_workload"])?;
+        }
+        _ => return Err("首轮测量输入请求版本无效".into()),
     }
+    document::exact(request, &fields, "首轮测量输入请求")?;
     for field in ["restore_receipt", "dataset", "reserve_plan"] {
         document::binding_shape(&request[field], field)?;
     }

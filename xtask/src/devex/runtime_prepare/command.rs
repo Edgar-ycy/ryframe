@@ -1,5 +1,6 @@
 use crate::{
     Result,
+    data::performance_identities::measurement_plan,
     devex::{
         DevexSuite, execution, job_evidence::mysql::options::permissions, metadata,
         runtime_identities, runtime_input, runtime_native::provenance, runtime_selection,
@@ -30,6 +31,7 @@ pub(in crate::devex) fn prepare(driver: &Path, frontend: &Path, path: &Path) -> 
         )?;
         let source = &bindings["identity_source"];
         let (plan, dataset) = runtime_identities::sources(driver, source)?;
+        measurement_plan::check_runtime(&plan, &settings["cycles"])?;
         let private = derive(driver, &backend, &bindings, &plan, &dataset)?;
         let identities =
             runtime_identities::load(driver, &plan, absolute(&source["identity_state"])?)?;
@@ -45,8 +47,8 @@ pub(in crate::devex) fn prepare(driver: &Path, frontend: &Path, path: &Path) -> 
         runtime_input::validate(&backend, &config, DevexSuite::RuntimeJobs, 100, &app_env)?;
         runtime_selection::validate_suite(&config, "homepage", 0)?;
         for suite in ["api", "jobs", "tenants"] {
-            for count in [10, 50, 100] {
-                runtime_selection::validate_suite(&config, suite, count)?;
+            for count in crate::devex::import_samples::JOB_CONCURRENCIES {
+                runtime_selection::validate_suite(&config, suite, u64::from(count))?;
             }
         }
         verify_live(driver, &backend, frontend, &bindings, settings)?;
@@ -133,6 +135,7 @@ pub(in crate::devex) fn verify_independent(
     let b = &config["bindings"];
     let source = &b["identity_source"];
     let (plan, dataset) = runtime_identities::sources(driver, source)?;
+    measurement_plan::check_runtime(&plan, &config["contract"]["cycles"])?;
     let expected = derive(driver, backend, b, &plan, &dataset)?;
     if DERIVED.iter().any(|key| expected[*key] != b[*key]) {
         return Err("测量私有绑定漂移".into());

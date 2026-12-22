@@ -110,6 +110,23 @@ fn request_excludes_inline_credentials_and_self_declared_capacity() -> Result<()
         tampered[key] = json!({});
         assert!(decode(&tampered).is_err());
     }
+    let mut v2 = request.clone();
+    v2["format_version"] = json!(2);
+    assert!(decode(&v2).is_err());
+    let root = std::env::temp_dir();
+    v2["import_workload"] = json!({"root":root,"template":{
+        "path":root.join(".local-tests/template.json"),"bytes":100,"sha256":"b".repeat(64)}});
+    decode(&v2)?;
+    for key in ["cycles", "runs", "warmups", "registered_floor", "headroom"] {
+        let mut forged = v2.clone();
+        forged["import_workload"][key] = json!(1);
+        assert!(decode(&forged).is_err());
+    }
+    let mut wrong_root = v2.clone();
+    wrong_root["import_workload"]["root"] = json!(root.join("other"));
+    assert!(decode(&wrong_root).is_err());
+    v2["format_version"] = json!(1);
+    assert!(decode(&v2).is_err());
     request["dataset"]["bytes"] = json!(0);
     assert!(decode(&request).is_err());
     Ok(())

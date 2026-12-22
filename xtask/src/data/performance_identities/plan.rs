@@ -217,7 +217,10 @@ pub(super) fn measurement_runtime(environment: &Value) -> Result<bool> {
     let backend = Path::new(text(environment, "backend_dir")?);
     let directory = Path::new(text(runtime, "directory")?);
     validate_local_test_path(directory, backend, LocalTestPathKind::ExistingDirectory)?;
-    validate_restore(environment, backend, directory, binding)
+    let receipt = validate_restore(environment, backend, directory, binding)?;
+    super::measurement_inputs::template_source(backend, environment, &receipt.value)?;
+    receipt.assert_unchanged()?;
+    Ok(true)
 }
 
 fn validate_restore(
@@ -225,11 +228,10 @@ fn validate_restore(
     backend: &Path,
     directory: &Path,
     binding: &Value,
-) -> Result<bool> {
+) -> Result<crate::recovery::inputs::document::Document> {
     use crate::recovery::{
-        clone::native::resources::common,
-        inputs::document as evidence,
-        runtime::performance::{MEASUREMENT_RUNTIME, validate_identity_receipt},
+        clone::native::resources::common, inputs::document as evidence,
+        runtime::performance::validate_identity_receipt,
     };
 
     let (_, receipt) = evidence::bound_file(backend, binding, "独立测量恢复运行收据")?;
@@ -267,7 +269,7 @@ fn validate_restore(
     }
     api.assert_unchanged()?;
     receipt.assert_unchanged()?;
-    Ok(receipt.value["kind"] == MEASUREMENT_RUNTIME)
+    Ok(receipt)
 }
 
 fn group(

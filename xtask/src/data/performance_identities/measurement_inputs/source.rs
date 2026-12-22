@@ -25,6 +25,109 @@ fn runtime_file(root: &Path, runtime: &Value, name: &str) -> Result<document::Do
     Ok(file)
 }
 
+fn verify_copy(
+    runtime: &Value,
+    source: &Value,
+    target: &Value,
+    registration: &Value,
+    manifest: &document::Document,
+    dataset: &Value,
+    scope: &str,
+) -> Result<()> {
+    let same_source = match runtime["kind"].as_str() {
+        Some("restore-runtime") => {
+            document::exact(source, &["record", "manifest"], "正式恢复数据来源")?;
+            source["record"]["status"] == "data_verified"
+                && source["manifest"] == manifest.value
+                && source["record"]["plan"] == target["product_plan"]
+        }
+        Some(performance::MEASUREMENT_RUNTIME) => {
+            let mut unsigned = source.clone();
+            unsigned
+                .as_object_mut()
+                .ok_or("独立测量数据来源必须为对象")?
+                .remove("measurement_sha256");
+            runtime["restore_qualified"] == false
+                && source["measurement_sha256"] == document::hash(&unsigned)?
+                && matches!(source["format_version"].as_u64(), Some(1 | 2))
+                && source["remote_writes"] == 0
+                && source.get("record").is_none()
+                && source["scope_id"] == runtime["restore"]["scope_id"]
+                && source["kind"] == performance::MEASUREMENT_SOURCE
+                && source["restore_qualified"] == false
+                && source["measurement_sha256"] == runtime["restore"]["measurement_sha256"]
+                && source["manifest"] == document::binding(manifest)
+                && source["dataset"] == *dataset
+                && source["target_plan"] == registration["target_plan"]
+                && source["runtime_registration"] == registration["registration"]
+                && source["backup_receipt"] == target["backup_receipt"]
+                && source["product_failure"]["status"] == "failed"
+                && source["product_failure"]["plan"] == target["product_plan"]
+        }
+        _ => false,
+    };
+    if !same_source
+        || manifest.value["scope_id"] != scope
+        || manifest.value["id"] != runtime["restore"]["backup_id"]
+    {
+        return Err("测量副本未签收同一正式备份".into());
+    }
+    Ok(())
+}
+
+/// 正常恢复和仅测量签收的副本都必须重验原登记，不能仅按收据类型放宽租户模板。
+pub(in crate::data::performance_identities) fn template_source(
+    root: &Path,
+    environment: &Value,
+    runtime: &Value,
+) -> Result<()> {
+    let launch = runtime_file(root, runtime, "launch")?;
+    let request = &launch.value["request"];
+    let registration = &request["registration"];
+    let target = bound(root, &registration["target_plan"])?;
+    let backup = bound(root, &target.value["backup_receipt"])?;
+    let manifest = bound(root, &backup.value["result"]["manifest"])?;
+    let scope = plan::text(&manifest.value, "scope_id")?;
+    let stop = bound(root, &backup.value["result"]["source_generation"])?;
+    let lineage = bound(root, &stop.value["dataset_lineage"])?;
+    let dataset = bound(root, &lineage.value["dataset"])?;
+    let verified = runtime_file(root, runtime, "bindings")?;
+    verify_copy(
+        runtime,
+        &verified.value,
+        &target.value,
+        registration,
+        &manifest,
+        &lineage.value["dataset"],
+        scope,
+    )?;
+    let product = &target.value["product_plan"];
+    let record = if runtime["kind"] == performance::MEASUREMENT_RUNTIME {
+        &verified.value["product_failure"]
+    } else {
+        &verified.value["record"]
+    };
+    if dataset.value["source_scope_id"] != scope
+        || target.value["product_plan_sha256"] != document::hash(product)?
+        || product["scope_id"] != environment["scope_id"]
+        || product["id"] != runtime["restore"]["id"]
+        || product["backup_id"] != runtime["restore"]["backup_id"]
+        || record["plan_hash"] != runtime["restore"]["plan_hash"]
+        || (runtime["kind"] == "restore-runtime"
+            && record["data_verified_at"] != runtime["restore"]["data_verified_at"])
+    {
+        return Err("身份模板与原数据集、目标恢复计划或签收结果不符".into());
+    }
+    measurement::verify_templates(root, environment, runtime, request, scope, &verified.value)?;
+    for file in [
+        &launch, &target, &backup, &manifest, &stop, &lineage, &dataset, &verified,
+    ] {
+        super::capture::single_file(&file.path)?;
+        file.assert_unchanged()?;
+    }
+    Ok(())
+}
+
 pub(super) fn project(
     root: &Path,
     request: &Value,
@@ -52,34 +155,15 @@ pub(super) fn project(
     let backup = bound(root, &target.value["backup_receipt"])?;
     let manifest = bound(root, &backup.value["result"]["manifest"])?;
     let verified = runtime_file(root, runtime, "bindings")?;
-    let source = &verified.value;
-    let same_source = match runtime["kind"].as_str() {
-        Some("restore-runtime") => {
-            source["record"]["status"] == "data_verified"
-                && source["manifest"] == manifest.value
-                && source["record"]["plan"] == target.value["product_plan"]
-        }
-        Some(performance::MEASUREMENT_RUNTIME) => {
-            runtime["restore_qualified"] == false
-                && source["kind"] == performance::MEASUREMENT_SOURCE
-                && source["restore_qualified"] == false
-                && source["measurement_sha256"] == runtime["restore"]["measurement_sha256"]
-                && source["manifest"] == document::binding(&manifest)
-                && source["dataset"] == request["dataset"]
-                && source["target_plan"] == registration["target_plan"]
-                && source["runtime_registration"] == registration["registration"]
-                && source["backup_receipt"] == target.value["backup_receipt"]
-                && source["product_failure"]["status"] == "failed"
-                && source["product_failure"]["plan"] == target.value["product_plan"]
-        }
-        _ => false,
-    };
-    if !same_source
-        || manifest.value["scope_id"] != scope
-        || manifest.value["id"] != runtime["restore"]["backup_id"]
-    {
-        return Err("测量副本未签收同一正式备份".into());
-    }
+    verify_copy(
+        runtime,
+        &verified.value,
+        &target.value,
+        registration,
+        &manifest,
+        &request["dataset"],
+        scope,
+    )?;
     let stop = bound(root, &backup.value["result"]["source_generation"])?;
     let lineage = bound(root, &stop.value["dataset_lineage"])?;
     let intent = bound(root, &lineage.value["source_authority"])?;
@@ -96,10 +180,18 @@ pub(super) fn project(
         &request["reserve_plan"],
     )?;
     plan::validate(&reserve.value).map_err(|_| "原余量计划不完整或语义摘要不符")?;
-    let headroom = document::integer(
+    let floor = document::integer(
         &reserve.value["environment"]["quota"]["import_headroom_per_tenant"],
         "原导入余量",
     )?;
+    let workload = request
+        .get("import_workload")
+        .map(|source| super::measurement_plan::bind_workload(source, floor))
+        .transpose()?;
+    let headroom = match &workload {
+        Some(model) => super::measurement_plan::effective_headroom(model)?,
+        None => floor,
+    };
     let actors = plan::array(&dataset.value["tenants"])?;
     let targets = plan::array(&reference.value["dataset"]["tenant_targets"])?;
     let placements = placements(&manifest.value, actors, targets)?;
@@ -127,12 +219,15 @@ pub(super) fn project(
     database["targets"] = connections(root, &input.value["target"], &placements, &database)?;
     let config = Path::new(plan::text(&derived, "app_config_dir")?);
     let pacing = super::pacing(root, config, output, &request["pacing"])?;
-    let environment = json!({"format_version":1,"plan_id":request["plan_id"],"scope_id":bindings["scope_id"],
+    let mut environment = json!({"format_version":1,"plan_id":request["plan_id"],"scope_id":bindings["scope_id"],
         "backend_dir":root,"frontend_dir":runtime["paths"]["frontend_root"],"api_url":api,
         "frontend_url":bindings["frontend_url"],"environment_document":request["environment_document"],
         "runtime":{"directory":runtime["paths"]["runtime_dir"],"restore_receipt":request["restore_receipt"],
         "api_process_sha256":runtime["processes"]["api"]["receipt_sha256"]},"database":database,
         "system_admin":admin(0),"tenants":tenants,"passwords":passwords,"quota":quota,"pacing":pacing});
+    if let Some(model) = workload {
+        environment["import_workload"] = model;
+    }
     let table = crate::rate_limit::load_app_table(root, Some(config), "test")
         .map_err(|_| "测量配置读取失败")?;
     super::inspection::bindings(&environment, &serde_json::to_value(table)?)?;

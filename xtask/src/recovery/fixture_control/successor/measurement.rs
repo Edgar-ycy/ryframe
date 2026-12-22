@@ -14,12 +14,22 @@ use crate::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-pub(crate) fn derive(
+struct Review<'a> {
+    target: &'a Value,
+    registration: &'a Value,
+    reference: &'a Value,
+    input: &'a Value,
+    private: &'a Value,
+    review: &'a Value,
+}
+
+fn with_review<T>(
     driver: &Path,
     backend: &Path,
     bindings: &Value,
     source_scope: &str,
-) -> Result<Value> {
+    verify: impl FnOnce(Review<'_>) -> Result<T>,
+) -> Result<T> {
     let provenance = &bindings["provenance"];
     let (_, target) = document::bound_file(driver, &provenance["target_plan"], "测量目标计划")?;
     let (_, registration) =
@@ -83,25 +93,14 @@ pub(crate) fn derive(
             return Err("独立测量副本与来源端点不符".into());
         }
     }
-    crate::recovery::runtime::dataset_authority::verify_measurement_dataset(
-        driver,
-        &target.value["backup_receipt"],
-        &bindings["identity_source"]["dataset"],
-        source_scope,
-    )?;
-    let publication = execution::verify(driver, &review["execution_source"])?;
-    measurement::verify_review(driver, &publication, &review, None)?;
-    let timings = job_timings(driver, &input.value, selected)?;
-    let private = &environment.value;
-    if private["metrics_bearer_token"]
-        .as_str()
-        .is_none_or(str::is_empty)
-        || !private["api_config_dir"]
-            .as_str()
-            .is_some_and(|path| Path::new(path).is_absolute())
-    {
-        return Err("测量环境缺少指标认证或配置目录".into());
-    }
+    let result = verify(Review {
+        target: &target.value,
+        registration: &registration.value,
+        reference: &reference.value,
+        input: &input.value,
+        private: &environment.value,
+        review: &review,
+    })?;
     for document in [
         &target,
         &registration,
@@ -112,9 +111,101 @@ pub(crate) fn derive(
     ] {
         document.assert_unchanged()?;
     }
-    Ok(
-        json!({"job_timings":timings,"metrics_token":private["metrics_bearer_token"],"app_config_dir":private["api_config_dir"]}),
-    )
+    Ok(result)
+}
+
+pub(crate) fn derive(
+    driver: &Path,
+    backend: &Path,
+    bindings: &Value,
+    source_scope: &str,
+) -> Result<Value> {
+    with_review(driver, backend, bindings, source_scope, |copy| {
+        crate::recovery::runtime::dataset_authority::verify_measurement_dataset(
+            driver,
+            &copy.target["backup_receipt"],
+            &bindings["identity_source"]["dataset"],
+            source_scope,
+        )?;
+        let publication = execution::verify(driver, &copy.review["execution_source"])?;
+        measurement::verify_review(driver, &publication, copy.review, None)?;
+        let timings = job_timings(driver, copy.input, &copy.review["scopes"]["candidate"])?;
+        let private = copy.private;
+        if private["metrics_bearer_token"]
+            .as_str()
+            .is_none_or(str::is_empty)
+            || !private["api_config_dir"]
+                .as_str()
+                .is_some_and(|path| Path::new(path).is_absolute())
+        {
+            return Err("测量环境缺少指标认证或配置目录".into());
+        }
+        Ok(
+            json!({"job_timings":timings,"metrics_token":private["metrics_bearer_token"],"app_config_dir":private["api_config_dir"]}),
+        )
+    })
+}
+
+/// 身份收据可能离线读回，只复核原始登记，不重新启动服务或读取数据库密码。
+pub(crate) fn verify_templates(
+    driver: &Path,
+    environment: &Value,
+    runtime: &Value,
+    request: &Value,
+    source_scope: &str,
+    verified: &Value,
+) -> Result<()> {
+    let binding = &request["registration"];
+    let bindings = json!({"provenance":{"target_plan":binding["target_plan"],"runtime_registration":binding["registration"]},
+        "scope_id":environment["scope_id"],"api_url":environment["api_url"],"frontend_url":environment["frontend_url"]});
+    let backend = Path::new(
+        runtime["paths"]["backend_execution_root"]
+            .as_str()
+            .ok_or("测量运行缺少执行根")?,
+    );
+    with_review(driver, backend, &bindings, source_scope, |copy| {
+        let registration = copy.registration;
+        if !crate::recovery::inputs::reference::is_independent_b1(copy.reference)
+            || !copy.reference["arm_input"].is_object()
+            || copy.input.get("candidate_relationship").is_some()
+            || registration["format_version"] != 2
+            || registration["kind"] != "restore-runtime-registration"
+            || registration["remote_writes"] != 0
+            || registration["runtime_environment"] != request["environment"]["document"]
+            || (runtime["kind"] == crate::recovery::runtime::performance::MEASUREMENT_RUNTIME
+                && verified["reference_plan"] != registration["reference_plan"])
+        {
+            return Err("身份模板未绑定原测量运行登记或参考计划".into());
+        }
+        let selected = &copy.review["scopes"]["candidate"];
+        let database = &environment["database"];
+        let control = control_db(selected)?;
+        let requested = copy.input["target"]["databases"]
+            .as_array()
+            .ok_or("身份模板缺少目标数据库")?;
+        let reviewed = selected["databases"]
+            .as_array()
+            .ok_or("身份模板缺少审阅数据库")?;
+        if requested.len() != reviewed.len()
+            || reviewed.iter().any(|db| {
+                !requested.iter().any(|actual| {
+                    actual["key"] == db["key"]
+                        && actual["server_uuid"] == db["expected_server_uuid"]
+                        && actual["database"] == db["database"]
+                })
+            })
+        {
+            return Err("身份模板的四库或实例与审阅不符".into());
+        }
+        if control["database"] != database["control"]["database"]
+            || control["port"] != database["control"]["port"]
+            || control["host"] != database["control"]["host"]
+            || control["expected_server_uuid"] != database["server_uuid"]
+        {
+            return Err("身份模板的独立测量控制库或实例身份不符".into());
+        }
+        Ok(())
+    })
 }
 
 fn control_db(side: &Value) -> Result<&Value> {

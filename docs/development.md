@@ -180,7 +180,9 @@ DevEx 在每个样本前后使用当前原生 xtask 可执行文件核对运行�
 cargo xtask data performance-identities measurement-inputs --request <absolute-input-request.json> --write
 ```
 
-请求仅包含 `format_version`（1）、`plan_id`、`restore_receipt`、`dataset`、`original_root`、`reserve_plan`、`environment_document`、`pacing` 和 `output`。运行收据、原数据集和提供导入余量的原公开计划均以 `path`、`bytes`、`sha256` 绑定，前两项位于协调根，原计划位于 `original_root`。`environment_document` 以 `path` 和 `sha256` 绑定协调根下的非空 UTF-8 说明。`pacing` 仅提供 `request_interval_ms`、`operation_intervals_ms` 和 `sample_prepare_wait_ms`，工具根据实际副本限流配置和接口目录校验节奏并计算摘要。禁止传入账号、密码、数据库连接或自定额度。
+`format_version` 为 `1` 时，请求字段为`plan_id`、`restore_receipt`、`dataset`、`original_root`、`reserve_plan`、`environment_document`、`pacing` 和 `output`。运行收据、原数据集和提供导入余量的原公开计划均以 `path`、`bytes`、`sha256` 绑定，前两项位于协调根，原计划位于 `original_root`。`environment_document` 以 `path` 和 `sha256` 绑定协调根下的非空 UTF-8 说明。`pacing` 仅提供 `request_interval_ms`、`operation_intervals_ms` 和 `sample_prepare_wait_ms`，工具根据实际副本限流配置和接口目录校验节奏并计算摘要。禁止传入账号、密码、数据库连接或自定额度。
+
+新测量使用 `format_version` 为 `2` 的请求，保留上述字段并增加 `import_workload`。其中 `root` 是原测量模板所在后端的绝对路径，`template` 用 `path`、`bytes` 和 `sha256` 绑定该根下 `.local-tests` 中已登记的模板原件。工具核对导入流程、每文件行数、十个租户的槽位分配和 `cycles`，取原余量与完整导入所需人数的较大值。每档执行一次预热和六次正式采样，按 10、50、100 并发均分十个租户，每周期导入一人，`cycles` 为 10 时每租户需预留 1,120 人。每档应在同一次运行中完成，分批运行会额外预热。旧版请求沿用原余量。准备和派发前都会检查实际周期与可用余量，余量不足时停止。实际导入按租户使用在独立副本核验过的原始 Excel 模板，不能在租户间替换。
 
 `output` 是协调根 `.local-tests` 下尚不存在的直接子目录绝对路径。工具核对原激活证明、十一组放置及测量配置，生成私有 `environment.json`、首轮 `plan.json` 和 `observe.json`。仅在成功并核对 `completed.json` 后将 `observe.json` 交给下一条命令。失败时保留整个目录，换新目录重试。首轮以备份控制库 `sys_user` 总行数作为各组已有用户数的保守上界，保留身份最低容量和原导入余量。此步不执行配额观察、业务登录、配额调整或身份创建，首轮计划不授予写入权限。
 

@@ -2,10 +2,76 @@
 use super::{inspection, measurement_quota, plan};
 use crate::{
     Result,
+    devex::import_samples,
     recovery::{inputs::document, runtime::performance},
 };
 use serde_json::{Value, json};
 use std::path::Path;
+
+pub(super) fn workload_root(source: &Value) -> Result<&Path> {
+    document::exact(source, &["root", "template"], "导入负载来源")?;
+    let root = Path::new(plan::text(source, "root")?);
+    let template = document::binding_shape(&source["template"], "运行负载模板")?;
+    if !root.is_absolute() || !template.path.starts_with(root.join(".local-tests")) {
+        return Err("导入负载模板不在登记根的验收目录".into());
+    }
+    Ok(root)
+}
+
+pub(super) fn bind_workload(source: &Value, floor: u64) -> Result<Value> {
+    use crate::local_test_path::{LocalTestPathKind, validate_absolute_path};
+    let root = workload_root(source)?;
+    validate_absolute_path(root, LocalTestPathKind::ExistingDirectory)?;
+    let (_, template) = document::bound_file(root, &source["template"], "导入负载模板")?;
+    super::measurement_capture::single_file(&template.path)?;
+    let cycles = import_samples::registered_cycles(&template.value)?;
+    template.assert_unchanged()?;
+    super::measurement_capture::single_file(&template.path)?;
+    Ok(json!({"source":source,"cycles":cycles,"registered_floor":floor}))
+}
+
+pub(super) fn effective_headroom(model: &Value) -> Result<u64> {
+    document::exact(
+        model,
+        &["source", "cycles", "registered_floor"],
+        "导入余量模型",
+    )?;
+    workload_root(&model["source"])?;
+    let floor = model["registered_floor"]
+        .as_u64()
+        .filter(|n| (1..=i32::MAX as u64).contains(n))
+        .ok_or("原导入余量不在配额范围内")?;
+    Ok(floor.max(import_samples::import_headroom(&model["cycles"])?))
+}
+
+fn recheck_workload(model: &Value, floor: u64) -> Result<u64> {
+    let required = effective_headroom(model)?;
+    if *model != bind_workload(&model["source"], floor)? {
+        return Err("登记的导入周期、原余量或模板已变化".into());
+    }
+    Ok(required)
+}
+
+/// 准备配置和派发负载都核对实际周期。旧计划保留原签收，不能按不足的余量开跑。
+pub(crate) fn check_runtime(identity: &Value, cycles: &Value) -> Result<()> {
+    let environment = &identity["environment"];
+    let headroom = document::integer(
+        &environment["quota"]["import_headroom_per_tenant"],
+        "测量导入余量",
+    )?;
+    if let Some(model) = environment.get("import_workload") {
+        let floor = document::integer(&model["registered_floor"], "原导入余量")?;
+        if model["cycles"] != *cycles || recheck_workload(model, floor)? != headroom {
+            return Err("测量周期或导入余量与登记模型不一致".into());
+        }
+    }
+    if !environment["runtime"]["restore_receipt"].is_object()
+        || headroom < import_samples::import_headroom(cycles)?
+    {
+        return Err("独立测量导入余量未覆盖全部正式样本及预热".into());
+    }
+    Ok(())
+}
 
 // 原计划仅校验公开模型与语义摘要，不加载其关联的私有环境和凭据。
 fn bound_reserve(original: &Value, measurement: &Value) -> Result<u64> {
@@ -13,6 +79,10 @@ fn bound_reserve(original: &Value, measurement: &Value) -> Result<u64> {
     let reserve = original["environment"]["quota"]["import_headroom_per_tenant"]
         .as_u64()
         .ok_or("原导入余量缺失")?;
+    let reserve = match measurement["environment"].get("import_workload") {
+        Some(model) => recheck_workload(model, reserve)?,
+        None => reserve,
+    };
     if measurement["environment"]["quota"]["import_headroom_per_tenant"].as_u64() != Some(reserve)
         || !measurement["environment"]["runtime"]["restore_receipt"].is_object()
     {
@@ -98,11 +168,15 @@ fn observe(
     }
     identity.assert_unchanged()?;
     original.assert_unchanged()?;
+    let mut basis = json!({"plan":reserve_binding,"import_headroom_per_tenant":reserve});
+    if let Some(model) = identity.value["environment"].get("import_workload") {
+        basis["import_workload"] = model.clone();
+    }
     Ok(
         json!({"format_version":1,"kind":"measurement-quota-sql-observation",
         "status":"observed","remote_writes":0,"api_before_required":true,
         "identity_plan":identity_binding,"plan_sha256":identity.value["plan_sha256"],
-        "reserve":{"plan":reserve_binding,"import_headroom_per_tenant":reserve},
+        "reserve":basis,
         "authority":authority,"server_uuid":database["server_uuid"],"observations":observations}),
     )
 }
@@ -134,6 +208,153 @@ pub(super) fn project(targets: &[Value], rows: &Value) -> Result<Vec<Value>> {
             "current_max_users":current,"proposed_max_users":proposed}))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod workload_tests {
+    use super::*;
+
+    fn template() -> Result<Value> {
+        let workflows: Value =
+            serde_json::from_str(include_str!("../../devex/runtime_workloads.json"))?;
+        let slots = (0..100)
+            .map(|i| json!({"tenant_slot":format!("tenant-{:02}",i%10+1)}))
+            .collect::<Vec<_>>();
+        let mut selections = json!({});
+        for n in [10, 50, 100] {
+            for i in 1..=10 {
+                selections[n.to_string()][format!("tenant-{i:02}")] = json!(n / 10);
+            }
+        }
+        Ok(
+            json!({"schema_version":1,"contract":{"cycles":10,"workloads":workflows,
+            "measurement_model":{"import_rows_per_file":1},
+            "identity_pools":{"tenants":{"slots":slots,"selections":selections}}}}),
+        )
+    }
+
+    #[test]
+    fn import_reserve_counts_all_warmups_and_rejects_understatement() -> Result<()> {
+        let template = template()?;
+        assert_eq!(import_samples::registered_cycles(&template)?, 10);
+        for (cycles, total) in [(10, 1120), (11, 1232), (100, 11200)] {
+            assert_eq!(import_samples::import_headroom(&json!(cycles))?, total);
+        }
+        for cycles in [
+            json!(-1),
+            json!(0),
+            json!(9),
+            json!(101),
+            json!(65546),
+            json!(u64::MAX),
+            json!("10"),
+        ] {
+            assert!(import_samples::import_headroom(&cycles).is_err());
+        }
+        for (pointer, value) in [
+            ("/cycles", json!(9)),
+            ("/measurement_model/import_rows_per_file", json!(0)),
+            ("/workloads/jobs/1/identity_pool", json!("system")),
+            ("/workloads/jobs/1/steps", json!([])),
+            (
+                "/identity_pools/tenants/slots/0/tenant_slot",
+                json!("tenant-02"),
+            ),
+            ("/identity_pools/tenants/selections/100/tenant-01", json!(9)),
+        ] {
+            let mut invalid = template.clone();
+            *invalid["contract"].pointer_mut(pointer).unwrap() = value;
+            assert!(
+                import_samples::registered_cycles(&invalid).is_err(),
+                "{pointer}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn import_reserve_binds_template_original_floor_and_runtime_cycles() -> Result<()> {
+        let fixture = super::super::test_fixture::Fixture::new();
+        let root = crate::workspace::root_dir();
+        let path = fixture.directory.join("runtime-template.json");
+        std::fs::write(&path, serde_json::to_vec(&template()?)?)?;
+        let source = json!({"root":root,"template":document::binding(&document::read(&path,&root,"测试模板")?)});
+        let mut env = plan::load(&fixture.plan, &root)?;
+        env["quota"]["import_headroom_per_tenant"] = json!(960);
+        let private = fixture.directory.join("reserve-environment.json");
+        super::super::evidence::new(&private, &env)?;
+        let original = plan::create(&env, &root, &private)?;
+        let before = document::hash(&original)?;
+        let model = bind_workload(&source, 960)?;
+        let identity = json!({"environment":{"runtime":{"restore_receipt":{}},
+            "quota":{"import_headroom_per_tenant":1120},"import_workload":model}});
+        assert_eq!(bound_reserve(&original, &identity)?, 1120);
+        check_runtime(&identity, &json!(10))?;
+        assert!(check_runtime(&identity, &json!(11)).is_err());
+        assert_eq!(effective_headroom(&bind_workload(&source, 1500)?)?, 1500);
+        for key in ["registered_floor", "cycles"] {
+            let mut forged = identity.clone();
+            forged["environment"]["import_workload"][key] = json!(11);
+            assert!(bound_reserve(&original, &forged).is_err());
+        }
+        for limit in [960, 1119, 1121] {
+            let mut changed = identity.clone();
+            changed["environment"]["quota"]["import_headroom_per_tenant"] = json!(limit);
+            assert!(bound_reserve(&original, &changed).is_err());
+            assert!(check_runtime(&changed, &json!(10)).is_err());
+        }
+        let mut legacy = identity.clone();
+        legacy["environment"]
+            .as_object_mut()
+            .unwrap()
+            .remove("import_workload");
+        legacy["environment"]["quota"]["import_headroom_per_tenant"] = json!(960);
+        assert_eq!(bound_reserve(&original, &legacy)?, 960);
+        assert!(check_runtime(&legacy, &json!(10)).is_err());
+        assert_eq!(before, document::hash(&original)?);
+        let mut replaced = template()?;
+        replaced["contract"]["cycles"] = json!(11);
+        std::fs::write(&path, serde_json::to_vec(&replaced)?)?;
+        assert!(bound_reserve(&original, &identity).is_err());
+        assert!(check_runtime(&identity, &json!(10)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn import_reserve_limits_are_idempotent_and_system_unchanged() -> Result<()> {
+        let (mut identity, mut rows) = measurement_quota::tests::fixture();
+        let headroom = import_samples::import_headroom(&json!(10))?;
+        identity["environment"]["quota"]["import_headroom_per_tenant"] = json!(headroom);
+        identity["environment"]["quota"]["tenant_max_users"] = json!(1500);
+        let set_limit = |row: &mut Value, limit: u64| {
+            row["tenant"]["data"]["max_users"] = json!(limit);
+            row["tenant"]["data"]["usage"]["users"]["limit"] = json!(limit);
+            row["usage"]["data"]["users"]["limit"] = json!(limit);
+        };
+        set_limit(&mut rows[1], 1131);
+        set_limit(&mut rows[2], 1500);
+        let actions = measurement_quota::actions(&identity, &rows, headroom)?;
+        assert_eq!(actions[0]["target"]["max_users"], 101);
+        assert_eq!(actions[0]["target"]["import_headroom"], 0);
+        assert!(
+            actions[1..=2]
+                .iter()
+                .all(|row| row["before"] == row["after"])
+        );
+        for (row, action) in rows.iter_mut().zip(&actions) {
+            let limit = action["target"]["max_users"].as_u64().unwrap();
+            set_limit(row, limit);
+        }
+        let repeated = measurement_quota::actions(&identity, &rows, headroom)?;
+        assert!(repeated.iter().all(|row| row["before"] == row["after"]));
+        assert!(
+            repeated[3..]
+                .iter()
+                .all(|row| row["target"]["max_users"] == 1131)
+        );
+        assert!(measurement_quota::actions(&identity, &rows, 960).is_err());
+        Ok(())
+    }
 }
 
 #[cfg(test)]
