@@ -185,7 +185,8 @@ impl Observer {
             state: state.clone(),
             reported,
         };
-        resources.sample(&cancel).await;
+        // 首轮失败已无有效样本可采，保留原始分类并在派发业务请求前退出。
+        resources.observe(&cancel).await?;
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let task = tokio::spawn(async move {
@@ -218,7 +219,7 @@ struct Resources {
     reported: Arc<Mutex<BTreeSet<&'static str>>>,
 }
 impl Resources {
-    async fn sample(&self, cancel: &Cancellation) {
+    async fn observe(&self, cancel: &Cancellation) -> NativeResult<()> {
         let samples = join_all(
             self.services
                 .iter()
@@ -230,23 +231,25 @@ impl Resources {
                 ),
         )
         .await;
-        let result = (|| {
-            let samples = samples.into_iter().collect::<NativeResult<Vec<_>>>()?;
-            let (services, databases) = samples.split_at(self.services.len());
-            let mut collector = self
-                .state
-                .lock()
-                .map_err(|_| Failure::new("telemetry_state"))?;
-            collector.collect(services, databases)?;
-            if let Some(index) = self.api {
-                let api = services
-                    .get(index)
-                    .ok_or_else(|| Failure::new("telemetry_binding"))?;
-                collector.limits.observe(api)?;
-            }
-            Ok::<_, Failure>(())
-        })();
-        if let Err(error) = result {
+        let samples = samples.into_iter().collect::<NativeResult<Vec<_>>>()?;
+        let (services, databases) = samples.split_at(self.services.len());
+        let mut collector = self
+            .state
+            .lock()
+            .map_err(|_| Failure::new("telemetry_state"))?;
+        collector.collect(services, databases)?;
+        if let Some(index) = self.api {
+            let api = services
+                .get(index)
+                .ok_or_else(|| Failure::new("telemetry_binding"))?;
+            collector.limits.observe(api)?;
+        }
+        Ok(())
+    }
+
+    // 负载启动后继续记录每次失败，停止时仍执行最后一次采集。
+    async fn sample(&self, cancel: &Cancellation) {
+        if let Err(error) = self.observe(cancel).await {
             if let Ok(mut state) = self.state.lock() {
                 state.failures += 1;
             }

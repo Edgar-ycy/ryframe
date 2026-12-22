@@ -249,6 +249,156 @@ fn capacity_counters_follow_the_api_role_and_capture_both_endpoints() {
 }
 
 #[test]
+fn first_metric_failure_stops_before_dispatching_the_workload() {
+    asynchronous(async {
+        let base = crate::workspace::root_dir().join(".local-tests");
+        fs::create_dir_all(&base).unwrap();
+        let fixture = tempfile::tempdir_in(base).unwrap();
+        let root = fixture.path();
+        fs::create_dir(root.join("openapi")).unwrap();
+        fs::write(
+            root.join("openapi/openapi.json"),
+            json!({"x-ryframe-api-prefix":{"value":"/api/v1"},"paths":{
+                "/csrf":{"get":{"operationId":"get_auth_csrf"}},
+                "/login":{"post":{"operationId":"post_auth_login"}},
+                "/logout":{"post":{"operationId":"post_auth_logout"}},
+                "/api/v1/system/posts":{"get":{"operationId":"get_system_posts"}}
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let mut input = input(root);
+        let service_metrics = service(1.0, 10.0, 50.0);
+        let bad_limit = format!(
+            "{service_metrics}ryframe_rate_limit_rejections_total{{scope=\"tenant\"}} -1\n"
+        );
+        for (role, malformed, capacity, category) in [
+            ("api", String::new(), false, "telemetry_metric"),
+            ("worker", String::new(), false, "telemetry_metric"),
+            ("db", database("1.5"), false, "database_metric_count"),
+            ("limits", bad_limit, true, "limit_metric_value"),
+        ] {
+            let directory = root.join(role);
+            fs::create_dir(&directory).unwrap();
+            let sink = TcpListener::bind("127.0.0.1:0").unwrap();
+            sink.set_nonblocking(true).unwrap();
+            let mut metrics = [
+                service_metrics.clone(),
+                service_metrics.clone(),
+                database("1"),
+            ];
+            metrics[match role {
+                "worker" => 1,
+                "db" => 2,
+                _ => 0,
+            }] = malformed;
+            let [(api, _, a), (worker, _, w), (db, _, d)] =
+                metrics.map(|body| server(vec![("200 OK", "", body)]));
+            input.capacity = capacity;
+            input.concurrency = if capacity { 50 } else { 10 };
+            let mut config = pool(input.concurrency);
+            config["contract"]["cycles"] = json!(1);
+            config["contract"]["timeout_ms"] = json!(1000);
+            config["contract"]["workloads"]["api"][0]["steps"] =
+                json!([{"operation":"get_system_posts"}]);
+            config["bindings"]["api_url"] = json!(format!("http://{}", sink.local_addr().unwrap()));
+            config["bindings"]["metrics_urls"] = json!({"api":api,"worker":worker});
+            config["bindings"]["database_metrics_urls"] = json!([db]);
+            let mut pacing = pacer(&directory);
+            let result = measure(
+                &config,
+                &input,
+                &directory,
+                &mut pacing,
+                &process::Cancellation::default(),
+            )
+            .await;
+            pacing.close().unwrap();
+            assert_eq!(result.unwrap_err().category, category, "{role}");
+            assert_eq!(
+                sink.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+            let summary: Value =
+                serde_json::from_slice(&fs::read(directory.join("pacing-summary.json")).unwrap())
+                    .unwrap();
+            assert_eq!(summary["measurement"], json!({}));
+            assert!(!directory.join("cycles.jsonl").exists());
+            for thread in [a, w, d] {
+                thread.join().unwrap();
+            }
+        }
+    });
+}
+
+#[test]
+fn a_failed_periodic_read_still_collects_the_terminal_image() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::{Notify, oneshot};
+
+    asynchronous(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let arrived = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let app = axum::Router::new()
+            .route(
+                "/service",
+                axum::routing::get(|| async { service(1.0, 10.0, 50.0) }),
+            )
+            .route(
+                "/db",
+                axum::routing::get({
+                    let arrived = arrived.clone();
+                    let release = release.clone();
+                    let calls = calls.clone();
+                    move || {
+                        let arrived = arrived.clone();
+                        let release = release.clone();
+                        let index = calls.fetch_add(1, Ordering::SeqCst);
+                        async move {
+                            match index {
+                                0 => database("7"),
+                                1 => {
+                                    arrived.notify_one();
+                                    release.notified().await;
+                                    database("1.5")
+                                }
+                                _ => database("11"),
+                            }
+                        }
+                    }
+                }),
+            );
+        let (shutdown, finish) = oneshot::channel();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async move { finish.await.unwrap() })
+                .await
+                .unwrap();
+        });
+        let config = json!({"bindings":{"metrics_urls":{"api":format!("{address}/service"),"worker":format!("{address}/service")},
+            "database_metrics_urls":[format!("{address}/db")]}});
+        let observer = telemetry::Observer::start(&config, process::Cancellation::default(), false)
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), arrived.notified())
+            .await
+            .unwrap();
+        // 当前线程运行时在下一次让出执行权前已经设置了停止标志。
+        release.notify_one();
+        let (metrics, _) = observer.stop().await.unwrap();
+        shutdown.send(()).unwrap();
+        server.await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(metrics["collector_failures"], 1);
+        assert_eq!(metrics["peak_database_connections"], 11.0);
+        assert_eq!(metrics["peak_resident_memory_bytes"], 100.0);
+    });
+}
+
+#[test]
 fn devex_http_request_evidence_correlates_only_safe_response_metadata() {
     const ID: &str = "018f5a21-5678-7abc-8def-0123456789ab";
     const ERROR_ID: &str = "018f5a21-5678-7abc-9def-0123456789ac";
