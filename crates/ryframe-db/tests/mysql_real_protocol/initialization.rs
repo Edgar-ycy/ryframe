@@ -42,6 +42,7 @@ async fn sql_import_and_migrations_produce_equivalent_control_databases() {
         let sql = migration::mysql_initialization_sql(&bootstrap_hashes());
         imported.execute_unprepared(&sql).await.map_err(db_error)?;
         migration::verify(&imported).await.map_err(db_error)?;
+        let imported_grants = grant_inventory(&imported).await?;
         require_count(
             &imported,
             "SELECT COUNT(*) AS value FROM sys_user WHERE password_change_required = 1",
@@ -55,6 +56,7 @@ async fn sql_import_and_migrations_produce_equivalent_control_databases() {
         )
         .await?;
         migration::up(&imported, None).await.map_err(db_error)?;
+        assert_eq!(grant_inventory(&imported).await?, imported_grants);
         require_count(
             &imported,
             "SELECT COUNT(*) AS value FROM sys_user WHERE id = 2 AND password_change_required = 0",
@@ -71,6 +73,7 @@ async fn sql_import_and_migrations_produce_equivalent_control_databases() {
                 .await
                 .map_err(db_error)?;
             migration::verify(&migrated).await.map_err(db_error)?;
+            assert_eq!(grant_inventory(&migrated).await?, imported_grants);
             assert_eq!(inventory(&imported).await?, inventory(&migrated).await?);
             data::compare(&imported, &migrated).await?;
             verify_dictionary_utc_writes(&migrated).await?;
@@ -78,6 +81,73 @@ async fn sql_import_and_migrations_produce_equivalent_control_databases() {
             verify_auto_fill_utc_writes(&migrated).await
         })
         .await;
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn control_up_preserves_revoked_grants_and_rejects_dangling_roles() {
+    run_mysql_test("revoked-grants", |database| async move {
+        let hashes = bootstrap_hashes();
+        migration::up(&database, Some(&hashes))
+            .await
+            .map_err(db_error)?;
+        require_count(
+            &database,
+            "SELECT COUNT(*) AS value FROM sys_user_role ur \
+             JOIN sys_role_permission rp USING (tenant_id, role_id) \
+             WHERE ur.tenant_id='system' AND ur.user_id=2 AND ur.role_id=2 AND rp.perm_id=63",
+            1,
+        )
+        .await?;
+
+        // 模拟撤掉普通用户的默认角色及角色的一项监控权限，另授自定义角色。
+        for sql in [
+            "DELETE FROM sys_user_role WHERE tenant_id='system' AND user_id=2 AND role_id=2",
+            "DELETE FROM sys_role_permission WHERE tenant_id='system' AND role_id=2 AND perm_id=63",
+            "INSERT INTO sys_role(id,name,code,data_scope) VALUES(301,'自定义角色','custom','5')",
+            "INSERT INTO sys_user_role(user_id,role_id) VALUES(2,301)",
+            "INSERT INTO sys_role_permission(role_id,perm_id) VALUES(301,65)",
+            "UPDATE sys_user SET authorization_version=17 WHERE tenant_id='system' AND id=2",
+            "UPDATE sys_tenant SET authorization_epoch=19 WHERE tenant_id='system'",
+        ] {
+            execute(&database, sql).await?;
+        }
+        let revoked = grant_inventory(&database).await?;
+        for credentials in [None, Some(&hashes)] {
+            migration::up(&database, credentials)
+                .await
+                .map_err(db_error)?;
+            assert_eq!(grant_inventory(&database).await?, revoked);
+        }
+
+        // 两张关系表为空也可能是明确撤权，不能凭空表重新初始化。
+        execute(
+            &database,
+            "DELETE FROM sys_user_role WHERE tenant_id='system'",
+        )
+        .await?;
+        execute(
+            &database,
+            "DELETE FROM sys_role_permission WHERE tenant_id='system'",
+        )
+        .await?;
+        let cleared = grant_inventory(&database).await?;
+        migration::up(&database, Some(&hashes))
+            .await
+            .map_err(db_error)?;
+        assert_eq!(grant_inventory(&database).await?, cleared);
+
+        execute(
+            &database,
+            "INSERT INTO sys_user_role(user_id,role_id) VALUES(2,99999)",
+        )
+        .await?;
+        let error = migration::up(&database, None)
+            .await
+            .expect_err("已有悬空角色关系必须拒绝");
+        assert!(error.to_string().contains("system user-role bindings"));
         Ok(())
     })
     .await;
@@ -546,16 +616,32 @@ async fn missing_bootstrap_password_does_not_create_tables() {
     }).await;
 }
 
+async fn grant_inventory(database: &DatabaseConnection) -> Result<Vec<Vec<String>>, String> {
+    collect_inventory(database, [
+        "SELECT CAST(JSON_ARRAY(tenant_id,user_id,role_id) AS CHAR) AS item FROM sys_user_role ORDER BY tenant_id,user_id,role_id",
+        "SELECT CAST(JSON_ARRAY(tenant_id,role_id,perm_id) AS CHAR) AS item FROM sys_role_permission ORDER BY tenant_id,role_id,perm_id",
+        "SELECT CAST(JSON_ARRAY(tenant_id,id,authorization_version) AS CHAR) AS item FROM sys_user ORDER BY tenant_id,id",
+        "SELECT CAST(JSON_ARRAY(tenant_id,authorization_epoch) AS CHAR) AS item FROM sys_tenant ORDER BY tenant_id",
+    ]).await
+}
+
 async fn inventory(database: &DatabaseConnection) -> Result<Vec<Vec<String>>, String> {
-    let mut result = Vec::new();
-    for sql in [
+    collect_inventory(database, [
         "SELECT CAST(JSON_OBJECT('table', TABLE_NAME, 'column', COLUMN_NAME, 'type', COLUMN_TYPE, 'nullable', IS_NULLABLE, 'default', COLUMN_DEFAULT, 'extra', EXTRA, 'collation', COLLATION_NAME) AS CHAR) AS item FROM information_schema.columns WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, ORDINAL_POSITION",
         "SELECT CAST(JSON_OBJECT('table', TABLE_NAME, 'index', INDEX_NAME, 'unique', NON_UNIQUE, 'sequence', SEQ_IN_INDEX, 'column', COLUMN_NAME) AS CHAR) AS item FROM information_schema.statistics WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX",
         "SELECT CAST(JSON_OBJECT('table', TABLE_NAME, 'column', COLUMN_NAME, 'parent', REFERENCED_TABLE_NAME, 'parent_column', REFERENCED_COLUMN_NAME) AS CHAR) AS item FROM information_schema.key_column_usage WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL ORDER BY TABLE_NAME, COLUMN_NAME",
         "SELECT CAST(JSON_OBJECT('tenant', tenant_id, 'username', username, 'status', status, 'change_password', password_change_required) AS CHAR) AS item FROM sys_user ORDER BY tenant_id, username",
         "SELECT CAST(JSON_OBJECT('tenant', tenant_id, 'code', code, 'name', name, 'status', status) AS CHAR) AS item FROM sys_permission ORDER BY tenant_id, code",
         "SELECT CAST(JSON_OBJECT('route', m.route_key, 'name', m.name, 'parent', p.route_key, 'permission', a.code, 'icon', m.icon, 'sort', m.sort) AS CHAR) AS item FROM sys_menu m LEFT JOIN sys_menu p ON m.parent_id = p.id LEFT JOIN sys_permission a ON m.perm_id = a.id ORDER BY m.tenant_id, m.route_key",
-    ] {
+    ]).await
+}
+
+async fn collect_inventory(
+    database: &DatabaseConnection,
+    queries: impl IntoIterator<Item = &'static str>,
+) -> Result<Vec<Vec<String>>, String> {
+    let mut result = Vec::new();
+    for sql in queries {
         let rows = database
             .query_all_raw(Statement::from_string(DbBackend::MySql, sql.to_owned()))
             .await

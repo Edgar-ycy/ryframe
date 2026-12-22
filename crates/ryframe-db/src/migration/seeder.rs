@@ -10,8 +10,8 @@ use super::access_catalog::{
 
 /// 插入规范的引导记录，而不覆盖运行中的变更。
 ///
-/// 重复键使用显式的无操作 upsert，绝不压制无关 SQL 错误。每个规范语义标识和关系
-/// 都会在写入后校验，因此冲突的主键或唯一键无法伪装成成功的引导操作。
+/// 重复键使用显式的无操作 upsert，写入后核验种子标识和现存关系。
+/// 用户角色和角色权限只在首次初始化时授予，升级时保留管理员的撤权。
 pub async fn seed<C>(db: &C, bootstrap: Option<&super::BootstrapHashes>) -> Result<(), DbErr>
 where
     C: ConnectionTrait + ?Sized,
@@ -19,23 +19,51 @@ where
     if db.get_database_backend() != DbBackend::MySql {
         return Err(DbErr::Custom("RyFrame v0.5 only supports MySQL".into()));
     }
+    // 在同一迁移会话的第一条种子写入前判定，不能把已清空的授权表当作首次安装。
+    let grant_defaults = bootstrap.is_some() && authorization_tables_empty(db).await?;
+    let mut identities = Vec::new();
     for statement in seed_statements() {
-        let statement = if statement.trim_start().starts_with("INSERT INTO `sys_user`") {
-            let Some(bootstrap) = bootstrap else { continue };
-            bootstrap.render(statement)
+        let insert = parse_seed_insert(statement)?;
+        if !grant_defaults
+            && matches!(
+                insert.table.as_str(),
+                "sys_user_role" | "sys_role_permission"
+            )
+        {
+            continue;
+        }
+        let sql = parsed_upsert(statement, &insert)?;
+        if insert.table == "sys_user" {
+            if let Some(bootstrap) = bootstrap {
+                db.execute_unprepared(&bootstrap.render(&sql)).await?;
+            }
         } else {
-            statement.to_owned()
-        };
-        db.execute_unprepared(&idempotent_upsert(&statement)?)
-            .await?;
+            db.execute_unprepared(&sql).await?;
+        }
+        identities.push(insert);
     }
     seed_access_catalog(db).await?;
     seed_product_baseline(db).await?;
     seed_tenant_data_placements(db).await?;
     seed_data_scope_projection_events(db).await?;
     seed_retention_schedule(db).await?;
-    verify_seed_identities(db).await?;
+    verify_seed_identities(db, &identities).await?;
     verify_seed_relationships(db).await
+}
+
+async fn authorization_tables_empty<C: ConnectionTrait + ?Sized>(db: &C) -> Result<bool, DbErr> {
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::MySql,
+            "SELECT CAST(NOT EXISTS (SELECT 1 FROM sys_tenant) \
+             AND NOT EXISTS (SELECT 1 FROM sys_user) \
+             AND NOT EXISTS (SELECT 1 FROM sys_role) \
+             AND NOT EXISTS (SELECT 1 FROM sys_user_role) \
+             AND NOT EXISTS (SELECT 1 FROM sys_role_permission) AS SIGNED)",
+        ))
+        .await?
+        .ok_or_else(|| DbErr::Custom("无法确认初始授权表状态".into()))?;
+    Ok(i64::try_get_by_index(&row, 0)? == 1)
 }
 
 async fn seed_product_baseline<C>(db: &C) -> Result<(), DbErr>
@@ -135,7 +163,10 @@ struct SeedInsert {
 }
 
 fn idempotent_upsert(statement: &str) -> Result<String, DbErr> {
-    let parsed = parse_seed_insert(statement)?;
+    parsed_upsert(statement, &parse_seed_insert(statement)?)
+}
+
+fn parsed_upsert(statement: &str, parsed: &SeedInsert) -> Result<String, DbErr> {
     let no_op_column = parsed.columns.first().ok_or_else(|| {
         DbErr::Custom(format!(
             "canonical seed for {} has no columns",
@@ -148,12 +179,11 @@ fn idempotent_upsert(statement: &str) -> Result<String, DbErr> {
     ))
 }
 
-async fn verify_seed_identities<C>(db: &C) -> Result<(), DbErr>
+async fn verify_seed_identities<C>(db: &C, identities: &[SeedInsert]) -> Result<(), DbErr>
 where
     C: ConnectionTrait + ?Sized,
 {
-    for statement in seed_statements() {
-        let insert = parse_seed_insert(statement)?;
+    for insert in identities {
         let identity_columns = seed_identity_columns(&insert.table).ok_or_else(|| {
             DbErr::Custom(format!(
                 "canonical seed table {} has no identity verification specification",

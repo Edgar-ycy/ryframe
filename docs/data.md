@@ -10,6 +10,8 @@
 
 迁移路径使用 `control up` 新建或升级控制库；全新空物理库也可选下文完整 SQL 一次初始化；`control verify` 只校验账本、结构和编译期业务目录，新空库上不能代替初始化。首次初始化需要配置 `[bootstrap] admin_password`，API 与 Worker 启动时只校验，不执行 DDL。非生产默认 `jobs.mode="embedded"`，`cargo serve` 已消费后台任务；验证独立进程时按[开发指南](development.md#启动后端)创建 API／Worker 两份私有配置，均设置 `jobs.mode="external"`，采用不同实例编号并显式传入各自配置目录。每个 MySQL 租户目标都要先创建空库、登记配置并单独执行 `tenant-data up/verify`。 首次 `up` 报告归属提交结果未知时，保留现场，用同一配置执行只读 `status` 和 `verify`，并从独立连接核对物理库及 `ryframe_resource_ownership` 中对应记录的 `scope_id` 和 marker。核对完成前不要重跑 `up`。
 
+首次安装会建立默认用户角色和角色权限。后续运行 `control up` 会同步权限目录，保留已撤销的授权和自定义分配，即使配置中仍有初始密码。升级不会自动撤销旧版迁移曾补回的权限。若此前曾在撤权后重跑迁移，请对照授权审计记录核对实际用户角色和角色权限，通过管理界面更正差异。
+
 ## 控制库初始化 SQL
 
 - 预览：`cargo migrate -- control export-sql --output D:/ryframe-private/migration/control-init.sql --plan`

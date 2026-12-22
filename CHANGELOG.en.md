@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Fixed an issue that restored revoked default grants when running `control up` again. Upgrades preserve current user roles and role permissions and continue to check referential integrity.
+
 - The production image uses a digest-pinned Rust Alpine builder and a Distroless Static runtime. The build verifies static linking for the API, migration and Worker binaries and removes the runtime dependency on glibc affected by CVE-2026-146838.
 
 - Backup inventory, registration and health checks cover every configured database target, including empty databases without tenants, and still check actual tenant placements.
