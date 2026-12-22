@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Fixed frontend preview and synchronization in the business generator when using the default sibling directory `../ryframe-vue3`. The generator still rejects paths through links or reparse points.
+
 - Fixed an issue that restored revoked default grants when running `control up` again. Upgrades preserve current user roles and role permissions and continue to check referential integrity.
 
 - The production image uses a digest-pinned Rust Alpine builder and a Distroless Static runtime. The build verifies static linking for the API, migration and Worker binaries and removes the runtime dependency on glibc affected by CVE-2026-146838.

@@ -152,11 +152,31 @@ pub(super) fn safe_target_directory(target: &Path) -> Result<PathBuf, String> {
     Ok(target)
 }
 
+/// 配置允许指向相邻检出。先检查原路径，避免解析 `..` 时隐藏链接或重解析点。
+fn configured_frontend(root: &Path) -> Result<PathBuf, String> {
+    for path in root.ancestors().filter(|path| !path.as_os_str().is_empty()) {
+        let metadata = fs::symlink_metadata(path).map_err(|error| {
+            format!(
+                "无法核对前端目录 {}：{error}；请检查 workspace.frontend_dir；本批未安装",
+                path.display()
+            )
+        })?;
+        if !metadata.is_dir() || snapshot::is_link(&metadata) {
+            return Err(format!(
+                "前端目录必须为普通目录，不能经过链接或重解析点：{}；本批未安装",
+                path.display()
+            ));
+        }
+    }
+    fs::canonicalize(root)
+        .map_err(|error| format!("无法解析前端目录 {}：{error}；本批未安装", root.display()))
+}
+
 fn frontend_root(plan: &GenerationPlan) -> Result<Option<PathBuf>, String> {
     if !plan.sync_frontend {
         return Ok(None);
     }
-    let root = plan.settings.frontend_dir(&plan.workspace_root);
+    let root = configured_frontend(&plan.settings.frontend_dir(&plan.workspace_root))?;
     if !root.join("package.json").is_file() {
         return Err(format!(
             "前端目录无效：{}；修改 workspace.frontend_dir 或关闭 generator.sync_frontend；本批未安装",
@@ -182,4 +202,52 @@ fn print_changes(label: &str, changes: &[FileChange]) {
         println!("{label} {action} {}", change.relative.display());
     }
     println!("{label}变更 {} 个文件。", changes.len());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sibling_frontend_candidates_use_the_checked_checkout_without_parent_components() {
+        let cache = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local-tests");
+        fs::create_dir_all(&cache).unwrap();
+        let pair = tempfile::tempdir_in(cache).unwrap();
+        let backend = pair.path().join("ryframe");
+        let frontend = pair.path().join("ryframe-vue3");
+        fs::create_dir(&backend).unwrap();
+        fs::create_dir(&frontend).unwrap();
+        fs::write(frontend.join("package.json"), b"{}").unwrap();
+        let root = configured_frontend(&backend.join("../ryframe-vue3")).unwrap();
+        assert_eq!(root, fs::canonicalize(&frontend).unwrap());
+        let candidate = CandidateWorkspace::create(&root, false).unwrap();
+        assert!(candidate.path.starts_with(root.join(".local-tests")));
+        assert!(!candidate.path.components().any(|component| matches!(
+            component,
+            std::path::Component::ParentDir | std::path::Component::CurDir
+        )));
+        assert_eq!(
+            fs::read(candidate.path.join("package.json")).unwrap(),
+            b"{}"
+        );
+        candidate.close().unwrap();
+        assert!(configured_frontend(&frontend.join("package.json/..")).is_err());
+        assert!(safe_path(&root, Path::new("../ryframe")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn frontend_parent_traversal_cannot_mask_a_symlink() {
+        let pair = tempfile::tempdir().unwrap();
+        let frontend = pair.path().join("frontend");
+        fs::create_dir(&frontend).unwrap();
+        let link = pair.path().join("alias");
+        std::os::unix::fs::symlink(&frontend, &link).unwrap();
+        assert!(configured_frontend(&link).unwrap_err().contains("链接"));
+        assert!(
+            configured_frontend(&link.join("../frontend"))
+                .unwrap_err()
+                .contains("链接")
+        );
+    }
 }
