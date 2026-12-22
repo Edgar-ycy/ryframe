@@ -40,7 +40,7 @@ pub(in crate::recovery) use publication::{
 };
 #[cfg(windows)]
 pub(in crate::recovery) use publication::{
-    RestoreHistory, close_arm_publication, open_arm_publication,
+    RestoreHistory, RestoreWindow, close_arm_publication, open_arm_publication,
 };
 
 const ROOT: &str = "candidate-source-export";

@@ -7,6 +7,10 @@ use crate::recovery::{
 };
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Instant};
 
+#[path = "restore_window.rs"]
+mod restore_window;
+pub(in crate::recovery) use restore_window::RestoreWindow;
+
 // 只读直接登记。不要在此重建候选请求或调用 read_published，后者会再次进入本入口。
 const R4_MANIFEST: &str = "8e68e935639bc8c2d11135cbdbf98db6f43ae08d4db44f92a2a9f479fdba0104";
 const R4_EXPORT: &str = "947991ec58e2ba2ceb7c769ce733fea020aff355aefef62fa6ffb460fd9f3e9e";

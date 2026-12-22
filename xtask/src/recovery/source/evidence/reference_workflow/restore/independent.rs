@@ -105,10 +105,10 @@ fn execute(
     #[cfg(windows)]
     let source_storage = {
         use crate::recovery::clone::native::{
-            cache::handoff::locks::registered_target, export::candidate_direct::RestoreHistory,
+            cache::handoff::locks::registered_target, export::candidate_direct::RestoreWindow,
         };
         let target = registered_target(stage.backend, &binding.registration, &binding.generation)?;
-        RestoreHistory::claim_independent_source(
+        RestoreWindow::claim_independent_source(
             stage.backend,
             stage.work,
             &target,
@@ -155,7 +155,7 @@ fn execute(
         };
         #[cfg(windows)]
         let history =
-            crate::recovery::clone::native::export::candidate_direct::RestoreHistory::open(
+            crate::recovery::clone::native::export::candidate_direct::RestoreWindow::open(
                 stage.backend,
                 stage.work,
                 &storage,
@@ -265,7 +265,7 @@ fn run_writes(
     window: &Execution<'_>,
     tasks: &Value,
     inputs: &WriteInputs<'_>,
-    #[cfg(windows)] resumed: Option<&Storage>,
+    #[cfg(windows)] protected_storage: Option<&Storage>,
     checkpoint: &dyn Fn(RestoreChecks<'_>, RestoreChecks<'_>) -> Result<Value>,
     evidence: &mut Map<String, Value>,
     verify_final: impl FnOnce() -> Result<()>,
@@ -287,7 +287,7 @@ fn run_writes(
                 .map(crate::recovery::source::evidence::comparison::HeldCandidate::open)
                 .transpose()?;
             #[cfg(windows)]
-            let projection = if let Some(storage) = resumed
+            let projection = if let Some(storage) = protected_storage
                 && source.is_some()
                 && candidate.is_some()
                 && snapshot.build_bridges().is_empty()

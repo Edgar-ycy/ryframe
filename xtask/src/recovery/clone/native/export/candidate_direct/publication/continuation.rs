@@ -17,7 +17,7 @@ pub(in crate::recovery) struct Continuation {
 #[path = "restore_history.rs"]
 mod restore_history;
 #[cfg(windows)]
-pub(in crate::recovery) use restore_history::RestoreHistory;
+pub(in crate::recovery) use restore_history::{RestoreHistory, RestoreWindow};
 
 impl Continuation {
     // 只有历史读取允许复用，现场观察始终单独执行。

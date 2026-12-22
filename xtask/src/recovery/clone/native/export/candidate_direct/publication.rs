@@ -35,7 +35,7 @@ mod prefix;
 mod seal;
 pub(in crate::recovery) use continuation::Continuation;
 #[cfg(windows)]
-pub(in crate::recovery) use continuation::RestoreHistory;
+pub(in crate::recovery) use continuation::{RestoreHistory, RestoreWindow};
 pub(in crate::recovery) use seal::{check_seal, seal};
 fn window(captured: (i64, u32), now: (i64, u32)) -> Result<()> {
     let limit = (
@@ -393,10 +393,7 @@ fn read_published_using(
         return Err("候选正式来源导出发布或原账本发生变化".into());
     }
     common::bound_file(backend, descriptor, "唯一候选正式导出")?;
-    let mut identity = json!({"kind":IDENTIFICATION,"result":descriptor,"source_generation":stored["source_generation"],
-        "source_request":stored["source_request"],"export":stored["export"],"export_sha256":stored["summary"]["export_sha256"],
-        "generation_sha256":stored["summary"]["generation_sha256"],"logical_inventory_sha256":stored["summary"]["logical_inventory_sha256"]});
-    identity["identity_sha256"] = json!(digest::plan_hash(&identity)?);
+    let identity = published_identity(descriptor, &stored)?;
     let stop = common::read_bound(backend, &stored["source_generation"], "候选正式导出原 STOP")?;
     if let Some(active) = stopped {
         active.boundary()?;
@@ -409,6 +406,14 @@ fn read_published_using(
         stop,
         quiescence: captured.quiescence,
     })
+}
+
+fn published_identity(descriptor: &Value, stored: &Value) -> Result<Value> {
+    let mut identity = json!({"kind":IDENTIFICATION,"result":descriptor,"source_generation":stored["source_generation"],
+        "source_request":stored["source_request"],"export":stored["export"],"export_sha256":stored["summary"]["export_sha256"],
+        "generation_sha256":stored["summary"]["generation_sha256"],"logical_inventory_sha256":stored["summary"]["logical_inventory_sha256"]});
+    identity["identity_sha256"] = json!(digest::plan_hash(&identity)?);
+    Ok(identity)
 }
 
 /// 显式只读核验原完整候选，禁止自动重跑、释放旧锁或代替正式发布。

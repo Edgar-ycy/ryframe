@@ -4,7 +4,7 @@ use super::{Path, RestoreChecks, Result, Snapshot, Storage, Value, combine, path
 use crate::recovery::{
     clone::native::{
         cache::handoff::locks::registered_target,
-        export::candidate_direct::{IDENTIFICATION, RestoreHistory},
+        export::candidate_direct::{IDENTIFICATION, RestoreWindow},
         resources::common,
         target_verify::{guard::Inputs, input::request_review::Kind},
     },
@@ -70,9 +70,9 @@ pub(super) fn claim_source(
     } else {
         // 只有原服务、目标、工作目录物理分离且正式接续与 STOP 同代才会取得源锁。
         let Some(source) =
-            RestoreHistory::claim_independent_source(backend, work, &directory, Some(candidate))?
+            RestoreWindow::claim_independent_source(backend, work, &directory, Some(candidate))?
         else {
-            // 未接续的导出没有可持有的历史，沿用完整检查。
+            // 不能绑定同代原件的已和解导出沿用完整检查。
             let result = common::read_bound(backend, &export["result"], "原独立测量导出")?;
             if result.get("continuation").is_some() {
                 return Err("接续测量必须单独取得原服务锁".into());
@@ -111,7 +111,7 @@ fn hold_lock(storage: &Storage) -> Result<[Inputs; 2]> {
     Ok(held)
 }
 
-// 路径只决定是否尝试持有。唯一接续结果、停止凭据和服务身份仍由 RestoreHistory 核实。
+// 路径只决定是否尝试持有。正式导出、停止凭据和服务身份仍由 RestoreWindow 核实。
 fn same_service(seed: &Path, candidate: &Value) -> Result<bool> {
     let source = &candidate["source_export"];
     Ok(source["kind"] == IDENTIFICATION && path(&source["result"]["path"])?.starts_with(seed))
@@ -153,10 +153,10 @@ pub(super) fn with_checks<T>(
     check_locks()?;
     let candidate = snapshot.candidate.as_ref().ok_or("开始登记缺少候选来源")?;
     let Some(history) =
-        RestoreHistory::open(backend, work, storage, source_storage, Some(candidate))?
+        RestoreWindow::open(backend, work, storage, source_storage, Some(candidate))?
     else {
         if source_storage.is_some() {
-            return Err("已取原服务锁的独立测量缺少同代接续证明".into());
+            return Err("已取原服务锁的独立测量缺少同代导出证明".into());
         }
         return prepare(&|| full().map(drop));
     };
