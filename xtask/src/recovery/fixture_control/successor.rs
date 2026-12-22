@@ -28,6 +28,9 @@ pub(crate) mod measurement;
 #[cfg(windows)]
 #[path = "successor/measurement_restart.rs"]
 pub(in crate::recovery) mod measurement_restart;
+#[cfg(windows)]
+#[path = "successor/reboot_terminal.rs"]
+pub(in crate::recovery) mod reboot_terminal;
 
 #[path = "successor/arm.rs"]
 pub(super) mod arm;

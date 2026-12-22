@@ -286,6 +286,8 @@ cargo xtask check recovery inputs measurement-bindings --reference-plan <referen
 
 本次 Windows 独立测量副本在两标记恢复正式封口后，使用 `cargo xtask check recovery inputs review-interrupted-copy --marker-close <marker-close> --output <new-file> --write`。仅接受已登记的外层确认文件，结果必须在原中断报告同级另取新文件名。工具保留原失败记录和四库数据，复核原备份、四条 SQL 成功诊断、第五代服务和新采集的完整像。五桶的前 39 项必须与原观察一致，余下 217 项必须全部缺席。审阅逐项列出 `uploads` 第 40 至 256 项及原文件、摘要、目标键和内容类型，拟定条件为 `If-None-Match: *`。已有续传账本、未决结果或实像漂移时停止。`--write` 只发布本地观察和审阅文件，不执行远程写入。审阅及其摘要均不授权续传，不能替代独立审批文件。
 
+Windows 独立测量的原续传因主机关机中断时，先用 `cargo xtask check recovery inputs reconcile-interrupted-locks --registration <registration.json> --inspect` 只读核对。仅支持已登记的该次中断。确认原控制器、两个存储进程树均已退出，前缀、工作目录和同一持有人的锁均一致后，使用 `cargo xtask check recovery inputs reconcile-interrupted-locks --registration <registration.json> --output <interruption-close-0001.json> --write` 在原测量根内排他归档和释放本地锁。保留失败件及未封口意图，发现局部收口时停止并核对。收口证明不授予重启或续写权限。仍须对账实物及未决创建，禁止自动重试。
+
 已封口观察与当前实像一致，且有精确批准的 Windows 独立测量接续，仅可使用 `cargo xtask check recovery inputs continue-interrupted-copy --approval <approval.json> --approval-sha256 <sha256> --output <new-file> --write`。授权文件绑定签收观察和逐对象审查清单。第五代副本还须匹配单独登记的批准、审阅、观察、标记收口和代次摘要。原 ARM 的初代存储登记须与现有服务历史前缀一致。持锁复核当前进程、端口与数据后，按原备份顺序对第 40 至 256 项使用 `If-None-Match: *`，不得重发第 39 项或重新导入 SQL。控制器只对仍缺失的已批准对象发出条件创建请求，保留已存在对象、原失败、原计时和写入意图。检查点异常、同一账本已有写入意图或状态未确认时立即停止。完成后须逐项核验四库、五桶、Redis 和同代现场。发布的接续结果不授予产品恢复成功或测量资格。
 
 仅已获批准的 Windows 第五代独立测量副本可在续传前单独核对投影。运行 `cargo xtask check recovery inputs continue-interrupted-copy --approval <approval.json> --approval-sha256 <sha256> --output <unused-result.json> --verify-projection`。`--verify-projection` 与 `--write` 互斥。工具仍检查拟用的输出路径，要求该文件尚不存在。核对期间只短暂持有原工作目录的锁，核对结束即释放。此操作不获取运行控制锁或存储锁，不执行写操作，也不创建结果文件、签收文件或续传账本。核对通过不授予重试资格。

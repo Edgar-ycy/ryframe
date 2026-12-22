@@ -245,7 +245,7 @@ fn members(work: &Path, running: &str, mode: Mode<'_>) -> Result<BTreeSet<String
 type Key = (String, String);
 type Expected = BTreeMap<Key, Value>;
 
-pub(super) fn expected(
+pub(in crate::recovery::inputs) fn expected(
     backend: &Path,
     plan: &Value,
     manifest: &Value,

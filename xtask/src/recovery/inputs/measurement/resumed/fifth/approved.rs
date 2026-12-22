@@ -281,7 +281,7 @@ impl Held<'_> {
     }
 }
 
-pub(in crate::recovery::inputs::measurement::resumed) fn check_originals(
+pub(in crate::recovery::inputs) fn check_originals(
     approval: &Document,
     review: &Document,
     report: &Document,

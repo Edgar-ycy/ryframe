@@ -397,7 +397,10 @@ impl Tree {
     }
 }
 
-fn tasks<'a>(registration: &Value, ordered: &'a Value) -> Result<&'a [Value]> {
+pub(in crate::recovery::inputs) fn tasks<'a>(
+    registration: &Value,
+    ordered: &'a Value,
+) -> Result<&'a [Value]> {
     let all = document::array(ordered, "原任务")?;
     if all.len() != 260
         || registration["format_version"] != 1
@@ -432,7 +435,7 @@ fn provisionals<'a>(data: &'a Value, ledger: &Document, inventory: &Value) -> Re
     Ok(rows)
 }
 
-struct Write {
+pub(in crate::recovery::inputs) struct Write {
     claim: Document,
     intent: Document,
     diagnostic: Document,
@@ -440,7 +443,12 @@ struct Write {
 }
 
 impl Write {
-    fn read(backend: &Path, root: &Path, ordinal: usize, record: &Value) -> Result<Self> {
+    pub(in crate::recovery::inputs) fn read(
+        backend: &Path,
+        root: &Path,
+        ordinal: usize,
+        record: &Value,
+    ) -> Result<Self> {
         let provisional = read(
             backend,
             &root.join(format!("provisional-{ordinal:03}.json")),
@@ -468,7 +476,7 @@ impl Write {
         })
     }
 
-    fn check(
+    pub(in crate::recovery::inputs) fn check(
         &self,
         ordinal: usize,
         ledger: &Document,

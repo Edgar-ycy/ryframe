@@ -244,6 +244,25 @@ pub(super) struct OriginalWork {
     reentry: Reentry,
 }
 
+/// 在控制器意外退出后持有原工作目录及归属文件。此凭据没有重入或写入权限。
+#[cfg(windows)]
+pub(in crate::recovery) struct InterruptedWork(OriginalWork);
+
+#[cfg(windows)]
+impl InterruptedWork {
+    pub(in crate::recovery) fn inspect(
+        backend: &Path,
+        reference: &Value,
+        expected: &Value,
+    ) -> Result<Self> {
+        Ok(Self(OriginalWork::read(backend, reference, expected)?))
+    }
+
+    pub(in crate::recovery) fn check(&self, path: &Path, reference: &Value) -> Result<()> {
+        self.0.check(path, reference)
+    }
+}
+
 impl OriginalWork {
     fn read(backend: &Path, reference: &Value, expected: &Value) -> Result<Self> {
         if reference["target_side"] != "candidate" {

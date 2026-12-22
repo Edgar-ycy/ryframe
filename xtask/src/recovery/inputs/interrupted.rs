@@ -18,6 +18,13 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
+#[path = "interrupted/locks.rs"]
+pub(super) mod locks;
+#[cfg(windows)]
+#[path = "interrupted/prefix.rs"]
+pub(in crate::recovery) mod prefix;
+
+#[cfg(windows)]
 #[path = "interrupted_authority.rs"]
 mod authority;
 #[cfg(windows)]

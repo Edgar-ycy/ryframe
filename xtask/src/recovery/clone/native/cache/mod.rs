@@ -36,6 +36,15 @@ mod stage;
 mod start_deadline;
 #[cfg(windows)]
 mod windows;
+
+#[cfg(windows)]
+pub(in crate::recovery) fn reboot_predecessor_request(
+    backend: &std::path::Path,
+    path: &std::path::Path,
+    runtime: &serde_json::Value,
+) -> crate::Result<serde_json::Value> {
+    windows::predecessor_reboot(backend, path, runtime)
+}
 #[cfg(windows)]
 pub(in crate::recovery) use windows::{
     RemountWindow, SuccessorWindow, historical_events, observe_remounted, observe_retained_markers,

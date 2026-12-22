@@ -14,7 +14,7 @@ pub(in crate::recovery) use dataset::DatasetProof;
 mod files;
 mod local;
 #[cfg(windows)]
-pub(in crate::recovery) use local::OwnedWork;
+pub(in crate::recovery) use local::{InterruptedWork, OwnedWork};
 mod model;
 #[cfg(windows)]
 pub(in crate::recovery) use model::resources as restore_resources;

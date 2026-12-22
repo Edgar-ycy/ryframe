@@ -133,6 +133,10 @@ pub(crate) enum RecoveryInputsCommand {
         request: PathBuf,
         output: PathBuf,
     },
+    ReconcileInterruptedLocks {
+        registration: PathBuf,
+        output: Option<PathBuf>,
+    },
     ContinueInterruptedCopy {
         approval: PathBuf,
         approval_sha256: String,

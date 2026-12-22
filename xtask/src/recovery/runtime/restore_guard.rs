@@ -1,4 +1,8 @@
 //! 在原运行登记锁内确认恢复目标仍保持三端零进程状态。
+#[cfg(windows)]
+#[path = "restore_guard/interrupted.rs"]
+pub(in crate::recovery) mod interrupted;
+
 use std::{
     error::Error,
     fmt,

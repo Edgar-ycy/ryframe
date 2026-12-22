@@ -12,6 +12,31 @@ const RECOVERY_KIND: &str = "restore-runtime-registration-reconciliation";
 const RECOVERY_PREFIX: &str = "restore-registration-reconcile";
 
 impl Owner {
+    #[cfg(windows)]
+    pub(in crate::recovery::runtime) fn inspect_interrupted<T>(
+        control: &Path,
+        operation: &str,
+        body: impl FnOnce(&Value) -> Result<T>,
+    ) -> Result<T> {
+        let guard = ProcessGuard::acquire_existing_named(control, REGISTRATION_GUARD)?;
+        let owner = control.join(REGISTRATION_LOCK).join("owner.json");
+        let stale = Stale::read(control, &owner, &guard, &[operation.to_owned()])?;
+        let observed = stale.observe()?;
+        let result = body(&stale.receipt);
+        let end = (|| -> Result<()> {
+            stale.check(&guard)?;
+            if observed != stale.observe()? {
+                return Err("中断控制器身份在检查期间变化".into());
+            }
+            Ok(())
+        })();
+        match (result, end) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+            (Err(error), Err(end)) => Err(format!("{error}，原持有人终检失败 {end}").into()),
+        }
+    }
+
     pub(in crate::recovery::runtime) fn recover_with<P, T>(
         control: &Path,
         operation: &str,

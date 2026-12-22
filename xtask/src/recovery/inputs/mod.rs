@@ -53,7 +53,7 @@ pub(in crate::recovery) struct RestoreChecks<'a> {
 #[path = "../../../tests/internal/recovery_inputs_backup.rs"]
 mod backup_tests;
 
-pub(crate) const USAGE: &str = "cargo xtask check recovery inputs review-interrupted-copy --marker-close <已签收的标记结果> --output <新审阅> --write\n  cargo xtask check recovery inputs continue-interrupted-copy --approval <已批准文件> --approval-sha256 <精确摘要> --output <新文件> --write\n  cargo xtask check recovery inputs continue-interrupted-copy --approval <已批准文件> --approval-sha256 <精确摘要> --output <未使用的结果路径> --verify-projection\n  cargo xtask check recovery inputs observe-interrupted-copy --request <文件> --output <新文件> --write\n  cargo xtask check recovery inputs reference --arm-input <文件> --fresh-target-verify <文件> --side <base|candidate> --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs reference --independent-b1 --arm-input <原结果文件> --side candidate --id <ID> --work-dir <新目录> [--timings] [--output <新文件> --write]\n  cargo xtask check recovery inputs reference --candidate-backup [--candidate-relationship <直建导出必填的关系收据，历史导出禁用>] --source-export-result <正式导出结果> --source-generation <同代停止结果> --inventory <原始库存> --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs product --reference-plan <文件> --backup-receipt <文件> (--comparison-sources <文件> | --candidate-sources <文件>) --arm-input <文件> --fresh-target-verify <文件> --side <base|candidate> --id <ID> --fault-at <UTC Z 时间> [--timings] [--output <新文件> --write]（--timings 仅用于 --candidate-sources 和 --side candidate）\n  cargo xtask check recovery inputs bindings --reference-plan <文件> --target-plan <文件> --backup-receipt <文件> --record <文件> [--output <新文件> --write]\n  cargo xtask check recovery inputs measurement-bindings --reference-plan <reference-plan> --target-plan <target-plan> --backup-receipt <backup-receipt> --runtime-registration <runtime-registration> [--continuation-result <absolute-result-path> --continuation-sha256 <sha256> [--review-expired-registration]] --output <measurement-bindings> --write";
+pub(crate) const USAGE: &str = "cargo xtask check recovery inputs reconcile-interrupted-locks --registration <原续传登记> (--inspect | --output <新文件> --write)\n  cargo xtask check recovery inputs review-interrupted-copy --marker-close <已签收的标记结果> --output <新审阅> --write\n  cargo xtask check recovery inputs continue-interrupted-copy --approval <已批准文件> --approval-sha256 <精确摘要> --output <新文件> --write\n  cargo xtask check recovery inputs continue-interrupted-copy --approval <已批准文件> --approval-sha256 <精确摘要> --output <未使用的结果路径> --verify-projection\n  cargo xtask check recovery inputs observe-interrupted-copy --request <文件> --output <新文件> --write\n  cargo xtask check recovery inputs reference --arm-input <文件> --fresh-target-verify <文件> --side <base|candidate> --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs reference --independent-b1 --arm-input <原结果文件> --side candidate --id <ID> --work-dir <新目录> [--timings] [--output <新文件> --write]\n  cargo xtask check recovery inputs reference --candidate-backup [--candidate-relationship <直建导出必填的关系收据，历史导出禁用>] --source-export-result <正式导出结果> --source-generation <同代停止结果> --inventory <原始库存> --id <ID> --work-dir <新目录> [--output <新文件> --write]\n  cargo xtask check recovery inputs product --reference-plan <文件> --backup-receipt <文件> (--comparison-sources <文件> | --candidate-sources <文件>) --arm-input <文件> --fresh-target-verify <文件> --side <base|candidate> --id <ID> --fault-at <UTC Z 时间> [--timings] [--output <新文件> --write]（--timings 仅用于 --candidate-sources 和 --side candidate）\n  cargo xtask check recovery inputs bindings --reference-plan <文件> --target-plan <文件> --backup-receipt <文件> --record <文件> [--output <新文件> --write]\n  cargo xtask check recovery inputs measurement-bindings --reference-plan <reference-plan> --target-plan <target-plan> --backup-receipt <backup-receipt> --runtime-registration <runtime-registration> [--continuation-result <absolute-result-path> --continuation-sha256 <sha256> [--review-expired-registration]] --output <measurement-bindings> --write";
 
 pub(crate) fn run(command: &RecoveryInputsCommand, root: &Path) -> Result<()> {
     let timings = match command {
@@ -73,6 +73,18 @@ fn dispatch(command: &RecoveryInputsCommand, root: &Path) -> Result<()> {
         return result;
     }
     let (operation, output, value) = match command {
+        RecoveryInputsCommand::ReconcileInterruptedLocks {
+            registration,
+            output,
+        } => {
+            #[cfg(windows)]
+            return interrupted::locks::run(root, registration, output.as_deref());
+            #[cfg(not(windows))]
+            {
+                let _ = (registration, output);
+                return Err("中断锁核对仅限已登记的 Windows 恢复现场".into());
+            }
+        }
         RecoveryInputsCommand::MeasurementBindings(options) => {
             return measurement::run(root, options);
         }
@@ -190,6 +202,9 @@ fn rebuild(command: &RecoveryInputsCommand, root: &Path) -> Result<Value> {
         }
         RecoveryInputsCommand::Product(options) => product::build(root, options),
         RecoveryInputsCommand::ObserveInterruptedCopy { .. } => Err("禁止自动重放中断观察".into()),
+        RecoveryInputsCommand::ReconcileInterruptedLocks { .. } => {
+            Err("禁止自动重放中断锁核对或收口".into())
+        }
         RecoveryInputsCommand::ReviewInterruptedCopy { .. } => Err("禁止自动重放续传审阅".into()),
         RecoveryInputsCommand::ContinueInterruptedCopy { .. } => Err("禁止自动重放对象接续".into()),
         RecoveryInputsCommand::VerifyInterruptedProjection { .. } => {

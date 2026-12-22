@@ -47,6 +47,35 @@ pub(super) fn parse(args: &[String]) -> Result<RecoveryInputsCommand, CliError> 
     if matches!(operation.as_str(), "--help" | "-h") && values.is_empty() {
         return Ok(RecoveryInputsCommand::Help);
     }
+    if operation == "reconcile-interrupted-locks" {
+        if matches!(values, [help] if matches!(help.as_str(), "--help" | "-h")) {
+            return Ok(RecoveryInputsCommand::Help);
+        }
+        let [flag, path, mode @ ..] = values else {
+            return Err(CliError::new("中断锁核对需要原续传登记及明确模式"));
+        };
+        if flag != "--registration" || !valid_value(path) {
+            return Err(CliError::new("中断锁核对只接受原 --registration"));
+        }
+        let registration = input(&mut Some(PathBuf::from(path)), "--registration")?;
+        let output = match mode {
+            [inspect] if inspect == "--inspect" => None,
+            [target, path, write]
+                if target == "--output" && valid_value(path) && write == "--write" =>
+            {
+                Some(output_path(PathBuf::from(path))?)
+            }
+            _ => {
+                return Err(CliError::new(
+                    "仅允许 --inspect 或 --output <新文件> --write",
+                ));
+            }
+        };
+        return Ok(RecoveryInputsCommand::ReconcileInterruptedLocks {
+            registration,
+            output,
+        });
+    }
     if operation == "continue-interrupted-copy" {
         if matches!(values, [help] if matches!(help.as_str(), "--help" | "-h")) {
             return Ok(RecoveryInputsCommand::Help);

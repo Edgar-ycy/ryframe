@@ -988,6 +988,46 @@ fn continuation_requires_exact_approval_and_explicit_write() {
 }
 
 #[test]
+fn interrupted_locks_require_exclusive_mode_original_input_and_fresh_output() {
+    let fixture = RecoveryArgumentFixture::new("inputs-interrupted-locks");
+    let source = fixture.file("registration.json");
+    let output = fixture.new_path("interruption-close-0001.json");
+    let base = [
+        "inputs",
+        "reconcile-interrupted-locks",
+        "--registration",
+        &source,
+    ];
+    for mode in [&["--inspect"][..], &["--output", &output, "--write"][..]] {
+        let args = strings(&[base.as_slice(), mode].concat());
+        assert!(matches!(
+            parse_recovery_owned(args.clone()).unwrap(),
+            RecoveryCommand::Inputs(RecoveryInputsCommand::ReconcileInterruptedLocks {
+                registration, output: target
+            }) if registration == std::path::Path::new(&source)
+                && target.as_deref() == (mode.len()==3).then_some(std::path::Path::new(&output))
+        ));
+        for index in 2..args.len() {
+            let mut incomplete = args.clone();
+            incomplete.remove(index);
+            assert!(parse_recovery_owned(incomplete).is_err());
+        }
+        for extra in ["--write", "--inspect", "--force", "--verify-projection"] {
+            let mut invalid = args.clone();
+            invalid.push(extra.to_owned());
+            assert!(parse_recovery_owned(invalid).is_err());
+        }
+    }
+    assert!(
+        parse_recovery_owned(strings(
+            &[base.as_slice(), &["--output", &source, "--write"]].concat()
+        ))
+        .is_err()
+    );
+    assert!(!std::path::Path::new(&output).exists());
+}
+
+#[test]
 fn verify_interrupted_projection_requires_exact_inputs_and_excludes_write() {
     let fixture = RecoveryArgumentFixture::new("inputs-projection");
     let approval = fixture.file("approval.json");
