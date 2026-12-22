@@ -38,6 +38,22 @@ pub(super) fn parse(args: &[String]) -> Result<FixtureSuccessorCommand, CliError
                 write: options.write,
             })
         }
+        "reboot-storage" => {
+            let options = ParsedOptions::parse(
+                values,
+                &["--run-dir", "--registration", "--terminal-sha256"],
+            )?;
+            let evidence = options.require("--terminal-sha256")?;
+            if evidence.len() != 64 || !evidence.bytes().all(|v| v.is_ascii_hexdigit()) {
+                return Err(CliError::new("需要原中断锁收口文件的完整 SHA-256"));
+            }
+            Ok(FixtureSuccessorCommand::RebootStorage {
+                run_dir: options.path("--run-dir", LocalTestPathKind::ExistingDirectory)?,
+                registration: input(&options, "--registration")?,
+                evidence: evidence.to_ascii_lowercase(),
+                write: options.write,
+            })
+        }
         "dual-restart" => {
             let options = ParsedOptions::parse(
                 values,
@@ -346,6 +362,23 @@ mod tests {
         let valid = parse(&args).unwrap();
         assert!(valid.writes());
         assert_eq!(valid.operation(), "dual-restart");
+        let mut reboot = args[..5].to_vec();
+        reboot[0] = "reboot-storage".to_owned();
+        reboot.extend_from_slice(&args[7..9]);
+        assert_eq!(parse(&reboot).unwrap().operation(), "reboot-storage");
+        assert!(!parse(&reboot).unwrap().writes());
+        for i in 1..reboot.len() {
+            let mut missing = reboot.clone();
+            missing.remove(i);
+            assert!(parse(&missing).is_err());
+        }
+        let mut short = reboot.clone();
+        short[6].pop();
+        assert!(parse(&short).is_err());
+        reboot.push("--write".to_owned());
+        assert!(parse(&reboot).unwrap().writes());
+        reboot.push("--write".to_owned());
+        assert!(parse(&reboot).is_err());
         let mut reconcile = vec![
             "dual-reconcile".to_owned(),
             args[1].clone(),

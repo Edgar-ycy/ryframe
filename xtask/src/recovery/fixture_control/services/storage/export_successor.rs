@@ -165,7 +165,11 @@ pub(in super::super) fn owner_binding(run: &Path, owner: &Value) -> Result<Value
     parent_binding(run, export, owner)
 }
 
-pub(super) fn parent_binding(run: &Path, export: &Path, owner: &Value) -> Result<Value> {
+pub(in crate::recovery::fixture_control::services::storage) fn parent_binding(
+    run: &Path,
+    export: &Path,
+    owner: &Value,
+) -> Result<Value> {
     check(
         owner["manifest_sha256"] == state::manifest_binding(run)?["sha256"],
         "后继锁未绑定本次清单",

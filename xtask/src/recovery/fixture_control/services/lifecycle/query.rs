@@ -9,6 +9,9 @@ pub(in crate::recovery) use export_lineage::{verify_history, verify_lineage};
 #[path = "export_storage.rs"]
 mod export_storage;
 #[cfg(windows)]
+#[path = "reboot_storage.rs"]
+pub(in crate::recovery) mod reboot_storage;
+#[cfg(windows)]
 pub(in crate::recovery) use export_storage::{
     check_dual_storage, start_dual_storage, start_export_storage, verify_dual_storage,
     verify_export_storage,

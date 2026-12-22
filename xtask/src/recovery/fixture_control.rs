@@ -111,6 +111,28 @@ pub(super) fn run(command: &FixtureControlCommand, root: &Path) -> Result<()> {
                     Err("双服务和解仅支持原 Windows 主机".into())
                 }
             }
+            FixtureSuccessorCommand::RebootStorage {
+                run_dir,
+                registration,
+                evidence,
+                write,
+            } => {
+                #[cfg(windows)]
+                {
+                    print_json(&successor::reboot_start::run(
+                        root,
+                        run_dir,
+                        registration,
+                        evidence,
+                        *write,
+                    )?)
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = (run_dir, registration, evidence, write);
+                    Err("重启后的存储接续仅支持原 Windows 主机".into())
+                }
+            }
             FixtureSuccessorCommand::DualRestart {
                 run_dir,
                 registration,

@@ -68,7 +68,7 @@ fn authorization(backend: &Path, run: &Path, attempt: &Value, actor: &actor::Act
     let manifest = document::read(&run.join("manifest.json"))?;
     let successor = matches!(
         manifest["kind"].as_str(),
-        Some(export_successor::KIND | dual_successor::KIND)
+        Some(export_successor::KIND | dual_successor::KIND | reboot::KIND)
     );
     check(
         number == 1
@@ -187,27 +187,33 @@ fn snapshots(
     )?;
     expected.push(common::binding(executable)?);
     let dual = manifest["kind"] == dual_successor::KIND;
-    let parent_owner = if manifest["kind"] == export_successor::KIND || dual {
-        let run = actor.output.parent().ok_or("后继输出无父目录")?;
-        let (inputs, original) = if dual {
-            (
-                dual_successor::originals(backend, run, manifest, attempt, &actor.request)?,
-                dual_successor::owner_binding(run, owner)?,
-            )
+    let parent_owner =
+        if manifest["kind"] == export_successor::KIND || dual || manifest["kind"] == reboot::KIND {
+            let run = actor.output.parent().ok_or("后继输出无父目录")?;
+            let (inputs, original) = if manifest["kind"] == reboot::KIND {
+                (
+                    reboot::originals(backend, run, manifest, attempt, &actor.request)?,
+                    reboot::owner_binding(run, owner)?,
+                )
+            } else if dual {
+                (
+                    dual_successor::originals(backend, run, manifest, attempt, &actor.request)?,
+                    dual_successor::owner_binding(run, owner)?,
+                )
+            } else {
+                (
+                    export_successor::originals(backend, run, manifest, attempt, &actor.request)?,
+                    export_successor::owner_binding(run, owner)?,
+                )
+            };
+            for path in inputs {
+                expected.push(common::binding(&path)?);
+            }
+            expected.push(original.clone());
+            Some(original)
         } else {
-            (
-                export_successor::originals(backend, run, manifest, attempt, &actor.request)?,
-                export_successor::owner_binding(run, owner)?,
-            )
+            None
         };
-        for path in inputs {
-            expected.push(common::binding(&path)?);
-        }
-        expected.push(original.clone());
-        Some(original)
-    } else {
-        None
-    };
     check(
         actor.snapshots.len() == expected.len(),
         "历史 actor 输入集合不完整",

@@ -25,7 +25,8 @@ fn authority(input: &Start<'_>, request_path: &Path) -> Result<Authority> {
     let run = manifest_path.parent().ok_or("服务清单无父目录")?;
     let service = document::read(&manifest_path)?;
     let dual = service["kind"] == dual_successor::KIND;
-    let successor = service["kind"] == export_successor::KIND || dual;
+    let successor =
+        service["kind"] == export_successor::KIND || dual || service["kind"] == reboot::KIND;
     check(
         service["kind"] == "reference-fixture-service-run" || successor,
         "RustFS 必须属于正式服务账本",
@@ -87,7 +88,16 @@ fn authority(input: &Start<'_>, request_path: &Path) -> Result<Authority> {
                 && request_path == run.join("rustfs/request.json"),
             "导出后继只允许 Windows 固定子账本与请求目录",
         )?;
-        if dual {
+        if service["kind"] == reboot::KIND {
+            paths.extend(reboot::originals(
+                input.backend,
+                run,
+                &service,
+                attempt,
+                input.request,
+            )?);
+            paths.push(reboot::locked(run, &owner)?);
+        } else if dual {
             paths.extend(dual_successor::originals(
                 input.backend,
                 run,
@@ -287,6 +297,9 @@ pub(super) fn current_owner(actor: &actor::Actor) -> Result<()> {
     match document::read(&manifest_path)?["kind"].as_str() {
         Some(export_successor::KIND) => {
             export_successor::locked(run, &owner)?;
+        }
+        Some(reboot::KIND) => {
+            reboot::locked(run, &owner)?;
         }
         Some(dual_successor::KIND) => {
             dual_successor::locked(run, &owner)?;

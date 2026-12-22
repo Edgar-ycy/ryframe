@@ -7,6 +7,8 @@ use std::{fs, path::Path};
 
 pub(in crate::recovery) mod dual;
 pub(super) mod inventory;
+#[cfg(windows)]
+pub(in crate::recovery) mod reboot;
 pub(in crate::recovery) mod successor;
 
 pub(super) fn interruption(backend: &Path, args: &Value) -> Result<Value> {

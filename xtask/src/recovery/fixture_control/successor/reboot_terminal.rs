@@ -141,6 +141,21 @@ pub(in crate::recovery) fn inspect(backend: &Path, run: &Path) -> Result<Value> 
     finish(result, lock::check_recovery_snapshot(run, &snapshot))
 }
 
+/// 重建旧代的不可变文件集合。已释放的原锁不再充当在线凭据。
+pub(in crate::recovery) fn historical_inputs(
+    backend: &Path,
+    run: &Path,
+    proof: &Value,
+) -> Result<(PathBuf, Vec<PathBuf>)> {
+    let case = Case::select(backend, run)?;
+    let files = inventory(backend, run, case)?;
+    verify_inventory(&files, case)?;
+    if *proof != summary(case, case.stopped.map_or(8, |count| count + 6)) {
+        return Err("原存储终态与已签作用域不符".into());
+    }
+    Ok((case.generation(run), files.into_values().collect()))
+}
+
 fn summary(case: &Case, identities: usize) -> Value {
     json!({
         "format_version":1, "kind":"fixture-storage-reboot-terminal",

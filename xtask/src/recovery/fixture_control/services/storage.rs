@@ -22,6 +22,8 @@ pub(super) mod closed;
 mod launch;
 #[path = "storage/monitor.rs"]
 mod monitor;
+#[path = "storage/reboot.rs"]
+pub(in crate::recovery::fixture_control::services) mod reboot;
 #[path = "storage/records.rs"]
 pub(super) mod records;
 #[path = "storage/supervisor.rs"]

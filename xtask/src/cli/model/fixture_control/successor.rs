@@ -19,6 +19,12 @@ pub(crate) enum FixtureSuccessorCommand {
         run_dir: PathBuf,
         write: bool,
     },
+    RebootStorage {
+        run_dir: PathBuf,
+        registration: PathBuf,
+        evidence: String,
+        write: bool,
+    },
     DualRestart {
         run_dir: PathBuf,
         registration: PathBuf,
@@ -125,13 +131,14 @@ impl FixtureSuccessorCommand {
             Self::MeasurementRebind { .. } => "measurement-rebind",
             Self::DualTerminal { .. } => "dual-terminal",
             Self::DualReconcile { .. } => "dual-reconcile",
+            Self::RebootStorage { .. } => "reboot-storage",
             Self::DualRestart { .. } => "dual-restart",
         }
     }
 
     pub(crate) const fn writes(&self) -> bool {
         match self {
-            Self::DualReconcile { write, .. } => *write,
+            Self::DualReconcile { write, .. } | Self::RebootStorage { write, .. } => *write,
             Self::Help | Self::DualTerminal { .. } => false,
             Self::Relationship(_) | Self::DualRestart { .. } => true,
             Self::GenerationRequest(options) => options.output.is_some(),
