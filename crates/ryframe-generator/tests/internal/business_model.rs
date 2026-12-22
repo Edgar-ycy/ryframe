@@ -111,6 +111,39 @@ fn declared_owner_field_flows_to_tenant_and_control_resources() {
 }
 
 #[test]
+fn business_owner_must_be_distinct_from_the_key_and_inferred_update_actor() {
+    for database in [
+        OwnedResourceDatabase::Tenant,
+        OwnedResourceDatabase::Control,
+    ] {
+        let mut model = descriptor(database, Some("owner_id"), "i64");
+        let mut editor = field("updated_by", "Option<i64>", false);
+        editor.read_only = true;
+        model.fields.extend([
+            field("created_at", "ryframe_sdk::time::OffsetDateTime", false),
+            field("updated_at", "ryframe_sdk::time::OffsetDateTime", false),
+            editor,
+        ]);
+        let resource = descriptor_to_ir(&package(), &model).expect("独立归属字段应通过");
+        assert_eq!(resource.access.owner_field.as_deref(), Some("owner_id"));
+        assert_eq!(
+            resource.audit.unwrap().updated_by.as_deref(),
+            Some("updated_by")
+        );
+        for (owner, conflict) in [("id", "主键"), ("updated_by", "audit.updated_by")] {
+            model.owner_field = Some(owner.to_owned());
+            let error = descriptor_to_ir(&package(), &model)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("owner_field") && error.contains(conflict),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn owner_field_rejects_empty_missing_and_non_i64_fields() {
     for (owner_field, owner_type, message) in [
         (Some(""), "i64", "owner_field 不能为空"),

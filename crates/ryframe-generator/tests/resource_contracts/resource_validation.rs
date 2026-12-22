@@ -488,9 +488,8 @@ fn extended_manifest_contracts_validate_and_render_exact_runtime_behavior() {
     );
 }
 
-#[test]
-fn ownership_sort_audit_and_unversioned_control_are_generated_consistently() {
-    let owner_field = r#"[[fields]]
+fn order_with_distinct_owner_and_update_actor() -> String {
+    let actor_fields = r#"[[fields]]
 name = "created_by"
 value_type = "i64"
 order = 45
@@ -505,22 +504,64 @@ list = true
 zh_cn = "创建人"
 en = "Created by"
 
+[[fields]]
+name = "updated_by"
+value_type = "i64"
+order = 46
+nullable = true
+widget = "hidden"
+
+[fields.usage]
+read = true
+list = true
+
+[fields.labels]
+zh_cn = "最后修改人"
+en = "Updated by"
+
 "#;
     let source = changed(
         &order_source(),
         "created_at = \"created_at\"\nupdated_at = \"updated_at\"",
-        "created_at = \"created_at\"\ncreated_by = \"created_by\"\nupdated_at = \"updated_at\"\nupdated_by = \"created_by\"",
+        "created_at = \"created_at\"\ncreated_by = \"created_by\"\nupdated_at = \"updated_at\"\nupdated_by = \"updated_by\"",
     );
     let source = changed(
         &source,
         "[[fields]]\nname = \"created_at\"",
-        &format!("{owner_field}[[fields]]\nname = \"created_at\""),
+        &format!("{actor_fields}[[fields]]\nname = \"created_at\""),
     );
-    let source = changed(
+    changed(
         &source,
         "capability = \"business.order\"",
         "capability = \"business.order\"\nowner_field = \"created_by\"",
+    )
+}
+
+#[test]
+fn resource_manifest_rejects_an_owner_that_would_be_overwritten() {
+    let source = order_with_distinct_owner_and_update_actor();
+    let primary = changed(
+        &source,
+        "owner_field = \"created_by\"",
+        "owner_field = \"id\"",
     );
+    let editor = changed(
+        &source,
+        "updated_by = \"updated_by\"",
+        "updated_by = \"created_by\"",
+    );
+    for (manifest, conflict) in [(primary, "主键"), (editor, "audit.updated_by")] {
+        let error = normalize(&manifest, "order").unwrap_err();
+        assert!(
+            error.contains("owner_field") && error.contains(conflict),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn ownership_sort_audit_and_unversioned_control_are_generated_consistently() {
+    let source = order_with_distinct_owner_and_update_actor();
     let source = changed(&source, "sort = true", "sort = true\nsort_desc = true");
     let order = normalize(&source, "order").expect("数据范围与操作者审计应通过");
     let generated = render_resources(&[order]).expect("扩展契约应生成");
@@ -537,7 +578,9 @@ en = "Created by"
     assert!(!content("order/model.rs").contains("#[derive(Clone, Copy, Debug, Default)]"));
     assert!(content("order/service.rs").contains("let data_scope = actor.data_scope_context()"));
     assert!(content("order/service.rs").contains("created_by: Some(actor.user_id)"));
-    assert!(content("order/service.rs").contains("record.created_by = Some(actor.user_id)"));
+    assert!(content("order/service.rs").contains("updated_by: Some(actor.user_id)"));
+    assert!(content("order/service.rs").contains("record.updated_by = Some(actor.user_id)"));
+    assert!(!content("order/service.rs").contains("record.created_by ="));
     assert!(content("order/repository.rs").contains("owner_id_condition"));
     assert!(content("order/repository.rs").contains("order_by_desc(entity::Column::Id)"));
     assert!(content("order/fake.rs").contains("is_some_and"));

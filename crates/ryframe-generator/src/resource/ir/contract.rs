@@ -263,6 +263,31 @@ fn validate_managed_fields(
     fields: &[FieldIr],
 ) -> Result<(), ResourceError> {
     let service_managed = managed_fields(resource, source_path, spec, fields)?;
+    if let Some(owner) = &spec.access.owner_field {
+        if spec.database.primary_key.contains(owner) {
+            return Err(field_error(
+                resource,
+                owner,
+                source_path,
+                "owner_field 不能指向主键字段",
+                "使用独立于主键的用户 ID 字段保存归属",
+            ));
+        }
+        if spec
+            .database
+            .audit
+            .as_ref()
+            .is_some_and(|audit| audit.updated_by.as_ref() == Some(owner))
+        {
+            return Err(field_error(
+                resource,
+                owner,
+                source_path,
+                "owner_field 不能与 audit.updated_by 共用字段",
+                "分别保存归属用户和最后修改人，避免编辑记录时转移归属",
+            ));
+        }
+    }
     validate_revision_field(resource, source_path, spec, fields, &service_managed)?;
     for field in fields {
         let editable = field.usage.create || field.usage.update;
