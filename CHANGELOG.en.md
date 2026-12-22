@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Fixed an issue that allowed existing WebSocket connections to receive messages or acknowledge delivery after the refresh session was revoked. The server rechecks the session before sending each text frame or recording a valid ACK. If the check fails, it rejects the operation and closes the connection.
+
 - Fixed frontend preview and synchronization in the business generator when using the default sibling directory `../ryframe-vue3`. The generator still rejects paths through links or reparse points.
 
 - Fixed an issue that restored revoked default grants when running `control up` again. Upgrades preserve current user roles and role permissions and continue to check referential integrity.

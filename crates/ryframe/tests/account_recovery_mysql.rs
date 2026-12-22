@@ -6,13 +6,15 @@ use std::sync::{
 use futures_util::FutureExt;
 use redis::AsyncCommands;
 use ryframe_adapters::{
-    RedisClient, redis_authorization_cache, redis_login_protection, refresh_session_store,
+    RedisClient, application_ports::redis_websocket_ticket_store, redis_authorization_cache,
+    redis_login_protection, refresh_session_store,
 };
 use ryframe_application::{
-    AuthPolicy, AuthService, AuthorizationCache, CacheAvailabilityPolicy, PrincipalResolver,
+    AuthPolicy, AuthService, AuthorizationCache, CacheAvailabilityPolicy, MessagingPolicy,
+    PrincipalResolver,
     system::identity::{
         CreateUserParams, ProfileService, USER_STATUS_DISABLED, USER_STATUS_MUST_RESET_PASSWORD,
-        USER_STATUS_NORMAL, USER_STATUS_PENDING_ACTIVATION, UserService,
+        USER_STATUS_NORMAL, USER_STATUS_PENDING_ACTIVATION, UserService, WebSocketTicketService,
     },
 };
 use ryframe_auth::{jwt::TokenSettings, password};
@@ -170,6 +172,58 @@ async fn real_redis_password_change(
     assert_session_rejected(&auth, &initial).await;
     cache_faults::verify(&database, redis, &cache, auth.clone(), &changed).await?;
     scope_coherence::verify(&database, &cache, &auth, &claims, subjects).await?;
+    verify_websocket_session(redis, &auth, &changed, &claims).await
+}
+
+async fn verify_websocket_session(
+    redis: &RedisClient,
+    auth: &AuthService,
+    login: &ryframe_application::LoginResult,
+    claims: &ryframe_auth::jwt::Claims,
+) -> Result<(), String> {
+    let tickets = WebSocketTicketService::new(
+        Some(redis_websocket_ticket_store(redis.clone())),
+        MessagingPolicy::new(true, 60, 7, 100).map_err(message)?,
+    );
+    let principal = auth.resolve_principal(claims).await.map_err(message)?;
+    let grant = tickets
+        .issue(&principal, claims, "zh-CN")
+        .await
+        .map_err(message)?;
+    let ticket = tickets.consume(&grant.ticket).await.map_err(message)?;
+    assert!(ticket.session_id == login.sid);
+    let validate = || {
+        auth.validate_websocket_session(
+            &ticket.tenant_id,
+            ticket.user_id,
+            &ticket.session_id,
+            ticket.user_authorization_version,
+            ticket.tenant_session_version,
+        )
+    };
+    validate().await.map_err(message)?;
+
+    let refreshed = auth
+        .refresh_token(&login.refresh_token, "websocket-session-rotation")
+        .await
+        .map_err(message)?;
+    let renewed = ryframe_auth::jwt::decode_token(&refreshed.access_token, &auth.token_settings())
+        .map_err(message)?;
+    assert!(refreshed.refresh_token != login.refresh_token);
+    assert!(refreshed.sid == ticket.session_id && renewed.sid == ticket.session_id);
+    validate().await.map_err(message)?;
+
+    // 与携带刷新 Cookie 的注销共用撤销入口。票据通过 Redis 消费，会话族沿用本夹具的内存存储。
+    assert!(
+        auth.refresh_sessions()
+            .revoke(&refreshed.sid)
+            .await
+            .map_err(message)?
+    );
+    assert!(matches!(
+        validate().await,
+        Err(ryframe_kernel::AppError::Authentication(_))
+    ));
     Ok(())
 }
 

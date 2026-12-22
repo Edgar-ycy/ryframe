@@ -1,5 +1,6 @@
 use super::*;
 use crate::handler_utils::parse_positive_id_list;
+use ryframe_kernel::AppResult;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,13 +44,14 @@ impl ClientFrameError {
 }
 
 pub(super) async fn handle_client_frame(
-    service: &MessageService,
     ticket: &WebSocketTicket,
     localizer: &Localizer,
     locale: Locale,
     outbound: &mpsc::Sender<Message>,
     raw: &str,
-) {
+    validate: impl Future<Output = AppResult<()>>,
+    acknowledge: impl AsyncFnOnce(&str, i64, &[i64]) -> AppResult<u64>,
+) -> AppResult<()> {
     let parsed: ClientFrame = match serde_json::from_str::<ClientFrame>(raw) {
         Ok(frame) if frame.v == 1 => frame,
         _ => {
@@ -57,7 +59,7 @@ pub(super) async fn handle_client_frame(
                 outbound,
                 localized_error_frame(localizer, locale, ClientFrameError::InvalidFrame),
             );
-            return;
+            return Ok(());
         }
     };
 
@@ -77,14 +79,13 @@ pub(super) async fn handle_client_frame(
                             ClientFrameError::InvalidMessageId,
                         ),
                     );
-                    return;
+                    return Ok(());
                 }
             };
+            // 只为格式和数量均合法的 ACK 查询当前会话。校验失败时不得改写送达状态。
+            validate.await?;
             let started = std::time::Instant::now();
-            match service
-                .acknowledge_for_identity(&ticket.tenant_id, ticket.user_id, &ids)
-                .await
-            {
+            match acknowledge(&ticket.tenant_id, ticket.user_id, &ids).await {
                 Ok(_) => {
                     crate::metrics::observe_message_ack_latency(started.elapsed());
                     let _ = queue_text(outbound, serialize_ack_frame(&parsed.ids));
@@ -115,6 +116,7 @@ pub(super) async fn handle_client_frame(
             );
         }
     }
+    Ok(())
 }
 
 /// 向单条连接的有界队列写入文本帧，并保留队列饱和与序列化失败的区别。
