@@ -4,7 +4,7 @@ use crate::http::{ApiResponse, HttpAppError, HttpResult};
 use axum::{
     Extension, Json,
     extract::{ConnectInfo, Path, State},
-    http::{HeaderMap, HeaderValue, header},
+    http::{HeaderMap, HeaderValue, Method, header},
     response::{IntoResponse, Response},
 };
 use axum_extra::extract::cookie::CookieJar;
@@ -17,7 +17,9 @@ use super::{
         CSRF_TTL_SECONDS, REFRESH_COOKIE, clear_auth_cookies, csrf_cookie, decode_refresh_cookie,
         refresh_cookie, refresh_cookie_session_id, refresh_cookie_value,
     },
-    guards::{extract_ip, extract_user_agent, validate_auth_origin, verify_csrf},
+    guards::{
+        extract_ip, extract_user_agent, validate_auth_origin, validate_csrf_origin, verify_csrf,
+    },
     login::{record_login_failure_log, record_login_success},
 };
 use crate::{
@@ -41,10 +43,11 @@ use crate::{
 /// GET /api/v1/auth/csrf
 pub async fn csrf(
     State(state): State<AppState>,
+    method: Method,
     headers: HeaderMap,
     jar: CookieJar,
 ) -> HttpResult<Response> {
-    validate_auth_origin(&state, &headers)?;
+    validate_csrf_origin(&state, &headers, &method)?;
     let sid = refresh_cookie_session_id(&jar, &state.auth.token_settings);
     let token = ryframe_auth::jwt::encode_csrf(
         &state.auth.token_settings,

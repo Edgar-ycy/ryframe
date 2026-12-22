@@ -51,6 +51,8 @@ JSON 业务响应使用统一包络，下面展示中文本地化响应样例；
 
 服务端通过唯一项目环境入口 `APP_ENV` 选择 `dev`、`test` 或 `prod`；`config/app.toml` 是公共默认值，所选 `config/app.<environment>.toml` 必须存在。JWT 密钥直接填写 `auth.jwt_secret`，指标凭据直接填写 `monitor.metrics_bearer_token`；认证、数据库连接（含主库、副本与命名数据源）及监控配置的 `Debug` 会隐藏 JWT 密钥、数据库密码、TLS 客户端私钥与指标令牌；原始配置和连接 URL 仍不得进入日志或公开收据。应用通过 `--config-dir <directory>` 选择目录，默认 `config`，相对路径以当前工作目录解析。客户端不取得这些服务端凭据。本地化目录由 TOML 的 `app.locales_dir` 显式指定，默认 `locales`，普通应用相对进程当前工作目录解析，不读取 `APP_LOCALES_DIR`；资源缺失或加载失败时生产严格拒绝启动，开发环境可内嵌回退。配置与本地化的局部验证不代表 API 整体门禁通过。
 
+生产环境下，请将页面的完整 HTTPS 来源加入 `cors.allow_origins`。登录、刷新、退出和撤销会话必须带有唯一且匹配的 `Origin`。浏览器同源请求 `GET /api/v1/auth/csrf` 时可能省略该请求头。此时服务端只接受 `Sec-Fetch-Site: same-origin`，要求 `Sec-Fetch-Mode` 为 `cors` 或 `same-origin`，并用 `Referer` 中完整的 HTTPS 来源核对允许列表。三个请求头都必须唯一。代理应保留浏览器发送的值。若页面禁发来源信息，先核对页面的 `Referrer-Policy`。已有 `Origin` 不合法或重复时直接拒绝。
+
 先请求 `/api/v1/auth/csrf` 获取 CSRF token，登录、刷新和退出等会话写操作在 `X-CSRF-Token` 请求头中携带它。登录和刷新响应都包含短期 access token 及同构的 `SessionContext`，`GET /api/v1/auth/context` 也返回同一会话快照；长期 refresh token 由 HttpOnly Cookie 保存。受保护接口使用：
 
 ```http
