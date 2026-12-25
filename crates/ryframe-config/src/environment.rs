@@ -1,11 +1,13 @@
-use std::{env, fmt, str::FromStr};
+use std::{fmt, str::FromStr};
 
-use ryframe_kernel::{AppError, AppResult};
+use ryframe_kernel::AppError;
+use serde::Deserialize;
 
 /// 应用运行环境。
 ///
-/// `APP_ENV` 只允许精确使用 `dev`、`test` 或 `prod`，不接受大小写、空白或别名。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+/// 运行模式只由 `config/app.toml` 的 `environment` 字段选择。
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
 pub enum Environment {
     /// 本地开发环境。
     #[default]
@@ -17,31 +19,7 @@ pub enum Environment {
 }
 
 impl Environment {
-    /// 普通进程读取 `APP_ENV`；未设置时使用开发环境。
-    pub fn from_env() -> AppResult<Self> {
-        match env::var("APP_ENV") {
-            Ok(value) => value.parse(),
-            Err(env::VarError::NotPresent) => Ok(Self::Dev),
-            Err(env::VarError::NotUnicode(_)) => {
-                Err(AppError::Config("APP_ENV 必须是有效的 UTF-8 字符串".into()))
-            }
-        }
-    }
-
-    /// 安全敏感进程读取 `APP_ENV`；变量必须显式设置。
-    pub fn from_required_env() -> AppResult<Self> {
-        match env::var("APP_ENV") {
-            Ok(value) => value.parse(),
-            Err(env::VarError::NotPresent) => Err(AppError::Config(
-                "APP_ENV 必须显式设置为 dev、test 或 prod".into(),
-            )),
-            Err(env::VarError::NotUnicode(_)) => {
-                Err(AppError::Config("APP_ENV 必须是有效的 UTF-8 字符串".into()))
-            }
-        }
-    }
-
-    /// 返回配置文件名和日志使用的稳定环境标识。
+    /// 返回日志使用的稳定运行模式标识。
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Dev => "dev",
@@ -70,7 +48,7 @@ impl FromStr for Environment {
             "test" => Ok(Self::Test),
             "prod" => Ok(Self::Prod),
             other => Err(AppError::Config(format!(
-                "APP_ENV 必须精确设置为 dev、test 或 prod，当前值: {other}"
+                "environment 必须精确设置为 dev、test 或 prod，当前值: {other}"
             ))),
         }
     }

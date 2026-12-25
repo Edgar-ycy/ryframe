@@ -204,15 +204,12 @@ fn check_runtime_environment(normalized: &str, violations: &mut Vec<String>) {
         violations.push("生产 Dockerfile 缺少 FROM，无法定位最终运行阶段".to_owned());
         return;
     };
-    let environment = lines[stage + 1..]
+    if lines[stage + 1..]
         .iter()
-        .filter(|line| instruction(line, "ENV"))
-        .map(|line| line.split_ascii_whitespace().collect::<Vec<_>>())
-        .collect::<Vec<_>>();
-    if environment.len() != 1 || environment[0].len() != 2 || environment[0][1] != "APP_ENV=prod" {
+        .any(|line| instruction(line, "ENV"))
+    {
         violations.push(
-            "生产 Dockerfile 运行阶段必须且只能声明一条 ENV APP_ENV=prod，不得缺失、重复、插值或增加其他环境配置"
-                .to_owned(),
+            "生产 Dockerfile 运行阶段禁止声明 ENV；运行模式只读取 config/app.toml".to_owned(),
         );
     }
 }

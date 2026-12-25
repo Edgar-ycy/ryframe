@@ -180,7 +180,6 @@ jobs:
             frontend: backend/.local-tests/business-fixture/frontend
             artifact_suffix: -business
     env:
-      APP_ENV: test
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/ci/full-stack/backend
     services:
       rustfs:

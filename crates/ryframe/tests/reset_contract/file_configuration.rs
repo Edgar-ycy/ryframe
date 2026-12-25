@@ -5,8 +5,8 @@ use std::{
 };
 
 use ryframe_config::{
-    AppConfig, ConfigurationArgs, DbTlsMode, ResetConfig, StorageBackend,
-    TenantDatabaseTargetConfig, TenantDatabaseTargetKind, TenantDatabaseTargetMode,
+    AppConfig, DbTlsMode, ResetConfig, StorageBackend, TenantDatabaseTargetConfig,
+    TenantDatabaseTargetKind, TenantDatabaseTargetMode,
 };
 use tempfile::TempDir;
 
@@ -181,26 +181,6 @@ async fn local_bucket_readiness_reports_cause_without_resource_changes() {
         assert_eq!(path.exists(), occupied);
         assert_eq!(directory_snapshot(fixture.directory.path()), before);
     }
-}
-
-#[test]
-fn explicit_directory_and_required_environment_file_are_used_without_process_mutation() {
-    let fixture = Fixture::new();
-    let args = ConfigurationArgs::parse(vec![
-        "plan".into(),
-        "--config-dir".into(),
-        fixture.directory.path().to_str().unwrap().into(),
-    ])
-    .unwrap();
-    assert_eq!(parse_command(args.arguments).unwrap(), Command::Plan);
-    let config = AppConfig::load(args.directory, Environment::Test).unwrap();
-    assert_eq!(config.database.primary.password, PRIMARY_PASSWORD);
-    assert_eq!(
-        config.bootstrap.admin_password.as_deref(),
-        Some("Reset!Admin123")
-    );
-    fs::remove_file(fixture.directory.path().join("app.test.toml")).unwrap();
-    assert!(AppConfig::load(fixture.directory.path(), Environment::Test).is_err());
 }
 
 #[test]

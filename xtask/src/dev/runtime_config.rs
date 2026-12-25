@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use ryframe_config::{AppConfig, Environment};
+use ryframe_config::AppConfig;
 
 use crate::Result;
 
@@ -14,14 +14,7 @@ mod paths;
 #[path = "runtime_config/profile.rs"]
 mod profile;
 
-const FILE_NAMES: &[&str] = &[
-    "app.toml",
-    "app.dev.toml",
-    "app.test.toml",
-    "app.prod.toml",
-    "tools.toml",
-    "feature-matrix.json",
-];
+const FILE_NAMES: &[&str] = &["app.toml", "tools.toml", "feature-matrix.json"];
 
 /// 每代独立持有原始配置字节和已校验的开发配置，不重新读取项目环境。
 pub(crate) struct RuntimeConfig {
@@ -52,7 +45,7 @@ impl RuntimeConfig {
     pub(crate) fn capture(source: &Path) -> Result<Self> {
         let files = read_files(source)?;
         // 即使加载失败也对照第二次读取，避免把变化中的文件集当作稳定输入。
-        let loaded = AppConfig::load(source, Environment::Dev);
+        let loaded = AppConfig::load_default(source);
         if files != read_files(source)? {
             return Err(format!(
                 "捕获开发配置 {} 失败：文件集合或字节在加载期间变化；请保存完成后重试",
@@ -105,16 +98,16 @@ impl RuntimeConfig {
     ) -> Result<()> {
         profile::validate(profile, locales_final)?;
         let mut files = self.files.clone();
-        let overlay = files.get("app.dev.toml").ok_or("缺少 app.dev.toml")?;
-        let mut overlay = parse_table("app.dev.toml", overlay)?;
+        let overlay = files.get("app.toml").ok_or("缺少 app.toml")?;
+        let mut overlay = parse_table("app.toml", overlay)?;
         profile::apply(&mut overlay, profile, locales_final)?;
         let bytes = toml::to_string(&overlay)
-            .map_err(|_| format!("序列化角色配置 app.dev.toml 失败，尚未执行目标 {} 的写入；请检查覆盖字段是否为有效 TOML 值", target.display()))?
+            .map_err(|_| format!("序列化角色配置 app.toml 失败，尚未执行目标 {} 的写入；请检查覆盖字段是否为有效 TOML 值", target.display()))?
             .into_bytes();
-        files.insert("app.dev.toml".into(), bytes);
+        files.insert("app.toml".into(), bytes);
         write_new_directory(target, &files)?;
         let checked = (|| -> Result<()> {
-            let loaded = AppConfig::load(target, Environment::Dev);
+            let loaded = AppConfig::load_default(target);
             if files != read_files(target)? {
                 return Err(
                     "角色配置文件集合或字节在校验期间变化；请停止并发修改并重新捕获".into(),
@@ -160,7 +153,7 @@ fn read_files(source: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
         })?;
         if !FILE_NAMES.contains(&name) {
             return Err(format!(
-                "读取配置目录 {} 失败：包含未登记入口；请移出未知入口，仅保留六个已登记配置文件",
+                "读取配置目录 {} 失败：包含未登记入口；请仅保留 app.toml、tools.toml 和 feature-matrix.json",
                 source.display()
             )
             .into());
@@ -183,10 +176,10 @@ fn read_files(source: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
         }
         files.insert(name.to_owned(), bytes);
     }
-    if !files.contains_key("app.dev.toml") {
+    if !files.contains_key("app.toml") {
         return Err(format!(
-            "读取开发配置失败：缺少必需文件 {}；请创建 app.dev.toml 并填写开发配置",
-            source.join("app.dev.toml").display()
+            "读取开发配置失败：缺少必需文件 {}",
+            source.join("app.toml").display()
         )
         .into());
     }

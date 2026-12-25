@@ -15,8 +15,6 @@ x-ryframe-service: &ryframe-service
   stop_grace_period: 15s
   tmpfs:
     - /tmp:mode=1777,noexec,nosuid,size=64m
-  environment:
-    APP_ENV: prod
   networks:
     - backend
 
@@ -25,7 +23,7 @@ services:
     <<: *ryframe-service
     restart: "no"
     entrypoint: ["/usr/local/bin/ryframe-migrate"]
-    command: ["--config-dir", "/opt/ryframe/config", "control", "up"]
+    command: ["control", "up"]
     volumes:
       - type: bind
         source: ./deploy/config/control
@@ -44,7 +42,7 @@ services:
     <<: *ryframe-service
     restart: "no"
     entrypoint: ["/usr/local/bin/ryframe-migrate"]
-    command: ["--config-dir", "/opt/ryframe/config", "tenant-data", "up", "--all"]
+    command: ["tenant-data", "up", "--all"]
     depends_on:
       migrate-control:
         condition: service_completed_successfully
@@ -64,7 +62,6 @@ services:
 
   api:
     <<: *ryframe-service
-    command: ["--config-dir", "/opt/ryframe/config"]
     depends_on:
       migrate-tenant-data:
         condition: service_completed_successfully
@@ -76,7 +73,7 @@ services:
       - edge
       - backend
     healthcheck:
-      test: ["CMD", "/usr/local/bin/ryframe", "--config-dir", "/opt/ryframe/config", "--healthcheck"]
+      test: ["CMD", "/usr/local/bin/ryframe", "--healthcheck"]
       interval: 15s
       timeout: 3s
       retries: 5
@@ -98,12 +95,11 @@ services:
   worker:
     <<: *ryframe-service
     entrypoint: ["/usr/local/bin/ryframe-worker"]
-    command: ["--config-dir", "/opt/ryframe/config"]
     depends_on:
       migrate-tenant-data:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "/usr/local/bin/ryframe-worker", "--config-dir", "/opt/ryframe/config", "--healthcheck"]
+      test: ["CMD", "/usr/local/bin/ryframe-worker", "--healthcheck"]
       interval: 15s
       timeout: 3s
       retries: 5

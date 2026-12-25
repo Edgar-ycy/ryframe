@@ -81,7 +81,7 @@ fn unknown_fields_and_wrong_types_report_file_and_field_without_values() {
     ] {
         fixture.write(Environment::Dev, source);
         let error = fixture.error(Environment::Dev);
-        assert!(error.contains("app.dev.toml"), "{error}");
+        assert!(error.contains("app.toml"), "{error}");
         assert!(error.contains(field), "{error}");
         assert!(!error.contains("private-"), "{error}");
         assert!(error.contains("修正"));
@@ -96,11 +96,11 @@ fn malformed_and_non_utf8_files_do_not_echo_original_lines() {
         "[bootstrap]\nadmin_password = \"private-unclosed-secret",
     );
     let error = fixture.error(Environment::Dev);
-    assert!(error.contains("app.dev.toml"));
+    assert!(error.contains("app.toml"));
     assert!(error.contains("TOML 语法错误"));
     assert!(error.contains("第 2 行"));
     assert!(!error.contains("private-unclosed-secret"));
-    std::fs::write(fixture.directory.join("app.dev.toml"), [0xff, 0xfe]).unwrap();
+    std::fs::write(fixture.directory.join("app.toml"), [0xff, 0xfe]).unwrap();
     assert!(fixture.error(Environment::Dev).contains("UTF-8"));
 }
 

@@ -13,38 +13,54 @@ use crate::{AppConfig, Environment};
 mod connections;
 
 impl AppConfig {
-    /// 读取并深合并可缺省的 app.toml 和必需的 app.{env}.toml，数组整体替换。
-    /// 仅执行文档层及旧字段、连接预检查；完整运行配置仍须由 load 校验。
+    /// 隔离验收可显式绑定旧式环境叠加文件；日常入口不会调用此方法或读取 APP_ENV。
     pub fn read_document(
         config_dir: impl AsRef<Path>,
         environment: Environment,
     ) -> AppResult<toml::Table> {
         let directory = config_dir.as_ref();
-        let base_path = directory.join("app.toml");
-        let environment_path = directory.join(format!("app.{}.toml", environment.as_str()));
-        let mut table = read_optional_base(&base_path)?;
-        merge_tables(&mut table, &read_table(&environment_path)?);
-        let context = format!("{} 与 {}", base_path.display(), environment_path.display());
-        let checked = || -> AppResult<()> {
-            reject_removed_secret_encoding(&table)?;
-            reject_removed_database_fields(&table)?;
-            connections::validate(&table)
-        };
-        checked().map_err(|error| configuration_error(&context, &table, error))?;
+        let base = directory.join("app.toml");
+        let selected = directory.join(format!("app.{}.toml", environment.as_str()));
+        let mut table = read_optional_base(&base)?;
+        merge_tables(&mut table, &read_table(&selected)?);
+        validate_document(
+            &table,
+            &format!("{} 与 {}", base.display(), selected.display()),
+        )?;
         Ok(table)
     }
 
-    /// 从文件读取完整运行配置，不读取字段环境覆盖。
+    /// 日常启动入口：只读取固定位置 `config/app.toml`，运行模式来自文件根字段。
+    pub fn load_default(config_dir: impl AsRef<Path>) -> AppResult<Self> {
+        let directory = config_dir.as_ref();
+        let table = read_single(directory)?;
+        let environment = table
+            .get("environment")
+            .cloned()
+            .unwrap_or_else(|| toml::Value::String(Environment::Dev.as_str().into()))
+            .try_into::<Environment>()
+            .map_err(|_| {
+                AppError::Config(format!(
+                    "配置文件 {} 的 environment 必须是 dev、test 或 prod",
+                    directory.join("app.toml").display()
+                ))
+            })?;
+        Self::from_document(directory, table, environment)
+    }
+
+    /// 隔离验收可显式绑定临时配置目录和运行模式；不会读取环境变量。
     pub fn load(config_dir: impl AsRef<Path>, environment: Environment) -> AppResult<Self> {
         let directory = config_dir.as_ref();
-        let mut table = Self::read_document(directory, environment)?;
-        let context = format!(
-            "{} 与 {}",
-            directory.join("app.toml").display(),
-            directory
-                .join(format!("app.{}.toml", environment.as_str()))
-                .display()
-        );
+        let table = Self::read_document(directory, environment)?;
+        Self::from_document(directory, table, environment)
+    }
+
+    fn from_document(
+        directory: &Path,
+        mut table: toml::Table,
+        environment: Environment,
+    ) -> AppResult<Self> {
+        let context = directory.join("app.toml").display().to_string();
         let job_mode_was_explicit = table
             .get("jobs")
             .and_then(toml::Value::as_table)
@@ -79,6 +95,22 @@ impl AppConfig {
     }
 }
 
+fn read_single(directory: &Path) -> AppResult<toml::Table> {
+    let path = directory.join("app.toml");
+    let table = read_table(&path)?;
+    validate_document(&table, &path.display().to_string())?;
+    Ok(table)
+}
+
+fn validate_document(table: &toml::Table, context: &str) -> AppResult<()> {
+    let checked = || -> AppResult<()> {
+        reject_removed_secret_encoding(table)?;
+        reject_removed_database_fields(table)?;
+        connections::validate(table)
+    };
+    checked().map_err(|error| configuration_error(context, table, error))
+}
+
 fn read_optional_base(path: &Path) -> AppResult<toml::Table> {
     match fs::symlink_metadata(path) {
         Ok(_) => read_table(path),
@@ -94,8 +126,8 @@ fn read_optional_base(path: &Path) -> AppResult<toml::Table> {
 fn merge_tables(base: &mut toml::Table, overlay: &toml::Table) {
     for (key, value) in overlay {
         match (base.get_mut(key), value) {
-            (Some(toml::Value::Table(base_table)), toml::Value::Table(overlay_table)) => {
-                merge_tables(base_table, overlay_table);
+            (Some(toml::Value::Table(base)), toml::Value::Table(overlay)) => {
+                merge_tables(base, overlay)
             }
             _ => {
                 base.insert(key.clone(), value.clone());

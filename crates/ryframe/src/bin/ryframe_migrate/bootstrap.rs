@@ -13,8 +13,8 @@ pub(super) fn load_hashes(config: &AppConfig) -> Result<Option<BootstrapHashes>,
     else {
         return Ok(None);
     };
-    password::validate_complexity(value)
-        .map_err(|_| "config.bootstrap.admin_password 不满足密码复杂度要求")?;
+    password::validate_length(value)
+        .map_err(|_| "config.bootstrap.admin_password 长度必须在 1-72 字节之间")?;
     let admin = password::hash(value)
         .map_err(|_| "无法计算 config.bootstrap.admin_password 的初始化哈希")?;
     let user =

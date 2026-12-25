@@ -7,9 +7,17 @@ pub fn write_configuration(
     password: Option<&str>,
 ) {
     fs::create_dir_all(directory).unwrap();
+    let bootstrap = password.map_or_else(String::new, |password| {
+        format!(
+            "[bootstrap]\nadmin_password = {}\n",
+            serde_json::to_string(password).unwrap()
+        )
+    });
     let base = format!(
-        r#"snowflake_worker_id = 1
+        r#"environment = "test"
+snowflake_worker_id = 1
 scope_id = "file-config-fixture"
+{bootstrap}
 [app]
 name = "file-config-fixture"
 host = "127.0.0.1"
@@ -40,11 +48,6 @@ local_base_dir = "must-not-create-storage"
 "#
     );
     fs::write(directory.join("app.toml"), base).unwrap();
-    let overlay = password.map_or_else(String::new, |password| {
-        format!(
-            "[bootstrap]\nadmin_password = {}\n",
-            serde_json::to_string(password).unwrap()
-        )
-    });
-    fs::write(directory.join("app.test.toml"), overlay).unwrap();
+    // 旧隔离验收仍通过显式 Environment::Test 加载时保留空叠加文件；日常入口只读取 app.toml。
+    fs::write(directory.join("app.test.toml"), "").unwrap();
 }

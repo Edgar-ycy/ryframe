@@ -1,8 +1,7 @@
 # 开发工具配置；维护验收可在 .local-tests/tools.toml 中提供本机覆盖。
 # 相对路径以此后端 Cargo Workspace 根目录为基准。
-# 开发监督器可直接使用 --config-dir 指向工作树外的私有配置；也可配置下列字段。
+# 开发监督器固定使用 config/app.toml。
 # [development]
-# config_dir = "../ryframe-dev-config"
 # verify_tenant_targets = ["shared-control"]
 
 [workspace]
@@ -32,8 +31,6 @@ build_jobs = 4
 # Cargo 缓存根；生成器、维护工具直接使用，显式配置时运行/夹具/全栈构建也共用。
 # 相对后端根解析，绝对路径可用；该字段不读取环境覆盖，未配置时各入口保留既定默认行为。
 # target_dir = "target"
-# 结构导入使用的应用配置目录；相对路径以后端工作区为基准。
-# config_dir = "config"
 # 创建自己的业务 crate 后设置 package，避免每次在命令行重复传入。
 # package = "order-business"
 # source = "sources.legacy"

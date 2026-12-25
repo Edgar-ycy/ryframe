@@ -125,9 +125,8 @@ pub(crate) async fn run(directory: &Path, options: Options) -> Result<(), Box<dy
         }
         Action::Preview(_) => None,
     };
-    let environment = Environment::from_env()?;
-    let files = configuration(directory, environment)?;
-    let config = AppConfig::load(directory, environment)?;
+    let config = AppConfig::load_default(directory)?;
+    let files = configuration(directory, config.environment)?;
     if let Some(plan) = &saved
         && (plan.manifest.version != 1
             || plan.fingerprint != state::digest(&serde_json::to_vec(&plan.manifest)?)
@@ -163,7 +162,7 @@ pub(crate) async fn run(directory: &Path, options: Options) -> Result<(), Box<dy
     let db = lease.as_ref().map_or(&primary, |lease| lease.connection());
     let result = execute(
         db,
-        (&primary, directory, environment, &files),
+        (&primary, directory, config.environment, &files),
         &config,
         &options,
         saved.as_ref(),

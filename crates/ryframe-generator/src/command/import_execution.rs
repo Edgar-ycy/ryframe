@@ -8,8 +8,7 @@ use crate::import::{TableInfo, inspect_existing_table};
 pub(super) async fn execute(plan: &GenerationPlan) -> Result<(), String> {
     crate::business::locate_business_package(&plan.workspace_root, &plan.package)
         .map_err(|error| error.to_string())?;
-    let environment = Environment::from_env().map_err(|error| error.message().to_owned())?;
-    let config = AppConfig::load(&plan.config_directory, environment)
+    let config = AppConfig::load_default(&plan.config_directory)
         .map_err(|error| error.message().to_owned())?;
     let tables = inspect(&config, plan).await?;
     println!(

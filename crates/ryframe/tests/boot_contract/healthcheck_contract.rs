@@ -69,19 +69,20 @@ fn directory() -> tempfile::TempDir {
 
 fn check_binary(executable: &str, worker: bool) {
     let directory = directory();
-    let config = directory.path().join("selected-config");
+    let config = directory.path().join("config");
     super::configuration_fixture::write_configuration(&config, 1, 1, None);
     let (port, task) = serve_once("200 OK");
-    let overlay = if worker {
-        format!("[jobs]\nhealth_port = {port}\n")
+    let path = config.join("app.toml");
+    let mut table: toml::Table = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    if worker {
+        table["jobs"]["health_port"] = i64::from(port).into();
     } else {
-        format!("[app]\nport = {port}\n")
-    };
-    fs::write(config.join("app.test.toml"), overlay).unwrap();
+        table["app"]["port"] = i64::from(port).into();
+    }
+    fs::write(&path, toml::to_string(&table).unwrap()).unwrap();
     let output = Command::new(executable)
         .current_dir(directory.path())
-        .args(["--healthcheck", "--config-dir", "selected-config"])
-        .env("APP_ENV", "test")
+        .args(["--healthcheck"])
         .output()
         .unwrap();
     assert!(
@@ -110,12 +111,11 @@ fn api_healthcheck_missing_configuration_fails_without_creating_files() {
     let directory = directory();
     let output = Command::new(env!("CARGO_BIN_EXE_ryframe"))
         .current_dir(directory.path())
-        .args(["--config-dir", "absent", "--healthcheck"])
-        .env("APP_ENV", "test")
+        .args(["--healthcheck"])
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("absent"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("app.toml"));
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
 }
 

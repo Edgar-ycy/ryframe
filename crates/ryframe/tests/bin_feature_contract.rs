@@ -55,18 +55,18 @@ fn every_client_process_installs_crypto_before_loading_configuration() {
         (
             "api",
             include_str!("../src/main.rs"),
-            "Environment::from_env",
+            "AppConfig::load_default",
         ),
         (
             "worker",
             include_str!("../src/bin/ryframe_worker.rs"),
-            "Environment::from_env",
+            "AppConfig::load_default",
         ),
-        ("migrate", MIGRATE_SOURCE, "Environment::from_env"),
+        ("migrate", MIGRATE_SOURCE, "AppConfig::load_default"),
         (
             "tenant-data",
             include_str!("../src/bin/ryframe_tenant_data.rs"),
-            "Environment::from_env",
+            "AppConfig::load_default",
         ),
         (
             "reset",

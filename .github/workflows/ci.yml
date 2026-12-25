@@ -332,8 +332,6 @@ jobs:
           (needs.plan.outputs.resource_gate == 'true' ||
            needs.plan.outputs.consumer_contract == 'true') }}
     runs-on: ubuntu-24.04
-    env:
-      APP_ENV: test
     services:
       mysql:
         image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
@@ -462,9 +460,8 @@ jobs:
           for directory in .local-tests/mysql/config .local-tests/service-tests/redis/config; do
             test ! -e "$directory" && test ! -L "$directory"
             mkdir -p "$directory"
-            cp config/app.toml "$directory/app.toml"
-            printf 'scope_id = "ci-${{ github.run_id }}-${{ github.run_attempt }}"\nsnowflake_worker_id = 1\n' > "$directory/app.test.toml"
-            cat tools/fixtures/integration/app.test.toml >> "$directory/app.test.toml"
+            cp tools/fixtures/integration/app.toml "$directory/app.toml"
+            sed -i 's/^scope_id = .*/scope_id = "ci-${{ github.run_id }}-${{ github.run_attempt }}"/' "$directory/app.toml"
           done
           mkdir -p .local-tests/integration
           test ! -e .local-tests/integration/ci.toml && test ! -L .local-tests/integration/ci.toml
@@ -522,8 +519,6 @@ jobs:
       verified_backend: ${{ steps.gate.outcome == 'success' && steps.backend-checkout.outputs.commit || 'unverified' }}
     if: ${{ needs.plan.result == 'success' && needs.plan.outputs.integration == 'true' }}
     runs-on: ubuntu-24.04
-    env:
-      APP_ENV: test
     services:
       mysql:
         image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
@@ -586,9 +581,8 @@ jobs:
           for directory in .local-tests/mysql/config .local-tests/service-tests/redis/config; do
             test ! -e "$directory" && test ! -L "$directory"
             mkdir -p "$directory"
-            cp config/app.toml "$directory/app.toml"
-            printf 'scope_id = "ci-${{ github.run_id }}-${{ github.run_attempt }}"\nsnowflake_worker_id = 1\n' > "$directory/app.test.toml"
-            cat tools/fixtures/integration/app.test.toml >> "$directory/app.test.toml"
+            cp tools/fixtures/integration/app.toml "$directory/app.toml"
+            sed -i 's/^scope_id = .*/scope_id = "ci-${{ github.run_id }}-${{ github.run_attempt }}"/' "$directory/app.toml"
           done
           mkdir -p .local-tests/integration
           test ! -e .local-tests/integration/ci.toml && test ! -L .local-tests/integration/ci.toml

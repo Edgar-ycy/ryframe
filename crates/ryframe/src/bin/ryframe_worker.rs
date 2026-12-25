@@ -39,9 +39,7 @@ use ryframe_application::{
         operations::EXPORT_BUCKET,
     },
 };
-use ryframe_config::{
-    AppConfig, ConfigurationArgs, Environment, JobWorkerMode, RedisMode, StorageBackend,
-};
+use ryframe_config::{AppConfig, JobWorkerMode, RedisMode, StorageBackend};
 use ryframe_db::ControlDatabaseCluster;
 use ryframe_kernel::AppError;
 use tokio::sync::watch;
@@ -70,9 +68,9 @@ struct WorkerRuntime {
 #[tokio::main]
 async fn main() -> Result<(), AppError> {
     ryframe::crypto::install_crypto_provider()?;
-    let arguments = ConfigurationArgs::parse(std::env::args().skip(1).collect())?;
-    let run_mode = process_startup::parse_worker_run_mode(&arguments.arguments)?;
-    let config = AppConfig::load(&arguments.directory, Environment::from_env()?)?;
+    let run_mode =
+        process_startup::parse_worker_run_mode(&std::env::args().skip(1).collect::<Vec<_>>())?;
+    let config = AppConfig::load_default("config")?;
     if run_mode == process_startup::WorkerRunMode::Healthcheck {
         return ryframe::healthcheck::probe_local_readiness(config.jobs.health_port);
     }

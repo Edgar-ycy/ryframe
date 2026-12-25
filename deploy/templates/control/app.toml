@@ -1,7 +1,12 @@
 # 公开无效示例；部署前替换全部 .example.invalid 主机和示例凭据。
 # 示例字符串仅满足格式和强度校验，不是真实生产密钥。
-snowflake_worker_id = 4
+environment = "prod"
+snowflake_worker_id = 3
 scope_id = "production-example"
+
+[bootstrap]
+# 公开无效初始化示例；实际部署必须替换，首次初始化完成后可删除此字段。
+admin_password = "INVALID-EXAMPLE-Admin-Replace!123456789"
 
 [app]
 name = "ryframe"
@@ -71,4 +76,4 @@ enabled = false
 mode = "external"
 health_host = "0.0.0.0"
 health_port = 9091
-worker_id = "ryframe-tenant-data"
+worker_id = "ryframe-control"

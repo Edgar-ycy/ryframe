@@ -108,16 +108,30 @@ output = "stdout"
 local_base_dir = {storage}
 "#
     );
-    fs::write(config.join("app.test.toml"), overlay).expect("写入隔离文件配置失败");
+    let path = config.join("app.toml");
+    let mut table: toml::Table =
+        toml::from_str(&fs::read_to_string(&path).expect("读取隔离文件配置失败"))
+            .expect("解析基础配置失败");
+    let overlay: toml::Table = toml::from_str(&overlay).expect("解析日志覆盖配置失败");
+    merge(&mut table, &overlay);
+    fs::write(&path, toml::to_string(&table).unwrap()).expect("写入隔离文件配置失败");
 }
 
-fn run_api(root: &Path, config: &Path, rejected_override: &str) -> Result<Output, String> {
+fn merge(base: &mut toml::Table, overlay: &toml::Table) {
+    for (key, value) in overlay {
+        match (base.get_mut(key), value) {
+            (Some(toml::Value::Table(base)), toml::Value::Table(overlay)) => merge(base, overlay),
+            _ => {
+                base.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+fn run_api(root: &Path, _config: &Path, rejected_override: &str) -> Result<Output, String> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ryframe"));
     command
-        .arg("--config-dir")
-        .arg(config)
         .current_dir(root)
-        .env("APP_ENV", "test")
         .env("RUST_LOG", rejected_override)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

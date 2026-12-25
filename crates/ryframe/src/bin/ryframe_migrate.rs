@@ -3,7 +3,7 @@
 //! 生产环境只有显式 scope 的 `ryframe-migrate ... up` 可以执行 DDL。API 和 Worker
 //! 进程继续使用 `database.migration_mode = "verify"`，不会在启动时遍历独立目标。
 
-use ryframe_config::{AppConfig, ConfigurationArgs, Environment, TenantDatabaseTargetKind};
+use ryframe_config::{AppConfig, TenantDatabaseTargetKind};
 use ryframe_sdk::{BusinessMigrationScope, RyFrameBusinessModule};
 use ryframe_tenant_db::TenantDatabaseTargetRegistry;
 use sea_orm::DatabaseConnection;
@@ -68,7 +68,7 @@ async fn main() -> std::process::ExitCode {
 async fn execute() -> Result<(), diagnostic::Failure> {
     use diagnostic::{Context, Writes};
     let initial = Context {
-        directory: std::path::Path::new("（配置目录尚未解析）"),
+        directory: std::path::Path::new("config"),
         environment: None,
         config: None,
         command: "参数与运行环境",
@@ -76,22 +76,17 @@ async fn execute() -> Result<(), diagnostic::Failure> {
     };
     ryframe::crypto::install_crypto_provider()
         .map_err(|error| initial.error("加密提供者初始化", Writes::None, &error))?;
-    let arguments = ConfigurationArgs::parse(std::env::args().skip(1).collect())
-        .map_err(|error| initial.error("配置参数解析", Writes::None, &error))?;
-    let initial = Context {
-        directory: &arguments.directory,
-        ..initial
-    };
-    let command = parse_command(arguments.arguments)
+    let directory = std::path::PathBuf::from("config");
+    let command = parse_command(std::env::args().skip(1).collect())
         .map_err(|error| initial.error("命令解析", Writes::None, error.as_ref()))?;
     let (scope, operation) = match command {
         Command::Migrate { scope, operation } => (scope, operation),
         Command::ExportSql { output, write } => {
-            return sql_export::run(&arguments.directory, &output, write);
+            return sql_export::run(&directory, &output, write);
         }
-        Command::Adopt(options) => return adoption::run(&arguments.directory, options).await,
+        Command::Adopt(options) => return adoption::run(&directory, options).await,
         Command::OwnershipAdopt(options) => {
-            return ownership::run(&arguments.directory, options).await;
+            return ownership::run(&directory, options).await;
         }
     };
     let command = format!(
@@ -111,20 +106,10 @@ async fn execute() -> Result<(), diagnostic::Failure> {
         target: selected_target.as_deref(),
         ..initial
     };
-    let environment = Environment::from_env().map_err(|_| {
-        initial.error(
-            "APP_ENV 选择",
-            Writes::None,
-            &std::io::Error::other("APP_ENV 必须为 dev、test 或 prod"),
-        )
-    })?;
-    let initial = Context {
-        environment: Some(environment),
-        ..initial
-    };
-    let config = AppConfig::load(&arguments.directory, environment)
+    let config = AppConfig::load_default(&directory)
         .map_err(|error| initial.error("配置加载", Writes::None, &error))?;
     let context = Context {
+        environment: Some(config.environment),
         config: Some(&config),
         ..initial
     };

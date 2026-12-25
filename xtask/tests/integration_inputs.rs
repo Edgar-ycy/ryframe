@@ -18,19 +18,14 @@ fn write_inputs(root: &Path) {
         root.join(".local-tests/service-tests/redis/config"),
     ] {
         fs::create_dir_all(&directory).unwrap();
-        fs::write(
-            directory.join("app.toml"),
-            include_str!("../../config/app.toml"),
-        )
-        .unwrap();
-        fs::write(directory.join("app.test.toml"), selected()).unwrap();
+        fs::write(directory.join("app.toml"), selected()).unwrap();
     }
 }
 
 fn selected() -> String {
     format!(
-        "scope_id = \"integration-input-test\"\nsnowflake_worker_id = 1\n{}",
-        include_str!("../../tools/fixtures/integration/app.test.toml")
+        "{}",
+        include_str!("../../tools/fixtures/integration/app.toml")
     )
 }
 
@@ -54,12 +49,12 @@ fn both_selected_files_are_required_even_when_common_defaults_exist() {
             .path()
             .join(".local-tests")
             .join(role)
-            .join("config/app.test.toml");
+            .join("config/app.toml");
         fs::remove_file(&file).unwrap();
         let error = integration_inputs::require_service_inputs(root.path())
             .unwrap_err()
             .to_string();
-        assert!(error.contains("app.test.toml") && error.contains("本次尚未运行服务测试"));
+        assert!(error.contains("app.toml") && error.contains("本次尚未运行服务测试"));
         assert!(!file.exists());
         fs::write(&file, selected()).unwrap();
     }
@@ -69,14 +64,14 @@ fn both_selected_files_are_required_even_when_common_defaults_exist() {
 fn malformed_input_does_not_echo_credentials_or_repair_the_source() {
     let root = fixture();
     write_inputs(root.path());
-    let file = root.path().join(".local-tests/mysql/config/app.test.toml");
+    let file = root.path().join(".local-tests/mysql/config/app.toml");
     let secret = "private-input-value-do-not-echo";
     let bytes = format!("password = \"{secret}");
     fs::write(&file, &bytes).unwrap();
     let error = integration_inputs::require_service_inputs(root.path())
         .unwrap_err()
         .to_string();
-    assert!(error.contains("app.test.toml") && error.contains("本次尚未运行服务测试"));
+    assert!(error.contains("app.toml") && error.contains("本次尚未运行服务测试"));
     assert!(!error.contains(secret));
     assert_eq!(fs::read_to_string(&file).unwrap(), bytes);
 }
@@ -85,7 +80,7 @@ fn malformed_input_does_not_echo_credentials_or_repair_the_source() {
 fn explicit_gate_rejects_disabled_mysql_tls_and_missing_redis() {
     let root = fixture();
     write_inputs(root.path());
-    let mysql = root.path().join(".local-tests/mysql/config/app.test.toml");
+    let mysql = root.path().join(".local-tests/mysql/config/app.toml");
     fs::write(
         &mysql,
         selected().replace("tls_mode = \"required\"", "tls_mode = \"disabled\""),
@@ -97,12 +92,10 @@ fn explicit_gate_rejects_disabled_mysql_tls_and_missing_redis() {
     assert!(error.contains("database.primary.tls_mode") && error.contains("本次尚未运行服务测试"));
     fs::write(&mysql, selected()).unwrap();
     let redis = root.path().join(".local-tests/service-tests/redis/config");
-    for name in ["app.toml", "app.test.toml"] {
-        let file = redis.join(name);
-        let mut table: toml::Table = fs::read_to_string(&file).unwrap().parse().unwrap();
-        table.remove("redis");
-        fs::write(file, toml::to_string(&table).unwrap()).unwrap();
-    }
+    let file = redis.join("app.toml");
+    let mut table: toml::Table = fs::read_to_string(&file).unwrap().parse().unwrap();
+    table.remove("redis");
+    fs::write(file, toml::to_string(&table).unwrap()).unwrap();
     let error = integration_inputs::require_service_inputs(root.path())
         .unwrap_err()
         .to_string();
@@ -115,9 +108,7 @@ fn valid_isolated_files_are_verified_without_writes_or_connections() {
     write_inputs(root.path());
     let files = [
         ".local-tests/mysql/config/app.toml",
-        ".local-tests/mysql/config/app.test.toml",
         ".local-tests/service-tests/redis/config/app.toml",
-        ".local-tests/service-tests/redis/config/app.test.toml",
     ];
     let before = files.map(|file| fs::read(root.path().join(file)).unwrap());
     integration_inputs::require_service_inputs(root.path()).unwrap();

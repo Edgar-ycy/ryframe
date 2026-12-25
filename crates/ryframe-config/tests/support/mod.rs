@@ -54,17 +54,45 @@ impl Fixture {
     }
 
     pub fn write(&self, environment: Environment, text: &str) {
-        fs::write(self.directory.join(format!("app.{environment}.toml")), text).unwrap();
+        let mut base: toml::Table =
+            toml::from_str(include_str!("../../../../config/app.toml")).unwrap();
+        if let Ok(overlay) = toml::from_str::<toml::Table>(text) {
+            merge(&mut base, &overlay);
+            base.insert(
+                "environment".into(),
+                toml::Value::String(environment.as_str().into()),
+            );
+            fs::write(
+                self.directory.join("app.toml"),
+                toml::to_string(&base).unwrap(),
+            )
+            .unwrap();
+        } else {
+            fs::write(self.directory.join("app.toml"), text).unwrap();
+        }
     }
 
     pub fn load(&self, environment: Environment) -> AppConfig {
-        AppConfig::load(&self.directory, environment).expect("文件配置应有效")
+        let _ = environment;
+        AppConfig::load_default(&self.directory).expect("文件配置应有效")
     }
 
     pub fn error(&self, environment: Environment) -> String {
-        match AppConfig::load(&self.directory, environment).unwrap_err() {
+        let _ = environment;
+        match AppConfig::load_default(&self.directory).unwrap_err() {
             AppError::Config(message) => message,
             other => panic!("应为配置错误：{other:?}"),
+        }
+    }
+}
+
+fn merge(base: &mut toml::Table, overlay: &toml::Table) {
+    for (key, value) in overlay {
+        match (base.get_mut(key), value) {
+            (Some(toml::Value::Table(base)), toml::Value::Table(overlay)) => merge(base, overlay),
+            _ => {
+                base.insert(key.clone(), value.clone());
+            }
         }
     }
 }

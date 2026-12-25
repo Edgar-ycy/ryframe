@@ -317,7 +317,7 @@ fn measure_cycle(
     let source = case.source();
     let (_, roots, _) = cycle.session.capture()?;
     let path = match case {
-        SaveCase::ConfigOnly => roots.config_dir.join("app.dev.toml"),
+        SaveCase::ConfigOnly => roots.config_dir.join("app.toml"),
         SaveCase::Locales => roots.locales_dir.join("zh-CN.toml"),
         _ => cycle.root.join(source.relative),
     };

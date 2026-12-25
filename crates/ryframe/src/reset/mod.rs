@@ -13,9 +13,9 @@ use engine::execute;
 use ledger::LedgerStore;
 use model::{ResetManifest, build_manifest, canonical_json, sha256_hex, validate_database_set};
 use runtime::ExternalResetRuntime;
-use ryframe_config::{AppConfig, ConfigurationArgs, Environment, ResetConfig};
+use ryframe_config::{AppConfig, Environment, ResetConfig};
 
-const USAGE: &str = "用法:\n  ryframe-reset plan [--config-dir <目录>]\n  ryframe-reset execute --plan-hash <sha256> --confirm-reset <精确短语> [--config-dir <目录>]\n执行报告区分 completed（本次完成）、reused（复用原完成）与 failed；原锁释放失败或中断须人工核对，不得删除旧账本。";
+const USAGE: &str = "用法:\n  cargo reset -- plan\n  cargo reset -- execute --plan-hash <sha256> --confirm-reset <精确短语>\n配置固定读取 config/app.toml。执行报告区分 completed（本次完成）、reused（复用原完成）与 failed；原锁释放失败或中断须人工核对，不得删除旧账本。";
 
 pub type ResetResult<T> = Result<T, ResetError>;
 
@@ -46,17 +46,11 @@ impl fmt::Display for ResetError {
 impl Error for ResetError {}
 
 pub async fn run(args: Vec<String>) -> ResetResult<()> {
-    let arguments =
-        ConfigurationArgs::parse(args).map_err(|error| ResetError::new(error.to_string()))?;
-    let command = parse_command(arguments.arguments)?;
-    let environment = Environment::from_required_env()
-        .map_err(|_| ResetError::new("APP_ENV 必须显式设置为 dev、test 或 prod"))?;
-
-    // 永久安全边界：必须在读取应用配置、密码、状态文件或连接外部资源之前执行。
-    reject_production(environment)?;
-
-    let config = AppConfig::load(&arguments.directory, environment)
+    let command = parse_command(args)?;
+    let config = AppConfig::load_default("config")
         .map_err(|error| ResetError::new(format!("无法加载或校验非生产 reset 配置：{error}")))?;
+    // 永久安全边界：读取配置中的运行模式后，在访问状态文件或外部资源之前拒绝生产环境。
+    reject_production(config.environment)?;
     let code_sha = load_code_sha(&config.reset)?;
     let manifest = build_manifest(&config, &code_sha)?;
     validate_database_set(&manifest)?;

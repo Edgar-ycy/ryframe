@@ -25,6 +25,7 @@ mod rate_limit;
 mod recovery;
 mod release;
 mod resource;
+mod serve;
 mod session_pacing;
 mod source_edit;
 mod source_scan;
@@ -75,6 +76,13 @@ use cli::{CheckCommand, Cli, Command, DataCommand, GenerateCommand};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 fn main() {
+    if let Some(code) = serve::run_if_requested() {
+        std::process::exit(if code == std::process::ExitCode::SUCCESS {
+            0
+        } else {
+            1
+        });
+    }
     if run_hidden_handlers() {
         return;
     }

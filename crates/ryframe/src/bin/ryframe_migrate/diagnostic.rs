@@ -114,23 +114,23 @@ impl Context<'_> {
 
     fn repair(&self) -> String {
         if self.config.is_none() {
-            return "请先按当前阶段修正参数、选定文件及字段；配置加载完成前不连接数据库。修正后使用同一配置先执行 cargo migrate -- --config-dir <当前已显示配置目录> control status 或 cargo migrate -- --config-dir <当前已显示配置目录> tenant-data status --target <键>；不自动重试写入。".into();
+            return "请先按当前阶段修正参数、config/app.toml 及字段；配置加载完成前不连接数据库。修正后使用同一文件先执行 cargo migrate -- control status 或 cargo migrate -- tenant-data status --target <键>；不自动重试写入。".into();
         }
         if self.command == "control export-sql" {
-            return "请核对选定配置的 bootstrap.admin_password、输出路径权限和文件存在性；先审阅 cargo migrate -- --config-dir <当前已显示配置目录> control export-sql --output <新路径> --plan，不覆盖原文件。".into();
+            return "请核对 config/app.toml 的 bootstrap.admin_password、输出路径权限和文件存在性；先审阅 cargo migrate -- control export-sql --output <新路径> --plan，不覆盖原文件。".into();
         }
         let adoption = if self.command.contains("adopt") {
-            " 若已生成原接管计划，另用原范围执行 cargo migrate -- --config-dir <当前已显示配置目录> control adopt --inspect <原计划> 或 cargo migrate -- --config-dir <当前已显示配置目录> tenant-data adopt --inspect <原计划> --target <键>，不能重新生成计划掩盖未知提交。"
+            " 若已生成原接管计划，另用原范围执行 cargo migrate -- control adopt --inspect <原计划> 或 cargo migrate -- tenant-data adopt --inspect <原计划> --target <键>，不能重新生成计划掩盖未知提交。"
         } else {
             ""
         };
         let commands = self.target.filter(|value| safe_name(value)).map_or_else(
             || if self.command.starts_with("tenant-data") {
-                "cargo migrate -- --config-dir <当前已显示配置目录> tenant-data status --all；cargo migrate -- --config-dir <当前已显示配置目录> tenant-data verify --all".to_owned()
-            } else { "cargo migrate -- --config-dir <当前已显示配置目录> control status；cargo migrate -- --config-dir <当前已显示配置目录> control verify".to_owned() },
-            |target| format!("cargo migrate -- --config-dir <当前已显示配置目录> tenant-data status --target {target}；cargo migrate -- --config-dir <当前已显示配置目录> tenant-data verify --target {target}"));
+                "cargo migrate -- tenant-data status --all；cargo migrate -- tenant-data verify --all".to_owned()
+            } else { "cargo migrate -- control status；cargo migrate -- control verify".to_owned() },
+            |target| format!("cargo migrate -- tenant-data status --target {target}；cargo migrate -- tenant-data verify --target {target}"));
         format!(
-            "请核对选定配置中的 host、port、database、账号连接与数据库访问权限、tls_mode、tls_ca、tls_client_cert、tls_client_key 及连接超时/池容量；不可用不等于认证失败，独立 MySQL 目标仅展示已脱敏的底层原因；通道关闭等无底层错误时不会推断认证原因。修正后使用同一 --config-dir 和 APP_ENV 先执行只读核对：{commands}；up 或 adopt --apply 只能在核对完整现场后显式决定，不能自动重试。{adoption}"
+            "请核对 config/app.toml 中的 host、port、database、账号连接与数据库访问权限、tls_mode、tls_ca、tls_client_cert、tls_client_key 及连接超时/池容量；不可用不等于认证失败，独立 MySQL 目标仅展示已脱敏的底层原因；通道关闭等无底层错误时不会推断认证原因。修正后先执行只读核对：{commands}；up 或 adopt --apply 只能在核对完整现场后显式决定，不能自动重试。{adoption}"
         )
     }
 }

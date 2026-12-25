@@ -45,7 +45,6 @@ COPY --from=builder --chown=10001:10001 /workspace/runtime-data/ /var/lib/ryfram
 COPY --chown=10001:10001 config ./config
 COPY --chown=10001:10001 locales ./locales
 
-ENV APP_ENV=prod
 EXPOSE 8080
 USER 10001:10001
 

@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use ryframe_config::{AppConfig, DbTlsMode, Environment};
+use ryframe_config::{AppConfig, DbTlsMode};
 
 use crate::Result;
 
@@ -31,10 +31,8 @@ fn load_service(directory: &Path) -> Result<AppConfig> {
     for path in directory.ancestors().collect::<Vec<_>>().into_iter().rev() {
         check_path(path, true)?;
     }
-    for name in ["app.toml", "app.test.toml"] {
-        check_path(&directory.join(name), false)?;
-    }
-    AppConfig::load(directory, Environment::Test).map_err(|error| {
+    check_path(&directory.join("app.toml"), false)?;
+    AppConfig::load_default(directory).map_err(|error| {
         format!(
             "真实协议门禁输入校验失败：{}；请修正该文件配置，本次尚未运行服务测试",
             error.message()
@@ -46,7 +44,7 @@ fn load_service(directory: &Path) -> Result<AppConfig> {
 fn check_path(path: &Path, directory: bool) -> Result<()> {
     let metadata = fs::symlink_metadata(path).map_err(|error| {
         format!(
-            "无法检查真实协议门禁输入 {}：IOkind={:?}，rawcode={:?}；请创建缺失目录及 app.toml/app.test.toml 或修正权限，本次尚未运行服务测试",
+            "无法检查真实协议门禁输入 {}：IOkind={:?}，rawcode={:?}；请创建缺失目录及 app.toml 或修正权限，本次尚未运行服务测试",
             path.display(),
             error.kind(),
             error.raw_os_error()

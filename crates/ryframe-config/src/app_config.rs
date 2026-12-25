@@ -35,8 +35,8 @@ pub struct AppSettings {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppConfig {
-    /// 当前进程唯一确定的运行环境，不参与配置文件反序列化。
-    #[serde(skip)]
+    /// 运行模式；日常启动直接读取 `config/app.toml` 的这个根字段。
+    #[serde(default)]
     pub environment: Environment,
     /// 当前进程使用的 Snowflake worker ID，每个运行实例须配置不同值。
     pub snowflake_worker_id: i64,

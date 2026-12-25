@@ -57,16 +57,9 @@ pub(super) fn workspace(options: &DevOptions) -> Result<PathBuf> {
     .into())
 }
 
-pub(super) fn selected(root: &Path, explicit: Option<&Path>) -> Result<(PathBuf, Vec<String>)> {
+pub(super) fn selected(root: &Path, _explicit: Option<&Path>) -> Result<(PathBuf, Vec<String>)> {
     let settings = ToolSettings::load(root).map_err(|error| error.message().to_owned())?;
-    let path = explicit
-        .or(settings.development.config_dir.as_deref())
-        .unwrap_or(Path::new("config"));
-    let path = if path.is_absolute() {
-        path.to_owned()
-    } else {
-        root.join(path)
-    };
+    let path = root.join("config");
     let targets = settings.development.verify_tenant_targets;
     if targets
         .iter()

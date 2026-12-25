@@ -18,6 +18,34 @@ pub struct AuthConfig {
     /// 登录锁定时间（分钟，默认 30）
     #[serde(default = "default_lockout_duration_minutes")]
     pub lockout_duration_minutes: u32,
+    /// 新密码复杂度策略；默认只要求 6～72 个可见 ASCII 字符。
+    #[serde(default)]
+    pub password_policy: PasswordPolicyConfig,
+}
+
+/// 可通过 `[auth.password_policy]` 调整的密码规则。
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PasswordPolicyConfig {
+    pub min_length: usize,
+    pub max_length: usize,
+    pub require_uppercase: bool,
+    pub require_lowercase: bool,
+    pub require_digit: bool,
+    pub require_symbol: bool,
+}
+
+impl Default for PasswordPolicyConfig {
+    fn default() -> Self {
+        Self {
+            min_length: 6,
+            max_length: 72,
+            require_uppercase: false,
+            require_lowercase: false,
+            require_digit: false,
+            require_symbol: false,
+        }
+    }
 }
 
 impl fmt::Debug for AuthConfig {
@@ -29,6 +57,7 @@ impl fmt::Debug for AuthConfig {
             .field("refresh_token_expire", &self.refresh_token_expire)
             .field("max_login_attempts", &self.max_login_attempts)
             .field("lockout_duration_minutes", &self.lockout_duration_minutes)
+            .field("password_policy", &self.password_policy)
             .finish()
     }
 }
@@ -51,6 +80,7 @@ impl Default for AuthConfig {
             refresh_token_expire: "168h".into(),
             max_login_attempts: default_max_login_attempts(),
             lockout_duration_minutes: default_lockout_duration_minutes(),
+            password_policy: PasswordPolicyConfig::default(),
         }
     }
 }

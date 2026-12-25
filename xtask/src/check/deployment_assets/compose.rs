@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, fs, path::Path};
 
-use ryframe_config::{AppConfig, Environment};
+use ryframe_config::AppConfig;
 
 use crate::{
     Result,
@@ -102,7 +102,6 @@ fn check_service(
         "pids_limit",
         "stop_grace_period",
         "tmpfs",
-        "environment",
         "networks",
         "entrypoint",
         "command",
@@ -115,7 +114,6 @@ fn check_service(
         violations.push(format!("{name} 包含未登记的服务设置"));
     }
     for (field, expected) in [
-        ("environment", "APP_ENV: prod"),
         ("read_only", "true"),
         ("cap_drop", "[ALL]"),
         ("security_opt", "['no-new-privileges:true']"),
@@ -170,16 +168,20 @@ fn check_mounts(name: &str, role: &str, service: &YamlValue, violations: &mut Ve
 fn check_process(name: &str, service: &YamlValue, violations: &mut Vec<String>) {
     let migration = name.starts_with("migrate-");
     let command = match name {
-        "migrate-control" => format!("['--config-dir', '{CONFIG}', control, up]"),
-        "migrate-tenant-data" => format!("['--config-dir', '{CONFIG}', tenant-data, up, '--all']"),
-        _ => format!("['--config-dir', '{CONFIG}']"),
+        "migrate-control" => "['control', 'up']",
+        "migrate-tenant-data" => "['tenant-data', 'up', '--all']",
+        _ => "",
     };
-    expect_yaml(
-        service.get("command"),
-        &command,
-        &format!("{name}.command"),
-        violations,
-    );
+    if service.get("command").is_some() {
+        expect_yaml(
+            service.get("command"),
+            &command,
+            &format!("{name}.command"),
+            violations,
+        );
+    } else if migration {
+        violations.push(format!("{name} 缺少迁移命令"));
+    }
     let restart = if migration { "'no'" } else { "unless-stopped" };
     expect_yaml(
         service.get("restart"),
@@ -212,7 +214,7 @@ fn check_process(name: &str, service: &YamlValue, violations: &mut Vec<String>) 
         }
     } else {
         let health = format!(
-            "test: [CMD, '/usr/local/bin/{binary}', '--config-dir', '{CONFIG}', '--healthcheck']\ninterval: 15s\ntimeout: 3s\nretries: 5\nstart_period: 20s"
+            "test: [CMD, '/usr/local/bin/{binary}', '--healthcheck']\ninterval: 15s\ntimeout: 3s\nretries: 5\nstart_period: 20s"
         );
         expect_yaml(
             service.get("healthcheck"),
@@ -328,7 +330,7 @@ fn check_templates(root: &Path, violations: &mut Vec<String>) {
     let mut identifiers = BTreeSet::new();
     for (_, role, expected_id) in ROLES {
         let directory = root.join("deploy/templates").join(role);
-        match AppConfig::load(&directory, Environment::Prod) {
+        match AppConfig::load_default(&directory) {
             Ok(config) => {
                 if role == "control"
                     && !config

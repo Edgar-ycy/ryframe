@@ -17,8 +17,8 @@ fn fixture(root: &Path) -> std::path::PathBuf {
     .unwrap();
     fs::write(business.join("Cargo.toml"), "[package]\nname='orders-business'\nversion='0.1.0'\nedition='2024'\n[package.metadata.ryframe]\nkind='business'\nmodule='orders'\n").unwrap();
     fs::write(business.join("src/lib.rs"), "").unwrap();
-    let directory = root.join("目标 配置");
-    fs::create_dir(&directory).unwrap();
+    let directory = root.join("config");
+    fs::create_dir_all(&directory).unwrap();
     let mut document: toml::Table =
         toml::from_str(include_str!("../../../config/app.toml")).unwrap();
     document.insert("snowflake_worker_id".into(), toml::Value::Integer(1));
@@ -37,7 +37,6 @@ fn fixture(root: &Path) -> std::path::PathBuf {
         toml::to_string(&document).unwrap(),
     )
     .unwrap();
-    fs::write(directory.join("app.dev.toml"), "").unwrap();
     directory
 }
 
@@ -51,7 +50,6 @@ fn file_config_uses_direct_target_password_and_rejects_source_ambiguity_without_
         root.path().join("crates/orders-business/Cargo.toml"),
         root.path().join("crates/orders-business/src/lib.rs"),
         directory.join("app.toml"),
-        directory.join("app.dev.toml"),
     ]
     .map(|path| {
         let bytes = fs::read(&path).unwrap();
@@ -82,10 +80,7 @@ fn file_config_uses_direct_target_password_and_rejects_source_ambiguity_without_
                 source,
                 "--tables",
                 "table1,table2",
-                "--config-dir",
             ])
-            .arg(&directory)
-            .env("APP_ENV", "dev")
             .current_dir(root.path().join("crates/orders-business/src"))
             .output()
             .unwrap();

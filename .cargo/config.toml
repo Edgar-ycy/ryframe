@@ -1,6 +1,6 @@
 [alias]
 xtask = "run --locked --target-dir target/xtask-run -p xtask --"
-serve = "run --locked -p ryframe --bin ryframe"
+serve = "run --locked --target-dir target/xtask-run -p xtask -- serve"
 worker = "run --locked -p ryframe --bin ryframe-worker --no-default-features --features bin-worker"
 migrate = "run --locked -p ryframe --bin ryframe-migrate --no-default-features --features bin-migrate"
 reset = "run --locked -p ryframe --bin ryframe-reset --no-default-features --features bin-reset"

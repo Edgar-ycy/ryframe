@@ -190,6 +190,10 @@ async fn create(
     Json(dto): Json<CreateTenantDto>,
 ) -> HttpResult<Json<ApiResponse<TenantVo>>> {
     dto.validate()?;
+    ryframe_auth::password::validate_with_policy(
+        &dto.admin_password,
+        &state.settings.password_policy,
+    )?;
     let plan_version_id = crate::handler_utils::parse_id(
         &dto.plan_version_id,
         "plan_version_id 必须是正整数十进制字符串",

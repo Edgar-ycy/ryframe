@@ -1,16 +1,16 @@
 # ============================================================
-# RyFrame 默认配置
-# 此文件包含所有配置项的默认值，由环境配置文件覆盖
+# RyFrame 唯一运行配置。复制仓库后可直接按 README 启动。
 # ============================================================
 
-# 共享 MySQL、Redis 和对象存储必须按环境使用唯一作用域；生产配置会显式覆盖。
+environment = "dev"
+
+# 共享 MySQL、Redis 和对象存储必须使用唯一作用域；部署时复制本文件并改写。
 scope_id = "dev-local"
 snowflake_worker_id = 1
 
 [bootstrap]
-# 仅首次显式初始化需要填写管理员密码；已初始化后可删除该字段。
-# 密码复杂度由初始化命令校验，普通用户初始密码仍为 123456。
-# admin_password = "请填写符合复杂度要求的管理员密码"
+# 首次初始化管理员账号 admin 的密码；已有账号不会被重复初始化重置。
+admin_password = "admin123"
 
 [app]
 name = "ryframe"
@@ -55,14 +55,14 @@ idle_pool_secs = 600
 enabled = true
 
 [monitor]
-# 生产环境必须在对应环境文件中填写至少 32 字节的随机值。
+# 生产环境必须填写至少 32 字节的随机值。
 metrics_bearer_token = ""
 
 [database]
 # database.replicas 与 database.sources 使用与 database.primary 相同的显式 password 字段；
-# 环境 TOML 中的数组整体替换公共默认值，不按条目合并。
+# 数组按整体填写。
 # SQL 日志模式: off(关闭) / slow(仅慢 SQL) / summary(摘要) / full(完整参数化 SQL)
-sql_log_level = "off"
+sql_log_level = "slow"
 # 慢 SQL 判定阈值（毫秒）。
 sql_slow_threshold_ms = 200
 # API 与 Worker 只校验迁移状态；结构变更请显式运行 ryframe-migrate。
@@ -74,7 +74,7 @@ host = "localhost"
 port = 3306
 database = "ryframe_config"
 username = "root"
-password = ""
+password = "123456"
 max_connections = 10
 min_connections = 1
 # 默认要求加密连接；远程生产数据库必须进一步使用 verify_identity。
@@ -87,6 +87,16 @@ tls_mode = "required"
 jwt_secret = "change-me-in-production"
 access_token_expire = "1h"
 refresh_token_expire = "168h"
+
+[auth.password_policy]
+# 新密码（修改密码、重置密码、新建租户管理员）的统一策略。
+# bootstrap.admin_password 是首次初始化密码，只受非空和 72 字节上限约束。
+min_length = 6
+max_length = 72
+require_uppercase = false
+require_lowercase = false
+require_digit = false
+require_symbol = false
 
 [redis]
 mode = "optional"
@@ -153,15 +163,12 @@ replay_batch_size = 100
 
 [cors]
 # 允许来源示例：allow_origins = ["https://admin.example.com"]
-allow_origins = []
+allow_origins = ["http://127.0.0.1:5173", "http://localhost:5173"]
 
 [proxy]
 # 仅信任显式列出的反向代理发送的转发请求头。
 # 可信代理 CIDR 示例：trusted_cidrs = []
-trusted_cidrs = [
-    "127.0.0.1/32",
-    "::1/128",
-]
+trusted_cidrs = []
 [upload]
 # 文件大小限制不包含预留的少量 multipart 信封开销。
 file_max_bytes = 10485760
@@ -264,9 +271,9 @@ local_base_dir = "uploads"
 allow_local_in_production = false
 # RustFS / MinIO / S3 端点
 endpoint = ""
-# 访问密钥（直接填写在选中的环境配置文件中）
+# 访问密钥（直接填写在本文件中）
 access_key = ""
-# 私密访问密钥（直接填写在选中的环境配置文件中）
+# 私密访问密钥（直接填写在本文件中）
 secret_key = ""
 # 是否启用 TLS；生产远程存储必须为 true，且 endpoint 必须以 https:// 开头
 use_ssl = false

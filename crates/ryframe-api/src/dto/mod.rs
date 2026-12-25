@@ -13,7 +13,6 @@ pub mod multipart_dto;
 pub mod oper_log_dto;
 pub mod option_dto;
 pub mod overview_dto;
-mod password_validation;
 pub mod permission_dto;
 pub mod product_dto;
 pub mod profile_dto;

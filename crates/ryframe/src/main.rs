@@ -3,7 +3,7 @@ use std::{future::IntoFuture, net::SocketAddr, sync::Arc, time::Duration};
 use ryframe::{app, boot};
 use ryframe_adapters::{i18n::LocalizerLoader, redis_authorization_cache};
 use ryframe_application::{CallbackJobMetricsObserver, JobQueue, OutboxWorker};
-use ryframe_config::{AppConfig, ConfigurationArgs, Environment, JobWorkerMode};
+use ryframe_config::{AppConfig, JobWorkerMode};
 use ryframe_kernel::AppError;
 use tokio::sync::{oneshot, watch};
 
@@ -53,9 +53,9 @@ struct ApiRuntime {
 #[tokio::main]
 async fn main() -> Result<(), AppError> {
     ryframe::crypto::install_crypto_provider()?;
-    let arguments = ConfigurationArgs::parse(std::env::args().skip(1).collect())?;
-    let run_mode = boot::startup::parse_api_run_mode(&arguments.arguments)?;
-    let config = AppConfig::load(&arguments.directory, Environment::from_env()?)?;
+    let run_mode =
+        boot::startup::parse_api_run_mode(&std::env::args().skip(1).collect::<Vec<_>>())?;
+    let config = AppConfig::load_default("config")?;
     if run_mode == boot::startup::ApiRunMode::Healthcheck {
         return ryframe::healthcheck::probe_local_readiness(config.app.port);
     }

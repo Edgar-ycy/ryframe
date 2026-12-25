@@ -83,6 +83,10 @@ pub async fn change_password(
     Json(req): Json<ChangePasswordRequest>,
 ) -> HttpResult<Json<ApiResponse<()>>> {
     req.validate()?;
+    ryframe_auth::password::validate_with_policy(
+        &req.new_password,
+        &state.settings.password_policy,
+    )?;
 
     state
         .services

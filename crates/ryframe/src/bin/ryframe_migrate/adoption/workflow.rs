@@ -160,10 +160,9 @@ async fn execute(
     match task {
         Task::ReadPlan => read_plan(options, state)?,
         Task::LoadConfig => {
-            let environment = Environment::from_env()
-                .map_err(|_| std::io::Error::other("APP_ENV 必须为 dev、test 或 prod"))?;
-            state.environment = Some(environment);
-            state.config = Some(AppConfig::load(directory, environment)?)
+            let config = AppConfig::load_default(directory)?;
+            state.environment = Some(config.environment);
+            state.config = Some(config)
         }
         Task::RegisterModules => state.modules = ryframe::business::registered_business_modules()?,
         Task::Connect => {

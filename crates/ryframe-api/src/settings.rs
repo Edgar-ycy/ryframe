@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use ryframe_auth::password::PasswordPolicy;
 use ryframe_kernel::PaginationPolicy;
 
 pub const SINGLE_TENANT_ID: &str = "system";
@@ -70,6 +71,7 @@ pub struct StorageRuntimeSettings {
 #[derive(Clone, Debug)]
 pub struct HttpRuntimeSettings {
     pub production: bool,
+    pub password_policy: PasswordPolicy,
     pub telemetry_enabled: bool,
     pub api_docs_enabled: bool,
     pub pagination: PaginationPolicy,

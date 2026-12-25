@@ -1,6 +1,6 @@
 use super::diagnostic::{Context, Writes};
 use super::{Command, bootstrap, private_artifact};
-use ryframe_config::{AppConfig, Environment};
+use ryframe_config::AppConfig;
 use std::{
     error::Error,
     path::{Path, PathBuf},
@@ -45,20 +45,10 @@ pub(super) fn run(directory: &Path, output: &Path, write: bool) -> Result<(), Bo
         command: "control export-sql",
         target: None,
     };
-    let environment = Environment::from_env().map_err(|_| {
-        initial.error(
-            "APP_ENV 选择",
-            Writes::None,
-            &std::io::Error::other("APP_ENV 必须为 dev、test 或 prod"),
-        )
-    })?;
-    let initial = Context {
-        environment: Some(environment),
-        ..initial
-    };
-    let config = AppConfig::load(directory, environment)
+    let config = AppConfig::load_default(directory)
         .map_err(|error| initial.error("配置加载", Writes::None, &error))?;
     let context = Context {
+        environment: Some(config.environment),
         config: Some(&config),
         ..initial
     };

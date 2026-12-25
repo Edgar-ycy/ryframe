@@ -129,7 +129,8 @@ fn password_policy_contract() -> serde_json::Value {
         "max_length": ryframe_auth::password::MAX_PASSWORD_LENGTH,
         "pattern": ryframe_auth::password::COMPLEXITY_PATTERN,
         "allowed_characters": "ascii_graphic",
-        "required_classes": ["uppercase", "lowercase", "digit", "special"],
+        "required_classes": [],
+        "configurable": "auth.password_policy",
     })
 }
 

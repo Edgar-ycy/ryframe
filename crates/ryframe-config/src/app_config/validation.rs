@@ -73,7 +73,8 @@ impl AppConfig {
         )?;
         if !self.environment.is_test() && self.database.migration_mode == MigrationMode::Off {
             return Err(AppError::Config(
-                "database.migration_mode = \"off\" is allowed only when APP_ENV=test".into(),
+                "database.migration_mode = \"off\" is allowed only when environment = \"test\""
+                    .into(),
             ));
         }
         if self.environment.is_production() && self.database.migration_mode != MigrationMode::Verify
@@ -211,6 +212,13 @@ impl AppConfig {
         if self.auth.max_login_attempts == 0 || self.auth.lockout_duration_minutes == 0 {
             return Err(AppError::Config(
                 "auth.max_login_attempts 和 auth.lockout_duration_minutes 必须大于 0".into(),
+            ));
+        }
+        let policy = self.auth.password_policy;
+        if policy.min_length == 0 || policy.max_length > 72 || policy.min_length > policy.max_length
+        {
+            return Err(AppError::Config(
+                "auth.password_policy 必须满足 1 <= min_length <= max_length <= 72".into(),
             ));
         }
         Ok(())

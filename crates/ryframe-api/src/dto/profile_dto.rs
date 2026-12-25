@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::Validate;
 
-use super::password_validation::validate_password_complexity;
-
 #[derive(Debug, Deserialize, Validate, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateProfileRequest {
@@ -29,12 +27,7 @@ pub struct ChangePasswordRequest {
     #[validate(length(min = 1, max = 72, message = "旧密码长度必须在 1-72 个字符之间"))]
     #[schema(min_length = 1, max_length = 72)]
     pub old_password: String,
-    #[validate(custom(function = "validate_password_complexity"))]
-    #[schema(
-        min_length = 8,
-        max_length = 72,
-        pattern = r"^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9])[!-~]{8,72}$"
-    )]
+    #[schema(min_length = 6, max_length = 72, pattern = r"^[!-~]{6,72}$")]
     pub new_password: String,
 }
 

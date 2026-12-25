@@ -1,7 +1,4 @@
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeSet, path::PathBuf};
 
 use ryframe_config::ToolSettings;
 
@@ -19,7 +16,6 @@ pub enum GenerationOperation {
 #[derive(Clone, Debug)]
 pub struct GenerationBuilder {
     root: PathBuf,
-    configuration_directory: Option<PathBuf>,
     operation: GenerationOperation,
     package: Option<String>,
     models: Option<Vec<String>>,
@@ -53,7 +49,6 @@ impl GenerationBuilder {
     pub fn new(workspace_root: impl Into<PathBuf>) -> Self {
         Self {
             root: workspace_root.into(),
-            configuration_directory: None,
             operation: GenerationOperation::Configured,
             package: None,
             models: None,
@@ -72,11 +67,6 @@ impl GenerationBuilder {
     }
 
     /// 显式配置目录优先于工具文件；相对路径以后端工作区为基准。
-    pub fn configuration_directory(mut self, directory: impl Into<PathBuf>) -> Self {
-        self.configuration_directory = Some(directory.into());
-        self
-    }
-
     pub fn package(mut self, package: impl Into<String>) -> Self {
         self.package = Some(package.into());
         self
@@ -126,11 +116,7 @@ impl GenerationBuilder {
             ToolSettings::load(&self.root).map_err(|error| error.message().to_owned())?;
         let target_dir = super::target_directory(&self.root, &settings)?;
         let defaults = &settings.generator;
-        let config_directory = resolve_configuration_directory(
-            &self.root,
-            self.configuration_directory
-                .or_else(|| defaults.config_dir.clone()),
-        )?;
+        let config_directory = self.root.join("config");
         let tables = self.tables.unwrap_or_else(|| defaults.tables.clone());
         let explicit_models = self
             .models
@@ -316,26 +302,6 @@ impl GenerationPlan {
             self.tasks().join(" → "),
         )
     }
-}
-
-fn resolve_configuration_directory(
-    root: &Path,
-    selected: Option<PathBuf>,
-) -> Result<PathBuf, String> {
-    let directory = selected.unwrap_or_else(|| PathBuf::from("config"));
-    if directory.to_str().is_none_or(|value| {
-        value.trim().is_empty()
-            || value
-                .chars()
-                .any(|character| matches!(character, '\0' | '\r' | '\n'))
-    }) {
-        return Err("生成器 config_dir 必须是非空 UTF-8 路径且不得包含 NUL、CR 或 LF".into());
-    }
-    Ok(if directory.is_absolute() {
-        directory
-    } else {
-        root.join(directory)
-    })
 }
 
 fn validate_names(names: &[String], kind: &str) -> Result<(), String> {

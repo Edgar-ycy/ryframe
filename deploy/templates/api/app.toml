@@ -1,5 +1,6 @@
 # 公开无效示例；部署前替换全部 .example.invalid 主机和示例凭据。
 # 示例字符串仅满足格式和强度校验，不是真实生产密钥。
+environment = "prod"
 snowflake_worker_id = 1
 scope_id = "production-example"
 

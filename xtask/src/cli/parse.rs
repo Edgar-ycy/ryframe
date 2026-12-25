@@ -156,7 +156,6 @@ fn require_command_family(name: &str) -> Result<(), CliError> {
 
 fn parse_dev(args: &[String]) -> Result<Command, CliError> {
     let mut values = args.to_vec();
-    let config_dir = take_unique_option(&mut values, "--config-dir")?.map(PathBuf::from);
     let workspace_root = take_unique_option(&mut values, "--workspace-root")?.map(PathBuf::from);
     let output = take_unique_option(&mut values, "--output")?.map(PathBuf::from);
     let case = take_unique_option(&mut values, "--case")?
@@ -184,7 +183,7 @@ fn parse_dev(args: &[String]) -> Result<Command, CliError> {
         ));
     }
     Ok(Command::Dev(DevOptions {
-        config_dir,
+        config_dir: None,
         workspace_root,
         measure_once,
         case,

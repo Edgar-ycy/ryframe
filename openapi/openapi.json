@@ -8486,8 +8486,8 @@
         "properties": {
           "new_password": {
             "maxLength": 72,
-            "minLength": 8,
-            "pattern": "^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9])[!-~]{8,72}$",
+            "minLength": 6,
+            "pattern": "^[!-~]{6,72}$",
             "type": "string"
           },
           "old_password": {
@@ -8507,8 +8507,8 @@
         "properties": {
           "new_password": {
             "maxLength": 72,
-            "minLength": 8,
-            "pattern": "^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9])[!-~]{8,72}$",
+            "minLength": 6,
+            "pattern": "^[!-~]{6,72}$",
             "type": "string"
           },
           "request_id": {
@@ -9024,8 +9024,8 @@
         "properties": {
           "admin_password": {
             "maxLength": 72,
-            "minLength": 8,
-            "pattern": "^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9])[!-~]{8,72}$",
+            "minLength": 6,
+            "pattern": "^[!-~]{6,72}$",
             "type": "string"
           },
           "admin_username": {
@@ -36166,15 +36166,11 @@
   },
   "x-ryframe-password-policy": {
     "allowed_characters": "ascii_graphic",
+    "configurable": "auth.password_policy",
     "max_length": 72,
-    "min_length": 8,
-    "pattern": "^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9])[!-~]{8,72}$",
-    "required_classes": [
-      "uppercase",
-      "lowercase",
-      "digit",
-      "special"
-    ],
+    "min_length": 6,
+    "pattern": "^[!-~]{6,72}$",
+    "required_classes": [],
     "version": 1
   },
   "x-ryframe-permission-catalog": {

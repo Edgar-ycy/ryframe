@@ -6,10 +6,7 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use validator::Validate;
 
-use super::{
-    password_validation::validate_password_complexity,
-    tenant_validation::validate_tenant_identifier,
-};
+use super::tenant_validation::validate_tenant_identifier;
 
 const TENANT_CAPACITY_DEFAULT_PAGE_SIZE: u64 = 20;
 const TENANT_CAPACITY_MAX_PAGE_SIZE: u64 = 100;
@@ -154,12 +151,7 @@ pub struct CreateTenantDto {
     pub max_requests_per_min: Option<i32>,
     #[validate(length(min = 2, max = 64))]
     pub admin_username: String,
-    #[validate(custom(function = "validate_password_complexity"))]
-    #[schema(
-        min_length = 8,
-        max_length = 72,
-        pattern = r"^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9])[!-~]{8,72}$"
-    )]
+    #[schema(min_length = 6, max_length = 72, pattern = r"^[!-~]{6,72}$")]
     pub admin_password: String,
     /// 已发布产品套餐版本 ID；为避免 JavaScript 精度损失使用十进制字符串。
     #[validate(length(min = 1, max = 20))]

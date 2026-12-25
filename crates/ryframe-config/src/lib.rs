@@ -1,7 +1,6 @@
 mod app_config;
 mod auth_config;
 mod bootstrap_config;
-mod configuration_args;
 mod cors_config;
 mod data_retention_config;
 mod db_config;
@@ -35,9 +34,8 @@ pub use tool_config::{
 };
 
 pub use app_config::AppSettings;
-pub use auth_config::AuthConfig;
+pub use auth_config::{AuthConfig, PasswordPolicyConfig};
 pub use bootstrap_config::BootstrapConfig;
-pub use configuration_args::ConfigurationArgs;
 pub use cors_config::CorsConfig;
 pub use data_retention_config::DataRetentionConfig;
 pub use db_config::{

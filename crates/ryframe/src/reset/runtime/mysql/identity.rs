@@ -130,12 +130,14 @@ pub(super) fn collect_specs(
 pub(super) fn seed_credentials(admin_password: Option<&str>) -> ResetResult<SeedCredentials> {
     use ryframe_auth::password;
 
-    let admin_password = admin_password.ok_or_else(|| ResetError::new(
-        "所选配置文件缺少 bootstrap.admin_password；请填写 8~72 个可见 ASCII 字符，包含大小写字母、数字和符号"
-    ))?;
-    password::validate_complexity(admin_password).map_err(|_| ResetError::new(
-        "所选配置文件 bootstrap.admin_password 不满足复杂度策略；请填写 8~72 个可见 ASCII 字符，包含大小写字母、数字和符号"
-    ))?;
+    let admin_password = admin_password.ok_or_else(|| {
+        ResetError::new(
+            "所选配置文件缺少 bootstrap.admin_password；请填写 1~72 字节的初始化管理员密码",
+        )
+    })?;
+    password::validate_length(admin_password).map_err(|_| {
+        ResetError::new("所选配置文件 bootstrap.admin_password 长度必须在 1~72 字节之间")
+    })?;
     let admin_hash =
         password::hash(admin_password).map_err(|_| ResetError::new("reset 管理员密码哈希失败"))?;
     let user_hash = password::hash(password::INITIAL_USER_PASSWORD)

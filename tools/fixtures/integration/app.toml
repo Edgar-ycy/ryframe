@@ -1,0 +1,285 @@
+# 仅供隔离 CI 使用的完整单文件配置；控制器写入本轮 scope_id。此文件不含真实部署凭据。
+
+# ============================================================
+# RyFrame 唯一运行配置。复制仓库后可直接按 README 启动。
+# ============================================================
+
+environment = "test"
+
+# 共享 MySQL、Redis 和对象存储必须使用唯一作用域；部署时复制本文件并改写。
+scope_id = "ci-integration"
+snowflake_worker_id = 1
+
+[bootstrap]
+# 首次初始化管理员账号 admin 的密码；已有账号不会被重复初始化重置。
+admin_password = "RyFrame-CI-Admin-2026!"
+
+[app]
+name = "ryframe"
+host = "0.0.0.0"
+port = 8080
+locales_dir = "locales"
+
+[multi_tenancy]
+# 多租户总开关。关闭后不再接受客户端选择租户，所有身份入口固定使用内置 system 租户；
+# 数据库 tenant_id 隔离列、唯一键和缓存命名空间仍然保留。
+enabled = false
+
+[tenant_data]
+# 生成器 source="local" 的默认租户结构来源；开通租户显式选择 data_target_key。
+# 运行时始终以控制库权威 placement 为准，缺失时拒绝路由；此值不迁移已有数据。
+default_target = "shared-control"
+max_open_targets = 32
+max_total_connections = 200
+idle_pool_secs = 600
+# shared-control 可省略并由规范化阶段注入；显式形式如下：
+# [[tenant_data.targets]]
+# key = "shared-control"
+# mode = "shared"
+# kind = "control"
+# 独立 MySQL 目标直接保存 password 明文值；字段必须存在，允许空字符串。
+# [[tenant_data.targets]]
+# key = "tenant-a-db"
+# display_name = "租户 A 独立库"
+# region = "cn-east-1"
+# mode = "dedicated"
+# kind = "mysql"
+# max_connections = 8
+# host = "mysql-tenant-a.internal"
+# port = 3306
+# database = "ryframe_tenant_a"
+# username = "ryframe_tenant_a"
+# password = "请填写租户数据库密码"
+# tls_mode = "verify_identity"
+# tls_ca = "/run/secrets/mysql-ca.pem"
+
+[api_docs]
+enabled = true
+
+[monitor]
+# 生产环境必须在对应环境文件中填写至少 32 字节的随机值。
+metrics_bearer_token = ""
+
+[database]
+# database.replicas 与 database.sources 使用与 database.primary 相同的显式 password 字段；
+# 环境 TOML 中的数组整体替换公共默认值，不按条目合并。
+# SQL 日志模式: off(关闭) / slow(仅慢 SQL) / summary(摘要) / full(完整参数化 SQL)
+sql_log_level = "slow"
+# 慢 SQL 判定阈值（毫秒）。
+sql_slow_threshold_ms = 200
+# API 与 Worker 只校验迁移状态；结构变更请显式运行 ryframe-migrate。
+# 生产控制面 DDL 应由独立的 `ryframe-migrate control up` 部署任务执行；
+# 租户数据面另执行 `ryframe-migrate tenant-data up --all`。
+
+[database.primary]
+host = "localhost"
+port = 3306
+database = "mysql"
+username = "root"
+password = "ryframe-ci-password"
+max_connections = 10
+min_connections = 1
+# 默认要求加密连接；远程生产数据库必须进一步使用 verify_identity。
+tls_mode = "required"
+# MySQL TLS CA 证书路径示例：tls_ca = "/run/secrets/mysql-ca.pem"
+# MySQL TLS 客户端证书路径示例：tls_client_cert = "/run/secrets/mysql-client.pem"
+# MySQL TLS 客户端私钥路径示例：tls_client_key = "/run/secrets/mysql-client.key"
+
+[auth]
+jwt_secret = "ryframe-ci-isolated-file-configuration-secret-not-for-deployment"
+access_token_expire = "1h"
+refresh_token_expire = "168h"
+
+[auth.password_policy]
+# 新密码（修改密码、重置密码、新建租户管理员）的统一策略。
+# bootstrap.admin_password 是首次初始化密码，只受非空和 72 字节上限约束。
+min_length = 6
+max_length = 72
+require_uppercase = false
+require_lowercase = false
+require_digit = false
+require_symbol = false
+
+[redis]
+mode = "required"
+host = "127.0.0.1"
+port = 6379
+password = ""
+database = 15
+max_pool_size = 16
+timeout_secs = 3
+tls = false
+# Redis TLS CA 证书路径示例：tls_ca = "/run/secrets/redis-ca.pem"
+# Redis TLS 客户端证书路径示例：tls_client_cert = "/run/secrets/redis-client.pem"
+# Redis TLS 客户端私钥路径示例：tls_client_key = "/run/secrets/redis-client.key"
+
+[logger]
+level = "info"
+format = "text"
+output = "stdout"
+retention_days = 7
+
+[telemetry]
+# OTLP 导出失败只会降级为本地日志，不会影响应用就绪状态。
+enabled = false
+endpoint = "http://localhost:4318/v1/traces"
+service_name = "ryframe"
+sample_ratio = 0.1
+export_timeout_secs = 5
+max_queue_size = 2048
+# 请求头与资源属性直接写入文件；系统身份与运输层管理字段不能覆盖。
+headers = {}
+resource_attributes = {}
+scheduled_delay_millis = 5000
+batch_export_timeout_secs = 30
+max_concurrent_exports = 1
+# 省略时取 max_queue_size 与 512 的较小值；显式值不能超过队列容量。
+# max_export_batch_size = 512
+
+[telemetry.span_limits]
+max_attributes_per_span = 128
+max_events_per_span = 128
+max_links_per_span = 128
+max_attributes_per_event = 128
+max_attributes_per_link = 128
+
+[messaging]
+# 消息收件箱、发布、WebSocket 票据和实时投递的总开关。
+enabled = true
+# 一次性 WebSocket 票据有效期（秒）。
+ticket_ttl_seconds = 60
+# 消息最大保留天数。
+retention_days = 90
+# 每个租户用户在单个 API 实例上的最大 WebSocket 连接数。
+max_connections_per_user = 5
+# 每条 WebSocket 连接的有界出站队列容量。
+outbound_buffer = 256
+# 单条消息允许固化的最大收件人数。
+max_recipients_per_message = 100000
+# 共享补拉调度器扫描在线身份的间隔（秒）
+replay_interval_seconds = 15
+# 多实例共享补拉调度器的启动抖动上限（秒）
+replay_jitter_seconds = 5
+# 单个租户用户每次补拉的最大消息数
+replay_batch_size = 100
+
+[cors]
+# 允许来源示例：allow_origins = ["https://admin.example.com"]
+allow_origins = ["http://127.0.0.1:5173", "http://localhost:5173"]
+
+[proxy]
+# 仅信任显式列出的反向代理发送的转发请求头。
+# 可信代理 CIDR 示例：trusted_cidrs = []
+trusted_cidrs = []
+[upload]
+# 文件大小限制不包含预留的少量 multipart 信封开销。
+file_max_bytes = 10485760
+avatar_max_bytes = 5242880
+multipart_envelope_bytes = 65536
+upload_timeout_seconds = 120
+api_timeout_seconds = 30
+
+[rate_limit]
+# 是否启用全局限流
+enabled = true
+# 每个窗口允许的最大请求数
+capacity = 100
+# 固定窗口时长（秒）
+window_secs = 60
+# ========== 用户级限流 ==========
+# 是否启用用户级限流（需 Redis + 在 system_router 添加中间件）
+enable_user_rate_limit = false
+# 用户级窗口时长（秒）
+user_window_secs = 60
+# 每用户每窗口最大请求数
+user_capacity = 500
+# ========== 接口级限流 ==========
+# 敏感接口限流：METHOD /path = 每窗口最大请求数
+# 示例：{"POST /api/v1/auth/login" = 5} 表示登录接口每分钟最多 5 次
+# 接口级窗口时长（秒）
+api_window_secs = 60
+[rate_limit.api_limits]
+"POST /api/v1/auth/login" = 5
+"POST /api/v1/auth/password-reset/complete" = 3
+"GET /api/v1/auth/csrf" = 30
+
+[pagination]
+# 省略 `page_size` 时按此策略取值；提供 page=0、page_size=0 或超过
+# max_page_size 的 page_size 时，请求会以 400 被拒绝。
+default_page_size = 10
+max_page_size = 100
+
+[jobs]
+# 后台任务：开发环境由 Web 进程内置 Worker 消费；生产环境默认改为 external，
+# 并由独立的 `ryframe-worker` 进程运行。
+poll_interval_ms = 500
+max_idle_poll_interval_ms = 5000
+lease_seconds = 60
+heartbeat_seconds = 15
+lease_recovery_interval_seconds = 15
+# 仅控制 Cron 计划扫描与管理能力；关闭后普通后台任务仍继续消费。
+scheduler_enabled = true
+scheduler_poll_interval_ms = 1000
+scheduler_batch_size = 100
+max_enabled_schedules_per_tenant = 100
+default_max_attempts = 8
+export_max_rows = 500000
+export_retention_hours = 24
+concurrency = 4
+# 独立 `ryframe-worker` 的存活、就绪和 Prometheus 指标端口。
+health_host = "0.0.0.0"
+health_port = 9091
+# 嵌入模式示例：mode = "embedded"
+# 工作进程 ID 示例：worker_id = "worker-a"
+
+[data_retention]
+# 分级保留只清理明确进入成功或已发布终态的数据；后台任务和 Outbox 死信永久保留。
+cleanup_batch_size = 500
+max_rows_per_resource_per_run = 50000
+background_job_succeeded_days = 30
+outbox_published_days = 30
+schedule_execution_days = 180
+export_job_history_days = 180
+operation_log_days = 180
+login_log_days = 180
+user_import_history_days = 180
+user_import_artifact_hours = 168
+retention_run_days = 730
+
+[user_import]
+# 异步用户导入的文件、行数、批次与密码哈希并发上限。
+max_file_bytes = 10485760
+max_rows = 20000
+batch_size = 100
+max_active_per_tenant = 1
+hash_parallelism = 2
+
+[tenant_config_transfer]
+# 配置包上传、解压、项目数、保留窗口、租约及后台任务运行上限。
+max_package_bytes = 5242880
+max_uncompressed_bytes = 20971520
+max_items = 10000
+artifact_hours = 168
+rollback_hours = 168
+lease_seconds = 300
+max_runtime_seconds = 1800
+
+[object_storage]
+# 存储后端: local（本地）| rustfs（RustFS）| minio（MinIO）| s3（兼容 S3）
+backend = "local"
+# 本地存储根目录
+local_base_dir = "uploads"
+# 仅可在单副本或正确配置的共享卷场景中显式启用。
+allow_local_in_production = false
+# RustFS / MinIO / S3 端点
+endpoint = ""
+# 访问密钥（直接填写在选中的环境配置文件中）
+access_key = ""
+# 私密访问密钥（直接填写在选中的环境配置文件中）
+secret_key = ""
+# 是否启用 TLS；生产远程存储必须为 true，且 endpoint 必须以 https:// 开头
+use_ssl = false
+# AWS 区域
+region = "us-east-1"
+# 单次兼容 S3 请求总超时，范围 1–300 秒。
+request_timeout_secs = 30

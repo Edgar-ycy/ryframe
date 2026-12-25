@@ -2,9 +2,11 @@
 
 [English](data.en.md)
 
+> 普通运行只读取 `config/app.toml` 并通过根字段 `environment` 选择模式。下文涉及隔离恢复、旧收据或内部测试夹具的目录说明不适用于日常启动；日常步骤以 [README](../README.md) 为准。
+
 ## 全新环境初始化
 
-先创建隔离的 MySQL 空库，通过 `APP_ENV` 选择 `dev`、`test` 或 `prod`，并按 [README：下载后首次运行](../README.md#下载后首次运行)准备明文数据库密码、JWT 和 `[bootstrap] admin_password`。`config/app.toml` 可省略，所选 `config/app.<environment>.toml` 必须存在；省略公共文件时，环境文件须完整提供必填配置。应用相对路径以当前工作目录解析。默认单租户仍有控制库与 `shared-control` 两个独立账本，按 README 顺序完成两侧初始化、校验后再启动。本机沿用 README 的仓库外配置目录时，本文默认 `config` 的 Cargo 别名示例须在 `--` 后传 `--config-dir ../ryframe-dev-config`，例如 `cargo migrate -- --config-dir ../ryframe-dev-config control verify` 或 `cargo serve -- --config-dir ../ryframe-dev-config`；后续校验、导出和运行继续选择同一目录，避免连接另一份未初始化配置。
+先创建隔离的 MySQL 空库，通过 `APP_ENV` 选择 `dev`、`test` 或 `prod`，并按 [README：下载后首次运行](../README.md#下载后首次运行)准备明文数据库密码、JWT 和 `[bootstrap] admin_password`。`config/app.toml` 可省略，所选 `config/app.<environment>.toml` 必须存在；省略公共文件时，环境文件须完整提供必填配置。应用相对路径以当前工作目录解析。默认单租户仍有控制库与 `shared-control` 两个独立账本，按 README 顺序完成两侧初始化、校验后再启动。本机沿用 README 的仓库外配置目录时，本文默认 `config` 的 Cargo 别名示例须在 `--` 后传 `--config-dir ../ryframe-dev-config`，例如 `cargo migrate -- control verify` 或 `cargo serve dev`；后续校验、导出和运行继续选择同一目录，避免连接另一份未初始化配置。
 
 `cargo migrate` 的失败诊断写入 stderr，标明实际阶段、已选择的配置文件、配置键和脱敏原因；成功输出保持原契约。连接或配置失败时尚未执行迁移；进入 `up` 或 `adopt --apply` 后，DDL 或账本可能已部分提交，不代表整体回滚。保留现场，修正原因后使用同一 `--config-dir` 和 `APP_ENV` 先执行 `status` 与 `verify`，不能自动重放写入；导出失败也须先核对已创建的目录、临时文件或目标文件。独立 MySQL 目标保留已脱敏的连接、健康及结构校验原因供内部诊断；公开 API 不包含该原因，无底层错误时不可据“不可用”猜测认证错误。租户数据访问返回 503 时，按 `request_id` 关联服务日志中的 `tenant_data_error` 分类，区分投影版本、目标、放置和连接预算；日志只保留安全原因，不自动重放写入；生成的业务持久化复用同一转换入口，事务内投影锁定也记录缺失或落后的具体版本。 建议命令均显式携带 `--config-dir` 目录占位，必须先替换为诊断中显示配置文件的父目录，再按当前 shell 正确引用；PowerShell 单引号内的单引号须写成两个单引号，不得照抄占位或省略目录后检查默认另一库。
 
@@ -83,7 +85,7 @@ cargo xtask data target inventory --target <target-key> --output <absolute-new-t
 
 数据库、Redis、对象存储、JWT、监控 token 和初始管理员密码直接写入对应明文字段；真实配置只保存在仓库外的私有目录，不进入日志、公开收据或版本库。根字段 `snowflake_worker_id` 在同一部署的每个实例上必须不同；`[bootstrap] admin_password` 显式提供管理员初始密码。普通初始化用户 `user`、新建和导入的普通用户仍使用 `123456` 并强制首次改密。数组在环境文件中整体替换：`cors.allow_origins`、`proxy.trusted_cidrs` 使用 TOML 字符串数组；`database.replicas`、`database.sources` 和 `tenant_data.targets` 使用完整 TOML 表数组，不能只覆盖其中一项。产品的兼容 S3 客户端和默认 OTLP HTTP 客户端分别使用 `object_storage.endpoint` 与 `telemetry.endpoint`，不读取 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 及其小写形式，也不自动使用系统代理；访问密钥、区域和导出参数仍来自文件字段。
 
-生成器的 `--config-dir <directory>` 和 Builder `.configuration_directory(path)` 以后端 Workspace 根目录解析相对路径，从业务 crate 的 `src` 运行也不改变默认的 `workspace/config`。优先级为显式 CLI/Builder、本机 `.local-tests/tools.toml`、公共 `config/tools.toml`、`workspace/config`；工具文件中的 `[generator] config_dir` 可省略。共享 MySQL 测试固定读取后端根 `.local-tests/mysql/config`，公共 `app.toml` 可省略，`app.test.toml` 必须存在；完整连接与 TLS 参数来自 `database.primary`，不接受 Disabled。目录缺失仅跳过且未验收；已有非法或链接路径、缺失环境文件及无效配置均失败。文件 `scope_id` 参与唯一 schema，详细 opt-in 与证据边界见[集成验证](development.md#集成验证)；仅实际运行的用例构成对应服务证据，配置或门禁入口本身不代表完整真实链路验收。部署模板与私有配置目录的结构及 CI 工具测试已通过，真实容器、镜像和整链仍未验收，不能以局部测试代替整体门禁。
+生成器的 `--config-dir <directory>` 和 Builder `.configuration_directory(path)` 以后端 Workspace 根目录解析相对路径，从业务 crate 的 `src` 运行也不改变默认的 `workspace/config`。优先级为显式 CLI/Builder、本机 `.local-tests/tools.toml`、公共 `config/tools.toml`、`workspace/config`；工具文件中的 `[generator] config_dir` 可省略。共享 MySQL 测试固定读取后端根 `.local-tests/mysql/config`，公共 `app.toml` 可省略，`app.toml` 必须存在；完整连接与 TLS 参数来自 `database.primary`，不接受 Disabled。目录缺失仅跳过且未验收；已有非法或链接路径、缺失环境文件及无效配置均失败。文件 `scope_id` 参与唯一 schema，详细 opt-in 与证据边界见[集成验证](development.md#集成验证)；仅实际运行的用例构成对应服务证据，配置或门禁入口本身不代表完整真实链路验收。部署模板与私有配置目录的结构及 CI 工具测试已通过，真实容器、镜像和整链仍未验收，不能以局部测试代替整体门禁。
 
 ## 租户路由
 
@@ -190,11 +192,11 @@ replica 只服务显式 `ReadConsistency::Eventual` 读取：健康副本轮询�
 既有无归属数据库使用显式物理接管，不能用 up 补 marker，也不能运行 reset 代替接管：
 
 ```powershell
-cargo migrate -- --config-dir <directory> control ownership-adopt --output D:/ryframe-private/migration/control-ownership.json --write
-cargo migrate -- --config-dir <directory> control ownership-adopt --inspect D:/ryframe-private/migration/control-ownership.json
-cargo migrate -- --config-dir <directory> control ownership-adopt --apply D:/ryframe-private/migration/control-ownership.json --write
-cargo migrate -- --config-dir <directory> tenant-data ownership-adopt --target <key> --output D:/ryframe-private/migration/tenant-ownership.json --write
-cargo migrate -- --config-dir <directory> tenant-data ownership-adopt --target <key> --apply D:/ryframe-private/migration/tenant-ownership.json --write
+cargo migrate -- control ownership-adopt --output D:/ryframe-private/migration/control-ownership.json --write
+cargo migrate -- control ownership-adopt --inspect D:/ryframe-private/migration/control-ownership.json
+cargo migrate -- control ownership-adopt --apply D:/ryframe-private/migration/control-ownership.json --write
+cargo migrate -- tenant-data ownership-adopt --target <key> --output D:/ryframe-private/migration/tenant-ownership.json --write
+cargo migrate -- tenant-data ownership-adopt --target <key> --apply D:/ryframe-private/migration/tenant-ownership.json --write
 ```
 
 - 先停止 API、Worker、scheduler 和其他生产者，并在绑定配置声明 `reset.services_stopped=true`。该字段在本命令中仅确认运维停止边界，不执行 reset，也不是自动取得的进程停止证明。`--plan` 只显示任务图；不带写入选项的预览只读数据库并输出计划。为每个计划选择工作树外的私有绝对文件路径，路径中不能含有 `..`。执行 `--output ... --write` 时，命令按需创建父目录，目标文件已存在时会拒绝。用 `--inspect` 读取该计划，审阅物理 UUID/schema、scope、配置指纹、完整结构/账本、归属前像及 fence/placement 绑定，再用同一文件显式执行 `--apply`。未知对象、部分初始化、在途或不能解释的 fence/placement、配置漂移及已有归属冲突均拒绝；命令不会修复业务数据或重放历史 DDL。

@@ -75,7 +75,6 @@ pub struct WindowsRedisSettings {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DevelopmentSettings {
-    pub config_dir: Option<PathBuf>,
     pub verify_tenant_targets: Vec<String>,
 }
 
@@ -92,8 +91,6 @@ pub struct WorkspaceSettings {
 pub struct GeneratorSettings {
     /// 生成器 Cargo 缓存根目录；相对后端根目录解析，不读取环境覆盖。
     pub target_dir: Option<PathBuf>,
-    /// 应用配置目录；相对路径以后端工作区为基准，显式 CLI 或 Builder 参数优先。
-    pub config_dir: Option<PathBuf>,
     pub package: Option<String>,
     pub source: Option<String>,
     pub storage: Option<String>,

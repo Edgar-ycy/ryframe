@@ -150,6 +150,14 @@ pub struct AppStateAssembly {
 fn http_runtime_settings(config: &AppConfig) -> HttpRuntimeSettings {
     HttpRuntimeSettings {
         production: config.environment.is_production(),
+        password_policy: ryframe_auth::password::PasswordPolicy {
+            min_length: config.auth.password_policy.min_length,
+            max_length: config.auth.password_policy.max_length,
+            require_uppercase: config.auth.password_policy.require_uppercase,
+            require_lowercase: config.auth.password_policy.require_lowercase,
+            require_digit: config.auth.password_policy.require_digit,
+            require_symbol: config.auth.password_policy.require_symbol,
+        },
         telemetry_enabled: config.telemetry.enabled,
         api_docs_enabled: config.api_docs.enabled,
         pagination: (&config.pagination).into(),

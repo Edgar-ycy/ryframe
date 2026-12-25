@@ -14,33 +14,25 @@ impl<'a> RuntimeInputPaths<'a> {
 }
 
 pub(crate) fn api_command(
-    root: &Path,
+    _root: &Path,
     binary: &Path,
     runtime: RuntimeInputPaths<'_>,
     probe: bool,
 ) -> Command {
-    role_command(root, binary, runtime, probe)
+    role_command(binary, runtime, probe)
 }
 pub(crate) fn worker_command(
-    root: &Path,
+    _root: &Path,
     binary: &Path,
     runtime: RuntimeInputPaths<'_>,
     probe: bool,
 ) -> Command {
-    role_command(root, binary, runtime, probe)
+    role_command(binary, runtime, probe)
 }
-fn role_command(
-    root: &Path,
-    binary: &Path,
-    runtime: RuntimeInputPaths<'_>,
-    probe: bool,
-) -> Command {
+fn role_command(binary: &Path, runtime: RuntimeInputPaths<'_>, probe: bool) -> Command {
     let mut command = Command::new(binary);
     command
-        .env("APP_ENV", "dev")
-        .arg("--config-dir")
-        .arg(runtime.config_dir)
-        .current_dir(root)
+        .current_dir(runtime.config_dir)
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());

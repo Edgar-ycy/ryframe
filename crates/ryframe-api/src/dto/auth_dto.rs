@@ -5,8 +5,8 @@ use utoipa::ToSchema;
 
 use super::product_dto::SessionCapabilityVo;
 use super::{
-    fixed_value::TenantBusinessDataState, password_validation::validate_password_complexity,
-    public_dto::MenuTreeNode, tenant_validation::validate_tenant_identifier,
+    fixed_value::TenantBusinessDataState, public_dto::MenuTreeNode,
+    tenant_validation::validate_tenant_identifier,
 };
 
 #[derive(Deserialize, validator::Validate, ToSchema)]
@@ -29,12 +29,7 @@ pub struct CompletePasswordResetRequest {
     pub request_id: String,
     #[validate(length(min = 1, message = "重置令牌不能为空"))]
     pub token: String,
-    #[validate(custom(function = "validate_password_complexity"))]
-    #[schema(
-        min_length = 8,
-        max_length = 72,
-        pattern = r"^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9])[!-~]{8,72}$"
-    )]
+    #[schema(min_length = 6, max_length = 72, pattern = r"^[!-~]{6,72}$")]
     pub new_password: String,
 }
 
