@@ -186,7 +186,3 @@ fn positive<T: std::str::FromStr>(value: &str) -> Result<T> {
         .parse()
         .map_err(|_| "来源授权版本查询返回超范围整数".into())
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/source/runtime/authorization_versions.rs"]
-mod tests;

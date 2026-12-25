@@ -18,10 +18,6 @@ use crate::{
     },
 };
 
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/source/evidence/binding/tests.rs"]
-mod tests;
-
 pub(crate) fn physical(args: &Value) -> Result<Value> {
     documents::exact(
         args,

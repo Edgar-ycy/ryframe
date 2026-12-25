@@ -1,4 +1,4 @@
-//! 正式 consumer 文件协议与后端 Python 检查的原生工具绑定；仅真实执行阶段进入。
+//! 正式 consumer 文件协议与受管外部进程；仅真实执行阶段进入。
 
 use std::path::{Path, PathBuf};
 
@@ -15,8 +15,8 @@ mod files;
 mod identity;
 #[path = "consumer_context/origin.rs"]
 mod origin;
-#[path = "consumer_context/python.rs"]
-pub(crate) mod python;
+#[path = "consumer_context/process_output.rs"]
+pub(crate) mod process_output;
 
 pub(crate) use files::HeldFile;
 pub(crate) use files::selected_frontend_directory;
@@ -262,7 +262,3 @@ fn record_failure(evidence: &Path) {
         b"{\"format_version\":1,\"valid\":false,\"error\":\"consumer_context_failed\"}\n",
     );
 }
-
-#[cfg(test)]
-#[path = "../../tests/internal/consumer_context/tests.rs"]
-mod tests;

@@ -131,10 +131,10 @@ The production site is written to `dist/`. Package it with `Compress-Archive -Pa
 
 ```powershell
 cargo check --locked --workspace
-cargo xtask check
+cargo test --locked --workspace --exclude xtask --lib --bins
 ```
 
-Use `cargo xtask check --scope all --full` for the complete backend/frontend check and `cargo xtask generate api --write` to regenerate contracts.
+CI runs formatting, product library checks/tests, and the release binary build. Frontend CI runs only the type check and production build. Run `cargo xtask generate api --write` only when API contracts need regeneration; normal business development does not require the maintenance acceptance tooling.
 
 ## Repository layout
 
@@ -146,11 +146,11 @@ Use `cargo xtask check --scope all --full` for the complete backend/frontend che
 | `locales/`, `sql/`, `vendor/` | Localization, reviewed SQL snapshot, and local dependency patch sources | Yes |
 | `deploy/` | Dockerfile, Compose, Nginx, Prometheus, and four-role production templates | Deployment templates |
 | `.cargo/` | Cargo aliases, audit settings, and the Windows linker setting | Yes; `cargo serve/migrate/generate/xtask` use it |
-| `xtask/` | Unified Rust maintenance entry point for checks, contracts, builds, development, and isolated acceptance | Development and CI |
+| `xtask/` | Optional maintenance tooling for contracts, releases, and isolated acceptance | Not needed for normal business development |
 | `architecture/`, `tools/policies/` | Architecture boundaries and supply-chain policy read by `cargo xtask check` | Checks |
 | `docs/`, `.github/` | User documentation and continuous integration workflows | Documentation and delivery |
 
-`tools/python/` contains legacy maintenance scripts that have not all been migrated. Normal startup, builds, and backend operation never execute Python. Only isolated acceptance and historical checks that still reference a script use it; remove each script after its Rust replacement takes over.
+The project no longer contains self-maintained Python scripts. Normal startup, builds, migrations, and business development require only Rust, Node.js/Corepack, and MySQL.
 
 ## More documentation
 

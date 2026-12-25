@@ -260,7 +260,3 @@ fn check_objects(review: &Value, registration: &Value, ordered: &Value) -> Resul
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/inputs/measurement/resumed/fifth.rs"]
-mod tests;

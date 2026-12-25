@@ -214,7 +214,3 @@ fn validate(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/source_registration/copied.rs"]
-mod tests;

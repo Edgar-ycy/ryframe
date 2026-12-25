@@ -11,10 +11,6 @@ use sha2::{Digest, Sha256};
 
 use crate::{Result, recovery::clone::native::json as strict};
 
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/runtime/probes/tests.rs"]
-mod tests;
-
 pub(super) fn request(args: &Value) -> Result<Value> {
     runtime(args)?.block_on(controlled(args, async {
         let _ = tokio::signal::ctrl_c().await;

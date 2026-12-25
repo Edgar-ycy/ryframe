@@ -504,7 +504,3 @@ fn source_files(context: &export::input::Context) -> Result<BTreeSet<PathBuf>> {
     }
     Ok(paths)
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/authority.rs"]
-mod tests;

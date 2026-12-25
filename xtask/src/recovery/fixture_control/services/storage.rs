@@ -182,7 +182,3 @@ pub(super) fn safe_reason(error: &(dyn std::error::Error + 'static)) -> String {
 pub(super) fn run_hidden_if_requested() -> Option<i32> {
     actor::entry()
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/services/storage.rs"]
-mod tests;

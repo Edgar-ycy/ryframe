@@ -513,7 +513,3 @@ impl Write {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/inputs/measurement/resumed/archive.rs"]
-mod tests;

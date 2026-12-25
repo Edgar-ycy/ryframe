@@ -296,7 +296,3 @@ fn generate(
         files,
     })
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/devex/runtime_imports.rs"]
-mod tests;

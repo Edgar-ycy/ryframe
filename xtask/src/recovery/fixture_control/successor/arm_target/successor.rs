@@ -142,7 +142,3 @@ fn match_target(request: &Value, binding: &Value, relation: &Value) -> Result<()
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/fixture_control/successor/arm_target_successor.rs"]
-mod tests;

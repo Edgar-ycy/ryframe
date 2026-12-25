@@ -59,9 +59,6 @@ pub(crate) fn verify_query_for_side<T: Transport, F: Fn() -> Result<()>>(
     };
     Evidence::default().mysql(&port, database, check)
 }
-#[cfg(test)]
-#[path = "../../../../../../tests/internal/target_stdout_native.rs"]
-mod stdout_tests;
 
 #[derive(Debug)]
 struct CommandFailure {

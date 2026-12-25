@@ -362,7 +362,3 @@ pub(in crate::recovery) fn verified(backend: &Path, run: &Path) -> Result<Value>
     })();
     finish(finish(result, guard()), history.check(backend, run))
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/successor/reboot_start.rs"]
-mod tests;

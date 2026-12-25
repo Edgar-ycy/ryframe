@@ -436,7 +436,3 @@ fn positive_decimal(text: &str) -> Option<i64> {
     let value = text.parse::<i64>().ok()?;
     (value > 0 && value.to_string() == text).then_some(value)
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/source/runtime/warm_effects.rs"]
-mod tests;

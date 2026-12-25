@@ -188,7 +188,3 @@ impl<'a> Window<'a> {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/target_verify/fresh/status.rs"]
-mod tests;

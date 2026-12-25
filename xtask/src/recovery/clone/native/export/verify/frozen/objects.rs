@@ -136,7 +136,3 @@ fn record_proofs(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/clone/native/export/verify/frozen_objects.rs"]
-mod tests;

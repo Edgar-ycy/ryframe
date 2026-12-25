@@ -30,10 +30,6 @@ use crate::{
     },
 };
 
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/runtime/verify.rs"]
-mod tests;
-
 pub(super) fn run(root: &Path, options: &RuntimeVerifyOptions) -> Result<Value> {
     let supplied = read_authority(io::stdin().lock())?;
     let window = Window::direct()?;

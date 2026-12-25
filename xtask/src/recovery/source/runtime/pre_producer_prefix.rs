@@ -99,7 +99,3 @@ fn receipt(backend: &Path, path: &Path, expected: &Value) -> Result<Value> {
     }
     Ok(binding)
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/source/runtime/pre_producer_prefix.rs"]
-mod tests;

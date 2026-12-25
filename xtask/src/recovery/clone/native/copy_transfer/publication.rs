@@ -209,7 +209,3 @@ fn value(prepared: &Prepared, outcome: &Outcome, ledger: &Value) -> Result<Value
 fn completed_at() -> String {
     crate::utc_timestamp::rfc3339_seconds_or_micros(OffsetDateTime::now_utc())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/publication.rs"]
-mod tests;

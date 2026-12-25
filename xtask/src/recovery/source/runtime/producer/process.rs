@@ -19,10 +19,6 @@ use crate::{
     recovery::clone::native::{json as document, target_verify::guard},
 };
 
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/source/runtime/producer/process.rs"]
-mod tests;
-
 enum Event {
     Ready(std::io::Result<Vec<u8>>),
     Stdout(std::io::Result<Vec<u8>>),

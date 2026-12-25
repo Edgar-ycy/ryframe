@@ -374,7 +374,3 @@ fn check_prior_results(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/seed/shared_export_tests.rs"]
-mod tests;

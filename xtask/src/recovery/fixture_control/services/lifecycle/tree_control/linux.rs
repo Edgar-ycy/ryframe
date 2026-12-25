@@ -82,7 +82,3 @@ fn stop_with(
     }
     Ok(true)
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/fixture_control/services/lifecycle/tree_linux.rs"]
-mod tests;

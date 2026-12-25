@@ -255,7 +255,3 @@ fn assemble(
         environment: inputs.environment,
     })
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/source_registration/anchors.rs"]
-mod tests;

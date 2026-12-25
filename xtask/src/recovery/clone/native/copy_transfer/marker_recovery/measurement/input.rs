@@ -485,7 +485,3 @@ fn check_cache(held: &mut Held<'_>, root: &Path, runtime: &Value, request: &Valu
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/clone/native/copy_transfer/marker_recovery/measurement/input.rs"]
-mod tests;

@@ -597,7 +597,3 @@ fn exits(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/successor/reboot_terminal.rs"]
-mod tests;

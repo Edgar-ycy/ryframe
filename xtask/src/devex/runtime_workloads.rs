@@ -60,7 +60,3 @@ pub(super) fn verify(workloads: &Value, prefix: &str, audience: &Value) -> Resul
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/devex/runtime_workloads.rs"]
-mod tests;

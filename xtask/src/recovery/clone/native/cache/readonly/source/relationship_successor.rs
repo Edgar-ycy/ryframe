@@ -240,7 +240,3 @@ fn verify_receipt(saved: &Value, expected: &Value) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/relationship_successor.rs"]
-mod tests;

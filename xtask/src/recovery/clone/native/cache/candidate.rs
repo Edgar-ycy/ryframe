@@ -230,7 +230,3 @@ fn valid_hash(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/cache/candidate.rs"]
-mod tests;

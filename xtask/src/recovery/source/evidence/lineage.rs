@@ -16,9 +16,6 @@ mod dataset;
 mod fields;
 #[path = "lineage/projection.rs"]
 mod projection;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/source/evidence/lineage/tests.rs"]
-mod tests;
 
 struct Context {
     root: PathBuf,

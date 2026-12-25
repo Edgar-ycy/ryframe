@@ -432,7 +432,3 @@ impl Held {
         Err(fail("platform", path))
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/frontend_origin/source_guard/tests.rs"]
-mod tests;

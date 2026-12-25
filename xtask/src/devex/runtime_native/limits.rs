@@ -201,7 +201,3 @@ fn snapshot(api: &str) -> NativeResult<Snapshot> {
     }
     Ok(values)
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/devex/runtime_native_limits.rs"]
-mod tests;

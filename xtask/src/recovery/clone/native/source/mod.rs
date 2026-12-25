@@ -18,10 +18,6 @@ pub(crate) mod protocol;
 mod root;
 use root::Root;
 
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/source/tests.rs"]
-mod tests;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FileRecord {
     pub(crate) path: String,

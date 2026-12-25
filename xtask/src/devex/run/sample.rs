@@ -4,7 +4,7 @@ use time::OffsetDateTime;
 
 use crate::{
     Result,
-    dev::{ReadyKind, SaveMeasurementContract},
+    devex::save_measurement::{ReadyKind, SaveMeasurementContract},
 };
 
 use super::{

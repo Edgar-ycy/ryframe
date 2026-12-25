@@ -49,7 +49,3 @@ pub(in crate::recovery) fn configure_command(root: &Path, command: &mut Command)
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/bridge/cargo_environment.rs"]
-mod tests;

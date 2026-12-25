@@ -79,7 +79,6 @@ pub(crate) fn execute_registered_task(
         ),
         TaskExecutor::PrereleaseDependencies => super::super::prerelease::run(&context.root),
         TaskExecutor::FrontendDependencies => require_frontend_dependencies(&context.frontend_dir),
-        TaskExecutor::PythonEnvironment => super::super::python_environment::run(&context.root),
         TaskExecutor::CargoFormat => run_process(
             &context.root,
             "cargo",
@@ -93,9 +92,6 @@ pub(crate) fn execute_registered_task(
         TaskExecutor::PermissionRoutes => super::super::permission_routes::run(&context.root),
         TaskExecutor::PolicyChecks | TaskExecutor::BackendPolicyChecks => {
             run_policy_checks(context, policy_profile(mode))
-        }
-        TaskExecutor::PythonTests => {
-            super::super::python_suite::run(&context.root, matches!(mode, TaskExecutionMode::Ci))
         }
         TaskExecutor::BackendSources => check_backend_sources(&context.root),
         TaskExecutor::MigrationHistory => run_migration_history(context, mode),

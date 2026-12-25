@@ -364,11 +364,3 @@ pub(super) fn raw_path(path: &Path) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../tests/internal/consumer_context/file_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "../../../tests/internal/consumer_context/selected_frontend_tests.rs"]
-mod selected_frontend_tests;

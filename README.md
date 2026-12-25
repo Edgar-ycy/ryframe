@@ -131,10 +131,10 @@ corepack pnpm build
 
 ```powershell
 cargo check --locked --workspace
-cargo xtask check
+cargo test --locked --workspace --exclude xtask --lib --bins
 ```
 
-完整前后端检查使用 `cargo xtask check --scope all --full`。契约生成使用 `cargo xtask generate api --write`。
+CI 只执行格式检查、产品库编译与测试、release 二进制构建；前端 CI 只执行类型检查和生产构建。需要同步接口契约时再运行 `cargo xtask generate api --write`，日常业务开发不需要构建或运行维护验收工具。
 
 ## 仓库目录
 
@@ -146,11 +146,11 @@ cargo xtask check
 | `locales/`、`sql/`、`vendor/` | 国际化资源、SQL 审阅快照和本地依赖补丁源码 | 是 |
 | `deploy/` | Dockerfile、Compose、Nginx、Prometheus 和四角色生产配置模板 | 发布模板 |
 | `.cargo/` | Cargo 快捷命令、审计配置和 Windows 链接器设置 | 是，`cargo serve/migrate/generate/xtask` 依赖它 |
-| `xtask/` | Rust 统一维护入口：检查、契约、构建、开发和隔离验收 | 开发与 CI 需要 |
+| `xtask/` | 可选维护工具：契约生成、发布与隔离验收 | 日常业务开发不需要 |
 | `architecture/`、`tools/policies/` | 架构边界和供应链策略，由 `cargo xtask check` 读取 | 检查需要 |
 | `docs/`、`.github/` | 使用文档与持续集成工作流 | 文档和交付需要 |
 
-`tools/python/` 是尚未迁移完的旧维护脚本。日常启动、构建和运行后端不执行 Python；这些脚本只供仍引用它们的隔离验收与历史维护检查使用，等对应 Rust 实现接管后删除。
+项目不再包含自维护 Python 脚本。日常启动、构建、迁移和业务开发只需要 Rust、Node.js/Corepack 和 MySQL。
 
 ## 进一步阅读
 

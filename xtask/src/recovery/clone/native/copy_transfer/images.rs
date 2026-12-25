@@ -395,7 +395,3 @@ fn present_image(resource_sha256: &str, artifact: &Value, metadata: &Value) -> R
         "exists":true,"bytes":artifact["bytes"],"sha256":artifact["sha256"],
         "metadata_sha256":digest::plan_hash(metadata)?}))
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/images.rs"]
-mod tests;

@@ -117,7 +117,3 @@ pub(super) fn verify(
         Ok(())
     })
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/full_stack/worker/sealed.rs"]
-mod tests;

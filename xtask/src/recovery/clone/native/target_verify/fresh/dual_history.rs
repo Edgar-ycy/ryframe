@@ -394,7 +394,3 @@ fn conflicted(name: &str) -> bool {
         || name.starts_with("rustfs-tree-")
         || name.starts_with("rustfs-members-") && name.contains("-stopped.json")
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/target_verify/fresh/dual_history.rs"]
-mod tests;

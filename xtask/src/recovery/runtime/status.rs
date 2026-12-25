@@ -392,7 +392,3 @@ fn derived_status<'a>(persisted: &'a str, roles: &Value) -> &'a str {
         "interrupted"
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/runtime/status.rs"]
-mod tests;

@@ -342,7 +342,3 @@ fn require(condition: bool, message: &str) -> Result<()> {
         Err(message.into())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/source/runtime/reboot_interruption/continuation.rs"]
-mod tests;

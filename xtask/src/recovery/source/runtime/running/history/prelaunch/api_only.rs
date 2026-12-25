@@ -561,7 +561,3 @@ fn timestamp_ns(timestamp: &str) -> Result<u64> {
         .and_then(|seconds| seconds.checked_add(u64::from(nanos)))
         .ok_or_else(|| "原历史时间超出控制协议范围".into())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/source/runtime/history/api_only.rs"]
-mod tests;

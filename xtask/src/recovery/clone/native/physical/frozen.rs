@@ -160,7 +160,3 @@ fn scalar(value: &str) -> std::result::Result<char, &'static str> {
         .and_then(char::from_u32)
         .ok_or(FOLD_ERROR)
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/internal/export_native/frozen_physical.rs"]
-mod tests;

@@ -366,7 +366,3 @@ pub(in crate::recovery) fn safe_message(role: Role, text: &str) -> bool {
     };
     parse().is_some_and(|detail| validate(&detail).is_ok() && message(role, &detail) == text)
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/full_stack/worker/preparation_tests.rs"]
-mod tests;

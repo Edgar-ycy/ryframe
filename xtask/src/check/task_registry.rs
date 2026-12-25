@@ -63,7 +63,6 @@ pub(crate) enum TaskExecutor {
     RemovedIdentity,
     PrereleaseDependencies,
     FrontendDependencies,
-    PythonEnvironment,
     CargoFormat,
     FeatureRegistry,
     WorkspaceClippy,
@@ -72,7 +71,6 @@ pub(crate) enum TaskExecutor {
     PolicyChecks,
     BackendPolicyChecks,
     SnapshotPrepare,
-    PythonTests,
     BackendSources,
     MigrationHistory,
     WorkspaceGates,
@@ -158,7 +156,7 @@ mod policy;
 #[path = "task_registry/release.rs"]
 mod release;
 
-const CHECK_TASKS: [TaskDefinition; 25] = [
+const CHECK_TASKS: [TaskDefinition; 23] = [
     task_definition!(
         BackendDocumentation,
         "policy.documentation.backend",
@@ -225,19 +223,6 @@ const CHECK_TASKS: [TaskDefinition; 25] = [
         &[]
     ),
     task_definition!(
-        PythonEnvironment,
-        "python.environment",
-        "validate_python_environment",
-        "用 Rust 核验剩余检查所用的 Python 解释器身份和版本",
-        Backend,
-        Prerequisite,
-        Backend,
-        None,
-        &[],
-        &[],
-        &[]
-    ),
-    task_definition!(
         CargoFormat,
         "rust.format",
         "cargo_fmt",
@@ -286,7 +271,7 @@ const CHECK_TASKS: [TaskDefinition; 25] = [
         Backend,
         None,
         &[],
-        &["Python 测试缓存"],
+        &[],
         &[]
     ),
     task_definition!(
@@ -299,7 +284,7 @@ const CHECK_TASKS: [TaskDefinition; 25] = [
         Backend,
         None,
         &[],
-        &["Python 测试缓存"],
+        &[],
         &[]
     ),
     task_definition!(
@@ -313,19 +298,6 @@ const CHECK_TASKS: [TaskDefinition; 25] = [
         None,
         &[],
         &["候选 OpenAPI/MySQL 快照"],
-        &[]
-    ),
-    task_definition!(
-        PythonTests,
-        "python.tests",
-        "run_python_tests",
-        "执行仓库 Python 检查测试",
-        Backend,
-        Test,
-        Backend,
-        None,
-        &[],
-        &["Python 测试缓存"],
         &[]
     ),
     task_definition!(
@@ -459,7 +431,7 @@ const CHECK_TASKS: [TaskDefinition; 25] = [
         Backend,
         None,
         &[],
-        &["Python 测试缓存"],
+        &[],
         &[]
     ),
     task_definition!(
@@ -472,7 +444,7 @@ const CHECK_TASKS: [TaskDefinition; 25] = [
         Backend,
         None,
         &[],
-        &["Python 测试缓存"],
+        &[],
         &[]
     ),
     task_definition!(

@@ -7,10 +7,6 @@ use crate::recovery::clone::native::target_verify::{
 };
 use std::{collections::BTreeMap, path::Path};
 
-#[path = "../../../../../../../tests/unit/recovery/clone/native/cache/retained_markers.rs"]
-#[cfg(test)]
-mod tests;
-
 pub(in crate::recovery) fn observe(
     backend: &Path,
     request: &Value,

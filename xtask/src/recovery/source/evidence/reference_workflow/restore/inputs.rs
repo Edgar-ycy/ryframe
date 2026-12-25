@@ -381,7 +381,3 @@ fn inside_existing_root(work: &Path, root: &Path) -> Result<bool> {
     }
     Err("恢复工作目录没有可信的现有父目录".into())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/inputs.rs"]
-mod tests;

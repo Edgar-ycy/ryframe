@@ -363,10 +363,6 @@ fn redacted_reason(error: &(dyn std::error::Error + 'static)) -> String {
     }
 }
 
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/interrupted/reason.rs"]
-mod reason_tests;
-
 struct ObservationState<'a> {
     backend: &'a Path,
     directory: &'a Path,

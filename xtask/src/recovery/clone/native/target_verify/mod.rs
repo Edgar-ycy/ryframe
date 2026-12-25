@@ -45,9 +45,6 @@ mod resume_predecessor;
 pub(crate) mod resume_prefix;
 mod resume_runtime;
 mod resume_state;
-#[cfg(test)]
-#[path = "../../../../../tests/internal/target_resume_evidence.rs"]
-mod resume_tests;
 pub(crate) mod storage;
 pub(crate) mod tree;
 

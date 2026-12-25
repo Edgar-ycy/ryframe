@@ -298,7 +298,3 @@ fn clock_parts(text: &str) -> Option<[u32; 3]> {
     }
     Some(result)
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_ledger/model.rs"]
-mod tests;

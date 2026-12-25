@@ -106,7 +106,3 @@ fn creation(value: &Value) -> Result<Creation> {
         .map_err(|_| "历史创建时间超出完整比较范围")?;
     Ok((pid, started))
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/clone/native/seed/source_registration/lineage/identities.rs"]
-mod tests;

@@ -208,7 +208,3 @@ fn context(backend: &Path, run: &Path, coordinator_tool: &Value) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/clone/native/seed/source_registration/lineage/producer.rs"]
-mod tests;

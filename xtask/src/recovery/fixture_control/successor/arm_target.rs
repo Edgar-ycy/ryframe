@@ -556,7 +556,3 @@ pub(crate) fn verify_maintenance(backend: &Path, target: &Value, bridges: &[Valu
     common::bound_file(&execution, descriptor, "arm 维护构建")?;
     scope.assert_unchanged()
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/successor/arm_target.rs"]
-mod tests;

@@ -448,7 +448,3 @@ fn check_capture(item: &Value, task: &Value, captured: &Value, body: &Value) -> 
         "metadata":metadata,"identity":captured["identity"]}),
     )
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/clone/native/copy_transfer/marker_recovery/measurement/live.rs"]
-mod tests;

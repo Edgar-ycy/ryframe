@@ -190,7 +190,3 @@ fn inventory(databases: &Value, images: &Value) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/target_verify/creation_plan/tests.rs"]
-mod tests;

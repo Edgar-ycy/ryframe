@@ -10,7 +10,6 @@ mod ci;
 mod cli;
 mod contract;
 mod data;
-mod dev;
 mod devex;
 #[cfg(feature = "resource")]
 mod diff;
@@ -30,44 +29,9 @@ mod session_pacing;
 mod source_edit;
 mod source_scan;
 mod utc_timestamp;
-mod watch;
 #[cfg(windows)]
 mod windows_acl;
 mod workspace;
-
-#[cfg(test)]
-#[path = "../tests/support/clone_arm_storage.rs"]
-pub mod clone_arm_storage;
-#[cfg(test)]
-#[path = "../tests/support/clone_native_fixture.rs"]
-pub mod clone_native_fixture;
-#[cfg(test)]
-#[path = "../tests/internal/import_samples_fixture.rs"]
-mod import_samples_fixture;
-#[cfg(test)]
-#[path = "../tests/support/mysql_verification_client.rs"]
-pub mod mysql_verification_client;
-#[cfg(test)]
-#[path = "../tests/support/published_target_fixture.rs"]
-pub mod published_target_fixture;
-#[cfg(test)]
-#[path = "../tests/internal/recovery_inputs_fixture.rs"]
-pub mod recovery_inputs_fixture;
-#[cfg(test)]
-#[path = "../tests/internal/recovery_inputs_support.rs"]
-pub mod recovery_inputs_support;
-#[cfg(test)]
-#[path = "../tests/internal/recovery_ports.rs"]
-mod recovery_ports;
-#[cfg(test)]
-#[path = "../tests/internal/target_database_native.rs"]
-mod target_database_native;
-#[cfg(test)]
-#[path = "../tests/support/target_fixture_services.rs"]
-pub mod target_fixture_services;
-#[cfg(test)]
-#[path = "../tests/internal/target_verify_fixture.rs"]
-pub mod target_verify_fixture;
 
 use std::{env, error::Error};
 
@@ -98,16 +62,13 @@ fn main() {
 
     if let Err(error) = dispatch(cli) {
         eprintln!("任务失败：{error}");
-        let code = dev::failure_exit_code(error.as_ref())
-            .or_else(|| process::failure_exit_code(error.as_ref()))
-            .unwrap_or(1);
+        let code = process::failure_exit_code(error.as_ref()).unwrap_or(1);
         std::process::exit(code);
     }
 }
 
 fn dispatch(cli: Cli) -> Result<()> {
     match cli.command {
-        Command::Dev(options) => dev::execute(&options),
         Command::Check(command) => dispatch_check(command, &cli.frontend_dir),
         Command::Build(options) => build::run(options, &cli.frontend_dir),
         Command::Generate(command) => dispatch_generate(command, &cli.frontend_dir),

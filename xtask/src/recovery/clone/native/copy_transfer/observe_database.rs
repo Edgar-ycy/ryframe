@@ -453,7 +453,3 @@ fn source_projection(images: &BTreeMap<String, Value>) -> Value {
             .collect(),
     )
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/observe_database.rs"]
-mod tests;

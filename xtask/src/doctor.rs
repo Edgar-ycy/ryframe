@@ -53,13 +53,6 @@ pub(crate) fn run(frontend_dir: &Path) -> Result<()> {
 pub(crate) fn run_backend() -> Result<()> {
     let root = root_dir();
     check_backend_at(&root)?;
-    crate::check::python_environment::run(&root)?;
-    println!("RyFrame 后端开发环境检查通过。");
-    Ok(())
-}
-
-pub(crate) fn run_backend_at(root: &Path) -> Result<()> {
-    check_backend_at(root)?;
     println!("RyFrame 后端开发环境检查通过。");
     Ok(())
 }

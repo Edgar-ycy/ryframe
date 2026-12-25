@@ -266,7 +266,3 @@ fn uuid_name(name: &str, prefix: &str, suffix: &str) -> bool {
                     .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         })
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/source/runtime/retry_prefix.rs"]
-mod tests;

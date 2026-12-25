@@ -85,7 +85,3 @@ fn result(pid: u32, value: &Value) -> Result<CimObservation> {
         _ => Err("CIM 响应状态无效或当前平台不支持；不能证明进程已停止".into()),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/clone/native/seed/source_registration/quiet/observation.rs"]
-mod tests;

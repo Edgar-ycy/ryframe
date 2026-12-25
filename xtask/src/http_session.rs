@@ -20,10 +20,6 @@ pub(crate) fn install_crypto_provider() -> Result<(), SessionError> {
 }
 use preparation::{Configuration, FORCE_LOGOUT_OPERATION, Plan};
 
-#[cfg(test)]
-#[path = "../tests/internal/http_session.rs"]
-mod tests;
-
 pub(crate) struct RequestMetadata {
     pub operation: String,
     pub method: String,

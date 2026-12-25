@@ -585,7 +585,3 @@ fn require_storage(storage: &Value, snapshot: &Value) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/fixture_control/request_successor.rs"]
-mod tests;

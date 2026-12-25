@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 
 use crate::{
     Result,
-    dev::SaveMeasurementContract,
+    devex::save_measurement::SaveMeasurementContract,
     local_test_path::{LocalTestPathKind, validate_absolute_path},
 };
 
@@ -34,9 +34,6 @@ mod sample;
 #[cfg(windows)]
 #[path = "run/sccache_job.rs"]
 mod sccache_job;
-#[cfg(all(test, windows))]
-#[path = "../../tests/internal/devex_sccache_probe.rs"]
-mod sccache_probe;
 pub(super) use resource_gate::{lock_cache, verify_cache};
 use sample::SampleOutcome;
 pub(super) use sample::{SampleAudit, execute_sample, sample_record};

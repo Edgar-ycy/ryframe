@@ -25,10 +25,6 @@ use crate::{
     recovery::inputs::document::Document,
 };
 
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/runtime/live_verify.rs"]
-mod tests;
-
 /// 调用方持有同线程读取窗口，控制快照、输入窗口和 owner 均在释放锁前完成后验。
 pub(in crate::recovery) fn verify_live_generation(
     root: &Path,

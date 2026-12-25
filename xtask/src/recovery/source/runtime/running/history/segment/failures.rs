@@ -280,7 +280,3 @@ fn exact_cleanup(output: &Path, observed: &Value) -> Result<Value> {
     }
     Ok(identity)
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/source/runtime/history/segment_failures.rs"]
-mod tests;

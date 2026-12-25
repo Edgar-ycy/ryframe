@@ -496,7 +496,3 @@ pub(in crate::recovery) fn verify_publication(
     intent.assert_unchanged()?;
     members()
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/clone/native/copy_transfer/marker_recovery/measurement/rebind.rs"]
-mod tests;

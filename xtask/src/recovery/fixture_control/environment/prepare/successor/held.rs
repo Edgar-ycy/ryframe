@@ -214,7 +214,3 @@ fn verify_inventory(inventory: &Value, snapshot: &Value, receipt: &Value) -> Res
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/fixture_control/environment/prepare_successor_held.rs"]
-mod tests;

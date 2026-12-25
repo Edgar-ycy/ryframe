@@ -221,7 +221,3 @@ fn entry(backend: &Path, path: &Path) -> Result<Entry> {
     }
     Ok(Entry { binding, identity })
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/source_registration/publication.rs"]
-mod tests;

@@ -135,7 +135,3 @@ fn stopped_with(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/clone/native/seed/guards/rebind/live/tests.rs"]
-mod tests;

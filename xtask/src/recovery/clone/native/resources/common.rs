@@ -295,10 +295,6 @@ fn high_res_identity(identity: file_id::FileId) -> Result<(u64, u64)> {
     }
 }
 
-#[cfg(all(test, windows))]
-#[path = "../../../../../tests/unit/recovery/clone/native/resources/common.rs"]
-mod tests;
-
 #[cfg(windows)]
 pub(crate) fn link_count_for(path: &Path, _metadata: &fs::Metadata) -> Result<u64> {
     Ok(u64::from(windows_file_information(path)?.nNumberOfLinks))

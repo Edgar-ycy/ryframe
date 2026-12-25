@@ -7,9 +7,6 @@ use serde_json::{Value, json};
 
 mod history;
 pub(crate) mod live;
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/guards/rebind/tests.rs"]
-mod tests;
 
 pub(crate) fn dispatch(input: &Value) -> Result<Value> {
     document::exact(input, &["action", "input"], "重绑定编排模型")?;

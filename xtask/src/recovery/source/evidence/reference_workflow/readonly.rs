@@ -179,7 +179,3 @@ fn bound_image(path: &Path) -> Result<Value> {
     let (device, inode) = common::device_inode_for(path, &metadata)?;
     Ok(json!({"binding":common::binding(path)?,"device":device,"inode":inode}))
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/source/evidence/reference_workflow/readonly/tests.rs"]
-mod tests;

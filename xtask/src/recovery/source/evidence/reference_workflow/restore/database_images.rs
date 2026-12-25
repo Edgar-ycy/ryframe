@@ -267,7 +267,3 @@ impl Directory {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/database_images.rs"]
-mod tests;

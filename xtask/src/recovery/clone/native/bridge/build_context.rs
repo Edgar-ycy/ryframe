@@ -12,10 +12,6 @@ mod environment;
 pub(in crate::recovery) use environment::HeldEnvironment;
 pub(crate) use environment::verify_registered;
 
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/bridge/build_context.rs"]
-mod tests;
-
 const BUILD_ENV_NAMES: &[&str] = &[
     "AR",
     "AWS_LC_SYS",

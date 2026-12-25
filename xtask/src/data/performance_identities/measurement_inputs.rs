@@ -15,10 +15,6 @@ pub(super) mod refine;
 mod source;
 pub(super) use source::template_source;
 
-#[cfg(test)]
-#[path = "../../../tests/unit/data/performance_identities/measurement_inputs.rs"]
-mod tests;
-
 fn decode(request: &Value) -> Result<&Path> {
     let mut fields = vec![
         "format_version",

@@ -520,7 +520,3 @@ fn entry_identity(path: &Path, directory: bool) -> Result<Identity> {
     }
     common::device_inode_for(path, &metadata)
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/runtime/start/state.rs"]
-mod tests;

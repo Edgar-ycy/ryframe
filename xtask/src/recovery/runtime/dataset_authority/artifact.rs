@@ -113,7 +113,3 @@ fn projection(runtime: &Document, target: &Document, table: &toml::Table) -> Res
         "runtime_sha256":runtime.sha256(), "target_plan_sha256":target.sha256()
     }))
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/runtime/dataset_authority/artifact.rs"]
-mod tests;

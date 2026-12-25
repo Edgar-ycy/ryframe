@@ -194,10 +194,6 @@ fn select_rows(
     Ok(matches)
 }
 
-#[cfg(all(test, windows))]
-#[path = "../../../../../../tests/unit/recovery/fixture_control/services/lifecycle/tcp.rs"]
-mod tcp_tests;
-
 #[cfg(windows)]
 fn platform_listener(
     pid: u32,

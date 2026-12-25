@@ -243,7 +243,3 @@ fn publish(backend: &Path, path: &Path, value: &Value) -> Result<Value> {
     published.assert_unchanged()?;
     Ok(document::binding(&published))
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/images_tests.rs"]
-mod tests;

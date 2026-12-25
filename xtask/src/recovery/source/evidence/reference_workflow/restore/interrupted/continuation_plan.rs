@@ -285,7 +285,3 @@ fn check_objects(plan: &Value, manifest: &Value, tasks: &[Value], current: &Valu
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/interrupted/continuation_plan.rs"]
-mod tests;

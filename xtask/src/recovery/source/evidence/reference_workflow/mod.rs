@@ -33,9 +33,6 @@ pub(in crate::recovery) use restore::{
     ReviewScope, continue_interrupted, measure_interrupted, response_identity,
     verify_interrupted_projection, verify_measurement_inventory, with_materialized,
 };
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/source/evidence/reference_workflow/tests.rs"]
-mod tests;
 
 pub(crate) fn run_local(raw: &str) -> Result<Value> {
     local::run(raw)

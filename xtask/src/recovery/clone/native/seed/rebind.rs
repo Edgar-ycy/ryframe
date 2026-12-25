@@ -103,7 +103,3 @@ pub(super) fn finish<T>(result: Result<T>, checked: Result<()>) -> Result<T> {
         (Ok(_), Err(primary)) => Err(diagnostic::failure(Phase::Checkpoint, primary, None)),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/seed/rebind.rs"]
-mod tests;

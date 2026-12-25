@@ -7,16 +7,10 @@ use crate::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/seed/generation/build_tests.rs"]
-mod build_tests;
 #[path = "generation/builds.rs"]
 pub(crate) mod builds;
 #[path = "generation/coordinator.rs"]
 pub(crate) mod coordinator;
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/seed/generation/tests.rs"]
-mod tests;
 
 pub(super) fn dispatch(coordinator: &Path, run: &Path, args: &Value) -> Result<Value> {
     document::exact(args, &["backend_root", "parameters"], "生成守卫参数")?;

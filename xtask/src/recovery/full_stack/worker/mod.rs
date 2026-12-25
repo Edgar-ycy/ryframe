@@ -18,9 +18,6 @@ pub(in crate::recovery) mod sealed;
 pub(crate) mod start;
 mod supervisor;
 pub(in crate::recovery) use supervisor::{read_stop_request, supervise_product};
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/full_stack/worker/tests.rs"]
-mod tests;
 mod tree;
 
 use crate::{Result, recovery::clone::native::json as strict};

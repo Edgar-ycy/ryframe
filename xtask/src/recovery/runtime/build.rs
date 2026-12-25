@@ -284,7 +284,3 @@ fn verify(root: &Path, receipt: &Value, expected: &str, port: &mut impl Port) ->
     }
     source::verify(root, receipt, expected, &context).map(|_| ())
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/runtime_build.rs"]
-mod tests;

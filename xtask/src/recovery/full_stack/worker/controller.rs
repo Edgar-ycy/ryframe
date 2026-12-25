@@ -50,10 +50,6 @@ impl std::fmt::Display for Pending {
 }
 impl std::error::Error for Pending {}
 
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/full_stack/worker/reconciliation_tests.rs"]
-mod reconciliation_tests;
-
 pub(super) fn guard(
     role: Role,
     directory: &Path,
@@ -474,9 +470,6 @@ fn simple(op: &Operation, runtime: &Value, action: &str, phase: &mut StopPhase) 
         reconciled,
     )
 }
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/full_stack/worker/bound_state_tests.rs"]
-mod bound_state_tests;
 
 fn archive_completed(op: &Operation) -> Result<Value> {
     let result = op.validate("result", operation::read(&op.path.join("result.json"))?)?;

@@ -205,7 +205,3 @@ fn project_objects(manifest: &Value, source: &str, target: &str, images: &mut Va
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/expected_images_tests.rs"]
-mod tests;

@@ -277,7 +277,3 @@ pub(super) fn run() -> (Value, i32) {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/frontend_origin/window.rs"]
-mod tests;

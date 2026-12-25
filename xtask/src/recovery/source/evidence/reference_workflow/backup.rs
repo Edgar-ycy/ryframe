@@ -476,10 +476,6 @@ fn publish(
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/source/evidence/reference_workflow/backup.rs"]
-mod tests;
-
-#[cfg(test)]
 mod direct_tests {
     use super::*;
     use native::export::transport::StdoutTarget;

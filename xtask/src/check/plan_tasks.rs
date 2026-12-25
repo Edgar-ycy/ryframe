@@ -23,7 +23,6 @@ fn full_tasks(scope: CheckScope) -> Vec<TaskExecutor> {
         return vec![TaskExecutor::RemovedIdentity, TaskExecutor::FrontendFull];
     }
     let mut tasks = vec![
-        TaskExecutor::PythonEnvironment,
         TaskExecutor::FeatureRegistry,
         TaskExecutor::CargoFormat,
         TaskExecutor::WorkspaceClippy,
@@ -35,7 +34,6 @@ fn full_tasks(scope: CheckScope) -> Vec<TaskExecutor> {
             TaskExecutor::PolicyChecks
         },
         TaskExecutor::SnapshotPrepare,
-        TaskExecutor::PythonTests,
         TaskExecutor::BackendSources,
         TaskExecutor::MigrationHistory,
         if scope == CheckScope::Backend {

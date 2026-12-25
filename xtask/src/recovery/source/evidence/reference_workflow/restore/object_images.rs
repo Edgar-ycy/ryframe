@@ -378,7 +378,3 @@ fn capture_entries<T: Transport>(
     }
     Ok(captures)
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/object_images_tests.rs"]
-mod tests;

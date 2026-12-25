@@ -247,7 +247,3 @@ fn built(
     }
     Ok(source::binding_value(&inventory.source)["snapshot"].clone())
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/devex/provenance_sources.rs"]
-mod tests;

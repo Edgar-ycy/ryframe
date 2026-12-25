@@ -293,13 +293,14 @@ fn resource_generator_steps(variant: &str) -> Result<&'static [StepDefinition], 
 }
 
 fn save_steps(variant: &str) -> Result<&'static [StepDefinition], String> {
-    crate::dev::SaveCase::parse(variant).ok_or("cargo-dev-save 的 --variant 不是已登记保存场景")?;
+    crate::devex::save_measurement::SaveCase::parse(variant)
+        .ok_or("cargo-dev-save 的 --variant 不是已登记保存场景")?;
     Ok(CARGO_DEV_SAVE)
 }
 
 pub(crate) fn step_arguments(step: &StepDefinition, variant: &str) -> Result<Vec<String>, String> {
     if step.args.contains(&"{variant}") {
-        crate::dev::SaveCase::parse(variant)
+        crate::devex::save_measurement::SaveCase::parse(variant)
             .ok_or("cargo-dev-save 的 --case 不是已校验保存场景")?;
     }
     Ok(step

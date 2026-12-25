@@ -248,7 +248,3 @@ fn expected_proof(
         "axe_serious_or_critical": 0,
     })
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/runtime/business_evidence.rs"]
-mod tests;

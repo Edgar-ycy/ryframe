@@ -19,9 +19,6 @@ use crate::{Result, recovery::fixture_control::services::lifecycle::readonly::pr
 
 #[path = "proxy/headers.rs"]
 mod headers;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/runtime/frontend_site_proxy.rs"]
-mod tests;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const UPGRADE_TIMEOUT: Duration = Duration::from_secs(15);

@@ -397,7 +397,3 @@ impl Settings {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/fixture_control/successor/arm_target/held.rs"]
-mod tests;

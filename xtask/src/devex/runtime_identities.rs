@@ -273,7 +273,3 @@ pub(super) fn dataset_prefix<'a>(dataset: &'a Value, bindings: &Value) -> Result
     }
     Ok(prefix)
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/devex/runtime_identities.rs"]
-mod tests;

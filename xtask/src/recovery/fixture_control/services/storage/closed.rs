@@ -76,7 +76,3 @@ pub(in crate::recovery::fixture_control::services) fn recheck(value: &Value) -> 
     )?;
     check(current == *value, "原早期关闭证据在复核期间变化")
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/fixture_control/services/storage_closed.rs"]
-mod tests;

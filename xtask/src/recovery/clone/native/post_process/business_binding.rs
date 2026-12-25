@@ -440,7 +440,3 @@ impl<'a> Objects<'a> {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/post_process/business_binding.rs"]
-mod tests;

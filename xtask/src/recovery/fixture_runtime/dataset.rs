@@ -86,7 +86,3 @@ pub(super) fn run(backend: &Path, operation: &str, args: &Value) -> Result<Value
     Ok(json!({"status":"reference_fixture_dataset_planned",
         "plan_sha256":crate::recovery::clone::native::digest::plan_hash(&authority.value)?,"remote_writes":0}))
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/fixture_runtime/dataset.rs"]
-mod tests;

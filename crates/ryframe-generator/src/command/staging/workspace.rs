@@ -126,7 +126,7 @@ mod tests {
         assert_eq!(fs::read(root.path().join("model.rs")).unwrap(), b"original");
 
         let original_settings =
-            "[verification]\npnpm_cache_dir='缓存 with spaces'\npython_program='SECRET_SENTINEL'\n";
+            "[verification]\npnpm_cache_dir='缓存 with spaces'\nnode_program='SECRET_SENTINEL'\n";
         fs::write(
             root.path().join(".local-tests/tools.toml"),
             original_settings,
@@ -138,7 +138,6 @@ mod tests {
             settings.pnpm_cache_dir(&successful.path).unwrap(),
             Some(successful.source.root.join("缓存 with spaces"))
         );
-        assert!(settings.verification.python_program.is_none());
         assert!(
             !fs::read_to_string(successful.path.join(".local-tests/tools.toml"))
                 .unwrap()

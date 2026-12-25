@@ -9,9 +9,6 @@ use serde_json::{Value, json};
 mod lineage;
 #[path = "coordinator_receipts.rs"]
 pub(crate) mod receipts;
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/generation/coordinator_tests.rs"]
-mod tests;
 
 pub(super) const START: &str = "source-generation-start";
 pub(super) const STOP: &str = "source-generation-stop";

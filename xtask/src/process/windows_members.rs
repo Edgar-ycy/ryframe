@@ -1,8 +1,7 @@
-use std::{error::Error, fmt, time::Instant};
+use std::{error::Error, fmt};
 
 use winsafe::{FILETIME, HPROCESS, co, guard::CloseHandleGuard, prelude::kernel_Hprocess};
 
-use super::windows_command_line;
 use crate::Result;
 
 /// Job 计数可能先于进程句柄进入终止状态归零；保持真实创建身份的句柄直到回收完成。
@@ -43,100 +42,6 @@ impl MemberHandles {
         }
         Ok(true)
     }
-}
-
-pub(super) fn has_compiling_rustc(
-    group: &processkit::ProcessGroup,
-    compiler: &same_file::Handle,
-    deadline: Instant,
-    is_compilation: impl Fn(&[String]) -> bool,
-) -> Result<bool> {
-    for member in group.members_info()? {
-        if Instant::now() >= deadline {
-            break;
-        }
-        if !member
-            .exe_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case("rustc.exe"))
-        {
-            continue;
-        }
-        let Some(process) = open_live_member(&member)? else {
-            continue;
-        };
-        let pid = process.pid;
-        let Some(image) = member_image(group, &process, deadline)? else {
-            continue;
-        };
-        // Rustup 的代理也叫 rustc.exe，以文件身份绑定实际工具链的编译器。
-        let identity = same_file::Handle::from_path(image);
-        if process.has_exited()? || &identity? != compiler {
-            continue;
-        }
-        let observed = windows_command_line::arguments_before(pid, deadline);
-        // CIM 只按 PID 查询，必须用查询前持有的同一进程句柄核对仍然存活。
-        if process.has_exited()? {
-            continue;
-        }
-        // 同一活进程暂未返回参数时，继续沿用原截止时间观察。
-        let Some(arguments) = observed? else {
-            continue;
-        };
-        if is_compilation(&arguments) && Instant::now() < deadline {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn member_image(
-    group: &processkit::ProcessGroup,
-    process: &MemberHandle,
-    deadline: Instant,
-) -> Result<Option<String>> {
-    let mut last_denied = None;
-    while Instant::now() < deadline {
-        // 枚举与映像快照可能跨越 PID 复用，每次查询前复核原 Job 和同一进程句柄。
-        if !group.members()?.contains(&process.pid) || process.has_exited()? {
-            return Ok(None);
-        }
-        if Instant::now() >= deadline {
-            break;
-        }
-        let image = process
-            .handle
-            .QueryFullProcessImageName(co::PROCESS_NAME::WIN32);
-        if process.has_exited()? {
-            return Ok(None);
-        }
-        match image {
-            Ok(image) => return Ok(Some(image)),
-            Err(cause) => {
-                let error = member_error(
-                    "QueryFullProcessImageName",
-                    process.pid,
-                    Some(process.creation),
-                    cause,
-                );
-                if cause != co::ERROR::ACCESS_DENIED {
-                    return Err(error.into());
-                }
-                last_denied = Some(error);
-            }
-        }
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            break;
-        };
-        // 只在剩余预算内等待同一句柄，退出状态以该句柄为准。
-        let wait_ms = remaining.as_millis().min(10) as u32;
-        if process.wait_for_exit(wait_ms)? {
-            return Ok(None);
-        }
-    }
-    if let Some(error) = last_denied {
-        return Err(error.into());
-    }
-    Ok(None)
 }
 
 fn open_live_member(member: &processkit::MemberInfo) -> Result<Option<MemberHandle>> {

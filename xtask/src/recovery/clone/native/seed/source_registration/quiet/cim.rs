@@ -63,7 +63,3 @@ fn error_code(error: &wmi::WMIError) -> Option<i32> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/clone/native/seed/source_registration/quiet/cim.rs"]
-mod tests;

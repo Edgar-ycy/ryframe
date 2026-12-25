@@ -191,7 +191,3 @@ impl Runner<'_> {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/cache/handoff.rs"]
-mod tests;

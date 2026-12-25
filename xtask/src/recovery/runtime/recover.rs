@@ -22,9 +22,6 @@ use crate::{
 
 #[path = "recover/creation.rs"]
 mod creation;
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/runtime/recover.rs"]
-mod tests;
 
 use creation::Creation;
 

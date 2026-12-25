@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MODEL: &str = "tools/python/fixtures/order-business/src/resources/mod.rs";
+const MODEL: &str = "tools/fixtures/order-business/src/resources/mod.rs";
 const SIDES: &[&str] = &["backend", "frontend"];
 
 pub(in crate::recovery) fn current(root: &Path, directory: &Path) -> Result<Value> {

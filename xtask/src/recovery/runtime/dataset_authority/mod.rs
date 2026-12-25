@@ -186,9 +186,6 @@ pub(super) mod registration;
 pub(super) mod request_shape;
 mod role_configuration;
 pub(super) mod schema;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/runtime/dataset_authority.rs"]
-mod tests;
 mod verified_target;
 pub(crate) mod verify_existing;
 

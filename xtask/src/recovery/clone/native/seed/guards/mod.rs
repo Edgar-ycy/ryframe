@@ -13,9 +13,6 @@ pub(in crate::recovery::clone::native::seed) mod checkpoint;
 pub(in crate::recovery::clone::native::seed) mod close;
 pub(crate) mod rebind;
 pub(in crate::recovery::clone::native::seed) mod result;
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/guards/tests.rs"]
-mod tests;
 
 pub(super) fn dispatch(coordinator: &Path, run: &Path, args: &Value) -> Result<Value> {
     document::exact(

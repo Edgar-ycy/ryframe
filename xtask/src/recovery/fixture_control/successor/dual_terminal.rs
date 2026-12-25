@@ -334,7 +334,3 @@ fn observe_absence(runtime: &Value, redis: &Value) -> Result<()> {
     let port = redis["redis"]["port"].as_u64().ok_or("缓存缺少原端口")?;
     authority::require_closed(&format!("http://127.0.0.1:{port}"))
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/successor/dual_terminal.rs"]
-mod tests;

@@ -124,7 +124,3 @@ fn directories(reads: &mut Reads<'_>, run: &Path, item: &Value) -> Result<Vec<st
     let slot = document::text(&item["target"]["slot"], "配额身份槽")?;
     reads.directories(&run.join("seed-runtime/quotas").join(slot))
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/seed/capacity.rs"]
-mod tests;

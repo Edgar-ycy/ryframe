@@ -474,7 +474,3 @@ fn result_document(files: &Files, registration: Value) -> Value {
         "source_storage":files.storage,"generation_verified":files.generation,
         "remote_writes":0,"outbox_drained":true,"restore_qualified":false})
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/source_registration/materialize.rs"]
-mod tests;

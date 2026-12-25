@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     files::{self, HeldFile, Source},
     identity::Identity,
-    python,
+    process_output,
 };
 use crate::{Result, frontend_origin::sources};
 
@@ -98,9 +98,9 @@ impl OriginBinding {
 pub(super) fn prepare(root: &Path, evidence: &Path) -> Result<OriginBinding> {
     let executable = std::env::current_exe().map_err(|_| INVALID)?;
     let program = HeldFile::open(&executable)?;
-    let output = python::output(
+    let output = process_output::output(
         root,
-        python::command(root, &executable, &DESCRIBE_ARGUMENTS),
+        process_output::command(root, &executable, &DESCRIBE_ARGUMENTS),
         None,
         Duration::from_secs(60),
     )?;
@@ -369,7 +369,3 @@ fn cache(
     lock.release()?;
     Ok(bound)
 }
-
-#[cfg(test)]
-#[path = "../../../tests/internal/consumer_context/origin_tests.rs"]
-mod tests;

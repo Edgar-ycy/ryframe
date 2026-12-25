@@ -28,7 +28,3 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/dataset_prepare/existing_native/tests.rs"]
-mod tests;

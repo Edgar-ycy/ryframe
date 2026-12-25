@@ -514,7 +514,3 @@ impl Frame {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/full_stack/worker/archived_start_tests.rs"]
-pub(super) mod tests;

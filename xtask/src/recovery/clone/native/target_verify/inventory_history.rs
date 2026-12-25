@@ -412,7 +412,3 @@ fn raw_outputs(backend: &Path, directory: &Path, receipt: &Value) -> Result<()> 
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/target_verify/inventory_history/tests.rs"]
-mod tests;

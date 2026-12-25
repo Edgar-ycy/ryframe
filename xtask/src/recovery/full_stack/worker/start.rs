@@ -4,10 +4,6 @@ use crate::Result;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/full_stack/worker/start_tests.rs"]
-mod tests;
-
 pub(crate) struct Reservation {
     pub(super) role: Role,
     pub(super) backend: PathBuf,

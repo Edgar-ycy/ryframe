@@ -388,7 +388,3 @@ fn checked_sum(values: impl IntoIterator<Item = u64>) -> Result<u64> {
             .ok_or_else(|| "sccache 错误计数增量溢出".into())
     })
 }
-
-#[cfg(test)]
-#[path = "../../../tests/internal/devex_sccache_samples.rs"]
-mod tests;

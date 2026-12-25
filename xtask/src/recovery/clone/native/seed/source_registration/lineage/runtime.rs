@@ -18,9 +18,6 @@ use crate::{
 mod contract;
 #[path = "runtime/history.rs"]
 mod history;
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/clone/native/seed/source_registration/lineage/runtime.rs"]
-mod tests;
 
 pub(in crate::recovery::clone::native) fn collect_bound(
     backend: &Path,

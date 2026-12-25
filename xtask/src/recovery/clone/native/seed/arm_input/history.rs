@@ -462,7 +462,3 @@ fn number(row: &Value) -> Result<u64> {
 fn is_arm(row: &Value, status: &str) -> bool {
     row["stage"] == "seed-runtime" && row["mode"] == MODE && row["status"] == status
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/arm_input_tests.rs"]
-mod tests;

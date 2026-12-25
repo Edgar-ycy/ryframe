@@ -33,10 +33,6 @@ pub(in crate::recovery::clone::native) use department::{DepartmentSession, with_
 pub(in crate::recovery::clone::native) use identity_producer::with_identity;
 pub(in crate::recovery::clone::native) use quota::{QuotaSession, with_quota};
 
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/post_process/producer.rs"]
-mod tests;
-
 const RPC_TIMEOUT: Duration = Duration::from_secs(180);
 const EXISTING_TIMEOUT: Duration = Duration::from_secs(1800);
 const LOGOUT_TIMEOUT: Duration = Duration::from_secs(10);

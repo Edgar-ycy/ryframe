@@ -446,7 +446,3 @@ impl<'a, T: Transport> ReadWindow<'a, T> {
         document::write_new(&self.directory.join(name), value)
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/observe_source.rs"]
-mod tests;

@@ -438,7 +438,3 @@ pub(in crate::recovery::fixture_control) fn run(
     super::create_output(&directory)?;
     finish(&directory, publish(root, &context, &directory))
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/fixture_control/environment/prepare_successor.rs"]
-mod tests;

@@ -333,7 +333,3 @@ fn finish(observed: Result<()>, guard: Result<()>) -> Result<()> {
         (primary, secondary) => primary.and(secondary),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/inputs/measurement/resumed/fifth/live.rs"]
-mod tests;

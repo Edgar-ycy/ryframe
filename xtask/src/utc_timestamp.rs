@@ -148,10 +148,6 @@ fn encode_rfc3339_key(
     Ok(output)
 }
 
-pub(crate) fn unix_timestamp_millis(value: OffsetDateTime) -> i128 {
-    value.unix_timestamp_nanos().div_euclid(1_000_000)
-}
-
 pub(crate) fn rfc3339_micros(value: OffsetDateTime) -> String {
     encode(value, Precision::Micros, "+00:00")
 }

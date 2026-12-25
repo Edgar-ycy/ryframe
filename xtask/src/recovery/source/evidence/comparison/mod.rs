@@ -120,9 +120,6 @@ pub(crate) fn copy_source(backend: &Path, manifest: &Value) -> Result<Value> {
     source["source_environment"] = source["registration"]["source_environment"].clone();
     Ok(source)
 }
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/source/comparison.rs"]
-mod tests;
 
 pub(crate) fn run_capture(
     backend: &Path,

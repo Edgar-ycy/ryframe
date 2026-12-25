@@ -78,7 +78,3 @@ impl Drop for Checkpoints {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/checkpoints.rs"]
-mod tests;

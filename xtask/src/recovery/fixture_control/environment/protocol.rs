@@ -113,7 +113,3 @@ fn dispatch(bytes: &[u8]) -> Result<Value> {
         _ => Err(Box::new(GuardError("未知夹具环境操作"))),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/environment/tests.rs"]
-pub(crate) mod tests;

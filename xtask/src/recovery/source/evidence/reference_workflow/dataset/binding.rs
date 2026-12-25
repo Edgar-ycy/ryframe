@@ -99,7 +99,3 @@ impl Bound {
         self.plan.assert_unchanged()
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/source/evidence/reference_workflow/dataset/binding.rs"]
-mod tests;

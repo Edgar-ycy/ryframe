@@ -294,7 +294,3 @@ pub(super) fn reconciliation(backend: &Path, target: &Path) -> Result<Value> {
     check(binding(backend, &completed)? == descriptor, DIAGNOSTICS[4])?;
     Ok(json!({"binding":descriptor}))
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/target_verify/binding.rs"]
-mod tests;

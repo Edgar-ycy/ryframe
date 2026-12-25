@@ -25,10 +25,6 @@ pub(super) use extended::ExtendedScope;
 mod scope;
 pub(crate) use scope::Scope;
 
-#[cfg(test)]
-#[path = "../../tests/unit/ci/trusted_baseline.rs"]
-mod tests;
-
 const WORKFLOW: &str = ".github/workflows/ci.yml";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Workflow {

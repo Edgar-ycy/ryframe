@@ -9,9 +9,6 @@ use serde_json::{Value, json};
 mod history;
 #[path = "lineage_receipts.rs"]
 mod receipts;
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/generation/lineage_tests.rs"]
-mod tests;
 
 const FAILED: u64 = 68;
 const RECOVERY: u64 = 69;

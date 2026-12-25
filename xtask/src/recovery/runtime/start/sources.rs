@@ -107,7 +107,3 @@ fn bind(
         json!({"backend_product":roots["source_backend"],"backend_execution":roots["execution_backend"],"frontend":roots["frontend"]}),
     )
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/runtime/start/sources.rs"]
-mod tests;

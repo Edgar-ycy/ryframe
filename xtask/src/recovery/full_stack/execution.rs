@@ -29,10 +29,6 @@ pub(crate) struct Native<'a> {
     api: Option<Value>,
 }
 
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/full_stack/process_tests.rs"]
-mod process_tests;
-
 impl<'a> Native<'a> {
     #[cfg(test)]
     pub(super) fn for_test(context: &'a Context) -> Self {

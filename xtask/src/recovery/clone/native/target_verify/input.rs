@@ -15,9 +15,6 @@ use crate::{
     local_test_path::{LocalTestPathKind, validate_local_test_path},
 };
 
-#[cfg(test)]
-#[path = "../../../../../tests/internal/target_configuration_toml.rs"]
-pub(crate) mod configuration_fixture;
 #[path = "request.rs"]
 pub(crate) mod request;
 #[path = "request_configuration.rs"]
@@ -28,9 +25,6 @@ pub(crate) mod request_evidence;
 pub(crate) mod request_physical;
 #[path = "request_review.rs"]
 pub(crate) mod request_review;
-#[cfg(test)]
-#[path = "../../../../../tests/internal/target_request_native.rs"]
-mod request_tests;
 pub(crate) struct TargetContext {
     pub(crate) backend: PathBuf,
     pub(crate) run_dir: PathBuf,

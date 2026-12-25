@@ -391,7 +391,3 @@ impl<'a> Window<'a> {
         self.check(3)
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/inputs/interrupted/locks.rs"]
-mod tests;

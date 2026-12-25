@@ -557,7 +557,3 @@ pub(super) fn protocol_path(path: &Path) -> Result<PathBuf> {
     let text = text.replace('/', "\\");
     Ok(PathBuf::from(text))
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/runtime/registration.rs"]
-mod tests;

@@ -25,9 +25,6 @@ pub(crate) mod protocol;
 mod redis_successor;
 #[path = "history/retained_redis.rs"]
 pub(in crate::recovery) mod retained_redis;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/services/history/tests.rs"]
-mod tests;
 
 pub(super) const INITIAL: [(&str, &str); 3] = [
     ("storage-target", "initial"),

@@ -412,7 +412,3 @@ fn observed() -> Value {
         "copy_complete":false,"automatic_retry_permitted":false,"successor_authorized":false,
         "remote_writes":0,"restore_qualified":false,"measurement_qualified":false})
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/inputs/interrupted/prefix.rs"]
-mod tests;

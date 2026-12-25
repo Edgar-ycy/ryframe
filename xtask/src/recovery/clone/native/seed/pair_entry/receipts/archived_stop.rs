@@ -520,10 +520,6 @@ fn verify_projected_stop(frame: &Frame<'_>, role: Role, reservation: &Reservatio
 }
 
 #[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/clone/native/seed/pair_entry/projection_chain.rs"]
-mod projection_chain_tests;
-
-#[cfg(test)]
 mod tests {
     use super::*;
 

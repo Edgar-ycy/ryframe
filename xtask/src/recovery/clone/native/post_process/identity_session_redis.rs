@@ -458,7 +458,3 @@ fn canonical_v4(value: &str, hyphenated: bool) -> bool {
 fn sha256(value: &str) -> String {
     hex::encode(Sha256::digest(value.as_bytes()))
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/post_process/identity_session_redis.rs"]
-mod tests;

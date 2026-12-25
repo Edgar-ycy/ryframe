@@ -312,7 +312,3 @@ pub(in crate::recovery::inputs) fn check_originals(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/inputs/measurement/resumed/fifth/approved.rs"]
-mod tests;

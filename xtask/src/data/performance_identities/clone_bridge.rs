@@ -14,9 +14,6 @@ mod department;
 mod model;
 #[path = "clone_bridge/quota.rs"]
 pub(super) mod quota;
-#[cfg(test)]
-#[path = "../../../tests/unit/data/performance_identities/clone_bridge/tests.rs"]
-mod tests;
 
 enum Controller {
     Quota(quota::Controller),

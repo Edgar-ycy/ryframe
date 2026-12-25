@@ -16,10 +16,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/source/runtime/control/configuration.rs"]
-mod tests;
-
 pub(super) enum Selection<'a> {
     Copy(&'a Path),
     Bound { api: &'a Path, worker: &'a Path },

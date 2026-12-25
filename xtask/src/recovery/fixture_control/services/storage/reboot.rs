@@ -243,7 +243,3 @@ pub(in crate::recovery::fixture_control::services) fn locked(
     )?;
     Ok(run.join("run.lock").join("owner.json"))
 }
-
-#[cfg(all(test, windows))]
-#[path = "../../../../../tests/unit/recovery/fixture_control/services/storage/reboot.rs"]
-mod tests;

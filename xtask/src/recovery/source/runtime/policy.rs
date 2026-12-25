@@ -12,24 +12,12 @@ mod cache_context;
 mod cache_io;
 #[path = "policy/cache_transaction.rs"]
 pub(crate) mod cache_transaction;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/source/runtime/policy/cache_transaction_real.rs"]
-mod cache_transaction_real_tests;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/source/runtime/policy/cache_transaction.rs"]
-mod cache_transaction_tests;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/source/runtime/policy/evidence_tests.rs"]
-mod evidence_tests;
 #[path = "policy/flow.rs"]
 mod flow;
 #[path = "policy/model.rs"]
 mod model;
 #[path = "policy/operations.rs"]
 mod operations;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/source/runtime/policy/operations_tests.rs"]
-mod operations_tests;
 #[path = "policy/producer.rs"]
 mod producer;
 #[path = "policy/receipts.rs"]
@@ -38,9 +26,6 @@ pub(in crate::recovery::source::evidence) mod receipts;
 mod recovery;
 #[path = "policy/recovery_create.rs"]
 mod recovery_create;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/source/runtime/policy/tests.rs"]
-mod tests;
 
 pub(super) fn request(args: &Value) -> Result<Value> {
     documents::exact(args, &["action", "arguments"], "来源运行策略")?;

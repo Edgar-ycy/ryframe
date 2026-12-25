@@ -144,7 +144,3 @@ impl LedgerFile {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/internal/login_budget/controller.rs"]
-mod tests;

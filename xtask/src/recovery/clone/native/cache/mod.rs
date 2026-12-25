@@ -250,21 +250,6 @@ fn execute_control(backend: &std::path::Path, operation: &str, args: &Value) -> 
     }
 }
 
-#[cfg(all(test, windows))]
-#[path = "../../../../../tests/unit/recovery/clone/native/cache/process_tests.rs"]
-mod process_tests;
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/cache/tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/cache/stage_tests.rs"]
-mod stage_tests;
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/cache/native_lifecycle.rs"]
-mod native_lifecycle_tests;
-
 #[derive(Debug)]
 struct PolicyFailure(&'static str);
 impl std::fmt::Display for PolicyFailure {

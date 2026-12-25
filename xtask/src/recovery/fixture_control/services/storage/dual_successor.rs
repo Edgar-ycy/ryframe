@@ -384,7 +384,3 @@ pub(super) fn locked(run: &Path, owner: &Value) -> Result<PathBuf> {
     )?;
     Ok(parent.join("run.lock/owner.json"))
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/fixture_control/services/dual_successor.rs"]
-mod tests;

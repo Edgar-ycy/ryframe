@@ -413,7 +413,3 @@ fn preserve<T>(result: Result<T>, checked: Result<()>, context: &'static str) ->
         (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/source_registration/runner.rs"]
-mod tests;

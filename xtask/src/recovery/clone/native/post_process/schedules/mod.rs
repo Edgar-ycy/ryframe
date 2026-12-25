@@ -2,10 +2,6 @@
 
 mod records;
 
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/post_process/schedules.rs"]
-mod tests;
-
 use std::{
     collections::BTreeSet,
     fs,

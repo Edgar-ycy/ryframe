@@ -7,10 +7,6 @@ use serde_json::{Value, json};
 use super::{documents, model};
 use crate::{Result, utc_timestamp::rfc3339_order_key};
 
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/source/runtime/cache/tests.rs"]
-mod tests;
-
 pub(super) fn keys(plan: &Value) -> Result<Vec<Value>> {
     let mut keys = Vec::new();
     for row in documents::array(plan, "授权缓存计划")? {

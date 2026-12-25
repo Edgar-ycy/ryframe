@@ -235,7 +235,3 @@ fn pending(index: &Value, tasks: &[Value]) -> Result<Vec<Value>> {
     }
     Ok(rows)
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/interrupted/continuation_review.rs"]
-mod tests;

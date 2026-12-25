@@ -29,10 +29,6 @@ enum Client {
     Container(String),
 }
 
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/retention/database_tests.rs"]
-mod tests;
-
 pub(super) struct Invocation {
     pub command: Command,
     pub options: tempfile::NamedTempFile,

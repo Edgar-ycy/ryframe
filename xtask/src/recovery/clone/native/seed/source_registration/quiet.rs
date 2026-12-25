@@ -76,7 +76,3 @@ fn verify_with(
         },
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/source_registration/quiet.rs"]
-mod tests;

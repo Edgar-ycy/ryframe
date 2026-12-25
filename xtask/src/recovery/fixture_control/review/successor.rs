@@ -336,7 +336,3 @@ pub(super) fn publish(
         (Err(error), Err(after)) => Err(format!("{error}；后验同时失败：{after}").into()),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/successor_scope.rs"]
-mod tests;

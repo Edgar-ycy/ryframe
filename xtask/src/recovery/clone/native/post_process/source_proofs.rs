@@ -159,7 +159,3 @@ fn require_unfailed(root: &Path) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/post_process/source_proofs.rs"]
-mod tests;

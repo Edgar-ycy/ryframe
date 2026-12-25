@@ -490,7 +490,3 @@ fn names(path: &Path) -> Result<Directory> {
     }
     Ok(Directory { names, identity })
 }
-
-#[cfg(all(test, windows))]
-#[path = "../../../../tests/unit/recovery/runtime/dataset_authority/arm_digests.rs"]
-mod arm_digest_tests;

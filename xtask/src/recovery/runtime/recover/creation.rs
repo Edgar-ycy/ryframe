@@ -290,7 +290,3 @@ fn directory_id(path: &Path) -> Result<(u64, u64)> {
     validate_absolute_path(path, LocalTestPathKind::ExistingDirectory)?;
     common::device_inode_for(path, &fs::symlink_metadata(path)?)
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/runtime/recover/creation.rs"]
-mod tests;

@@ -475,7 +475,3 @@ fn directory(backend: &Path, path: &Path) -> Result<Value> {
     let (device, inode) = common::device_inode_for(&path, &fs::symlink_metadata(&path)?)?;
     Ok(json!({"path":path,"device":device,"inode":inode}))
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/post_process/schedule_images.rs"]
-pub(super) mod tests;

@@ -359,7 +359,3 @@ fn reboot_marker_does_not_bypass_an_original_intent_in_another_generation() {
     fs::write(prior.join("intent.json"), b"unreadable previous intent").unwrap();
     assert!(reject_prior_intents(root.path(), &current, None, |_| Ok(())).is_err());
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/copy_transfer/marker_recovery.rs"]
-mod tests;

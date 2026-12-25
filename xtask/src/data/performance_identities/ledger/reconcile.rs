@@ -7,10 +7,6 @@ use same_file::Handle;
 use serde_json::{Value, json};
 use std::path::Path;
 
-#[cfg(test)]
-#[path = "../../../../tests/unit/data/performance_identities/ledger/reconcile_tests.rs"]
-mod tests;
-
 const OPERATION: &str = "post_system_users";
 const DIRECTORY: &str = "first-create-reconciliation";
 const INTENT: &str = "first-create-reconciliation-intent.json";

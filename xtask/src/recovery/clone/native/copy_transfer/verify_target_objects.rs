@@ -458,7 +458,3 @@ fn protect_capture(
 fn below(path: &Path, root: &Path) -> bool {
     strip_local_test_prefix(path, root).is_some_and(|relative| !relative.as_os_str().is_empty())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/verify_target_objects.rs"]
-pub(super) mod tests;

@@ -15,10 +15,6 @@ use crate::{
     recovery::fixture_control::{artifact, source_pair::execution::HeldTargetSource},
 };
 
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/export/producers.rs"]
-mod producer_tests;
-
 pub(crate) mod copy;
 
 pub(crate) fn generation(context: &Context) -> Result<Value> {

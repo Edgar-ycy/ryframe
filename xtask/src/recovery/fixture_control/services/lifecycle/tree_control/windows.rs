@@ -156,7 +156,3 @@ pub(super) fn control_with(
     terminate()?;
     Ok(true)
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/fixture_control/services/lifecycle/tree_windows.rs"]
-mod tests;

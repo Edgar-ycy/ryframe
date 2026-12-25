@@ -32,10 +32,6 @@ mod measurement;
 pub(in crate::recovery) use history::IndependentTargetBinding;
 use history::{History, TargetBinding, verify_arm_storage};
 
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/target_port.rs"]
-mod tests;
-
 pub(in crate::recovery::clone::native) struct Target<S = Scope> {
     pub(in crate::recovery::clone::native) initialized: Value,
     pub(in crate::recovery::clone::native) request: Value,

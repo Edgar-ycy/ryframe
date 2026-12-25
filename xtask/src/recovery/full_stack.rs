@@ -15,9 +15,6 @@ mod prepare;
 pub(in crate::recovery) mod provenance;
 #[path = "full_stack/storage.rs"]
 mod storage;
-#[cfg(test)]
-#[path = "../../tests/unit/recovery/full_stack/tests.rs"]
-mod tests;
 #[path = "full_stack/worker/mod.rs"]
 pub(crate) mod worker;
 

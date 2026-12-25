@@ -349,7 +349,3 @@ fn require_databases(actual: &Value, expected: &Value) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/measurement_inventory.rs"]
-mod tests;

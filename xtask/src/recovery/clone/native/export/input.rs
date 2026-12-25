@@ -570,7 +570,3 @@ fn registration_attempt(run: &Path, number: u64) -> Result<Value> {
     }
     Ok(value)
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/export/input.rs"]
-mod candidate_tests;

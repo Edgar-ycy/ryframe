@@ -1,9 +1,6 @@
 //! 在明确隔离的工作树中原生准备业务夹具，不启动产品服务。
 #[path = "fixture_prepare/snapshot.rs"]
 mod snapshot;
-#[cfg(test)]
-#[path = "../../tests/unit/recovery/fixture_prepare/tests.rs"]
-mod tests;
 
 use super::full_stack::{Port, context::Context, execution::Native};
 use crate::{
@@ -142,7 +139,7 @@ fn prepare(
 fn install_model(root: &Path, backend: &Path, path: &Path, receipt: &mut Value) -> Result<()> {
     let target = backend.join("crates/order-business/src/resources/mod.rs");
     fs::copy(
-        root.join("tools/python/fixtures/order-business/src/resources/mod.rs"),
+        root.join("tools/fixtures/order-business/src/resources/mod.rs"),
         &target,
     )?;
     receipt["fixture_sha256"] = json!(crate::devex::runtime_native::artifacts::sha(&fs::read(

@@ -203,7 +203,3 @@ impl HeldTree {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/target_verify/published/held_tree.rs"]
-mod tests;

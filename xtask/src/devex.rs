@@ -47,6 +47,8 @@ pub(crate) mod runtime_selection;
 mod runtime_workloads;
 #[path = "devex/save_config.rs"]
 mod save_config;
+#[path = "devex/save_measurement.rs"]
+pub(crate) mod save_measurement;
 #[path = "devex/support.rs"]
 mod support;
 #[path = "devex/targeted_source.rs"]

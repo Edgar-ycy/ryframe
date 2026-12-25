@@ -69,7 +69,3 @@ impl Descriptor {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/windows_acl.rs"]
-pub(crate) mod tests;

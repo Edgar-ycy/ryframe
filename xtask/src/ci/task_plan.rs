@@ -18,8 +18,6 @@ use super::{FULL_CI_EVENTS, INTEGRATION_PACKAGES, WINDOWS_RUST_GATE_PROFILE};
 const PREFLIGHT_TASKS: &[TaskExecutor] = &[
     TaskExecutor::FeatureRegistry,
     TaskExecutor::CargoFormat,
-    TaskExecutor::PythonEnvironment,
-    TaskExecutor::PythonTests,
     TaskExecutor::BackendSources,
     TaskExecutor::PolicyChecks,
     TaskExecutor::PermissionRoutes,
@@ -197,16 +195,11 @@ pub(crate) fn ci_execution_plan_for_profile(
     if let CiCommand::Preflight(options) = command
         && let Some(part) = options.part
     {
-        let tasks = PREFLIGHT_TASKS
-            .iter()
-            .copied()
-            .filter(|task| {
-                matches!(
-                    task,
-                    TaskExecutor::PythonEnvironment | TaskExecutor::PythonTests
-                ) == (part == PreflightPart::Python)
-            })
-            .collect::<Vec<_>>();
+        let tasks = if part == PreflightPart::Python {
+            Vec::new()
+        } else {
+            PREFLIGHT_TASKS.to_vec()
+        };
         return TaskPlan::sequence(&tasks);
     }
     let job = job_for_command(command)?;

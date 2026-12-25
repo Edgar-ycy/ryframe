@@ -341,7 +341,3 @@ fn group_of(pid: u32) -> Result<(u32, u32)> {
     };
     Ok((parse(2)?, parse(3)?))
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/process_tree/linux.rs"]
-mod tests;

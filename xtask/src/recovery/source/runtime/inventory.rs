@@ -18,9 +18,6 @@ use crate::{
 mod dynamic;
 #[path = "inventory/reused_prefix.rs"]
 mod reused_prefix;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/source/runtime/inventory/tests.rs"]
-mod tests;
 
 const PRODUCER_FILES: &[&str] = &[
     "source-producer-intent.json",

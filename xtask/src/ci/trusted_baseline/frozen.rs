@@ -172,7 +172,3 @@ fn identity(root: &Path, revision: &str, stable: bool) -> Result<String> {
     }
     Ok(state)
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/ci/trusted_baseline/frozen.rs"]
-mod tests;

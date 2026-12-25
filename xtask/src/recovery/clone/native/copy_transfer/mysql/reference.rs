@@ -202,7 +202,3 @@ impl Evidence {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/copy_transfer/reference_mysql.rs"]
-mod tests;

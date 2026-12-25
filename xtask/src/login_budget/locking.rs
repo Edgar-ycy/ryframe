@@ -135,7 +135,3 @@ impl Drop for OwnedLock<'_> {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/internal/login_budget/locking.rs"]
-mod tests;

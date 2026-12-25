@@ -93,7 +93,3 @@ async fn attempts<F: Future<Output = Result<()>>>(
         tokio::time::sleep(RETRY).await;
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/runtime/start/readiness.rs"]
-mod tests;

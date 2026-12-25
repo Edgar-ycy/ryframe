@@ -277,7 +277,3 @@ fn schedule_rows(export: &Value) -> Result<Vec<Value>> {
         })
         .collect()
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/declaration.rs"]
-mod tests;

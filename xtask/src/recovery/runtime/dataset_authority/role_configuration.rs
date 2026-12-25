@@ -273,7 +273,3 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/runtime/dataset_authority/role_configuration.rs"]
-mod tests;

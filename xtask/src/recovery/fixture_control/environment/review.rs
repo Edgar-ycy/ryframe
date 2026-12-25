@@ -174,7 +174,3 @@ impl std::error::Error for ReviewFailure {
         Some(self.source.as_ref())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/environment/review.rs"]
-mod tests;

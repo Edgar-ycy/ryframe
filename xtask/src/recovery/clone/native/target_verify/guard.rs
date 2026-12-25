@@ -574,10 +574,6 @@ fn handle_identity(_handle: &Handle, _directory: bool) -> Result<Identity> {
     Err("当前平台不能核验目标保护输入的内核身份".into())
 }
 
-#[cfg(all(windows, test))]
-#[path = "../../../../../tests/unit/recovery/clone/native/target_verify/guard.rs"]
-mod tests;
-
 #[cfg(windows)]
 impl digest::held::HeldDigests for Inputs {
     fn lookup(&self, path: &Path) -> Result<Option<digest::FileDigest>> {

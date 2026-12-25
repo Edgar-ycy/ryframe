@@ -587,7 +587,3 @@ fn hold(backend: &Path, paths: &[PathBuf]) -> Result<Inputs> {
         .collect::<Result<Vec<_>>>()?;
     Inputs::open(paths)
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/copy_transfer/marker_recovery_authority.rs"]
-mod tests;

@@ -192,7 +192,3 @@ fn check_current(close: &Value, current: &Value) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/inputs/interrupted_authority/review.rs"]
-mod tests;

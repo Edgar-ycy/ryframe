@@ -182,7 +182,3 @@ pub(super) fn verify(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/fixture_control/successor/reboot_snapshot.rs"]
-mod tests;

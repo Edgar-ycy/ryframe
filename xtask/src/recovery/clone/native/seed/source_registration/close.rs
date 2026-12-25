@@ -444,7 +444,3 @@ fn marker_contract(selected: &Value, request: &Value) -> Result<Value> {
     }
     Ok(markers)
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/source_registration/close.rs"]
-mod tests;

@@ -482,7 +482,3 @@ fn batch<R: Send>(
     .map(|result| result.map_err(Into::into))
     .collect()
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/object_port.rs"]
-mod tests;

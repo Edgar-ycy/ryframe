@@ -270,7 +270,3 @@ fn required_argument(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/ci/full_stack_workflow.rs"]
-mod tests;

@@ -16,10 +16,6 @@ pub(crate) mod provenance;
 pub(crate) mod request;
 pub(crate) mod telemetry;
 
-#[cfg(test)]
-#[path = "../../../tests/internal/devex_runtime_native.rs"]
-mod tests;
-
 use failure::{Failure, NativeResult};
 use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};

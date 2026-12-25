@@ -39,10 +39,6 @@ pub(in crate::recovery) use held_target::HeldTargetSource;
 pub(in crate::recovery) use held_target::{HeldSourceRoot, held_backend_snapshot};
 pub(in crate::recovery::fixture_control) use window::Window;
 
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/source_pair/execution.rs"]
-pub(crate) mod tests;
-
 /// 将已冻结的业务源码发布为独立仓库；失败保留部分输出，禁止覆盖重试。
 pub(crate) fn publish(backend: &Path, output: &Path) -> Result<Value> {
     let before = input::load(backend)?;

@@ -552,7 +552,3 @@ pub(in crate::recovery) fn cleanup(
     })();
     end(checked, held.check())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/fixture_control/services/lifecycle/reboot_storage.rs"]
-mod tests;

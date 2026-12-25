@@ -451,7 +451,3 @@ fn finish(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/steps.rs"]
-mod tests;

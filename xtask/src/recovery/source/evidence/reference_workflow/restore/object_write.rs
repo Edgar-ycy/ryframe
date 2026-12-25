@@ -323,7 +323,3 @@ pub(in crate::recovery) fn response_identity(value: &Value) -> Option<Value> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/object_write_tests.rs"]
-mod tests;

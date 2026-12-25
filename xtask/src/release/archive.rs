@@ -38,7 +38,7 @@ pub(crate) const BINARY_ROLES: &[&str] = &[
     "ryframe-reset",
     "ryframe-migrate",
 ];
-pub(crate) const BUSINESS_MODEL: &str = "tools/python/fixtures/order-business/src/resources/mod.rs";
+pub(crate) const BUSINESS_MODEL: &str = "tools/fixtures/order-business/src/resources/mod.rs";
 pub(crate) const ARCHIVE_RECEIPT_LIMITS: &[(&str, usize)] = &[
     (SOURCE_PAIR_RECEIPT, 16 * 1024),
     (BUILD_EVIDENCE, 4 * 1024 * 1024),

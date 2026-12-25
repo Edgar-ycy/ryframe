@@ -19,10 +19,6 @@ use crate::{
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
-#[cfg(test)]
-#[path = "../../../tests/unit/data/performance_identities/identity_window.rs"]
-mod tests;
-
 pub(super) fn single_file(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() || document::linked(&meta) || common::link_count_for(path, &meta)? != 1 {

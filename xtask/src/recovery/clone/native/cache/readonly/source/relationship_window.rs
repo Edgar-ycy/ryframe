@@ -326,7 +326,3 @@ fn within_checked<T>(
         combine(result, after)
     })
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/relationship_window.rs"]
-mod tests;

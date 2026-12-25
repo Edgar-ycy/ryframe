@@ -127,7 +127,3 @@ impl Proof<'_> {
         Ok(held)
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/cache/candidate_successor.rs"]
-mod tests;

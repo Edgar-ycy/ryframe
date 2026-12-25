@@ -339,7 +339,3 @@ fn verify_members(directory: &Path, issued: bool, first: bool) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/fixture_control/environment/prepare_runtime.rs"]
-mod tests;

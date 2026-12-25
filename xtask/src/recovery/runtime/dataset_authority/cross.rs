@@ -259,7 +259,3 @@ fn launch(runtime: &Value, launch: &Value, roots: &Value, authority: &Value) -> 
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/runtime/dataset_authority/cross.rs"]
-mod tests;

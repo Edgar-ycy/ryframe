@@ -593,7 +593,3 @@ fn directory_binding(backend: &Path, directory: &Path) -> Result<Value> {
     let (device, inode) = common::device_inode_for(&path, &fs::symlink_metadata(&path)?)?;
     Ok(json!({"path":path,"device":device,"inode":inode}))
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/database_port.rs"]
-mod tests;

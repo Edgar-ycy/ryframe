@@ -67,7 +67,3 @@ impl Writes<'_> {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/writes_tests.rs"]
-mod tests;

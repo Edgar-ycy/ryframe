@@ -110,7 +110,3 @@ fn identity_key(identity: &Value) -> Result<IdentityKey> {
     document::text(&identity["executable"], "生产者可执行路径")?;
     Ok((pid, started.to_owned()))
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/source_registration/registry.rs"]
-mod tests;

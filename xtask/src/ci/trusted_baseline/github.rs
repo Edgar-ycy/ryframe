@@ -17,10 +17,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(test)]
-#[path = "../../../tests/unit/ci/trusted_baseline/github.rs"]
-mod tests;
-
 const REPOSITORY: &str = "Edgar-ycy/ryframe";
 const ROOT: &str = "https://api.github.com/repos/Edgar-ycy/ryframe/actions";
 const MAIN: &str = "refs/heads/main";

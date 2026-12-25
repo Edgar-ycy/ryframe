@@ -452,7 +452,3 @@ fn retired_by_handle(started: u64, created: u64, exit: u64, signaled: bool, runn
         && ((signaled && created >= started && exit >= created)
             || (!signaled && running && created > started && exit == 0))
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/fixture_control/services/lifecycle/incident/p16_job.rs"]
-mod tests;

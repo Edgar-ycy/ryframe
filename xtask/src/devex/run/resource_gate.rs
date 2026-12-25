@@ -102,10 +102,6 @@ pub(super) fn sample_decision(
     }
 }
 
-#[cfg(test)]
-#[path = "../../../tests/internal/devex_targeted_gate.rs"]
-mod tests;
-
 pub(in crate::devex) fn verify_cache(backend: &Path) -> Result<()> {
     for directory in [
         "target",

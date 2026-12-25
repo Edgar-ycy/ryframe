@@ -413,7 +413,3 @@ fn finish_watch(command: &mut impl FnMut(&[&str]) -> Result<Value>) -> Result<()
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/source/runtime/resources/warm_redis.rs"]
-mod tests;

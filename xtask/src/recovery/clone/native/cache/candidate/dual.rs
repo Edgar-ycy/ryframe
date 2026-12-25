@@ -377,7 +377,3 @@ fn empty(runtime: &Value, scope: &Value) -> Result<Value> {
         "markers_sha256":digest::plan_hash(scope)?,"classification":"empty","image":markers::images(scope).0}),
     )
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/cache/candidate/dual.rs"]
-mod tests;

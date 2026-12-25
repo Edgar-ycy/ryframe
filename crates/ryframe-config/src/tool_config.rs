@@ -23,8 +23,6 @@ pub struct VerificationSettings {
     pub build_jobs: u8,
     pub linux_observer: Option<LinuxObserverSettings>,
     pub windows_redis: Option<WindowsRedisSettings>,
-    /// 检查工具的 Python 入口；相对路径以后端工作区为基准，不得包含父跳转或控制字符。
-    pub python_program: Option<PathBuf>,
     /// 检查工具的 Node 入口；相对路径以后端工作区为基准，不得包含父跳转或控制字符。
     pub node_program: Option<PathBuf>,
     /// pnpm 元数据缓存目录；缺省保留 pnpm 标准行为，不创建目录。
@@ -37,7 +35,6 @@ impl Default for VerificationSettings {
             build_jobs: 4,
             linux_observer: None,
             windows_redis: None,
-            python_program: None,
             node_program: None,
             pnpm_cache_dir: None,
         }
@@ -312,27 +309,26 @@ source_sha256='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
         let root = crate::test_directory("tool-config-");
         fs::create_dir(root.path().join("config")).unwrap();
         fs::create_dir(root.path().join(".local-tests")).unwrap();
-        fs::write(root.path().join("config/tools.toml"),"[development]\nconfig_dir='public-config'\nverify_tenant_targets=['shared-control','tenant-a']\n").unwrap();
+        fs::write(
+            root.path().join("config/tools.toml"),
+            "[development]\nverify_tenant_targets=['shared-control','tenant-a']\n",
+        )
+        .unwrap();
         fs::write(
             root.path().join(".local-tests/tools.toml"),
-            "[development]\nconfig_dir='本机 配置'\nverify_tenant_targets=['tenant-b']\n",
+            "[development]\nverify_tenant_targets=['tenant-b']\n",
         )
         .unwrap();
         let settings = ToolSettings::load(root.path()).unwrap();
-        assert_eq!(
-            settings.development.config_dir,
-            Some(PathBuf::from("本机 配置"))
-        );
         assert_eq!(settings.development.verify_tenant_targets, ["tenant-b"]);
     }
 
     #[test]
     fn development_defaults_and_unknown_fields_remain_strict() {
         let settings: ToolSettings = toml::from_str("").unwrap();
-        assert!(settings.development.config_dir.is_none());
         assert!(settings.workspace.frontend_repository.is_none());
         assert!(settings.development.verify_tenant_targets.is_empty());
-        assert!(toml::from_str::<ToolSettings>("[development]\nconfig_directory='x'").is_err());
+        assert!(toml::from_str::<ToolSettings>("[development]\nconfig_dir='x'").is_err());
         assert!(
             toml::from_str::<ToolSettings>("[development]\nverify_tenant_targets='tenant-a'")
                 .is_err()
@@ -341,11 +337,11 @@ source_sha256='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 
     #[test]
     fn local_values_override_selected_fields_and_replace_arrays() {
-        let mut base: toml::Value = toml::from_str("[workspace]\nfrontend_dir='../web'\nfrontend_repository='public/frontend'\n[generator]\nconfig_dir='public-config'\npackage='order-business'\ntables=['old']\nsync_frontend=true").unwrap();
+        let mut base: toml::Value = toml::from_str("[workspace]\nfrontend_dir='../web'\nfrontend_repository='public/frontend'\n[generator]\npackage='order-business'\ntables=['old']\nsync_frontend=true").unwrap();
         merge(
             &mut base,
             toml::from_str(
-                "[workspace]\nfrontend_repository='local/frontend'\n[generator]\nconfig_dir='本机 配置'\ntables=['a','b']\nsync_frontend=false",
+                "[workspace]\nfrontend_repository='local/frontend'\n[generator]\ntables=['a','b']\nsync_frontend=false",
             )
             .unwrap(),
         );
@@ -356,10 +352,6 @@ source_sha256='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
         );
         assert_eq!(settings.generator.tables, ["a", "b"]);
         assert!(!settings.generator.sync_frontend);
-        assert_eq!(
-            settings.generator.config_dir,
-            Some(PathBuf::from("本机 配置"))
-        );
         assert_eq!(
             settings.workspace.frontend_repository.as_deref(),
             Some("local/frontend")
@@ -390,7 +382,6 @@ source_sha256='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
         fs::write(
             root.path().join("config/tools.toml"),
             r#"[verification]
-python_program='public/python.exe'
 node_program='public/node.exe'
 pnpm_cache_dir='public/cache'
 
@@ -405,10 +396,6 @@ sha256='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
         .unwrap();
         let public = ToolSettings::load(root.path()).unwrap();
         assert_eq!(
-            public.verification.python_program,
-            Some("public/python.exe".into())
-        );
-        assert_eq!(
             public.verification.node_program,
             Some("public/node.exe".into())
         );
@@ -419,7 +406,6 @@ sha256='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
         fs::write(
             root.path().join(".local-tests/tools.toml"),
             r#"[verification]
-python_program='本机/python.exe'
 node_program='本机/node.exe'
 pnpm_cache_dir='本机/cache with spaces'
 
@@ -442,21 +428,10 @@ sha256='cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
             }),
         );
         assert_eq!(
-            local.verification.python_program,
-            Some("本机/python.exe".into())
-        );
-        assert_eq!(
             local.verification.node_program,
             Some("本机/node.exe".into())
         );
-        assert!(
-            ToolSettings::default()
-                .verification
-                .python_program
-                .is_none()
-        );
         let settings: ToolSettings = toml::from_str("").unwrap();
-        assert!(settings.verification.python_program.is_none());
         assert!(settings.verification.node_program.is_none());
         assert!(settings.verification.windows_redis.is_none());
         assert!(settings.pnpm_cache_dir(root.path()).unwrap().is_none());
@@ -499,12 +474,10 @@ sha256='cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
         let root = crate::test_directory("tool-config-");
         fs::create_dir(root.path().join("config")).unwrap();
         for document in [
-            "[verification]\npython_program={password='SECRET_SENTINEL'}\n",
             "[verification]\nnode_program={password='SECRET_SENTINEL'}\n",
             "[verification]\npnpm_cache_dir={password='SECRET_SENTINEL'}\n",
             "[verification]\nSECRET_SENTINEL='unknown'\n",
             "[verification.windows_redis]\nprogram='D:/fixture/redis-server.exe'\nsha256='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\ndlls={}\nprogram_env='SECRET_SENTINEL'\n",
-            "[verification]\npython_program='SECRET_SENTINEL\n",
         ] {
             fs::write(root.path().join("config/tools.toml"), document).unwrap();
             let error = ToolSettings::load(root.path()).unwrap_err().to_string();

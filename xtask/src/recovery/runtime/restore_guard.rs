@@ -689,7 +689,3 @@ impl Error for AfterFailure {
         Some(self.cause.as_ref())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/runtime/restore_guard.rs"]
-mod tests;

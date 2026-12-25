@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha256};
 
-use crate::{Result, dev::ReadyKind};
+use crate::{Result, devex::save_measurement::ReadyKind};
 
 use super::{RunSummary, SampleRecord};
 use crate::devex::metadata::RunMetadata;

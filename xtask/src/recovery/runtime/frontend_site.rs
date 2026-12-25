@@ -18,10 +18,6 @@ mod peer;
 #[path = "frontend_site/proxy.rs"]
 mod proxy;
 
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/runtime/frontend_site.rs"]
-mod tests;
-
 pub(crate) const MARKER: &str = "__restore-frontend-serve";
 
 struct Options {

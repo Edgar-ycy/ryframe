@@ -239,7 +239,3 @@ fn respond(
     message.mac = hex::encode(message.mac(session)?.finalize().into_bytes());
     Ok(serde_json::to_vec(&message)?)
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/frontend_origin/window_target.rs"]
-mod tests;

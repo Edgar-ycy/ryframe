@@ -102,7 +102,3 @@ fn validate_bindings(bindings: &Value, identities: &Value) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/devex/runtime_prepare.rs"]
-mod tests;

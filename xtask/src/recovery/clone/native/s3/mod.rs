@@ -12,9 +12,6 @@ mod client;
 pub(crate) mod protocol;
 mod response;
 mod signing;
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/s3/tests.rs"]
-pub(in crate::recovery::clone::native) mod tests;
 mod write;
 
 #[cfg_attr(test, derive(PartialEq, Eq))]

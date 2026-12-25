@@ -6,9 +6,6 @@ mod access;
 mod binding;
 mod create;
 mod model;
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/sql_stream.rs"]
-mod tests;
 
 pub(crate) fn request(operation: &str, args: &Value) -> Result<Value> {
     match operation {

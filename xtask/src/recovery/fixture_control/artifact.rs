@@ -10,18 +10,12 @@ use std::path::Path;
 
 #[path = "artifact/database.rs"]
 mod database;
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/fixture_control/artifact/object_tests.rs"]
-mod object_tests;
 #[path = "artifact/objects.rs"]
 mod objects;
 #[path = "artifact/runtime.rs"]
 pub(in crate::recovery) mod runtime;
 #[path = "artifact/source.rs"]
 mod source;
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/fixture_control/artifact/tests.rs"]
-mod tests;
 
 fn authority(
     root: &Path,

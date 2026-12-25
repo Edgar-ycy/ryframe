@@ -9,9 +9,6 @@ use crate::{Result, recovery::clone::native::json as strict};
 
 mod files;
 pub(in crate::recovery::runtime) mod receipts;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/runtime/generation/tests.rs"]
-mod tests;
 
 pub(super) use files::generation_directory as verify_directory;
 pub(super) use files::receipt_present;

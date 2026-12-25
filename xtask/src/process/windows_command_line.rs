@@ -49,35 +49,6 @@ fn observe_arguments(pid: u32) -> Result<Option<Vec<String>>> {
 }
 
 #[cfg(windows)]
-pub(super) fn arguments_before(
-    pid: u32,
-    deadline: std::time::Instant,
-) -> Result<Option<Vec<String>>> {
-    use std::{sync::mpsc, thread, time::Instant};
-
-    const TIMEOUT: &str = "取消测量读取编译进程参数超时";
-    if Instant::now() >= deadline {
-        return Err(TIMEOUT.into());
-    }
-    let (sender, receiver) = mpsc::sync_channel(1);
-    // 同步 CIM 调用可能阻塞；观察超时后不等待线程退出，调用方可以立即回收 Job。
-    drop(thread::Builder::new().spawn(move || {
-        let result = observe_arguments(pid).map_err(|error| error.to_string());
-        let _ = sender.send(result);
-    })?);
-
-    let result = receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()));
-    if Instant::now() >= deadline {
-        return Err(TIMEOUT.into());
-    }
-    match result {
-        Ok(result) => result.map_err(Into::into),
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(TIMEOUT.into()),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err("编译进程参数观察线程未返回结果".into()),
-    }
-}
-
-#[cfg(windows)]
 const QUERY_ERROR: &str = "进程参数 CIM 查询失败；检查本机读取权限，保留现场";
 
 #[cfg(windows)]

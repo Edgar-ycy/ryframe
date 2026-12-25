@@ -11,9 +11,6 @@ use std::{
 };
 
 const SUCCESSOR: &str = "retry-0001";
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/retry_tests.rs"]
-mod tests;
 const OLD: &str = "restore-begin-candidate";
 const FAILURE: &str = "preimage-failure.json";
 const OWNER: &str = "reference-owner.json";

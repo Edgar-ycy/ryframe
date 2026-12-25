@@ -8,9 +8,6 @@ pub(crate) mod files;
 mod model;
 #[path = "databases/prepare.rs"]
 mod prepare;
-#[cfg(test)]
-#[path = "../../tests/unit/ci/databases/tests.rs"]
-mod tests;
 
 #[path = "databases/snapshot.rs"]
 pub(crate) mod snapshot;

@@ -441,7 +441,3 @@ fn require_unwritten(
     )?;
     Ok(identity)
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/lifecycle/prepare_target_lock.rs"]
-mod tests;

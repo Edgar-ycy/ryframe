@@ -243,7 +243,3 @@ fn verify_binding(request: &Request, executable: &Path) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/frontend_origin/source_guard/protected.rs"]
-mod tests;

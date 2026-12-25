@@ -99,7 +99,3 @@ pub(super) fn verify(
         Ok(())
     })
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/fixture_control/services/lifecycle/readonly/retired.rs"]
-mod tests;

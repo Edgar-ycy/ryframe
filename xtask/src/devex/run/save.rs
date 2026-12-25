@@ -5,7 +5,9 @@ use std::{
 
 use crate::{
     Result,
-    dev::{RESULT_FILE_NAME, SaveCase, SaveMeasurementContract, read_measurement_with_contract},
+    devex::save_measurement::{
+        RESULT_FILE_NAME, SaveCase, SaveMeasurementContract, read_measurement_with_contract,
+    },
     utc_timestamp::normalize_rfc3339_utc,
 };
 

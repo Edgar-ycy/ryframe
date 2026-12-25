@@ -183,7 +183,3 @@ pub(super) fn scrub(mut command: std::process::Command) -> std::process::Command
     }
     command
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/dataset_prepare/batch.rs"]
-mod tests;

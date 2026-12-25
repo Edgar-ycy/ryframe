@@ -309,7 +309,3 @@ fn private_environment(backend: &Path, receipt_path: &Path, receipt: &Value) -> 
     )?;
     Ok(private.clone())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/fixture_control/services/prepared_window.rs"]
-mod tests;

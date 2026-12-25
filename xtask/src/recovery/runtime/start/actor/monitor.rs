@@ -173,7 +173,3 @@ fn combine(first: Result<()>, second: Result<()>, stage: &str) -> Result<()> {
         (Err(error), Err(after)) => Err(format!("{error}；{stage}同时失败：{after}").into()),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/runtime/start/actor/monitor.rs"]
-mod tests;

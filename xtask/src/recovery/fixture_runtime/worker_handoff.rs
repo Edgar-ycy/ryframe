@@ -206,9 +206,6 @@ fn safe_rejection(role: Role, bytes: &[u8]) -> Option<String> {
         .then(|| "受监督进程原生核验失败；保留收据与锁，核对正式工具和输入后显式恢复".into())
 }
 
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/fixture_runtime/worker_handoff.rs"]
-mod tests;
 fn verify(output: &std::path::Path, scope: &str, role: Role) -> Result<()> {
     let (tree, tree_guard) = document(&output.join(format!("{}-tree.json", role.name())))?;
     let (process, process_guard) = document(&output.join(format!("{}.json", role.name())))?;

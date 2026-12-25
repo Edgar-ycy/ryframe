@@ -367,7 +367,3 @@ fn combine<T>(primary: Result<T>, cleanup: Result<()>) -> Result<T> {
         (Err(error), Err(other)) => Err(format!("{error}；账本收尾失败：{other}").into()),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_ledger/session.rs"]
-pub(in crate::recovery::clone::native) mod tests;

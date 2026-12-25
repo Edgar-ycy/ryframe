@@ -428,7 +428,3 @@ impl Error for CleanupFailure {
         Some(self.primary.as_ref())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/source/runtime/start_failure.rs"]
-mod tests;

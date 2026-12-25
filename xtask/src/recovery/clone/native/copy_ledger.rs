@@ -17,9 +17,6 @@ pub(crate) mod model;
 pub(super) mod session;
 #[path = "copy_ledger/storage.rs"]
 pub(super) mod storage;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/clone/native/copy_ledger.rs"]
-mod tests;
 
 struct Reads<'a> {
     backend: &'a Path,

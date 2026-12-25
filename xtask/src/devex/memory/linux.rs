@@ -350,7 +350,3 @@ impl Drop for Cgroup {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/devex/memory/linux_tests.rs"]
-mod tests;

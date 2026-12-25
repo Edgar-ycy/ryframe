@@ -252,7 +252,3 @@ fn submit(
         "restore_qualified":false,"measurement_qualified":false,"automatic_retry_permitted":false}),
     )
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/interrupted/continuation_objects.rs"]
-mod tests;

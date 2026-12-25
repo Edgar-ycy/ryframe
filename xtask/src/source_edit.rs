@@ -3,7 +3,6 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
-    time::{Instant, SystemTime},
 };
 
 use crate::Result;
@@ -15,17 +14,8 @@ pub(crate) struct SourceEdit {
     active: bool,
 }
 
-pub(crate) struct EditStart {
-    pub(crate) monotonic: Instant,
-    pub(crate) wall_clock: SystemTime,
-}
-
 impl SourceEdit {
-    pub(crate) fn apply(
-        path: &Path,
-        label: &str,
-        comment_prefix: &str,
-    ) -> Result<(Self, EditStart)> {
+    pub(crate) fn apply(path: &Path, label: &str, comment_prefix: &str) -> Result<Self> {
         let original = fs::read(path)
             .map_err(|error| format!("无法读取测量源码 {}：{error}", path.display()))?;
         let mut modified = original.clone();
@@ -35,16 +25,13 @@ impl SourceEdit {
         modified.extend_from_slice(
             format!("{comment_prefix} ryframe-devex 保存事件：{label}\n").as_bytes(),
         );
-        let started = atomic_replace_if_unchanged(path, &original, &modified)?;
-        Ok((
-            Self {
-                path: path.to_path_buf(),
-                original,
-                modified,
-                active: true,
-            },
-            started,
-        ))
+        atomic_replace_if_unchanged(path, &original, &modified)?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            original,
+            modified,
+            active: true,
+        })
     }
 
     pub(crate) fn restore(&mut self) -> Result<()> {
@@ -68,7 +55,7 @@ impl Drop for SourceEdit {
 
 static NEXT_ATOMIC_WRITE: AtomicU64 = AtomicU64::new(0);
 
-fn atomic_replace_if_unchanged(path: &Path, expected: &[u8], contents: &[u8]) -> Result<EditStart> {
+fn atomic_replace_if_unchanged(path: &Path, expected: &[u8], contents: &[u8]) -> Result<()> {
     let file_name = path
         .file_name()
         .and_then(|value| value.to_str())
@@ -91,12 +78,8 @@ fn atomic_replace_if_unchanged(path: &Path, expected: &[u8], contents: &[u8]) ->
         if fs::read(path)? != expected {
             return Err("目标文件在测量写入期间被其他操作修改，拒绝覆盖".into());
         }
-        let started = EditStart {
-            monotonic: Instant::now(),
-            wall_clock: SystemTime::now(),
-        };
         replace_path(&temporary, path)?;
-        Ok(started)
+        Ok(())
     })();
     if write.is_err() {
         let _ = fs::remove_file(&temporary);

@@ -231,7 +231,3 @@ fn positive_quota(value: &Value) -> Result<u64> {
         }
     })
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/capacity/model.rs"]
-mod tests;

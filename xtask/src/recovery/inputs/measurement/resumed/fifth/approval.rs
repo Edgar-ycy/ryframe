@@ -123,7 +123,3 @@ fn check_documents(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/inputs/measurement/resumed/fifth/approval.rs"]
-mod tests;

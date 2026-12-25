@@ -409,7 +409,6 @@ fn is_documentation(path: &str) -> bool {
 
 fn is_test(path: &str) -> bool {
     path.starts_with("tests/")
-        || path.starts_with("tools/python/test_")
         || path.contains("/tests/")
         || path.ends_with(".test.ts")
         || path.ends_with(".spec.ts")

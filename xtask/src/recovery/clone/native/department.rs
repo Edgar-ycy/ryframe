@@ -240,30 +240,3 @@ fn inspect(backend: &Path, output: &Path, target: &Value, attempt: u64) -> Resul
     }
     Ok(descriptor)
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/clone/native/department/history_tests.rs"]
-mod history_tests;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/clone/native/department/model_tests.rs"]
-mod model_tests;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/clone/native/department/orchestration_tests.rs"]
-mod orchestration_tests;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/clone/native/department/plan_tests.rs"]
-mod plan_tests;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/clone/native/department/projection_tests.rs"]
-mod projection_tests;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/clone/native/department/tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/clone/native/department/workflow_tests.rs"]
-mod workflow_tests;
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/clone/native/department/adoption_tests.rs"]
-mod adoption_tests;

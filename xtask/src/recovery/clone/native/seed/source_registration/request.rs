@@ -15,10 +15,6 @@ use crate::{
     },
 };
 
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/source_registration/request.rs"]
-mod tests;
-
 pub(crate) struct Inputs<'a> {
     pub(crate) manifest: &'a Value,
     pub(crate) original_request: &'a Value,

@@ -331,7 +331,3 @@ pub(in crate::recovery) fn verify_materialized<T>(
     );
     finish(finish(result, source.assert_unchanged()), held.check())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/inputs/measurement/resumed/publication.rs"]
-mod tests;

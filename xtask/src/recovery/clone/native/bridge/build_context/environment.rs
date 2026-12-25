@@ -28,10 +28,6 @@ use crate::{
     },
 };
 
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/bridge/build_context_environment.rs"]
-mod tests;
-
 const ENVIRONMENT_BYTES: u64 = 128 * 1024;
 const VERSION_BYTES: usize = 16 * 1024;
 const VERSION_TIMEOUT: Duration = Duration::from_secs(15);

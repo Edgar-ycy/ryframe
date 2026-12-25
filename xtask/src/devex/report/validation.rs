@@ -159,7 +159,8 @@ fn validate_sample(metadata: &RunMetadata, sample: &SampleRecord) -> Result<()> 
             .and_then(|pairing| pairing.baseline_contract)
             .is_some_and(crate::devex::BaselineContract::uses_common_toolchain)
     {
-        let case = crate::dev::SaveCase::parse(&metadata.variant).ok_or("保存测量场景无效")?;
+        let case = crate::devex::save_measurement::SaveCase::parse(&metadata.variant)
+            .ok_or("保存测量场景无效")?;
         if sample.cargo_invocations != Some(case.expected_cargo_invocations())
             || sample.ready_kind != Some(case.expected_ready())
         {

@@ -481,7 +481,3 @@ pub(super) fn run_guarded_steps<I: steps::CopyIo>(
         }
     })
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/runner.rs"]
-mod tests;

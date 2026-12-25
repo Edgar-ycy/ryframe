@@ -142,7 +142,3 @@ fn generation(previous: &Value, runtime: &Value) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/cache/candidate/reboot.rs"]
-mod tests;

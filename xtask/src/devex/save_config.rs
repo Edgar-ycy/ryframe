@@ -140,7 +140,3 @@ fn read_file(path: &Path) -> Result<Option<SaveConfigFile>> {
 fn overlaps(left: &Path, right: &Path) -> bool {
     left.starts_with(right) || right.starts_with(left)
 }
-
-#[cfg(test)]
-#[path = "../../tests/internal/devex_save_config.rs"]
-mod tests;

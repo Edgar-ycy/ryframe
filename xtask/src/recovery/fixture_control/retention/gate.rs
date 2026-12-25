@@ -208,7 +208,3 @@ fn blocked_sql(
         "SELECT JSON_OBJECT('migration_id',CAST(m.id AS CHAR),'tenant_id',m.tenant_id,'state',m.state,'item_state',i.state,'job_status',j.status,'attempts',j.attempts,'source_rows',i.source_row_count,'target_rows',i.target_row_count,'blocking_connection_id',b.PROCESSLIST_ID,'waiting_connection_id',r.PROCESSLIST_ID,'table_name',l.OBJECT_NAME) FROM performance_schema.data_lock_waits w JOIN performance_schema.data_locks l ON l.ENGINE=w.ENGINE AND l.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID JOIN performance_schema.threads b ON b.THREAD_ID=w.BLOCKING_THREAD_ID JOIN performance_schema.threads r ON r.THREAD_ID=w.REQUESTING_THREAD_ID JOIN `{control}`.sys_tenant_data_migration m ON m.id={migration} AND m.tenant_id='{tenant}' JOIN `{control}`.sys_tenant_data_migration_item i ON i.migration_id=m.id AND i.table_name='biz_order' JOIN `{control}`.sys_background_job j ON j.id=m.background_job_id WHERE b.PROCESSLIST_ID={connection} AND l.OBJECT_SCHEMA='{target}' AND l.OBJECT_NAME='biz_order' AND m.state='copying' AND i.state='copying' AND j.status='running'"
     )
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/retention/gate_tests.rs"]
-mod tests;

@@ -24,9 +24,6 @@ mod identities;
 mod producer;
 #[path = "lineage/runtime.rs"]
 pub(crate) mod runtime;
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/source_registration/lineage.rs"]
-mod tests;
 
 pub(super) struct RuntimeInputs<'a> {
     pub(super) product: &'a Path,

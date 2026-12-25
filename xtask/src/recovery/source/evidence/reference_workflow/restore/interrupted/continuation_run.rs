@@ -612,7 +612,3 @@ pub(super) fn validate_review(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/interrupted/continuation_run.rs"]
-mod tests;

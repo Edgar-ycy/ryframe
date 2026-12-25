@@ -25,10 +25,6 @@ pub(super) mod ownership;
 use control::{Control, Operation};
 use ownership::Owner;
 
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/runtime/bind.rs"]
-mod tests;
-
 pub(super) fn run(root: &Path, options: &RuntimeBindOptions) -> Result<Value> {
     let output = validate_output(root, &options.output)?;
     let control_root = ownership::control_root(root)?;

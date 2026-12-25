@@ -326,7 +326,3 @@ impl History {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/interrupted/certify.rs"]
-mod tests;

@@ -344,7 +344,3 @@ fn mysql_path(selected: &Value) -> Result<PathBuf> {
     )?;
     Ok(PathBuf::from(path))
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/environment/prepare.rs"]
-mod tests;

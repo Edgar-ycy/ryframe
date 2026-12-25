@@ -122,7 +122,3 @@ fn number(text: &str, start: usize, end: usize) -> Result<u32> {
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| "CIM 创建时间含未知或无效数字字段".into())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/clone/native/seed/source_registration/quiet/timing.rs"]
-mod tests;

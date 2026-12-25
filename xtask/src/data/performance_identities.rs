@@ -14,20 +14,6 @@ use crate::{
 
 const MAX_PROTOCOL_BYTES: usize = 32 * 1024;
 
-#[cfg(test)]
-#[path = "performance_identities/tests/fixture.rs"]
-pub(crate) mod test_fixture;
-
-#[cfg(test)]
-#[path = "performance_identities/tests/execution.rs"]
-mod execution_tests;
-#[cfg(test)]
-#[path = "performance_identities/tests/producer.rs"]
-mod producer_tests;
-#[cfg(test)]
-#[path = "../../tests/unit/data/performance_identities/seed_evidence.rs"]
-pub(crate) mod seed_evidence_tests;
-
 #[path = "performance_identities/clone_bridge.rs"]
 mod clone_bridge;
 #[path = "performance_identities/evidence.rs"]

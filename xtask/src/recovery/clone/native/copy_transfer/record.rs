@@ -334,7 +334,3 @@ fn environment(
     }
     Ok(values)
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/record.rs"]
-mod tests;

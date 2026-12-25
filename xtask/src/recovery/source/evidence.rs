@@ -66,9 +66,6 @@ mod session;
 mod staging;
 #[path = "runtime/stopped.rs"]
 mod stopped;
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/source/evidence/tests.rs"]
-mod tests;
 #[path = "runtime/verification_attempt.rs"]
 mod verification_attempt;
 #[path = "runtime/warm_effects.rs"]

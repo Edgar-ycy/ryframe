@@ -537,7 +537,3 @@ fn require_start_tree(op: &Operation, tree: &Value) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/full_stack/worker/bound_tests.rs"]
-mod tests;

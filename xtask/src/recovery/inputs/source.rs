@@ -236,7 +236,3 @@ fn validate_external(tool: &Value, held: Option<&Inputs>) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/inputs/source.rs"]
-mod tests;

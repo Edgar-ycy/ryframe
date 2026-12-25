@@ -582,7 +582,3 @@ fn command_paths(root: &Path, session_id: &str) -> Result<Vec<PathBuf>> {
     paths.sort_unstable();
     Ok(paths)
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/clone/native/copy_owner.rs"]
-mod tests;

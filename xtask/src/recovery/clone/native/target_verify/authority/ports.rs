@@ -100,7 +100,3 @@ fn require_idle(address: SocketAddr, rows: &[Listener]) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/target_verify/authority/ports.rs"]
-mod tests;

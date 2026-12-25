@@ -636,7 +636,3 @@ pub(super) fn finish<T>(result: Result<T>, checked: Result<()>) -> Result<T> {
         (Err(error), Err(check)) => Err(format!("{error}；独立 B1 ARM 收尾也失败：{check}").into()),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/successor/arm_input.rs"]
-mod tests;

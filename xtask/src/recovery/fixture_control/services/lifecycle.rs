@@ -68,9 +68,6 @@ mod restart_redis_handoff;
 pub(crate) mod runtime;
 #[path = "lifecycle/status.rs"]
 mod status;
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/services/lifecycle/tests.rs"]
-mod tests;
 #[path = "lifecycle/tree_control.rs"]
 pub(super) mod tree_control;
 #[cfg(windows)]

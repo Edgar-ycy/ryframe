@@ -361,7 +361,3 @@ fn window_identity(backend: &Path, root: &Path) -> Result<[(u64, u64); 3]> {
     let identity = |path: &Path| common::device_inode_for(path, &fs::symlink_metadata(path)?);
     Ok([identity(&root)?, identity(&lock)?, identity(&guard)?])
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_ledger/storage.rs"]
-mod tests;

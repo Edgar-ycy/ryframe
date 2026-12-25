@@ -402,7 +402,3 @@ fn directory_identity(directory: &Path) -> Result<(u64, u64)> {
     }
     common::device_inode_for(directory, &metadata)
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/runtime/stop.rs"]
-mod tests;

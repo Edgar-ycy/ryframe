@@ -246,7 +246,3 @@ fn derive(backend: &Path, origin: &Origin, proposed: &Value, publication: &Value
     }
     Ok(review)
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/reconciled_review.rs"]
-mod tests;

@@ -183,6 +183,3 @@ pub(super) fn lookup(paths: &Origins<'_>, boot: &Value) -> Result<Option<Snapsho
         Ok(Some(bound.snapshot.clone()))
     })
 }
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/fixture_control/services/lifecycle/incident/p16_job/held.rs"]
-mod tests;

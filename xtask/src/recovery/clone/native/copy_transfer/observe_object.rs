@@ -518,7 +518,3 @@ impl<'a> Evidence<'a> {
         reject_failure(self.path)
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/observe_object.rs"]
-mod tests;

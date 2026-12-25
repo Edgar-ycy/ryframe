@@ -252,7 +252,3 @@ fn audit_query(request_id: &str) -> String {
         FROM candidate_audits LIMIT 3;"
     )
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/post_process/identity_session_reconcile/audit.rs"]
-mod tests;

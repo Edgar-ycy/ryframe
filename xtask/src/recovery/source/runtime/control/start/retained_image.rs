@@ -88,7 +88,3 @@ fn verify_redis(before: &Value, current: &Value) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/source/runtime/control/start/retained_image.rs"]
-mod tests;

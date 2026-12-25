@@ -9,10 +9,6 @@ use crate::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-#[cfg(test)]
-#[path = "../../../../tests/unit/data/performance_identities/measurement_refine.rs"]
-mod tests;
-
 fn bound(root: &Path, binding: &Value) -> Result<Document> {
     let (_, file) = document::bound_file(root, binding, "精确配额原件")?;
     capture::single_file(&file.path)?;

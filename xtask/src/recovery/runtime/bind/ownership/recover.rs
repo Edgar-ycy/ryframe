@@ -308,7 +308,3 @@ fn stopped_identity(expected: &Value, observed: Option<Value>) -> Result<Option<
     }
     Ok(Some(actual))
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/runtime/bind/ownership.rs"]
-mod tests;

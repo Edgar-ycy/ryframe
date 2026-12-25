@@ -18,9 +18,6 @@ use serde_json::{Value, json};
 
 #[path = "roles/control.rs"]
 mod control;
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/source/runtime/roles.rs"]
-mod tests;
 
 pub(in crate::recovery::source::evidence) fn directory(
     runtime: &Path,

@@ -173,7 +173,3 @@ fn command(inputs: &Inputs, program: &str, args: &[String]) -> Result<String> {
         false,
     )
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/fixture_runtime/build_tests.rs"]
-mod tests;

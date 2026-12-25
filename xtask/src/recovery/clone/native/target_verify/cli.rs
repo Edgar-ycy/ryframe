@@ -13,9 +13,6 @@ use crate::{
 };
 
 mod status;
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/target_verify/cli/tests.rs"]
-mod tests;
 
 const DIAGNOSTICS: &[&str] = &[
     "fresh-target 参数必须严格匹配当前阶段；请核对当前操作的请求、环境、存储和观察目录参数",

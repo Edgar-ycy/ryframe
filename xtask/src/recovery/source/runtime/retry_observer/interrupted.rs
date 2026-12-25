@@ -294,7 +294,3 @@ fn check_host(identity: &Value, proof: &Value, current: Result<Option<Value>>) -
     }
     Ok(boot)
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/source/runtime/retry_observer/interrupted.rs"]
-mod tests;

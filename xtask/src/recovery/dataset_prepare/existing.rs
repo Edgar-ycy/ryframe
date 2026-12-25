@@ -3,7 +3,7 @@ use super::{
     model::{self, Inputs},
     session::{self, Client},
 };
-use crate::{Result, check::consumer_context::python};
+use crate::{Result, check::consumer_context::process_output};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -36,7 +36,7 @@ pub(super) fn ownership(inputs: &Inputs) -> Result<()> {
         .current_dir(&inputs.root)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let output = python::output(
+    let output = process_output::output(
         &inputs.root,
         batch::scrub(command),
         Some(&serde_json::to_vec(&payload)?),

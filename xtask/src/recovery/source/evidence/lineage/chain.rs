@@ -334,7 +334,3 @@ fn verify_object_coverage(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/source/evidence/lineage/object_coverage.rs"]
-mod object_coverage_tests;

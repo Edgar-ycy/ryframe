@@ -453,7 +453,3 @@ fn product_proof(
         json!({"product_failure":record,"product_observed_at":[begin,finish],"observations":[first,last]}),
     )
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/source/evidence/reference_workflow/restore/interrupted/materialized.rs"]
-mod tests;

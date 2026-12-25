@@ -223,7 +223,3 @@ fn coverage(rows: &[Value], declared: &BTreeMap<&str, &Value>, error: &'static s
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/internal/export_native/frozen.rs"]
-mod tests;

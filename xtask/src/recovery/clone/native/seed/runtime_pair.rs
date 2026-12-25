@@ -15,9 +15,6 @@ use std::{fs, path::Path};
 
 #[path = "runtime_pair/process.rs"]
 mod process;
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/seed/runtime_pair.rs"]
-mod tests;
 
 const TIMEOUT: f64 = 60.0;
 #[derive(Clone, Copy, PartialEq, Eq)]

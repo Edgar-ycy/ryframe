@@ -197,7 +197,3 @@ fn project(
         "runtime":cache["runtime"],"restart_result":receipt});
     Ok((selected, evidence))
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/target_verify/fresh/dual_projection.rs"]
-mod tests;

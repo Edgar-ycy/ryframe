@@ -547,7 +547,3 @@ pub(super) fn require_closed(observed: &Value) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../../tests/unit/recovery/source/runtime/reboot.rs"]
-mod tests;

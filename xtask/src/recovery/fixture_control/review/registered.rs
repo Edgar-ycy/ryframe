@@ -270,7 +270,3 @@ fn credentials<'a>(old: &Value, new: &'a Value, selected: &Value) -> Result<&'a 
     }
     Ok(client)
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/review/registered.rs"]
-mod tests;

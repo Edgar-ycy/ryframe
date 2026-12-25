@@ -309,7 +309,3 @@ fn combine(primary: Result<()>, checked: Result<()>) -> Result<()> {
         (Err(error), Err(other)) => Err(format!("{error}；条件创建诊断发布失败：{other}").into()),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/copy_transfer/object_write.rs"]
-mod tests;

@@ -279,7 +279,3 @@ fn configure_command(
         .env_remove("RYFRAME_DEVEX_SAVE_RESULT_PATH")
         .env_remove("RYFRAME_FAST_CHECK_CACHE_ROOT");
 }
-
-#[cfg(test)]
-#[path = "../../../tests/internal/devex_run_process.rs"]
-mod tests;

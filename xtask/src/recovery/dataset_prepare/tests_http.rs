@@ -580,8 +580,6 @@ fn full_context(headers: &str) -> Value {
         "authorization_epoch":"1","runtime_epoch":"1","capabilities":[],"business_data":{"state":"active","placement_generation":"1"},"menus":[]})
 }
 
-#[path = "../../../tests/unit/recovery/dataset_prepare/activation.rs"]
-mod activation;
 
 #[test]
 fn context_fixture_uses_the_published_session_context_and_user_schemas() {

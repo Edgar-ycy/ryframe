@@ -283,7 +283,3 @@ pub(super) fn validate_live(lineage: &Value) -> Result<()> {
         "恢复既有数据只接受绑定同一原 seed 的完整直建血缘",
     )
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/runtime/dataset_authority/direct_lineage.rs"]
-mod tests;

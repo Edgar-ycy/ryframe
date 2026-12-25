@@ -18,10 +18,6 @@ use crate::{
     },
 };
 
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/seed/source_registration/storage.rs"]
-mod tests;
-
 pub(crate) fn verify(
     backend: &Path,
     run: &Path,

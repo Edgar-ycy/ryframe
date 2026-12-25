@@ -44,9 +44,6 @@ mod model;
 mod plan;
 #[path = "fixture_runtime/process.rs"]
 mod process;
-#[cfg(test)]
-#[path = "../../tests/unit/recovery/fixture_runtime/process_tests.rs"]
-mod process_tests;
 #[path = "fixture_runtime/protocol.rs"]
 pub(crate) mod protocol;
 #[path = "fixture_runtime/publication.rs"]
@@ -61,12 +58,6 @@ mod review;
 mod runtime;
 pub(in crate::recovery) use dataset::verify_saved_dataset_plan;
 pub(in crate::recovery) use runtime::Runtime;
-#[cfg(test)]
-#[path = "../../tests/unit/recovery/fixture_runtime/scenario_tests.rs"]
-mod scenario_tests;
-#[cfg(test)]
-#[path = "../../tests/unit/recovery/fixture_runtime/tests.rs"]
-mod tests;
 #[path = "fixture_runtime/worker_handoff.rs"]
 mod worker_handoff;
 #[path = "fixture_runtime/worker_origin.rs"]

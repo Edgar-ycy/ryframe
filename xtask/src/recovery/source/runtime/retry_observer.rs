@@ -253,7 +253,3 @@ fn require_absent(path: &Path, label: &str) -> Result<()> {
         Ok(_) => Err(format!("{label}仍存在").into()),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/source/runtime/retry_observer.rs"]
-mod tests;

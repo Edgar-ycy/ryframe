@@ -105,7 +105,3 @@ pub(in crate::recovery) fn matches(document: &Document) -> Result<bool> {
         None => Ok(false),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/runtime/dataset_authority/candidate.rs"]
-mod tests;

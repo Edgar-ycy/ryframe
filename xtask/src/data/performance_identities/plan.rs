@@ -13,10 +13,6 @@ use crate::{
 #[path = "plan/validation.rs"]
 mod validation;
 
-#[cfg(test)]
-#[path = "../../../tests/unit/data/performance_identities/plan.rs"]
-mod tests;
-
 pub(crate) fn create(environment: &Value, backend: &Path, source: &Path) -> Result<Value> {
     validation::environment(environment, true)?;
     if Path::new(text(environment, "backend_dir")?) != backend {

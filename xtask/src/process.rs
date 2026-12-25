@@ -352,21 +352,16 @@ pub(crate) fn protocol_stdin(input: Option<&[u8]>) -> Result<Stdio> {
 }
 
 pub(crate) fn resolved_executable(root: &Path, executable: &str) -> Result<OsString> {
-    let field = match executable {
-        "python" => "python_program",
-        "node" => "node_program",
-        _ => return Ok(OsString::from(executable)),
-    };
+    if executable != "node" {
+        return Ok(OsString::from(executable));
+    }
+    let field = "node_program";
     let repair = format!(
         "verification.{field} 无效；请检查 config/tools.toml 与 .local-tests/tools.toml，显式入口须非空、无控制字符和父目录跳转，相对路径以后端根目录解析"
     );
     let settings =
         ryframe_config::ToolSettings::load(root).map_err(|error| format!("{error}；{repair}"))?;
-    let configured = if executable == "python" {
-        settings.verification.python_program
-    } else {
-        settings.verification.node_program
-    };
+    let configured = settings.verification.node_program;
     let Some(path) = configured else {
         return Ok(OsString::from(executable));
     };

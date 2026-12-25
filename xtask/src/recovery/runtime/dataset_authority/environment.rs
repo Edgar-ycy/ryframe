@@ -149,7 +149,3 @@ fn table(directory: &Path) -> Result<toml::Table> {
     ryframe_config::AppConfig::read_document(directory, ryframe_config::Environment::Test)
         .map_err(|_| "恢复角色 TOML 配置无法安全加载".into())
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/runtime/dataset_authority/environment.rs"]
-pub(in crate::recovery::runtime) mod tests;

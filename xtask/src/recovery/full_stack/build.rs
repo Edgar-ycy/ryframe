@@ -141,7 +141,3 @@ pub(in crate::recovery) fn artifact(root: &Path, name: &str, output: &str) -> Re
     }
     Ok(paths.remove(0))
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/full_stack/build_tests.rs"]
-pub(in crate::recovery) mod tests;

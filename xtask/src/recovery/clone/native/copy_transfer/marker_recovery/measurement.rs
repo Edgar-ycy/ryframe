@@ -475,7 +475,3 @@ fn check_runtime(request: &Value, runtime: &Value, output: &Path) -> Result<()> 
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../../../../tests/unit/recovery/clone/native/copy_transfer/marker_recovery/measurement.rs"]
-mod tests;

@@ -38,16 +38,6 @@ pub(crate) use task_execution::{
     CheckExecutionState, TaskExecutionMode, execute_registered_task, preflight_trusted_ref,
 };
 
-pub(crate) const PYTHON_TEST_ARGS: &[&str] = &[
-    "-m",
-    "unittest",
-    "discover",
-    "-s",
-    "tools/python",
-    "-p",
-    "test_*.py",
-];
-
 pub(crate) const SMART_BACKEND_OPERATIONS: &[&str] = &["clippy", "test"];
 pub(crate) const SMART_FEATURE_OPERATIONS: &[&str] = &["clippy"];
 

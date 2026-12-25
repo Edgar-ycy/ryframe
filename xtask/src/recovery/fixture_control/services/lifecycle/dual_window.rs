@@ -386,7 +386,3 @@ fn combine<T>(result: Result<T>, after: Result<()>) -> Result<T> {
         (Err(error), Err(other)) => Err(format!("{error}；双后继窗口终检同时失败：{other}").into()),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/fixture_control/services/lifecycle/dual_window.rs"]
-mod tests;

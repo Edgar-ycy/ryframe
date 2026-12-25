@@ -7,7 +7,7 @@ use crate::{
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const BUSINESS_MODEL: &str = "tools/python/fixtures/order-business/src/resources/mod.rs";
+const BUSINESS_MODEL: &str = "tools/fixtures/order-business/src/resources/mod.rs";
 
 pub(super) fn verify(root: &Path, directory: &Path) -> Result<()> {
     verify_observed(root, directory, || {})

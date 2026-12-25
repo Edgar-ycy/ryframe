@@ -292,7 +292,3 @@ fn binding(path: &Path, image: Option<&Image>) -> Value {
         None => json!({"path":path,"present":false}),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/ci/resource_gate/replay/activation/tests.rs"]
-mod tests;

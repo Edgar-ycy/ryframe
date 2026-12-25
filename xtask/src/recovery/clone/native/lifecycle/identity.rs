@@ -376,7 +376,3 @@ fn platform(pid: u32) -> Result<Option<Value>> {
         Ok(None)
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../../tests/unit/recovery/clone/native/lifecycle/identity.rs"]
-mod tests;

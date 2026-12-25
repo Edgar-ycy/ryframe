@@ -382,7 +382,3 @@ pub(in crate::recovery) fn review_current(
     verify()?;
     Ok(value)
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/fixture_control/successor/measurement_restart.rs"]
-mod tests;

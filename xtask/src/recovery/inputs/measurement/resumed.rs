@@ -555,7 +555,3 @@ impl AfterImage<'_> {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/unit/recovery/inputs/measurement/resumed.rs"]
-mod tests;

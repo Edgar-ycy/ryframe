@@ -7,7 +7,7 @@ pub(crate) fn with_source_edit<T>(
     label: &str,
     operation: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
-    let (mut edit, _) = SourceEdit::apply(path, label, "//")?;
+    let mut edit = SourceEdit::apply(path, label, "//")?;
     let outcome = operation();
     let restore = edit.restore();
     match (outcome, restore) {

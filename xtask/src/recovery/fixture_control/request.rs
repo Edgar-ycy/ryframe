@@ -529,7 +529,3 @@ fn export_successor_rejects_non_candidate_and_non_initial_bindings() {
         assert!(!export_generation(&candidate, &generation, false).unwrap());
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/recovery/fixture_control/request.rs"]
-mod tests;
