@@ -7,6 +7,7 @@ mod source_fixture;
 
 use checkpoint::Point;
 pub(crate) use checkpoint::diagnostic;
+pub(in crate::recovery) use retained_h::verify_failed_r100;
 pub(in crate::recovery) use retained_h::verify_result as verify_retained_h_result;
 
 use std::path::Path;
@@ -29,6 +30,10 @@ pub(crate) fn preflight(backend: &Path, run_dir: &Path, options: &StorageOptions
     if retained_h::selected(run_dir, options) {
         retained_h::preflight(backend, run_dir)?;
     }
+    preflight_resources(backend, run_dir, options)
+}
+
+fn preflight_resources(backend: &Path, run_dir: &Path, options: &StorageOptions) -> Result<()> {
     common::local_directory(backend, run_dir, "复制运行目录")?;
     let manifest = manifest(run_dir)?;
     let _ = state::load(run_dir, true)?;
@@ -231,6 +236,14 @@ fn restart(args: Restart<'_>, private: model::Validated) -> Result<Value> {
     };
     if let Some(handoff) = &handoff {
         handoff.check(backend)?;
+        #[cfg(windows)]
+        match retained {
+            Some(retained) => {
+                handoff.require_stopped_after_reboot(backend, retained.admission())?
+            }
+            None => handoff.require_stopped(backend)?,
+        }
+        #[cfg(not(windows))]
         handoff.require_stopped(backend)?;
     }
     let mut guard = || {
@@ -376,13 +389,15 @@ pub(crate) fn status(backend: &Path, run_dir: &Path, side: CloneSide) -> Result<
         state::attempts(&state)?.len() as u64 + 1,
     )?;
     if common::binding(&run_dir.join("state.json"))? != initial
-        || registered::registration(backend, run_dir, side)? != (request, descriptor)
+        || registered::registration(backend, run_dir, side)? != (request.clone(), descriptor)
     {
         return Err("存储只读观察期间登记或阶段记录变化".into());
     }
     let mut result = result;
     result["copy_usable"] = Value::Bool(false);
-    if side == CloneSide::Target && retained_h::awaiting_restart(run_dir, &initial) {
+    if let Some(attempt) = retained_h::pending_attempt(run_dir, &initial)
+        && side == CloneSide::Target
+    {
         let options = StorageOptions {
             run_dir: run_dir.to_owned(),
             side,
@@ -390,15 +405,33 @@ pub(crate) fn status(backend: &Path, run_dir: &Path, side: CloneSide) -> Result<
             request: None,
         };
         super::super::lifecycle::manifest::load(backend, &run_dir.join("manifest.json"))
-            .map_err(|error| format!("R100 固定清单预检：{error}"))?;
-        preflight(backend, run_dir, &options)
-            .map_err(|error| format!("R100 存储重启预检：{error}"))?;
-        retained_h::observe_restart(backend, run_dir)
-            .map_err(|error| format!("R100 只读准入：{error}"))?;
-        if common::binding(&run_dir.join("state.json"))? != initial {
-            return Err("R100 只读观察期间复制账本变化".into());
+            .map_err(|error| format!("R{attempt} 固定清单预检：{error}"))?;
+        if attempt == 100 {
+            retained_h::preflight(backend, run_dir)?;
+        } else {
+            verify_failed_r100(backend, run_dir, &initial)?;
+            for number in [100, 101, 102] {
+                if run_dir.join(format!("g{number:04}")).try_exists()? {
+                    return Err("R101 前已有来源产品目录，禁止接管".into());
+                }
+            }
+            if run_dir.join("storage-target/a0101").try_exists()? {
+                return Err("R101 已有存储输出目录，禁止接管".into());
+            }
         }
-        result["restart_preflight"] = json!({"attempt":100,"observation_passed":true});
+        preflight_resources(backend, run_dir, &options)
+            .map_err(|error| format!("R{attempt} 存储重启预检：{error}"))?;
+        let observation = retained_h::observe_restart(backend, run_dir)
+            .map_err(|error| format!("R{attempt} 只读准入：{error}"))?;
+        #[cfg(windows)]
+        transferred(backend, run_dir, &manifest(run_dir)?, side, &request, true)?
+            .ok_or("原 RustFS 移交缺失")?
+            .require_stopped_after_reboot(backend, &observation["admission"])?;
+        common::bound_file(backend, &observation["owner"], "跨启动观察的原服务账本")?;
+        if common::binding(&run_dir.join("state.json"))? != initial {
+            return Err("只读观察期间复制账本变化".into());
+        }
+        result["restart_preflight"] = json!({"attempt":attempt,"observation_passed":true});
     }
     Ok(result)
 }

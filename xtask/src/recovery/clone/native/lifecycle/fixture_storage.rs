@@ -88,6 +88,107 @@ impl RustfsHandoff {
         }
         Ok(())
     }
+
+    #[cfg(windows)]
+    pub(in crate::recovery) fn require_stopped_after_reboot(
+        &self,
+        backend: &Path,
+        admission: &Value,
+    ) -> Result<()> {
+        use crate::recovery::fixture_control::services::lifecycle::readonly;
+        use crate::recovery::source::evidence::{host_boot_proof, verify_host_boot_proof};
+
+        self.check(backend)?;
+        let tree = &self.selected.tree;
+        let root = Path::new(text(&tree["runtime_directory"], "原 RustFS 进程树目录")?);
+        let (recorded, binding, completion) =
+            readonly::read_rustfs_completion(backend, root, text(&tree["scope_id"], "移交范围")?)?;
+        if recorded != *tree
+            || binding != self.selected.tree_binding
+            || completion != self.completion
+        {
+            return Err("重启后原 RustFS 进程树或完整关闭收据变化".into());
+        }
+        let admitted_boot = verify_host_boot_proof(&admission["boot_after"])?;
+        let before = host_boot_proof()?;
+        let boot_before = verify_host_boot_proof(&before)?;
+        let tick = |proof: &Value| proof["observed_ticks"].as_u64().ok_or("缺少内核观察刻度");
+        if boot_before.abs_diff(admitted_boot) > 60 * 10_000_000
+            || tick(&before)? < tick(&admission["boot_after"])?
+        {
+            return Err("原 RustFS 移交核验不在已准入的启动窗口内".into());
+        }
+        for role in ["supervisor", "monitor", "process"] {
+            let member = &tree[role];
+            let pid = u32::try_from(member["pid"].as_u64().ok_or("原成员缺少 PID")?)?;
+            let actual = common::process_identity(pid)?;
+            let after = host_boot_proof()?;
+            let boot_after = verify_host_boot_proof(&after)?;
+            let observed = tick(&after)?;
+            if boot_before
+                .abs_diff(boot_after)
+                .max(admitted_boot.abs_diff(boot_after))
+                > 60 * 10_000_000
+                || tick(&before)? > observed
+            {
+                return Err("原 RustFS 成员核对期间启动窗口变化".into());
+            }
+            check_reboot_member(member, actual.as_ref(), boot_before, boot_after, observed)?;
+        }
+        self.check(backend)
+    }
+}
+
+#[cfg(all(test, windows))]
+mod reboot_member_tests {
+    use super::*;
+
+    #[test]
+    fn rustfs_handoff_accepts_only_pid_reuse_proven_after_both_boot_samples() {
+        const TICKS: u64 = 10_000_000;
+        let boot = 1_000 * TICKS;
+        let after = boot + TICKS;
+        let observed = after + 5 * TICKS;
+        let member = |pid, started: u64| json!({"pid":pid,"started":started.to_string(),"executable":r"D:\fixture\monitor.exe"});
+        let original = member(28936, boot - 300 * TICKS - 1);
+        let reused = member(28936, after + 1);
+        for actual in [None, Some(&reused)] {
+            assert!(check_reboot_member(&original, actual, boot, after, observed).is_ok());
+        }
+        for actual in [
+            original.clone(),
+            member(28936, after),
+            member(28936, observed + 1),
+            member(28937, after + 1),
+        ] {
+            assert!(check_reboot_member(&original, Some(&actual), boot, after, observed).is_err());
+        }
+        let ambiguous = member(28936, boot - 300 * TICKS);
+        assert!(check_reboot_member(&ambiguous, None, boot, after, observed).is_err());
+    }
+}
+
+#[cfg(windows)]
+fn check_reboot_member(
+    recorded: &Value,
+    actual: Option<&Value>,
+    before: u64,
+    after: u64,
+    observed: u64,
+) -> Result<()> {
+    use crate::recovery::source::evidence::reboot_process_exited;
+
+    if !reboot_process_exited(recorded, before)? || !reboot_process_exited(recorded, after)? {
+        return Err("原 RustFS 成员创建时间不在本次 Windows 启动之前".into());
+    }
+    if let Some(actual) = actual {
+        let actual = common::validate_process_identity(actual)?;
+        let started: u64 = text(&actual["started"], "当前 PID 创建刻度")?.parse()?;
+        if actual["pid"] != recorded["pid"] || started <= before.max(after) || started > observed {
+            return Err("当前 PID 缺少本次 Windows 启动后的确切创建身份".into());
+        }
+    }
+    Ok(())
 }
 
 /// 以原 RustFS 收据定位夹具，以活动代次和移交证明核定实际停止的进程树。

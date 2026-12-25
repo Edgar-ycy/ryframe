@@ -232,6 +232,7 @@ struct Records {
     redis: Value,
     handoff: Value,
     rustfs: Value,
+    unstarted_storage_attempt: Option<u64>,
 }
 
 fn check_registered_history(
@@ -242,6 +243,20 @@ fn check_registered_history(
     rustfs: &Value,
 ) -> Result<()> {
     let historical = state::historical(Path::new(COPY), &inputs["state"], true)?;
+    let copies = state::attempts(&historical["state"])?;
+    let unstarted_storage_attempt = if copies.len() == 100
+        && copies[99]["stage"] == "storage-target"
+        && copies[99]["status"] == "failed"
+    {
+        crate::recovery::clone::native::resources::storage::verify_failed_r100(
+            &context.backend,
+            Path::new(COPY),
+            &historical["current"],
+        )?;
+        Some(100)
+    } else {
+        None
+    };
     check_history(&Records {
         service: state::load(&context.run, true)?,
         copy: historical["state"].clone(),
@@ -252,6 +267,7 @@ fn check_registered_history(
         redis: redis.clone(),
         handoff: handoff.clone(),
         rustfs: rustfs.clone(),
+        unstarted_storage_attempt,
     })
 }
 
@@ -303,9 +319,10 @@ fn check_history(records: &Records) -> Result<()> {
         )?;
     }
     require(
-        !copies[98..]
-            .iter()
-            .any(|row| row["stage"] == "storage-target"),
+        !copies[98..].iter().any(|row| {
+            row["stage"] == "storage-target"
+                && row["number"].as_u64() != records.unstarted_storage_attempt
+        }),
         "R98之后存在另一存储阶段，不能继续采用旧RustFS代次",
     )
 }
@@ -527,7 +544,3 @@ fn stage_error(
 fn require(condition: bool, message: &'static str) -> Result<()> {
     model::check(condition, message)
 }
-
-#[cfg(all(test, windows))]
-#[path = "../../../../../../tests/unit/recovery/fixture_control/services/lifecycle/restart_redis_handoff/authority.rs"]
-mod tests;

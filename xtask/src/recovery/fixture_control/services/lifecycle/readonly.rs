@@ -35,7 +35,7 @@ pub(in crate::recovery::fixture_control) fn with_retired_window<T>(
 const FIXTURE_MEMBERS: &[&str] = &["rustfs", "api", "worker"];
 
 #[cfg(windows)]
-pub(super) fn read_rustfs_completion(
+pub(in crate::recovery) fn read_rustfs_completion(
     backend: &Path,
     directory: &Path,
     scope: &str,

@@ -32,7 +32,7 @@ pub(in super::super) fn observe(
     let copy = Path::new(COPY);
     let copy_state = common::binding(&copy.join("state.json"))?;
     let service_state = &context.value["sources"]["state_before"];
-    check_copy_before_start()?;
+    check_reboot_copy(context, copy, &copy_state)?;
     require(
         service_state["sha256"] == SERVICE_AT_S31 && !copy.join("run.lock").try_exists()?,
         "跨启动观察需要原 S31 账本和未运行的复制账本",
@@ -54,7 +54,7 @@ pub(in super::super) fn observe(
     check_bound_files(context, &authority.evidence)?;
     common::bound_file(&context.backend, previous, "原 S31 结果尾验")?;
     common::bound_file(&context.backend, &copy_state, "复制账本原前像尾验")?;
-    check_copy_before_start()?;
+    check_reboot_copy(context, copy, &copy_state)?;
     context.guard(None)?;
     require(
         !copy.join("run.lock").try_exists()?,
@@ -67,6 +67,17 @@ pub(in super::super) fn observe(
         "admission":{"boot_before":before,"boot_after":after,"previous_members":members},
         "remote_writes":0,
     })))
+}
+
+fn check_reboot_copy(context: &Context, copy: &Path, descriptor: &Value) -> Result<()> {
+    if descriptor["sha256"] == super::COPY_AT_S30_EXIT {
+        return check_copy_before_start();
+    }
+    crate::recovery::clone::native::resources::storage::verify_failed_r100(
+        &context.backend,
+        copy,
+        descriptor,
+    )
 }
 
 fn observe_quiet(

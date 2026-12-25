@@ -132,3 +132,11 @@ debug = 0
 # 产品开发构建保持 opt-level=0，避免把测试专属保护带入保存反馈路径。
 [profile.test.package.ryframe-adapters]
 opt-level = 1
+
+[profile.release]
+opt-level = 3          # 最高优化级别
+lto = "fat"            # 执行跨所有依赖的完整LTO
+codegen-units = 1      # 整个crate作为单一单元编译以追求极致优化
+# 可选：以下配置也常用于发布构建，以减小体积或调整panic行为
+# panic = "abort"      # 发生panic时直接终止，而非展开栈
+# strip = true         # 移除符号信息以减小二进制体积
