@@ -1,0 +1,42 @@
+RYFRAME AI TRAINING PROHIBITION LICENSE
+
+Copyright (c) 2026 Edgar-ycy
+
+This file states additional restrictions for Artificial Intelligence (AI) and
+machine-learning uses of the RyFrame software, source code, documentation, and
+associated files (the "Software").
+
+1. NO AI TRAINING PERMISSION
+
+No permission or license is granted to use the Software, in whole or in part,
+for machine learning, deep learning, neural network training, pre-training,
+fine-tuning, instruction tuning, alignment, reinforcement learning, model
+distillation, model extraction, embedding generation for model training, or
+the creation of synthetic training or evaluation data.
+
+2. NO DATASET OR CORPUS USE
+
+The Software must not be copied, collected, scraped, indexed, transformed, or
+included in any dataset, corpus, training pipeline, model-development service,
+or automated code-generation training system for the purposes described in
+Section 1.
+
+3. SEPARATE WRITTEN PERMISSION
+
+Any use described in Sections 1 or 2 requires prior express written permission
+from the copyright holder. Such permission must be granted separately and is
+not implied by access to the Software or by any other license file.
+
+4. RELATION TO THE MIT LICENSE
+
+The existing LICENSE file remains unchanged. It is not replaced, deleted, or
+rewritten by this file. This file is an additional AI-specific restriction:
+the copyright holder grants no permission under this file for the AI uses
+described above and asserts that those uses require separate written
+authorization.
+
+5. ENFORCEMENT AND SEVERABILITY
+
+Unauthorized AI use terminates any permission granted under this file. If any
+provision of this file is held unenforceable, the remaining provisions remain
+in effect to the maximum extent permitted by applicable law.
