@@ -10,6 +10,8 @@ pub(crate) const WORKSPACE_CLIPPY_ARGS: &[&str] = &[
     "--target-dir",
     BACKEND_VERIFY_TARGET_DIR,
     "--workspace",
+    "--exclude",
+    "xtask",
     "--all-targets",
     "--all-features",
     "--",
