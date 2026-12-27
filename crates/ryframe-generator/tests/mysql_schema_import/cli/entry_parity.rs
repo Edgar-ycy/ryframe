@@ -301,17 +301,14 @@ async fn execute_entry(
             Command::new(env!("CARGO_BIN_EXE_ryframe-generate"))
                 .args(["run", "--write"])
                 .current_dir(root.join("crates/cli-import-business/src"))
-                .env("APP_ENV", "test")
                 .output()
                 .map_err(message)?,
         ),
         "builder" => {
             let root = root.to_owned();
-            let directory = configuration.directory()?.to_owned();
             tokio::task::spawn_blocking(move || -> Result<(), String> {
                 GenerationBuilder::new(root)
                     .operation(GenerationOperation::Import)
-                    .configuration_directory(directory)
                     .include_tables(["table1", "table2"])
                     .source("primary")
                     .database("control")
