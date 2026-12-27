@@ -42,8 +42,8 @@ fn explicit_paths_preserve_unicode_spaces_and_literal_templates() {
         " ",
         "./自定义 locales",
         "../共享 语言资源",
-        "${APP_ENV}/字典",
-        "%APP_ENV%/字典",
+        "${APP_HOME}/字典",
+        "%APP_HOME%/字典",
     ] {
         let parsed = settings(Some(directory));
         assert_eq!(

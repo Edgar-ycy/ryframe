@@ -12,16 +12,11 @@ fn removed_environment_entries_cannot_override_file_configuration_in_a_subproces
             "removed_environment_probe_uses_its_own_files",
             "--nocapture",
         ])
-        .env("APP_ENV", "dev")
         .env("APP_APP_PORT", "obsolete-port-not-an-integer")
         .env("APP_AUTH_JWT_SECRET", "obsolete-jwt-must-not-be-used")
         .env(
             "APP_AUTH_JWT_SECRET_FILE",
             "obsolete-secret-file-must-not-be-opened",
-        )
-        .env(
-            "APP_CONFIG_DIR",
-            "obsolete-config-directory-must-not-be-opened",
         )
         .env("SNOWFLAKE_WORKER_ID", "obsolete-worker-not-an-integer")
         .env("APP_TENANT_DATA_TARGETS", "obsolete-targets-not-json")

@@ -1,4 +1,4 @@
-use std::{fs, io::ErrorKind, path::Path};
+use std::path::Path;
 
 use ryframe_kernel::{AppError, AppResult};
 
@@ -13,20 +13,20 @@ use crate::{AppConfig, Environment};
 mod connections;
 
 impl AppConfig {
-    /// 隔离验收可显式绑定旧式环境叠加文件；日常入口不会调用此方法或读取 APP_ENV。
+    /// 读取唯一配置文件，并核验文件声明的运行模式与调用方要求一致。
     pub fn read_document(
         config_dir: impl AsRef<Path>,
         environment: Environment,
     ) -> AppResult<toml::Table> {
         let directory = config_dir.as_ref();
-        let base = directory.join("app.toml");
-        let selected = directory.join(format!("app.{}.toml", environment.as_str()));
-        let mut table = read_optional_base(&base)?;
-        merge_tables(&mut table, &read_table(&selected)?);
-        validate_document(
-            &table,
-            &format!("{} 与 {}", base.display(), selected.display()),
-        )?;
+        let table = read_single(directory)?;
+        let declared = declared_environment(&table, &directory.join("app.toml"))?;
+        if declared != environment {
+            return Err(AppError::Config(format!(
+                "配置文件 {} 的 environment 与所选运行模式不一致",
+                directory.join("app.toml").display()
+            )));
+        }
         Ok(table)
     }
 
@@ -34,17 +34,7 @@ impl AppConfig {
     pub fn load_default(config_dir: impl AsRef<Path>) -> AppResult<Self> {
         let directory = config_dir.as_ref();
         let table = read_single(directory)?;
-        let environment = table
-            .get("environment")
-            .cloned()
-            .unwrap_or_else(|| toml::Value::String(Environment::Dev.as_str().into()))
-            .try_into::<Environment>()
-            .map_err(|_| {
-                AppError::Config(format!(
-                    "配置文件 {} 的 environment 必须是 dev、test 或 prod",
-                    directory.join("app.toml").display()
-                ))
-            })?;
+        let environment = declared_environment(&table, &directory.join("app.toml"))?;
         Self::from_document(directory, table, environment)
     }
 
@@ -102,6 +92,25 @@ fn read_single(directory: &Path) -> AppResult<toml::Table> {
     Ok(table)
 }
 
+fn declared_environment(table: &toml::Table, path: &Path) -> AppResult<Environment> {
+    table
+        .get("environment")
+        .cloned()
+        .ok_or_else(|| {
+            AppError::Config(format!(
+                "配置文件 {} 缺少根字段 environment",
+                path.display()
+            ))
+        })?
+        .try_into::<Environment>()
+        .map_err(|_| {
+            AppError::Config(format!(
+                "配置文件 {} 的 environment 必须是 dev、test 或 prod",
+                path.display()
+            ))
+        })
+}
+
 fn validate_document(table: &toml::Table, context: &str) -> AppResult<()> {
     let checked = || -> AppResult<()> {
         reject_removed_secret_encoding(table)?;
@@ -109,29 +118,4 @@ fn validate_document(table: &toml::Table, context: &str) -> AppResult<()> {
         connections::validate(table)
     };
     checked().map_err(|error| configuration_error(context, table, error))
-}
-
-fn read_optional_base(path: &Path) -> AppResult<toml::Table> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => read_table(path),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(toml::Table::new()),
-        Err(error) => Err(AppError::Config(format!(
-            "无法检查公共配置文件 {}（{}）；请检查路径、文件类型及访问权限",
-            path.display(),
-            error.kind()
-        ))),
-    }
-}
-
-fn merge_tables(base: &mut toml::Table, overlay: &toml::Table) {
-    for (key, value) in overlay {
-        match (base.get_mut(key), value) {
-            (Some(toml::Value::Table(base)), toml::Value::Table(overlay)) => {
-                merge_tables(base, overlay)
-            }
-            _ => {
-                base.insert(key.clone(), value.clone());
-            }
-        }
-    }
 }
