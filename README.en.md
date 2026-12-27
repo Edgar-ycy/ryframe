@@ -103,11 +103,26 @@ These artifacts contain only executables. Prepare the runtime working directory,
 
 #### Obtaining Linux artifacts on Windows
 
-Running `cargo serve build -r` directly on Windows produces only Windows executables. Renaming an `.exe`, changing the archive format, or copying shared libraries cannot produce a Linux program. When you need x86_64 Linux executables, build on a Linux build host or Linux CI runner with `cargo serve build -r`, then validate startup, migrations, and health checks in the target Linux environment.
+Running `cargo serve build -r` directly on Windows produces Windows executables only. Renaming an `.exe`, changing the archive format, or copying DLLs cannot produce a Linux program; Linux requires ELF binaries.
 
-If you must cross-compile directly on Windows, installing the Rust target `x86_64-unknown-linux-musl` is not enough on its own: provide a complete musl C compiler, assembler, and linker, and configure the Cargo cross linker correctly. Similarly, running only `rustup target add x86_64-unknown-linux-musl` is insufficient to complete linking. The resulting artifacts must still be tested in a Linux target environment; a successful build alone does not establish that they work.
+The project uses cross-rs with Docker to build Linux artifacts on the current Windows computer. `cross` mounts the source tree into a Linux build container and compiles with the target toolchain inside the container. It does not install Zig on Windows or require a manually maintained musl sysroot.
 
-For deployment, copy the executables to the Linux target directory and provide a private `config/app.toml` and `locales` resources.
+Prerequisites are a running Docker Engine 20.10 or newer on the local machine and a working `docker info`. Allocate at least 8 GB to Docker Desktop: the release profile enables fat LTO with one code generation unit, so insufficient memory can cause the final compilation stage to be killed. Install `cross`, and on Windows prepare the non-host Linux toolchain, before the first cross build:
+
+```powershell
+cargo install cross --git https://github.com/cross-rs/cross --locked
+rustup toolchain install 1.101.0-x86_64-unknown-linux-gnu --profile minimal --force-non-host
+```
+
+Run this from the backend repository root:
+
+```powershell
+cross build --locked --release --target x86_64-unknown-linux-musl -p ryframe --features bin-worker,bin-migrate -j 1
+```
+
+Artifacts are written to `target\x86_64-unknown-linux-musl\release\` and contain the `ryframe`, `ryframe-worker`, and `ryframe-migrate` x86_64 Linux musl executables. Copy them to the Linux target directory with a private `config/app.toml` and `locales`, then validate startup, migrations, and health checks on the target Linux environment.
+
+If Docker Desktop is running but `cross` still reports that no container engine is available, confirm that the current terminal can run `docker info`. Add Docker Desktop's `resources\bin` directory to `PATH`, and set `CROSS_CONTAINER_ENGINE` to `docker.exe` when needed. The same directory provides `docker-credential-desktop.exe`, which must also be discoverable through `PATH` when pulling build images.
 
 ### Frontend
 
