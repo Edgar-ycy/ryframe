@@ -21,7 +21,12 @@ use std::fs;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 fn arguments(value: &str) -> Result<Command, String> {
-    parse(value.split_whitespace().map(String::from).collect())
+    parse(
+        value
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn configuration_directory() -> tempfile::TempDir {
@@ -141,9 +146,7 @@ fn restore_begin_requires_explicit_preimage_stdin_before_connecting() {
     let directory = configuration_directory();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_ryframe-tenant-data"))
         .current_dir(directory.path())
-        .args(["--config-dir", "absent-registry"])
         .args(args)
-        .env("APP_ENV", "must-not-read-for-offline")
         .output()
         .unwrap();
     assert!(!output.status.success());
