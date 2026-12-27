@@ -215,9 +215,9 @@ pub(crate) fn contract(
     {
         return Err("运行收据与绑定配置摘要不匹配".into());
     }
-    let mut api_table = crate::rate_limit::load_app_table(product, Some(&api), "test")
+    let mut api_table = crate::rate_limit::load_app_table(product, Some(&api))
         .map_err(|error| error.message().to_owned())?;
-    let mut worker_table = crate::rate_limit::load_app_table(product, Some(&worker), "test")
+    let mut worker_table = crate::rate_limit::load_app_table(product, Some(&worker))
         .map_err(|error| error.message().to_owned())?;
     let api_id = api_table
         .remove("snowflake_worker_id")

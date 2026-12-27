@@ -208,7 +208,7 @@ fn layout(backend: &Path, target: &Path, value: &Value) -> Result<Value> {
     {
         return Err("存储布局配置文件与绑定摘要不同".into());
     }
-    let table = crate::rate_limit::load_app_table(&root, Some(&directory), "test")
+    let table = crate::rate_limit::load_app_table(&root, Some(&directory))
         .map_err(|_| "存储布局无法读取绑定 TOML 配置")?;
     for field in ["endpoint", "region", "access_key", "secret_key"] {
         let configured = table

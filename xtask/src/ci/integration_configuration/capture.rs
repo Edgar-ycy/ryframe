@@ -1,5 +1,5 @@
 use super::files::{self, Image, diagnostic};
-use ryframe_config::{AppConfig, Environment};
+use ryframe_config::AppConfig;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -19,33 +19,22 @@ impl Captured {
     pub(crate) fn load(directory: &Path, metadata: bool) -> Result<Self, String> {
         files::require_directory(directory)?;
         let mut images = BTreeMap::new();
-        images.insert(
-            "app.toml".into(),
-            files::read_optional(&directory.join("app.toml"))?,
-        );
-        let selected = files::read_required(&directory.join("app.test.toml"))?;
-        let table: toml::Table = files::parse(&selected.bytes, &directory.join("app.test.toml"))?;
-        let base: toml::Table = match &images["app.toml"] {
-            Some(image) => files::parse(&image.bytes, &directory.join("app.toml"))?,
-            None => toml::Table::new(),
-        };
+        let selected = files::read_required(&directory.join("app.toml"))?;
+        let table: toml::Table = files::parse(&selected.bytes, &directory.join("app.toml"))?;
         let redis_endpoint_explicit = ["host", "port"].into_iter().all(|key| {
-            [&table, &base].into_iter().any(|table| {
-                table
-                    .get("redis")
-                    .and_then(toml::Value::as_table)
-                    .is_some_and(|redis| redis.contains_key(key))
-            })
+            table
+                .get("redis")
+                .and_then(toml::Value::as_table)
+                .is_some_and(|redis| redis.contains_key(key))
         });
-        images.insert("app.test.toml".into(), Some(selected));
+        images.insert("app.toml".into(), Some(selected));
         if metadata {
             images.insert(
                 "test.toml".into(),
                 Some(files::read_required(&directory.join("test.toml"))?),
             );
         }
-        let app = AppConfig::load(directory, Environment::Test)
-            .map_err(|error| error.message().to_owned())?;
+        let app = AppConfig::load_default(directory).map_err(|error| error.message().to_owned())?;
         let mut materials = BTreeMap::new();
         if let Some(redis) = &app.redis {
             for value in [&redis.tls_ca, &redis.tls_client_cert, &redis.tls_client_key]
@@ -109,19 +98,17 @@ impl Captured {
     ) -> Result<BTreeMap<String, Vec<u8>>, String> {
         self.verify()?;
         let mut files = BTreeMap::new();
-        for (name, image) in &self.images {
-            if let Some(image) = image {
-                files.insert(name.clone(), image.bytes.clone());
-            }
+        if let Some(image) = self.images.get("test.toml").and_then(Option::as_ref) {
+            files.insert("test.toml".into(), image.bytes.clone());
         }
         let selected = toml::to_string(selected).map_err(|_| {
             diagnostic(
-                &self.directory.join("app.test.toml"),
+                &self.directory.join("app.toml"),
                 "序列化快照",
                 "TOML表无法序列化",
             )
         })?;
-        files.insert("app.test.toml".into(), selected.into_bytes());
+        files.insert("app.toml".into(), selected.into_bytes());
         Ok(files)
     }
 }

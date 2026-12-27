@@ -115,7 +115,7 @@ fn configuration(target: &Path, args: &Value) -> Result<Value> {
     )?;
     let backend = Path::new(json_io::text(&args["execution_backend"], "reset 执行树")?);
     validate_absolute_path(backend, LocalTestPathKind::ExistingDirectory)?;
-    let environment = json_io::text(&args["app_env"], "APP_ENV")?;
+    let _environment = json_io::text(&args["app_env"], "APP_ENV")?;
     let request = json_io::read(&target.join("request.json"))?;
     let snapshot = super::fresh::initialize::reset_configuration::Snapshot::open(
         backend,
@@ -123,7 +123,7 @@ fn configuration(target: &Path, args: &Value) -> Result<Value> {
         &request,
         &args["maintenance"],
     )?;
-    let table = crate::rate_limit::load_app_table(backend, Some(&snapshot.directory), environment)
+    let table = crate::rate_limit::load_app_table(backend, Some(&snapshot.directory))
         .map_err(|_| DIAGNOSTICS[6])?;
     let table = serde_json::to_value(table)?;
     let result = reset_configuration(target, &table, &args["maintenance"]);

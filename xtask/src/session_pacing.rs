@@ -37,7 +37,6 @@ impl PreparationHook {
         config: &Value,
         identity: &Value,
         artifacts: &Path,
-        app_env: &str,
     ) -> Result<Self, SessionError> {
         let artifacts = Artifacts::new(artifacts)?;
         let started = Instant::now();
@@ -45,15 +44,12 @@ impl PreparationHook {
         let mut actual = None;
         let prepared = (|| {
             let path = model::binding(&config["bindings"]["pacing"])?;
-            if !matches!(app_env, "dev" | "test") {
-                return Err(error("pacing-authority"));
-            }
             let config_dir = match config["bindings"].get("app_config_dir") {
                 None => None,
                 Some(Value::String(directory)) => Some(Path::new(directory)),
                 Some(_) => return Err(error("pacing-authority")),
             };
-            let loaded = crate::rate_limit::authority(root, config_dir, app_env)
+            let loaded = crate::rate_limit::authority(root, config_dir)
                 .map_err(|_| error("pacing-authority"))?;
             let loaded = serde_json::to_value(loaded).map_err(|_| error("pacing-authority"))?;
             actual = Some(artifact::digest(&loaded)?);

@@ -1,4 +1,4 @@
-use ryframe_config::{AppConfig, Environment, ResourceScopeId};
+use ryframe_config::{AppConfig, ResourceScopeId};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -96,8 +96,8 @@ impl Configuration {
                 return Err(error);
             }
         };
-        let loaded = AppConfig::load(&directory, Environment::Test)
-            .map_err(|error| error.message().to_owned());
+        let loaded =
+            AppConfig::load_default(&directory).map_err(|error| error.message().to_owned());
         match loaded.and_then(|app| {
             captured.verify()?;
             owned.verify()?;

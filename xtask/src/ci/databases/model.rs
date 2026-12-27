@@ -21,11 +21,9 @@ pub(super) struct Input {
     pub github_actions: String,
     pub run_id: String,
     pub attempt: String,
-    pub app_env: String,
     pub container: String,
     pub settings: Value,
-    pub common_text: String,
-    pub environment_text: String,
+    pub config_text: String,
 }
 
 pub(super) struct Plan<'a> {
@@ -40,7 +38,6 @@ impl Input {
     pub fn validate(&self) -> Checked<Plan<'_>> {
         if self.format_version != 1
             || self.github_actions != "true"
-            || self.app_env != "test"
             || !digits(&self.run_id, 20)
             || !digits(&self.attempt, 6)
             || !container(&self.container)
@@ -59,9 +56,7 @@ impl Input {
             }
         }
         // 语法错误不输出原始 TOML 行；准备使用规划时捕获的完整快照。
-        let _: toml::Table = toml::from_str(&self.common_text).map_err(|_| "config_snapshot")?;
-        let _: toml::Table =
-            toml::from_str(&self.environment_text).map_err(|_| "config_snapshot")?;
+        let _: toml::Table = toml::from_str(&self.config_text).map_err(|_| "config_snapshot")?;
         let settings = self.settings.as_object().ok_or("binding_invalid")?;
         if let Some(tenant) = settings.get("tenant_data")
             && tenant.as_object().is_none_or(|v| v.contains_key("targets"))

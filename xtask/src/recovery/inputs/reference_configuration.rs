@@ -83,7 +83,7 @@ impl TargetProjection {
         {
             return Err("目标 TOML 配置与请求摘要不同".into());
         }
-        let table = crate::rate_limit::load_app_table(&target.execution, Some(&directory), "test")
+        let table = crate::rate_limit::load_app_table(&target.execution, Some(&directory))
             .map_err(|_| "目标 TOML 配置无法加载；诊断不回显配置内容")?;
         let mut projected = request["target"].clone();
         projected["s3"] = project(

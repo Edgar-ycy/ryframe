@@ -163,7 +163,7 @@ pub(in crate::recovery::source::evidence) fn api_address(
     endpoint: &Value,
 ) -> Result<()> {
     let config = Path::new(document::text(config, "谱系绑定配置目录")?);
-    let table = crate::rate_limit::load_app_table(execution, Some(config), "test")
+    let table = crate::rate_limit::load_app_table(execution, Some(config))
         .map_err(|_| "谱系 API 配置读取失败；检查绑定目录和 app.test.toml")?;
     let app = table
         .get("app")

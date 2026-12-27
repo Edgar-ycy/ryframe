@@ -122,16 +122,11 @@ fn execute(root: &Path, options: &FullStackConfigOptions, output: &Path) -> Resu
     source.check(options)?;
     files::create_parents(output.parent().ok_or("配置父级缺失")?)?;
     private_directory(output)?;
-    for (path, bytes) in [
-        (output.join("app.toml"), base.bytes.as_slice()),
-        (output.join("app.test.toml"), data.as_bytes()),
-    ] {
-        unchanged(&common, &base)?;
-        unchanged(&options.template, &template)?;
-        source.check(options)?;
-        files::publish(&path, bytes)?;
-    }
-    ryframe_config::AppConfig::load(output, ryframe_config::Environment::Test).map_err(|error| {
+    unchanged(&common, &base)?;
+    unchanged(&options.template, &template)?;
+    source.check(options)?;
+    files::publish(&output.join("app.toml"), data.as_bytes())?;
+    ryframe_config::AppConfig::load_default(output).map_err(|error| {
         format!("阶段=完整应用配置校验失败；{error}；请修正对应模板/公共配置字段；已写本地文件保留，不发布控制成功文件")
     })?;
     unchanged(&common, &base)?;
@@ -140,13 +135,9 @@ fn execute(root: &Path, options: &FullStackConfigOptions, output: &Path) -> Resu
         "mysql_container_id":options.mysql_container,"redis_container_id":options.redis_container,"s3_container_id":options.s3_container});
     source.check(options)?;
     files::publish(&control, &serde_json::to_vec_pretty(&value)?)?;
-    for (path, expected) in [
-        (output.join("app.toml"), base.bytes.as_slice()),
-        (output.join("app.test.toml"), data.as_bytes()),
-    ] {
-        if files::read_required(&path)?.bytes != expected {
-            return Err(files::diagnostic(&path, "输出后像", "发布配置变化，保留现场").into());
-        }
+    let path = output.join("app.toml");
+    if files::read_required(&path)?.bytes != data.as_bytes() {
+        return Err(files::diagnostic(&path, "输出后像", "发布配置变化，保留现场").into());
     }
     if files::read_required(&control)?.bytes != serde_json::to_vec_pretty(&value)? {
         return Err(files::diagnostic(&control, "输出后像", "控制文件变化，保留现场").into());

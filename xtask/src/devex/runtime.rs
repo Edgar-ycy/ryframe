@@ -108,8 +108,7 @@ pub(super) fn prepare(
             _ => return Err("运行时并发变体必须是 10、50 或 100".into()),
         }
     };
-    let app_env = super::runtime_input::test_environment()?;
-    super::runtime_input::validate(root, &projected, options.suite, concurrency, &app_env)?;
+    super::runtime_input::validate(root, &projected, options.suite, concurrency)?;
     let contract = config.get("contract").ok_or("运行时配置缺少 contract")?;
     // contract 不含端点、scope、凭据或源码 SHA。
     let input_sha256 = hex::encode(Sha256::digest(serde_json::to_vec(contract)?));
@@ -139,7 +138,6 @@ pub(super) fn prepare(
         driver_fingerprint,
         runner_frontend_fingerprint,
         source_fingerprints,
-        app_env,
         native_tool: super::job_evidence::artifact::current_binding()?,
     };
     input.validate()?;

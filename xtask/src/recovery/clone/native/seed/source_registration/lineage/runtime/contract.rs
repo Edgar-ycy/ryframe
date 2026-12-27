@@ -81,7 +81,7 @@ pub(super) fn validate(backend: &Path, product: &Path, value: &mut Value) -> Res
 pub(super) fn configuration_digest(backend: &Path, directory: &Path) -> Result<String> {
     // 与Python resolve(strict=True)一致，调用方的分隔符写法不进入摘要。
     let directory = super::directory(directory, backend)?;
-    crate::rate_limit::load_app_table(backend, Some(&directory), "test")
+    crate::rate_limit::load_app_table(backend, Some(&directory))
         .map_err(|error| error.message().to_owned())?;
     let mut files = BTreeMap::new();
     for name in ["app.toml", "app.test.toml"] {

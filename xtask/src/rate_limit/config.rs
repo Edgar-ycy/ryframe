@@ -38,21 +38,16 @@ impl RateLimitError {
         self
     }
 
-    fn at_source(mut self, directory: &Path, app_env: &str) -> Self {
+    fn at_source(mut self, directory: &Path) -> Self {
         self.message = Cow::Owned(format!(
-            "配置文件 {} 与 {}：{}",
+            "配置文件 {}：{}",
             directory.join("app.toml").display(),
-            directory.join(format!("app.{app_env}.toml")).display(),
             self.message
         ));
         self
     }
 }
 
-const ENVIRONMENT_INVALID: RateLimitError = RateLimitError {
-    code: "config_environment_invalid",
-    message: Cow::Borrowed("app_env 必须显式设置为 dev 或 test；请修正请求字段"),
-};
 const DIRECTORY_INVALID: RateLimitError = RateLimitError {
     code: "config_directory_invalid",
     message: Cow::Borrowed("backend/config_dir 必须非空且不含控制字符；请修正请求路径"),
@@ -89,15 +84,9 @@ pub(crate) const RESULT_INVALID: RateLimitError = RateLimitError {
 pub(crate) fn load_app_table(
     backend: &Path,
     config_dir: Option<&Path>,
-    app_env: &str,
 ) -> Result<Table, RateLimitError> {
-    let environment = match app_env {
-        "dev" => Environment::Dev,
-        "test" => Environment::Test,
-        _ => return Err(ENVIRONMENT_INVALID),
-    };
     let directory = configuration_directory(backend, config_dir)?;
-    AppConfig::read_document(&directory, environment).map_err(|error| RateLimitError {
+    AppConfig::read_document(&directory, Environment::Test).map_err(|error| RateLimitError {
         message: Cow::Owned(error.to_string()),
         ..DOCUMENT_INVALID
     })
@@ -121,14 +110,10 @@ fn configuration_directory(
     })
 }
 
-pub(crate) fn settings(
-    backend: &Path,
-    config_dir: Option<&Path>,
-    app_env: &str,
-) -> Result<Table, RateLimitError> {
-    let table = load_app_table(backend, config_dir, app_env)?;
+pub(crate) fn settings(backend: &Path, config_dir: Option<&Path>) -> Result<Table, RateLimitError> {
+    let table = load_app_table(backend, config_dir)?;
     let directory = configuration_directory(backend, config_dir)?;
-    table_settings(&table).map_err(|error| error.at_source(&directory, app_env))
+    table_settings(&table).map_err(|error| error.at_source(&directory))
 }
 
 fn table_settings(table: &Table) -> Result<Table, RateLimitError> {
@@ -163,9 +148,8 @@ fn table_settings(table: &Table) -> Result<Table, RateLimitError> {
 pub(crate) fn authority(
     backend: &Path,
     config_dir: Option<&Path>,
-    app_env: &str,
 ) -> Result<Authority, RateLimitError> {
-    let settings = settings(backend, config_dir, app_env)?;
+    let settings = settings(backend, config_dir)?;
     let rules = api_limits(&settings)
         .iter()
         .map(|(name, value)| {

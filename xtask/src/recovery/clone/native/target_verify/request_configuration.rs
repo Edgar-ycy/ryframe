@@ -17,43 +17,35 @@ use crate::{
     local_test_path::{LocalTestPathKind, validate_absolute_path},
 };
 
-pub(crate) fn validate(
+pub(crate) fn validate_single(
     _backend: &Path,
     request: &Value,
     binding: &Binding,
-    environment: &BTreeMap<String, String>,
 ) -> Result<Value> {
     let root = &binding.execution_backend;
-    let (directory, files) = fresh_files(root, environment, request)?;
-    let app_environment = BTreeMap::from([("APP_ENV", "test")]);
+    let (directory, files) = fresh_files_single(root, request)?;
     let configuration_hash = configuration_identity(&directory, &files)?;
     if request["configuration_sha256"].as_str() != Some(configuration_hash.as_str()) {
-        return Err("目标配置文件或所选 APP_ENV 与登记摘要不同；请重新核对配置并生成新请求".into());
+        return Err("目标配置文件与登记摘要不同；请重新核对配置并生成新请求".into());
     }
-    let table =
-        crate::rate_limit::load_app_table(root, Some(&directory), "test").map_err(|error| {
-            format!(
-                "目标运行配置无法读取：{}；{}",
-                error.code(),
-                error.message()
-            )
-        })?;
+    let table = crate::rate_limit::load_app_table(root, Some(&directory)).map_err(|error| {
+        format!(
+            "目标运行配置无法读取：{}；{}",
+            error.code(),
+            error.message()
+        )
+    })?;
     let table = serde_json::to_value(table).map_err(|_| "目标运行配置无法安全解析")?;
-    let physical = request_physical::binding(
-        root,
-        &request["target"],
-        &table,
-        environment,
-        &binding.selected,
-    )?;
+    let physical =
+        request_physical::binding_single(root, &request["target"], &table, &binding.selected)?;
     reset_configuration(request, &binding.selected, &table)?;
     addresses(&binding.selected, &table)?;
-    let configuration = json!({"directory": manifest::path_text(&directory, "配置目录")?, "files": files,
-        "environment_sha256": digest::plan_hash(&serde_json::to_value(app_environment)?)?});
+    let configuration =
+        json!({"directory": manifest::path_text(&directory, "配置目录")?, "files": files});
     let password = request_physical::strict_text(&table["bootstrap"]["admin_password"])
         .map_err(|_| "所选配置文件缺少 bootstrap.admin_password；请显式配置初始化管理员密码")?;
     let secrets = json!({"bootstrap.admin_password": password});
-    if fresh_files(root, environment, request)? != (directory, files) {
+    if fresh_files_single(root, request)? != (directory, files) {
         return Err("目标配置在静态绑定核验期间变化".into());
     }
     // 生产者从未启动与端口关闭事实由主线显式观察器核验。
@@ -64,23 +56,35 @@ pub(crate) fn validate(
     )
 }
 
-pub(crate) fn fresh_files(
+pub(crate) fn validate(
+    backend: &Path,
+    request: &Value,
+    binding: &Binding,
+    _removed_environment: &BTreeMap<String, String>,
+) -> Result<Value> {
+    validate_single(backend, request, binding)
+}
+
+pub(crate) fn fresh_files_single(
     root: &Path,
-    environment: &BTreeMap<String, String>,
     request: &Value,
 ) -> Result<(PathBuf, BTreeMap<String, Value>)> {
     let directory = super::request::config_directory(root, request)?;
-    configuration_files(root, environment, Some(&directory["path"]))
+    configuration_files_single(root, Some(&directory["path"]))
 }
 
-pub(crate) fn configuration_files(
+pub(crate) fn fresh_files(
     root: &Path,
-    environment: &BTreeMap<String, String>,
+    _removed_environment: &BTreeMap<String, String>,
+    request: &Value,
+) -> Result<(PathBuf, BTreeMap<String, Value>)> {
+    fresh_files_single(root, request)
+}
+
+pub(crate) fn configuration_files_single(
+    root: &Path,
     declared: Option<&Value>,
 ) -> Result<(PathBuf, BTreeMap<String, Value>)> {
-    if environment.get("APP_ENV").map(String::as_str) != Some("test") {
-        return Err("目标配置必须显式选择 APP_ENV=test；其他环境变量不参与配置".into());
-    }
     let path = match declared {
         Some(value) => PathBuf::from(request_physical::strict_text(value)?),
         None => root.join("config"),
@@ -96,21 +100,27 @@ pub(crate) fn configuration_files(
     if !directory.starts_with(canonical_path(root)?) {
         return Err("目标配置必须位于明确执行后端内".into());
     }
-    let files = configuration_file_digests(&directory, |path| {
-        path.extension()
-            .and_then(|value| value.to_str())
-            .is_some_and(|value| {
-                if cfg!(windows) {
-                    value.eq_ignore_ascii_case("toml")
-                } else {
-                    value == "toml"
-                }
-            })
-    })?;
-    if !files.contains_key("app.test.toml") {
-        return Err("目标配置目录缺少 app.test.toml；请创建明确选择的测试环境文件，app.toml 为可选公共默认值".into());
+    let app = directory.join("app.toml");
+    validate_absolute_path(&app, LocalTestPathKind::ExistingFile)
+        .map_err(|_| "目标配置目录缺少唯一 app.toml 或文件经过链接")?;
+    let mut files = BTreeMap::new();
+    if let Ok(actual) = digest::file(&app) {
+        files.insert(
+            "app.toml".to_owned(),
+            json!({"bytes": actual.bytes, "sha256": actual.sha256}),
+        );
+    } else {
+        return Err("目标配置 app.toml 无法读取或摘要失败".into());
     }
     Ok((directory, files))
+}
+
+pub(crate) fn configuration_files(
+    root: &Path,
+    _removed_environment: &BTreeMap<String, String>,
+    declared: Option<&Value>,
+) -> Result<(PathBuf, BTreeMap<String, Value>)> {
+    configuration_files_single(root, declared)
 }
 
 pub(crate) fn configuration_file_digests(
@@ -148,16 +158,15 @@ pub(crate) fn configuration_identity(
     directory: &Path,
     files: &BTreeMap<String, Value>,
 ) -> Result<String> {
-    if !files.contains_key("app.test.toml") {
-        return Err("应用配置身份缺少必需 app.test.toml".into());
+    if !files.contains_key("app.toml") {
+        return Err("应用配置身份缺少必需 app.toml".into());
     }
     let selected = files
         .iter()
-        .filter(|(key, _)| matches!(key.as_str(), "app.toml" | "app.test.toml"))
+        .filter(|(key, _)| key.as_str() == "app.toml")
         .map(|(key, value)| (key.clone(), value["sha256"].clone()))
         .collect::<BTreeMap<_, _>>();
     python_configuration_hash(&json!({
-        "environment": {"APP_ENV": "test"},
         "config_directory": manifest::path_text(directory, "配置目录")?,
         "files": selected,
     }))

@@ -26,12 +26,11 @@ pub(crate) use config::{
 const MARKER: &str = "__rate-limit";
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 
-/// 文件配置请求只携带明确目录和环境选择，不接收字段环境覆盖。
+/// 文件配置请求只携带明确目录，运行模式由该目录的单文件声明。
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FileContext {
     pub(crate) backend: PathBuf,
-    pub(crate) app_env: String,
     #[serde(default)]
     pub(crate) config_dir: Option<PathBuf>,
 }

@@ -36,7 +36,7 @@ pub(crate) fn physical(args: &Value) -> Result<Value> {
         return Err("来源环境必须明确为test".into());
     }
     let (directory, files) = configuration_files(&backend, &args["config_dir"])?;
-    let table = crate::rate_limit::load_app_table(&backend, Some(&directory), "test")
+    let table = crate::rate_limit::load_app_table(&backend, Some(&directory))
         .map_err(|_| "来源配置不完整或无法安全解析；检查选定配置目录和app.test.toml")?;
     let table = serde_json::to_value(table).map_err(|_| "来源配置无法安全解析")?;
     documents::exact(

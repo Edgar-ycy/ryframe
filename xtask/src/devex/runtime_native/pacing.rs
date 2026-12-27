@@ -43,7 +43,7 @@ impl Pacing {
                 return Err(Failure::new("pacing_binding"));
             }
             let config_dir = config["bindings"]["app_config_dir"].as_str().map(Path::new);
-            let loaded = crate::rate_limit::authority(&input.backend, config_dir, &input.app_env)
+            let loaded = crate::rate_limit::authority(&input.backend, config_dir)
                 .map_err(|_| Failure::new("pacing_authority"))?;
             let loaded =
                 serde_json::to_value(loaded).map_err(|_| Failure::new("pacing_authority"))?;

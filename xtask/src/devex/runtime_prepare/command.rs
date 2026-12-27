@@ -14,7 +14,6 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub(in crate::devex) fn prepare(driver: &Path, frontend: &Path, path: &Path) -> Result<()> {
-    let app_env = runtime_input::test_environment()?;
     let request = document::read(path, driver, "测量准备请求")
         .map_err(|_| "无法读取协调树中的测量准备请求")?;
     permissions::verify(path, false).map_err(|_| "测量准备请求须仅当前用户可读写")?;
@@ -44,7 +43,7 @@ pub(in crate::devex) fn prepare(driver: &Path, frontend: &Path, path: &Path) -> 
             &bindings["job_timings"],
             bindings["scope_id"].as_str().ok_or("缺少测量范围")?,
         )?;
-        runtime_input::validate(&backend, &config, DevexSuite::RuntimeJobs, 100, &app_env)?;
+        runtime_input::validate(&backend, &config, DevexSuite::RuntimeJobs, 100)?;
         runtime_selection::validate_suite(&config, "homepage", 0)?;
         for suite in ["api", "jobs", "tenants"] {
             for count in crate::devex::import_samples::JOB_CONCURRENCIES {

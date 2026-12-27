@@ -193,10 +193,6 @@ impl State {
         let initialization = registration
             .initialize(request)
             .map_err(|_| error("SessionAuthorizationFailed"))?;
-        let app_env = std::env::var("APP_ENV").map_err(|_| error("MissingSessionEnvironment"))?;
-        if !matches!(app_env.as_str(), "dev" | "test") {
-            return Err(error("InvalidSessionEnvironment"));
-        }
         let document = super::json::read(&registration.root.join("openapi/openapi.json"))
             .map_err(|_| error("InvalidSessionCatalog"))?;
         let catalog = crate::devex::runtime_configuration::operation_catalog(&document)
@@ -208,7 +204,6 @@ impl State {
                 &request["config"],
                 &initialization.identity,
                 &initialization.artifacts,
-                &app_env,
             )
             .await?,
         );

@@ -197,7 +197,7 @@ pub(super) fn target_identity(
     }
     let directory = Path::new(document::text(&configuration["directory"], "目标配置目录")?);
     let table = serde_json::to_value(
-        crate::rate_limit::load_app_table(&execution, Some(directory), "test")
+        crate::rate_limit::load_app_table(&execution, Some(directory))
             .map_err(|_| "已绑定目标配置无法读取；核对TOML字段，不回显正文")?,
     )?;
     export::proof::verify_api_address(

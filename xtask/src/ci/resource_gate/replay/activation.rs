@@ -38,7 +38,7 @@ impl Activation {
             return Err(diagnostic(
                 root,
                 "activation配置",
-                "必须提供MySQL和Redis两个真实测试角色目录及有效app.test.toml；旧环境标志无效",
+                "必须提供MySQL和Redis两个真实测试角色目录及有效 config/app.toml",
             ));
         }
         input.verify()?;
@@ -84,20 +84,19 @@ impl Activation {
                 files::create_parents(directory.parent().expect("固定角色路径"))?;
                 // 发布绑定的原始字节，不能使用会重新序列化selected的派生文件接口。
                 let mut content = BTreeMap::new();
-                for name in ["app.toml", "app.test.toml"] {
-                    let path = role.directory.join(name);
-                    match role.images.get(&path) {
-                        Some(Some(image)) => {
-                            content.insert(name.to_owned(), image.bytes.clone());
-                        }
-                        Some(None) => {}
-                        None => {
-                            return Err(diagnostic(
-                                &path,
-                                "发布角色",
-                                "捕获集合缺少配置文件绑定；保留现场",
-                            ));
-                        }
+                let name = "app.toml";
+                let path = role.directory.join(name);
+                match role.images.get(&path) {
+                    Some(Some(image)) => {
+                        content.insert(name.to_owned(), image.bytes.clone());
+                    }
+                    Some(None) => {}
+                    None => {
+                        return Err(diagnostic(
+                            &path,
+                            "发布角色",
+                            "捕获集合缺少配置文件绑定；保留现场",
+                        ));
                     }
                 }
                 roles.push((
@@ -153,11 +152,9 @@ impl Role {
         if !files::directory_available(&role.directory)? {
             return Ok(role);
         }
-        for name in ["app.toml", "app.test.toml"] {
-            let path = role.directory.join(name);
-            role.images
-                .insert(path.clone(), files::read_optional(&path)?);
-        }
+        let path = role.directory.join("app.toml");
+        role.images
+            .insert(path.clone(), files::read_optional(&path)?);
         let captured = Captured::load(&role.directory, false)?;
         if mysql {
             let primary = &captured.app.database.primary;
@@ -265,9 +262,7 @@ impl Role {
                     .map(|(path, image)| binding(path, Some(image))),
             );
         } else {
-            files.extend(
-                ["app.toml", "app.test.toml"].map(|name| binding(&self.directory.join(name), None)),
-            );
+            files.extend(["app.toml"].map(|name| binding(&self.directory.join(name), None)));
         }
         json!({"directory":self.directory,"present":self.captured.is_some(),"files":files})
     }

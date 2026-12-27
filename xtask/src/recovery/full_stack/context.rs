@@ -67,7 +67,7 @@ impl Context {
     }
 
     pub fn table(&self) -> Result<Value> {
-        crate::rate_limit::load_app_table(&self.root, Some(&self.output.join("config")), "test")
+        crate::rate_limit::load_app_table(&self.root, Some(&self.output.join("config")))
             .map_err(|_| "无法读取已绑定全栈配置，不回显配置行".into())
             .and_then(|table| Ok(serde_json::to_value(table)?))
     }
@@ -118,9 +118,8 @@ impl Context {
 
     pub fn rate_limit(&self, path: &Path) -> Result<()> {
         validate_absolute_path(path, LocalTestPathKind::OutputFile)?;
-        let authority =
-            crate::rate_limit::authority(&self.root, Some(&self.output.join("config")), "test")
-                .map_err(|_| "登录预算配置无效，未发布工具文件")?;
+        let authority = crate::rate_limit::authority(&self.root, Some(&self.output.join("config")))
+            .map_err(|_| "登录预算配置无效，未发布工具文件")?;
         let authority = serde_json::to_value(authority)?;
         let capacity = authority["login"]["capacity"]
             .as_u64()

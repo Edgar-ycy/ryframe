@@ -29,7 +29,7 @@ impl OwnedConfiguration {
             images: BTreeMap::new(),
         };
         for (name, bytes) in content {
-            if !matches!(name.as_str(), "app.toml" | "app.test.toml" | "test.toml") {
+            if !matches!(name.as_str(), "app.toml" | "test.toml") {
                 return Err(diagnostic(
                     directory,
                     "发布快照",

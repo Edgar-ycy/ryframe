@@ -33,12 +33,6 @@ pub(super) async fn execute_with(
     let worker = plan.input.output.join("worker-config");
     files::private_directory(&config)?;
     files::private_directory(&worker)?;
-    for directory in [&config, &worker] {
-        files::write_new(
-            &directory.join("app.toml"),
-            plan.input.common_text.as_bytes(),
-        )?;
-    }
     let path = plan.input.output.join("database-targets.json");
     let mut receipt = json!({"format_version":1,"scope_id":plan.scope,
         "container_id":plan.input.container,"host":plan.binding["host"],
@@ -112,7 +106,7 @@ pub(super) async fn run(
 }
 
 fn publish(plan: &Plan<'_>, config: &Path, worker: &Path) -> Checked<()> {
-    let mut text = plan.input.environment_text.clone();
+    let mut text = plan.input.config_text.clone();
     for (index, (key, mode)) in [
         ("shared", "shared"),
         ("dedicated-a", "dedicated"),
@@ -155,7 +149,7 @@ fn publish(plan: &Plan<'_>, config: &Path, worker: &Path) -> Checked<()> {
         let rendered = instance_text(&text, id)?;
         // 再解析输出，确保 Unicode、引号及转义没有破坏配置语义。
         let _: toml::Table = toml::from_str(&rendered).map_err(|_| "config_publish")?;
-        files::write_new(&directory.join("app.test.toml"), rendered.as_bytes())?;
+        files::write_new(&directory.join("app.toml"), rendered.as_bytes())?;
     }
     Ok(())
 }

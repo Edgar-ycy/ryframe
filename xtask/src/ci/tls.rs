@@ -234,7 +234,6 @@ fn run_test(spec: &TestSpec, options: &GateOptions<'_>, log_path: &Path) -> Opti
     command
         .args(&arguments[1..])
         .current_dir(&options.backend_root);
-    command.env("APP_ENV", "test");
     match process::run_redirected(command, &mut log, options.timeout) {
         Ok(process::ProcessOutcome::Exited(status)) if status.success() => None,
         Ok(process::ProcessOutcome::Exited(status)) => Some(format!(

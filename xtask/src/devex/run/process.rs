@@ -242,14 +242,11 @@ fn configure_command(
         command.env_remove(key);
     }
     for (key, value) in environment {
-        if super::super::runtime_native::entry::is_native(program) {
-            if key.eq_ignore_ascii_case("APP_ENV") {
-                continue;
-            }
-            if !super::super::runtime_native::entry::allowed_environment(key) {
-                command.env_remove(key);
-                continue;
-            }
+        if super::super::runtime_native::entry::is_native(program)
+            && !super::super::runtime_native::entry::allowed_environment(key)
+        {
+            command.env_remove(key);
+            continue;
         }
         command.env(
             key,

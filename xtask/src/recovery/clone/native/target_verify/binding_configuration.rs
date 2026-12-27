@@ -29,7 +29,7 @@ pub(super) fn validate(backend: &Path, args: &Value, reset: bool) -> Result<Valu
         Some(&directory["path"]),
     )
     .map_err(|_| CONFIGURATION_CHANGED)?;
-    let table = crate::rate_limit::load_app_table(backend, Some(path), environment)
+    let table = crate::rate_limit::load_app_table(backend, Some(path))
         .map_err(|_| "目标文件配置无法读取；请检查 APP_ENV 与 config_dir 下的 TOML 文件")?;
     let table = serde_json::to_value(table)?;
     if reset {

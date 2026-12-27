@@ -23,11 +23,10 @@ impl Frozen {
             String::from_utf8(files::read(&directory.join(name), 1024 * 1024)?)
                 .map_err(|_| "CI 配置不是 UTF-8".into())
         };
-        let common_text = read("app.toml")?;
-        let environment_text = read("app.test.toml")?;
-        let table = crate::rate_limit::load_app_table(root, Some(&directory), "test")
-            .map_err(|_| "CI 配置加载失败；检查 app.test.toml，不回显配置内容")?;
-        if common_text != read("app.toml")? || environment_text != read("app.test.toml")? {
+        let config_text = read("app.toml")?;
+        let table = crate::rate_limit::load_app_table(root, Some(&directory))
+            .map_err(|_| "CI 配置加载失败；检查 config/app.toml，不回显配置内容")?;
+        if config_text != read("app.toml")? {
             return Err("CI 配置在冻结期间漂移；未执行写入".into());
         }
         let value = Input {
@@ -38,11 +37,9 @@ impl Frozen {
             github_actions: "true".into(),
             run_id: run.into(),
             attempt: attempt.into(),
-            app_env: "test".into(),
             container: container.into(),
             settings: serde_json::to_value(table)?,
-            common_text,
-            environment_text,
+            config_text,
         };
         value.validate()?;
         Ok(Self(value))
@@ -53,15 +50,11 @@ impl Frozen {
     }
 
     pub(crate) fn object_configuration_binding(&self) -> Result<Value> {
-        let binding = app_configuration::configuration_value(
-            &self.0.backend,
-            &self.0.config_dir,
-            &self.0.app_env,
-        )?;
+        let binding =
+            app_configuration::configuration_value_single(&self.0.backend, &self.0.config_dir)?;
         let file = |text: &str| json!({"bytes": text.len(), "sha256": hex::encode(Sha256::digest(text.as_bytes()))});
         let expected = json!({
-            "app.toml": file(&self.0.common_text),
-            "app.test.toml": file(&self.0.environment_text),
+            "app.toml": file(&self.0.config_text),
         });
         if binding["files"] != expected {
             return Err("原生对象配置文件与全栈准备的冻结配置不同；未启动对象准备".into());

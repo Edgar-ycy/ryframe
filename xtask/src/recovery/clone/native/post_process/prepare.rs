@@ -107,7 +107,7 @@ fn snapshot(context: &Context<'_>) -> Result<(PathBuf, PathBuf)> {
     )?;
     let source_files = [source.join("app.toml"), source.join("app.test.toml")];
     let protected = Inputs::open(source_files.clone())?;
-    let table = crate::rate_limit::load_app_table(&execution, Some(&source), "test")
+    let table = crate::rate_limit::load_app_table(&execution, Some(&source))
         .map_err(|_| "目标文件配置读取失败；核对app.test.toml，不回显正文")?;
     let id = table
         .get("snowflake_worker_id")

@@ -21,22 +21,9 @@ const CATALOG: &str = "运行时 OpenAPI 操作目录无效";
 const PACING: &str = "运行时固定节奏不满足实际限流";
 const AUTHORITY_DIGEST: &str = "实际限流配置与固定节奏摘要不一致";
 
-pub(super) fn test_environment() -> Result<String> {
-    match std::env::var("APP_ENV") {
-        Ok(name) if name == "test" => Ok(name),
-        _ => Err("运行时测量要求显式设置 APP_ENV=test".into()),
-    }
-}
-
 /// 正式测量前只读核验配置、身份分布、实际限流和当前 OpenAPI，不生成收据。
-pub(crate) fn validate(
-    root: &Path,
-    config: &Value,
-    suite: DevexSuite,
-    count: u64,
-    app_env: &str,
-) -> Result<()> {
-    validate_model(root, config, suite, count, app_env)?;
+pub(crate) fn validate(root: &Path, config: &Value, suite: DevexSuite, count: u64) -> Result<()> {
+    validate_model(root, config, suite, count)?;
     super::runtime_identities::verify(&crate::workspace::root_dir(), config)
 }
 
@@ -45,7 +32,6 @@ pub(crate) fn validate_model(
     config: &Value,
     suite: DevexSuite,
     count: u64,
-    app_env: &str,
 ) -> Result<()> {
     let suite = suite
         .as_str()
@@ -67,7 +53,7 @@ pub(crate) fn validate_model(
             )?))
         }
     };
-    let authority = crate::rate_limit::authority(root, config_dir, app_env)
+    let authority = crate::rate_limit::authority(root, config_dir)
         .map_err(|reason| format!("{AUTHORITY}：{}：{}", reason.code(), reason.message()))?;
     let authority = serde_json::to_value(authority).map_err(|_| AUTHORITY)?;
     let document = read_openapi(root)?;

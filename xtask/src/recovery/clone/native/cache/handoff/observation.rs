@@ -201,7 +201,7 @@ impl Frame {
             "API配置目录",
         )?);
         let table = serde_json::to_value(
-            crate::rate_limit::load_app_table(&self.product, Some(directory), "test")
+            crate::rate_limit::load_app_table(&self.product, Some(directory))
                 .map_err(|_| "API控制无法读取原已绑定文件配置")?,
         )?;
         export::proof::verify_api_address(document::text(&handoff["api_url"], "API地址")?, &table)?;

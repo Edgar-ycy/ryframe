@@ -229,7 +229,7 @@ fn arm_storage(
 
 fn addresses(frame: &Frame, directory: &Path) -> Result<()> {
     let table = serde_json::to_value(
-        crate::rate_limit::load_app_table(&frame.product, Some(directory), "test")
+        crate::rate_limit::load_app_table(&frame.product, Some(directory))
             .map_err(|_| "无法安全读取已绑定API配置")?,
     )?;
     export::proof::verify_api_address(

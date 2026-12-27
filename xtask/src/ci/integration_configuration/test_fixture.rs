@@ -4,7 +4,8 @@ use std::{
 };
 
 pub const SECRET: &str = "service-config-private-sentinel";
-pub const BASE: &str = r#"snowflake_worker_id = 1
+pub const BASE: &str = r#"environment = "test"
+snowflake_worker_id = 1
 scope_id = "service-fixture"
 [app]
 name = "service-fixture"
@@ -57,16 +58,9 @@ pub fn fixture() -> tempfile::TempDir {
         .unwrap()
 }
 
-pub fn source(root: &Path, common: bool) -> PathBuf {
+pub fn source(root: &Path, _common: bool) -> PathBuf {
     let source = root.join("source");
     fs::create_dir(&source).unwrap();
-    if common {
-        fs::write(source.join("app.toml"), BASE).unwrap();
-    }
-    fs::write(
-        source.join("app.test.toml"),
-        if common { "# selected\n" } else { BASE },
-    )
-    .unwrap();
+    fs::write(source.join("app.toml"), BASE).unwrap();
     source
 }

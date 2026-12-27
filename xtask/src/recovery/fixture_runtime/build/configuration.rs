@@ -56,7 +56,7 @@ pub(super) fn verify(root: &Path, output: &Path, source: &Path) -> Result<(PathB
 
 fn source_files(root: &Path, source: &Path) -> Result<(u64, [serde_json::Value; 2])> {
     directory(source)?;
-    let table = crate::rate_limit::load_app_table(root, Some(source), "test")
+    let table = crate::rate_limit::load_app_table(root, Some(source))
         .map_err(|_| "夹具来源配置无效；检查所选配置字段，不回显正文")?;
     let id = table
         .get("snowflake_worker_id")

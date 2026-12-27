@@ -185,9 +185,6 @@ fn output<'a>(root: &Path, request: &'a Value) -> Result<&'a Path> {
 }
 
 pub(in crate::data::performance_identities) fn generate(root: &Path, path: &Path) -> Result<Value> {
-    if std::env::var("APP_ENV").as_deref() != Ok("test") {
-        return Err("精确配额输入仅允许 APP_ENV=test".into());
-    }
     capture::private(path)?;
     let request = document::read(path, root, "精确配额派生请求")?;
     let directory = output(root, &request.value)?;

@@ -29,33 +29,21 @@ fn execute_inner(arguments: &[OsString], input: &[u8]) -> Result<Value, Failure>
     match operation {
         "authority" => {
             let request = decode::<FileContext>(input)?;
-            config::authority(
-                &request.backend,
-                request.config_dir.as_deref(),
-                &request.app_env,
-            )
-            .and_then(to_value)
-            .map_err(Failure::Config)
+            config::authority(&request.backend, request.config_dir.as_deref())
+                .and_then(to_value)
+                .map_err(Failure::Config)
         }
         "load-table" => {
             let request = decode::<FileContext>(input)?;
-            config::load_app_table(
-                &request.backend,
-                request.config_dir.as_deref(),
-                &request.app_env,
-            )
-            .and_then(to_value)
-            .map_err(Failure::Config)
+            config::load_app_table(&request.backend, request.config_dir.as_deref())
+                .and_then(to_value)
+                .map_err(Failure::Config)
         }
         "settings" => {
             let request = decode::<FileContext>(input)?;
-            config::settings(
-                &request.backend,
-                request.config_dir.as_deref(),
-                &request.app_env,
-            )
-            .and_then(to_value)
-            .map_err(Failure::Config)
+            config::settings(&request.backend, request.config_dir.as_deref())
+                .and_then(to_value)
+                .map_err(Failure::Config)
         }
         _ => Err(Failure::Parameter),
     }
@@ -82,7 +70,7 @@ impl Failure {
                 2,
                 failure_text_with(
                     "invalid_request",
-                    "请求必须仅包含 backend、app_env、可选 config_dir 及操作所需字段",
+                    "请求必须仅包含 backend、可选 config_dir 及操作所需字段",
                 ),
             ),
             Self::Config(error) => (1, failure_text(error)),

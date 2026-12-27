@@ -93,7 +93,7 @@ fn observe(
     let subject = Subject::from_plan(source, group, user)?;
     let proof = runtime_proof(&private)?;
     let directory = Path::new(text(&proof["runtime"], "api_config_dir")?);
-    let table = crate::rate_limit::load_app_table(backend, Some(directory), "test")
+    let table = crate::rate_limit::load_app_table(backend, Some(directory))
         .map_err(|_| "用户核对无法读取已绑定的 API 配置")?;
     bindings(&private, &serde_json::to_value(table)?)?;
 

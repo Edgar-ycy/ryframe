@@ -101,7 +101,7 @@ impl Pair<'_> {
             &inputs.contract["api_config_dir"],
             "原 API 配置目录",
         )?);
-        let table = crate::rate_limit::load_app_table(inputs.product, Some(api_dir), "test")
+        let table = crate::rate_limit::load_app_table(inputs.product, Some(api_dir))
             .map_err(|_| "seed 原 API 文件配置无法核验")?;
         proof::verify_api_address(inputs.api_url, &serde_json::to_value(table)?)?;
         distinct_endpoints(&self.api_ready, self.ready_url(Role::Worker)?)

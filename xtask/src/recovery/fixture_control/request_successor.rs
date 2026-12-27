@@ -468,7 +468,7 @@ fn build(
         return Err("后继配置摘要不同".into());
     }
     let settings = serde_json::to_value(
-        crate::rate_limit::load_app_table(execution, Some(configuration), "test")
+        crate::rate_limit::load_app_table(execution, Some(configuration))
             .map_err(|_| "后继请求不能读取测试配置")?,
     )?;
     let databases = database_bindings(backend, selected)?;

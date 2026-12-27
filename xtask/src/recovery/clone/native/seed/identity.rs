@@ -22,7 +22,7 @@ pub(crate) fn inputs(backend: &Path, run: &Path, request: &Value, post: &Post) -
             .as_str()
             .ok_or("身份 API 配置目录缺失")?,
     );
-    let api = crate::rate_limit::load_app_table(backend, Some(directory), "test")
+    let api = crate::rate_limit::load_app_table(backend, Some(directory))
         .map_err(|_| "身份 API 文件配置无法加载；检查明确绑定的 app.test.toml，不回显私有值")?;
     let api = serde_json::to_value(api)?;
     external_tool(&request["identity_tool"])?;

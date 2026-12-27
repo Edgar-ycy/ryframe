@@ -107,7 +107,7 @@ pub(crate) fn selected_for_role(
     https_port: u16,
 ) -> Result<toml::Table, String> {
     let mut selected = source.selected.clone();
-    let path = source.directory.join("app.test.toml");
+    let path = source.directory.join("app.toml");
     let mut redis = toml::Table::new();
     redis.insert("host".into(), "127.0.0.1".into());
     redis.insert("port".into(), i64::from(redis_port).into());

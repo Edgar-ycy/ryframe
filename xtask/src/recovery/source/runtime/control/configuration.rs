@@ -62,7 +62,7 @@ fn copy(guard: &Path, output: &Path, source: &Path) -> Result<(PathBuf, PathBuf)
 fn copy_captured(guard: &Path, output: &Path, before: &Value) -> Result<(PathBuf, PathBuf)> {
     let source = Path::new(document::text(&before["directory"], "来源配置目录")?);
     let backend = source.parent().ok_or("源配置缺少执行根")?;
-    let table = crate::rate_limit::load_app_table(backend, Some(source), "test")
+    let table = crate::rate_limit::load_app_table(backend, Some(source))
         .map_err(|_| "源配置读取失败；检查显式 app.test.toml，不回显配置正文")?;
     let api_id = table
         .get("snowflake_worker_id")

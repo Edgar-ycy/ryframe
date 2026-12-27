@@ -25,7 +25,6 @@ pub(crate) fn command(input: &Input) -> NativeResult<Command> {
         Command::new(std::env::current_exe().map_err(|_| Failure::new("native_tool_binding"))?);
     command.arg(MARKER).stdin(Stdio::from(file));
     scrub_environment(&mut command);
-    command.env("APP_ENV", &input.app_env);
     Ok(command)
 }
 
@@ -34,7 +33,7 @@ pub(crate) fn private_environment(name: &str) -> bool {
     name.starts_with("RYFRAME_")
         || name.starts_with("VITE_")
         || name.starts_with("SNOWFLAKE_")
-        || (name.starts_with("APP_") && name != "APP_ENV")
+        || name.starts_with("APP_")
 }
 
 pub(crate) fn allowed_environment(name: &str) -> bool {

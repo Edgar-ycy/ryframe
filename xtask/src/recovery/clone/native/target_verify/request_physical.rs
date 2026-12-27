@@ -28,17 +28,14 @@ const FIELDS: [&str; 9] = [
     "tls_client_key",
 ];
 
-pub(crate) fn binding(
+pub(crate) fn binding_single(
     backend: &Path,
     target: &Value,
     table: &Value,
-    env: &BTreeMap<String, String>,
     selected: &Value,
 ) -> Result<Value> {
-    if env.get("APP_ENV").map(String::as_str) != Some("test")
-        || strict_text(&table["scope_id"])? != strict_text(&target["scope_id"])?
-    {
-        return Err("目标环境与计划 scope 必须明确一致".into());
+    if strict_text(&table["scope_id"])? != strict_text(&target["scope_id"])? {
+        return Err("目标配置与计划 scope 必须明确一致".into());
     }
     let databases = databases(backend, target, table, selected)?;
     let s3 = storage(target, table)?;
@@ -49,6 +46,16 @@ pub(crate) fn binding(
         .ok_or("物理绑定无效")?
         .insert("sha256".into(), json!(hash));
     Ok(result)
+}
+
+pub(crate) fn binding(
+    backend: &Path,
+    target: &Value,
+    table: &Value,
+    _removed_environment: &BTreeMap<String, String>,
+    selected: &Value,
+) -> Result<Value> {
+    binding_single(backend, target, table, selected)
 }
 
 fn databases(

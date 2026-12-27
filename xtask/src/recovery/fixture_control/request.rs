@@ -243,7 +243,7 @@ impl Product {
         )?;
         let configuration_sha256 = configuration_digest(&configuration)?;
         let settings = serde_json::to_value(
-            crate::rate_limit::load_app_table(&execution, Some(&configuration), "test")
+            crate::rate_limit::load_app_table(&execution, Some(&configuration))
                 .map_err(|_| "fresh-target 无法读取绑定的测试配置")?,
         )?;
         let selected = &prepared.review["scopes"][side];

@@ -29,15 +29,7 @@ pub(crate) fn load(
     binding: &Value,
     snapshots: &mut Vec<(PathBuf, Vec<u8>)>,
 ) -> Result<toml::Table> {
-    documents::exact(
-        binding,
-        &["app_env", "directory", "files", "sha256"],
-        "应用配置绑定",
-    )?;
-    let app_env = binding["app_env"]
-        .as_str()
-        .filter(|value| matches!(*value, "dev" | "test"))
-        .ok_or("隔离应用配置环境只允许dev或test")?;
+    documents::exact(binding, &["directory", "files", "sha256"], "应用配置绑定")?;
     let directory = binding["directory"]
         .as_str()
         .filter(|value| !value.is_empty() && !value.chars().any(char::is_control))
@@ -52,38 +44,31 @@ pub(crate) fn load(
     } else {
         validate_local_test_path(&directory, root, LocalTestPathKind::ExistingDirectory)?;
     }
-    let environment = format!("app.{app_env}.toml");
     let mut files = serde_json::Map::new();
-    for (index, name) in ["app.toml", environment.as_str()].iter().enumerate() {
-        let file = directory.join(name);
-        crate::recovery::runtime::dataset_authority::reads::optional(&file)?;
-        if index == 0 && !file.exists() {
-            continue;
+    let file = directory.join("app.toml");
+    if directory == project_config {
+        let metadata = fs::symlink_metadata(&file)?;
+        if !metadata.is_file() || linked(&file)? {
+            return Err("应用配置文件必须是普通文件".into());
         }
-        if directory == project_config {
-            let metadata = fs::symlink_metadata(&file)?;
-            if !metadata.is_file() || linked(&file)? {
-                return Err("应用配置文件必须是普通文件".into());
-            }
-        } else {
-            validate_local_test_path(&file, root, LocalTestPathKind::ExistingFile)?;
-        }
-        let bytes = fs::read(&file).map_err(|_| "无法读取绑定的应用配置文件")?;
-        if bytes.len() > 1024 * 1024 {
-            return Err("应用配置文件超过1MiB".into());
-        }
-        files.insert(
-            (*name).into(),
-            json!({"bytes":bytes.len(),"sha256":hex::encode(Sha256::digest(&bytes))}),
-        );
-        snapshots.push((file, bytes));
+    } else {
+        validate_local_test_path(&file, root, LocalTestPathKind::ExistingFile)?;
     }
-    let expected = json!({"app_env":app_env,"directory":directory,"files":files});
+    let bytes = fs::read(&file).map_err(|_| "无法读取绑定的应用配置文件")?;
+    if bytes.len() > 1024 * 1024 {
+        return Err("应用配置文件超过1MiB".into());
+    }
+    files.insert(
+        "app.toml".into(),
+        json!({"bytes":bytes.len(),"sha256":hex::encode(Sha256::digest(&bytes))}),
+    );
+    snapshots.push((file, bytes));
+    let expected = json!({"directory":directory,"files":files});
     let sha = hex::encode(Sha256::digest(serde_json::to_vec(&expected)?));
     if binding["files"] != expected["files"] || binding["sha256"] != sha {
         return Err("应用配置绑定摘要已变化；重新审阅计划，禁止自动重放".into());
     }
-    let table = crate::rate_limit::load_app_table(root, Some(&directory), app_env)
+    let table = crate::rate_limit::load_app_table(root, Some(&directory))
         .map_err(|_| "绑定的app配置加载失败；检查对应环境文件、字段与类型；诊断不回显配置内容")?;
     unchanged(snapshots)?;
     Ok(table)
@@ -150,14 +135,7 @@ impl super::Configuration {
     }
 }
 
-pub(crate) fn configuration_value(
-    backend: &Path,
-    directory: &Path,
-    app_env: &str,
-) -> Result<Value> {
-    if !matches!(app_env, "dev" | "test") {
-        return Err("参考配置环境只允许dev或test".into());
-    }
+pub(crate) fn configuration_value_single(backend: &Path, directory: &Path) -> Result<Value> {
     validate_absolute_path(directory, LocalTestPathKind::ExistingDirectory)?;
     let backend =
         super::super::target_verify::input::request_configuration::canonical_path(backend)?;
@@ -170,24 +148,27 @@ pub(crate) fn configuration_value(
     {
         return Err("参考配置目录必须是项目config或后端受管.local-tests目录".into());
     }
-    let environment = format!("app.{app_env}.toml");
     let mut files = serde_json::Map::new();
-    for (index, name) in ["app.toml", environment.as_str()].iter().enumerate() {
-        let file = directory.join(name);
-        if index == 0 && !file.exists() {
-            continue;
-        }
-        if !file.is_file() || linked(&file)? {
-            return Err("参考配置文件缺失或经过链接".into());
-        }
-        files.insert((*name).to_owned(), {
-            let digest = super::super::digest::file(&file)?;
-            json!({"bytes": digest.bytes, "sha256": digest.sha256})
-        });
+    let file = directory.join("app.toml");
+    if !file.is_file() || linked(&file)? {
+        return Err("参考配置文件缺失或经过链接".into());
     }
-    let value = json!({"app_env":app_env,"directory":directory,"files":files});
+    files.insert("app.toml".to_owned(), {
+        let digest = super::super::digest::file(&file)?;
+        json!({"bytes": digest.bytes, "sha256": digest.sha256})
+    });
+    let value = json!({"directory":directory,"files":files});
     let sha = super::super::digest::plan_hash(&value)?;
-    Ok(json!({"app_env":app_env,"directory":directory,"files":value["files"],"sha256":sha}))
+    Ok(json!({"directory":directory,"files":value["files"],"sha256":sha}))
+}
+
+/// 过渡调用入口：环境参数已不参与读取或摘要，剩余调用方随后迁移到单文件入口。
+pub(crate) fn configuration_value(
+    backend: &Path,
+    directory: &Path,
+    _removed_environment: &str,
+) -> Result<Value> {
+    configuration_value_single(backend, directory)
 }
 
 pub(crate) fn runtime_configuration(
@@ -224,7 +205,7 @@ pub(crate) fn runtime_configuration(
     if runtime[format!("{role}_configuration_sha256")].as_str() != Some(sha.as_str()) {
         return Err("源 TOML 配置与运行收据摘要不同；请核对绑定文件".into());
     }
-    let table = crate::rate_limit::load_app_table(execution, Some(&directory), "test")
+    let table = crate::rate_limit::load_app_table(execution, Some(&directory))
         .map_err(|_| "源 TOML 配置无法加载；请检查所选环境文件与字段类型")?;
     if configuration_files(root, environment, Some(declared))? != (directory, files.clone()) {
         return Err("源 TOML 配置在读取期间变化".into());

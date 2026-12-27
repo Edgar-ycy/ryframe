@@ -60,9 +60,6 @@ impl NativeContext {
     }
 
     fn with_api(plan: &Value, artifacts: PathBuf, api: Option<VerifiedApi>) -> Result<Self> {
-        if std::env::var("APP_ENV").ok().as_deref() != Some("test") {
-            return Err("身份执行要求 APP_ENV=test 与已绑定的隔离配置文件".into());
-        }
         let backend = Path::new(text(&plan["environment"], "backend_dir")?);
         let catalog = crate::devex::runtime_configuration::operation_catalog(
             &crate::recovery::clone::native::json::read(&backend.join("openapi/openapi.json"))?,
@@ -207,7 +204,6 @@ impl NativeContext {
             &self.config,
             &identity,
             &directory,
-            "test",
         )
         .await?;
         Ok(NativeSession {

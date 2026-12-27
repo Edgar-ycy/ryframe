@@ -88,7 +88,7 @@ pub(crate) fn history(
             && original["configuration_sha256"] == request["configuration_sha256"],
         "旧 reset 原 E 绑定变化",
     )?;
-    let table = crate::rate_limit::load_app_table(&root, Some(&directory), "test")
+    let table = crate::rate_limit::load_app_table(&root, Some(&directory))
         .map_err(|_| "旧 reset 原 E 不能安全读取")?;
     super::creation_plan::reset_configuration(
         target,

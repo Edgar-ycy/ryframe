@@ -63,7 +63,7 @@ impl Snapshot {
         }
         let mut paths = files.keys().map(|name| base.join(name)).collect::<Vec<_>>();
         let source_guard = Inputs::open(paths.clone())?;
-        let mut table = crate::rate_limit::load_app_table(&root, Some(&base), "test")
+        let mut table = crate::rate_limit::load_app_table(&root, Some(&base))
             .map_err(|_| "reset 原 E 无法安全解析；保留现场，禁止写入")?;
         derive(target, &mut table, maintenance)?;
         let bytes = toml::to_string(&table)
@@ -80,7 +80,7 @@ impl Snapshot {
         if fs::read(&path)? != bytes {
             return Err("reset 私有快照内容漂移或不属于唯一合法派生；禁止覆盖与重放".into());
         }
-        let current = crate::rate_limit::load_app_table(&root, Some(&directory), "test")
+        let current = crate::rate_limit::load_app_table(&root, Some(&directory))
             .map_err(|_| "reset 私有快照无法安全解析")?;
         let after = request_configuration::fresh_files(&root, &environment, request)?;
         if current != table || after.0 != base || after.1 != files {

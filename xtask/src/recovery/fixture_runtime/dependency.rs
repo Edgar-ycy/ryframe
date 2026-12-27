@@ -131,9 +131,9 @@ impl Dependencies for Native {
             )?;
             let config = path(&boot["config_dir"])?;
             let table = if operation == "settings" {
-                crate::rate_limit::load_app_table(&execution, Some(&config), "test")
+                crate::rate_limit::load_app_table(&execution, Some(&config))
             } else {
-                crate::rate_limit::settings(&execution, Some(&config), text(&args["app_env"])?)
+                crate::rate_limit::settings(&execution, Some(&config))
             }
             .map_err(|error| {
                 format!(

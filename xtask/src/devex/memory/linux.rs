@@ -97,7 +97,7 @@ fn target_command(
         if name.starts_with("RYFRAME_")
             || name.starts_with("VITE_")
             || name.starts_with("SNOWFLAKE_")
-            || (name.starts_with("APP_") && name != "APP_ENV")
+            || name.starts_with("APP_")
         {
             command.env_remove(key);
         }

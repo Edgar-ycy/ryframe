@@ -57,7 +57,7 @@ pub(super) fn environment(backend: &Path, value: &Value, original: &Value) -> Re
         &environment_map,
         original,
     )?;
-    let config = crate::rate_limit::load_app_table(&execution, Some(&directory), "test")
+    let config = crate::rate_limit::load_app_table(&execution, Some(&directory))
         .map_err(|_| "缓存配置加载失败；核对绑定 TOML，禁止环境覆盖")?;
     request::run(
         "environment-model",

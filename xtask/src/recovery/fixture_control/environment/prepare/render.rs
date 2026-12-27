@@ -38,10 +38,8 @@ pub(super) fn configuration(
 }
 
 pub(super) fn digest(execution: &Path, app_env: &str, directory: &Path) -> Result<String> {
-    if app_env != "test" {
-        return Err(Box::new(GuardError("夹具配置必须明确为 test")));
-    }
-    crate::rate_limit::load_app_table(execution, Some(directory), app_env)
+    let _ = app_env;
+    crate::rate_limit::load_app_table(execution, Some(directory))
         .map_err(|_| GuardError("夹具配置无法安全解析；检查 app.toml/app.test.toml"))?;
     crate::recovery::fixture_control::artifact::runtime::configuration_digest(directory)
 }

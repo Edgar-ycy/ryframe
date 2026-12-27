@@ -75,11 +75,6 @@ pub(super) fn capture(context: &StorageInputs<'_>) -> Result<Value> {
             configuration["directory"]
                 .as_str()
                 .map(std::path::Path::new),
-            context
-                .environment
-                .get("APP_ENV")
-                .map(String::as_str)
-                .unwrap_or(""),
         )
         .map_err(|error| {
             format!(

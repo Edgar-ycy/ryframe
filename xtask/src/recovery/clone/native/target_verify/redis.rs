@@ -200,7 +200,7 @@ impl Client {
         {
             return Err("目标 Redis 配置文件与登记摘要不同；请重新审阅请求".into());
         }
-        let table = crate::rate_limit::load_app_table(&root, Some(&directory), "test")
+        let table = crate::rate_limit::load_app_table(&root, Some(&directory))
             .map_err(|_| "目标 Redis 配置无法加载；请检查所选 TOML 文件")?;
         let redis_config = table
             .get("redis")

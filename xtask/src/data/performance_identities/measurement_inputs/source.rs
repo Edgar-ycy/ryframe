@@ -228,8 +228,8 @@ pub(super) fn project(
     if let Some(model) = workload {
         environment["import_workload"] = model;
     }
-    let table = crate::rate_limit::load_app_table(root, Some(config), "test")
-        .map_err(|_| "测量配置读取失败")?;
+    let table =
+        crate::rate_limit::load_app_table(root, Some(config)).map_err(|_| "测量配置读取失败")?;
     super::inspection::bindings(&environment, &serde_json::to_value(table)?)?;
     let authority = performance::measurement_authority(root, &environment)
         .map_err(|_| "测量恢复代次或原管理员激活证明核验失败")?;

@@ -45,11 +45,9 @@ fn contract_inputs(root: &Path, directory: &Path, api: &Path, worker: &Path) -> 
     let mut digests = Vec::new();
     for path in [api, worker] {
         validate_absolute_path(path, LocalTestPathKind::ExistingDirectory)?;
-        tables.push(
-            crate::rate_limit::load_app_table(root, Some(path), "test").map_err(
-                |_| "运行登记配置读取失败；检查绑定目录的 app.test.toml 和字段类型，不回显配置正文",
-            )?,
-        );
+        tables.push(crate::rate_limit::load_app_table(root, Some(path)).map_err(
+            |_| "运行登记配置读取失败；检查绑定目录的 app.test.toml 和字段类型，不回显配置正文",
+        )?);
         digests.push(configuration_digest(path)?);
     }
     let binaries = read_json(
@@ -194,7 +192,7 @@ pub(crate) fn verify_configuration(root: &Path, directory: &Path) -> Result<Bind
     let mut digests = Vec::new();
     for path in [&api, &worker] {
         validate_absolute_path(path, LocalTestPathKind::ExistingDirectory)?;
-        let table = crate::rate_limit::load_app_table(root, Some(path), "test")
+        let table = crate::rate_limit::load_app_table(root, Some(path))
             .map_err(|error| error.message().to_owned())?;
         let digest = configuration_digest(path)?;
         tables.push(table);

@@ -38,7 +38,6 @@ pub(crate) struct Input {
     pub runner_frontend_fingerprint: String,
     pub source_fingerprints: super::metadata::SourceFingerprints,
     pub native_tool: super::job_evidence::artifact::Binding,
-    pub app_env: String,
 }
 
 impl Input {
@@ -47,7 +46,6 @@ impl Input {
             || !matches!(self.cache.as_str(), "cold" | "warm")
             || (self.suite != "homepage"
                 && (!matches!(self.concurrency, 10 | 50 | 100) || self.cache != "warm"))
-            || self.app_env != "test"
             || (self.suite == "homepage" && self.concurrency != 0)
             || (self.capacity && !matches!(self.concurrency, 50 | 100))
             || !self.native_tool.valid()

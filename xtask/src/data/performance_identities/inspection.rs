@@ -146,7 +146,7 @@ fn inspect_with_admin(
         None => runtime_proof(environment)?,
     };
     let directory = PathBuf::from(text(&proof["runtime"], "api_config_dir")?);
-    let table = crate::rate_limit::load_app_table(backend, Some(&directory), "test")
+    let table = crate::rate_limit::load_app_table(backend, Some(&directory))
         .map_err(|error| error.message().to_owned())?;
     let table = serde_json::to_value(table)?;
     bindings(environment, &table)?;

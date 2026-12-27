@@ -58,8 +58,8 @@ fn decode(request: &Value) -> Result<&Path> {
 }
 
 fn pacing(root: &Path, config: &Path, output: &Path, parameters: &Value) -> Result<Value> {
-    let authority = crate::rate_limit::authority(root, Some(config), "test")
-        .map_err(|_| "无法读取独立副本限流配置")?;
+    let authority =
+        crate::rate_limit::authority(root, Some(config)).map_err(|_| "无法读取独立副本限流配置")?;
     let authority = serde_json::to_value(authority)?;
     let mut contract = parameters.clone();
     contract["authority_sha256"] =
@@ -104,9 +104,6 @@ fn private_file(root: &Path, path: &Path, value: &Value) -> Result<Document> {
 }
 
 pub(super) fn generate(root: &Path, path: &Path) -> Result<Value> {
-    if std::env::var("APP_ENV").as_deref() != Ok("test") {
-        return Err("独立测量输入仅允许 APP_ENV=test".into());
-    }
     capture::private(path)?;
     let request = document::read(path, root, "独立测量输入请求")?;
     let guard =

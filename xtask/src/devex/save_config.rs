@@ -17,15 +17,7 @@ use super::model::{
 };
 
 const COMMON_APP: &str = "app.toml";
-const DEV_APP: &str = "app.dev.toml";
-const CONFIG_FILES: [&str; 6] = [
-    COMMON_APP,
-    DEV_APP,
-    "app.test.toml",
-    "app.prod.toml",
-    "tools.toml",
-    "feature-matrix.json",
-];
+const CONFIG_FILES: [&str; 3] = [COMMON_APP, "tools.toml", "feature-matrix.json"];
 
 impl SaveConfigDirs {
     pub(super) fn select(
@@ -83,8 +75,8 @@ impl SaveConfigBinding {
                 files.insert(name.to_owned(), file);
             }
         }
-        if !files.contains_key(DEV_APP) {
-            return Err("保存配置缺少必需的普通文件 app.dev.toml".into());
+        if !files.contains_key(COMMON_APP) {
+            return Err("保存配置缺少必需的普通文件 app.toml".into());
         }
         if canonical_directory(&directory)? != directory {
             return Err("保存配置目录在读取期间发生漂移".into());
@@ -100,12 +92,11 @@ impl SaveConfigBinding {
         Ok(())
     }
 
-    pub(super) fn valid_report_shape(&self, arm: PairedArm) -> bool {
+    pub(super) fn valid_report_shape(&self, _arm: PairedArm) -> bool {
         self.directory
             .to_str()
             .is_some_and(|path| !path.is_empty() && !path.chars().any(char::is_control))
-            && self.files.contains_key(DEV_APP)
-            && (arm != PairedArm::Baseline || self.files.contains_key(COMMON_APP))
+            && self.files.contains_key(COMMON_APP)
             && self.files.iter().all(|(name, file)| {
                 CONFIG_FILES.contains(&name.as_str())
                     && super::runtime_native::configuration::digest(&file.sha256)

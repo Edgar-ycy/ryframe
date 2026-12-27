@@ -146,7 +146,7 @@ fn redis_configuration(request: &Value) -> Result<toml::Value> {
         "seed 执行根",
     )?);
     let config = Path::new(document::text(&request["config_dir"], "seed 配置目录")?);
-    let table = crate::rate_limit::load_app_table(root, Some(config), "test")
+    let table = crate::rate_limit::load_app_table(root, Some(config))
         .map_err(|_| "无法核验 seed 的 Redis 配置")?;
     table
         .get("redis")

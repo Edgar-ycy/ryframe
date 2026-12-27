@@ -544,9 +544,8 @@ pub(super) fn secrets(
     }
     let configuration = super::binding::source_configuration(context, bound, side)?;
     let directory = Path::new(text(&configuration["directory"], "库存配置目录")?);
-    let table =
-        crate::rate_limit::load_app_table(&context.execution_backend()?, Some(directory), "test")
-            .map_err(|_| "库存凭据配置无法安全读取")?;
+    let table = crate::rate_limit::load_app_table(&context.execution_backend()?, Some(directory))
+        .map_err(|_| "库存凭据配置无法安全读取")?;
     file_secrets(&serde_json::to_value(table)?, false, &mut result);
     if super::binding::source_configuration(context, bound, side)? != configuration {
         return Err("采集脱敏字段期间配置已变化".into());
