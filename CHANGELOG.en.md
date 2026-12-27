@@ -6,6 +6,8 @@
 
 - Upgraded the pinned Rust toolchain and the Workspace minimum Rust version to 1.101.0, and updated locked backend dependencies including `jiff` 1.1, `jsonwebtoken` 12, `sysinfo` 0.40, `calamine` 0.41, `rust_xlsxwriter` 0.107, `redis` 1.8, `zip` 9.10, `quick-xml` 0.43, and the platform and HTTP tooling dependencies used by `xtask`. Adapted the affected APIs.
 
+- Consolidated daily configuration for the API, Worker, migration, reset, and product maintenance entry points into the single `config/app.toml` in the current working directory; the generator always reads the file of the same name from the backend Workspace. The root `environment` field selects the runtime mode, and these entry points no longer read `APP_ENV`, accept `--config-dir`, or use per-environment configuration files. Database, JWT, Redis, object storage, monitoring, and `[bootstrap] admin_password` credentials are written directly in their TOML fields, while password changes and new accounts are validated by `[auth.password_policy]`.
+
 - Fixed an issue that allowed existing WebSocket connections to receive messages or acknowledge delivery after the refresh session was revoked. The server rechecks the session before sending each text frame or recording a valid ACK. If the check fails, it rejects the operation and closes the connection.
 
 - Fixed frontend preview and synchronization in the business generator when using the default sibling directory `../ryframe-vue3`. The generator still rejects paths through links or reparse points.

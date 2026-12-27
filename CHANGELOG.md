@@ -6,6 +6,8 @@
 
 - 将固定 Rust 工具链和 Workspace 最低 Rust 版本升级到 1.101.0，并升级锁定的后端依赖，包括 `jiff` 1.1、`jsonwebtoken` 12、`sysinfo` 0.40、`calamine` 0.41、`rust_xlsxwriter` 0.107、`redis` 1.8、`zip` 9.10、`quick-xml` 0.43 以及 `xtask` 使用的平台与 HTTP 工具依赖。同步适配相关 API 变化。
 
+- 将 API、Worker、迁移、reset 与产品维护入口的日常配置收敛为当前工作目录唯一的 `config/app.toml`，生成器固定读取后端 Workspace 中的同名文件；运行模式由根字段 `environment` 决定，不再读取 `APP_ENV` 或接受 `--config-dir`，也不使用按环境拆分的配置文件。数据库、JWT、Redis、对象存储、监控与 `[bootstrap] admin_password` 等凭据直接写入对应 TOML 字段，密码修改和新建账号按 `[auth.password_policy]` 校验。
+
 - 修复刷新会话被撤销后旧 WebSocket 连接仍可接收消息或确认送达的问题。服务端在每次发送文本帧和写入有效 ACK 前复核会话，复核失败时拒绝该操作并关闭连接。
 
 - 修复使用默认相邻目录 `../ryframe-vue3` 时业务生成器无法预览和同步前端的问题。生成前仍会拒绝经过链接或重解析点的路径。
