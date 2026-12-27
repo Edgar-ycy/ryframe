@@ -58,7 +58,7 @@ The backend reads only `config/app.toml` in the process working directory. The r
 The runtime mode is a root field in that file:
 
 ```toml
-environment = "dev" # use dev locally; production deployments use prod
+environment = "dev"
 ```
 
 In `prod`, startup enforces production checks: replace JWT secrets and example credentials, use HTTPS/TLS, configure CORS origins, and disable sample documentation settings. Production templates live in [deploy/templates](deploy/templates); every role directory uses the fixed filename `app.toml`.

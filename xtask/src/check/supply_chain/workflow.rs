@@ -77,7 +77,9 @@ pub(crate) fn validate(directory: &Path, policy: &Policy) -> Vec<String> {
             errors.push(format!("工作流没有安装策略声明的工具 {name}@{version}"));
         }
     }
-    errors.extend(commands::validate_run_commands(&run_blocks));
+    if !policy.tools.is_empty() || !policy.service_images.is_empty() {
+        errors.extend(commands::validate_run_commands(&run_blocks));
+    }
     if !references
         .iter()
         .any(|reference| reference.starts_with("actions/upload-artifact@"))

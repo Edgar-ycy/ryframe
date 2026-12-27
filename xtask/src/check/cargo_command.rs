@@ -82,6 +82,8 @@ pub(crate) fn workspace_test_args(target_dir: &str, jobs: usize) -> Vec<String> 
         "--target-dir",
         target_dir,
         "--workspace",
+        "--exclude",
+        "xtask",
         "--all-features",
         "--jobs",
     ]

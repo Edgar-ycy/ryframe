@@ -39,6 +39,11 @@ pub(crate) fn validate_test_layout(
         errors,
     );
     let shared = test_harness::validate_registrations(root, raw, packages, &disabled, errors);
+    let inert_inline = string_set(
+        raw.get("inert_inline_test_targets"),
+        "test_layout.inert_inline_test_targets",
+        errors,
+    );
     let actual_bins = packages
         .iter()
         .flat_map(|(name, package)| {
@@ -57,6 +62,11 @@ pub(crate) fn validate_test_layout(
     for target in disabled.difference(&actual_bins) {
         errors.push(format!(
             "空测试 harness 策略引用不存在的二进制目标: {target}"
+        ));
+    }
+    for target in inert_inline.difference(&disabled) {
+        errors.push(format!(
+            "允许保留未编译单测的二进制目标必须同时关闭测试: {target}"
         ));
     }
     let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
@@ -80,6 +90,7 @@ pub(crate) fn validate_test_layout(
                     target,
                     &disabled,
                     &shared,
+                    &inert_inline,
                     errors,
                 );
             }
@@ -235,6 +246,7 @@ fn check_binary_target(
     target: &super::workspace::Target,
     disabled: &BTreeSet<String>,
     shared: &BTreeSet<String>,
+    inert_inline: &BTreeSet<String>,
     errors: &mut Vec<String>,
 ) {
     let name = target.name.as_deref().unwrap_or("");
@@ -248,6 +260,9 @@ fn check_binary_target(
     }
     if !test_disabled {
         errors.push(format!("二进制目标必须设置 test = false: {key}"));
+    }
+    if inert_inline.contains(&key) {
+        return;
     }
     let target_path = target
         .src_path

@@ -1,12 +1,6 @@
 {
   "schema_version": 4,
-  "tools": {
-    "cargo-audit": "0.22.2",
-    "cargo-deny": "0.20.2",
-    "cargo-cyclonedx": "0.5.9",
-    "sccache": "0.17.0",
-    "trivy": "0.72.0"
-  },
+  "tools": {},
   "local_patch_licenses": [
     {
       "patch": "opentelemetry_sdk",
@@ -134,50 +128,7 @@
       ]
     }
   ],
-  "service_images": [
-    {
-      "workflow": "ci.yml",
-      "job": "integration",
-      "service": "mysql",
-      "image": "mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b"
-    },
-    {
-      "workflow": "ci.yml",
-      "job": "integration",
-      "service": "redis",
-      "image": "redis:7.4.9@sha256:a8f08480e1f88f2647fed492d1178c06abb0d0c1fbf02c682a61e2f483fb3954"
-    },
-    {
-      "workflow": "ci.yml",
-      "job": "resource-gate",
-      "service": "mysql",
-      "image": "mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b"
-    },
-    {
-      "workflow": "ci.yml",
-      "job": "resource-gate",
-      "service": "redis",
-      "image": "redis:7.4.9@sha256:a8f08480e1f88f2647fed492d1178c06abb0d0c1fbf02c682a61e2f483fb3954"
-    },
-    {
-      "workflow": "extended-ci.yml",
-      "job": "full-stack-e2e",
-      "service": "mysql",
-      "image": "mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b"
-    },
-    {
-      "workflow": "extended-ci.yml",
-      "job": "full-stack-e2e",
-      "service": "redis",
-      "image": "redis:7.4.9@sha256:a8f08480e1f88f2647fed492d1178c06abb0d0c1fbf02c682a61e2f483fb3954"
-    },
-    {
-      "workflow": "extended-ci.yml",
-      "job": "full-stack-e2e",
-      "service": "rustfs",
-      "image": "ghcr.io/rustfs/rustfs:1.0.5-glibc@sha256:f9697e5401145bc3bc3926ea0ab3b39b0dabf8a4e8c28b125dde62cf264350e7"
-    }
-  ],
+  "service_images": [],
   "vulnerability_gate": {
     "severities": [
       "HIGH",

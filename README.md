@@ -5,8 +5,8 @@
 RyFrame 是一个 Rust 后端与 Vue 3 管理端组成的管理系统基础框架，包含登录、用户、角色、菜单权限、租户、套餐、消息、调度、导入导出和操作日志。前后端是两个独立 Git 仓库，建议并列放置：
 
 ```text
-ryframe/          Rust 后端
-ryframe-vue3/     Vue 3 前端
+ryframe/          Rust backend
+ryframe-vue3/     Vue 3 frontend
 ```
 
 ## 直接运行
@@ -58,7 +58,7 @@ corepack pnpm dev
 运行模式由文件根字段决定：
 
 ```toml
-environment = "dev" # 本地开发使用 dev；生产部署改为 prod
+environment = "dev"
 ```
 
 部署为 `prod` 时，应用会启用生产校验：必须替换 JWT 密钥和示例凭据、使用 HTTPS/TLS、提供 CORS 来源并关闭示例文档配置。生产模板见 [deploy/templates](deploy/templates)，每个角色目录均使用固定的 `app.toml` 文件名。

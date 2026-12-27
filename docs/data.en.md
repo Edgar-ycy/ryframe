@@ -88,3 +88,7 @@ A recovered database is not proof that the business is usable. At minimum verify
 - Switching between tenants does not leak caches, objects, or query results.
 
 Business proof, data verification, runtime receipt, and source digests must bind to the same recovery exercise. Formatting checks cannot substitute for actual business access.
+
+## Tenant Routing
+
+Tenant routing selects a database connection from registered targets, tenant placement, and the data-plane fence. Shared targets reuse one physical database with tenant-scope isolation; dedicated targets use their own connection. Routing revalidates ownership when switching tenant, claiming background work, or reopening a recovered environment, and rejects duplicate targets, drifted fences, or unregistered databases.

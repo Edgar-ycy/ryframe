@@ -102,9 +102,12 @@ fn migration_status_cli_reports_exact_version_drift() {
 #[test]
 fn worker_http_probe_does_not_enable_api_websocket_features() {
     assert!(WORKSPACE_MANIFEST.contains("axum = { version = \"0.8\", default-features = false }"));
-    assert!(WORKSPACE_MANIFEST.contains(
-        "axum-extra = { version = \"0.12.6\", default-features = false, features = [\"cookie\"] }"
-    ));
+    let axum_extra = WORKSPACE_MANIFEST
+        .lines()
+        .find(|line| line.trim_start().starts_with("axum-extra ="))
+        .expect("Workspace 必须声明 axum-extra");
+    assert!(axum_extra.contains("default-features = false"));
+    assert!(axum_extra.contains("features = [\"cookie\"]"));
     assert!(MANIFEST.contains(
         "axum = { workspace = true, optional = true, features = [\"http1\", \"tokio\"] }"
     ));

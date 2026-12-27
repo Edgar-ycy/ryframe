@@ -26,7 +26,7 @@ environment = "prod"
 
 Production mode validates secrets, TLS, CORS, monitoring tokens, object storage, and the separate Worker configuration. Do not reuse development passwords from the repository. Credentials in the file are plain TOML fields; restrict file permissions to the service account.
 
-The API and Worker use different instance identifiers. With `jobs.mode = "external"` they run as separate processes, and the Worker needs its own health-check port. Confirm that no migration or recovery task is running before stopping or restarting either process.
+The API and Worker use different instance identifiers. In `config/app.toml`, set `jobs.mode = "external"` to run them as separate processes; the Worker also needs its own health-check port. Confirm that no migration or recovery task is running before stopping or restarting either process.
 
 ## Database Preparation
 
@@ -111,3 +111,35 @@ Recovery targets use independent databases, Redis namespaces, object prefixes, i
 5. Compare the recovery point with the failure time and record elapsed recovery time. The formal thresholds are a recovery point within 24 hours of the failure and recovery time within 60 minutes.
 
 Recovery failure, digest mismatch, process identity change, configuration drift, or unknown writes preserve the scene and prevent a success receipt. Perform read-only reconciliation of the original plan, ledger, inventory, and failure records before choosing a forward repair or a new isolated target. Do not overwrite old receipts or automatically replay unknown writes.
+
+## HTTP 5xx and High Latency
+
+First establish the impact scope and check recent deployments, database pools, Redis, and object storage together with API and Worker logs, process health, and request latency. When database connections are exhausted, reduce noncritical load and inspect slow queries first. For Redis or object-storage failures, verify timeouts, TLS, and endpoints; do not restore service by disabling authentication or TLS. Resume normal traffic only after errors decline and read-only health checks pass.
+
+## Redis and Object Storage Contract
+
+Redis stores rebuildable caches, rate limits, session coordination, and message state. MySQL and object storage remain the sources of truth for durable business data. Production Redis uses TLS, a password, and an independent namespace. Object storage uses HTTPS and an independent bucket. Uploaded files and database records must share the same `scope_id` and ownership; cleanup tasks delete only registered objects.
+
+## Refresh Token Replay and Account Recovery
+
+When refresh-token replay is detected, revoke the affected session family, prevent old access tokens from continuing, and retain audit records. Before recovering an account, verify its state, roles, and tenant scope. Do not rewrite a password hash directly or reuse an old refresh token. Require a fresh login after recovery and inspect other sessions and background jobs that may have used compromised credentials.
+
+## Dependency and Job Troubleshooting
+
+Separate API, Worker, and external dependency failures by checking MySQL primary/replica availability, pool usage, Redis state, object-storage endpoints, OTLP exporters, and disk space. For a job backlog, inspect Worker processes, leases, scheduler scans, retry counts, and dead letters. Never hide unknown writes by deleting job tables or replaying messages. After an export, import, or scheduled-task failure, inspect the original job and resource before/after images read-only before choosing an explicit retry or forward repair.
+
+## Backup Failure or Expiry
+
+Check that the API, Worker, and producers are stopped and verify the backup manifest, database and object inventories, disk space, digests, and registration records. Preserve the original plan, logs, locks, and partial artifacts after backup or recovery failure. An expired backup cannot serve as a formal recovery point. Create a new backup in a new isolated directory with a fresh stop time and complete provenance; do not overwrite failure evidence.
+
+## TLS Certificates
+
+Before a certificate expires, verify the new chain, private-key match, host name, and service-account read permissions, then roll the certificate through the API, database, Redis, object storage, and reverse proxy. After replacement, verify connections, certificate fingerprints, and expiry time. Private keys never enter logs, receipts, or source code. Failed configuration-mode or key-strength validation rejects startup or connection; do not fall back to plaintext.
+
+## Collection and Registration
+
+Before collecting inventory, confirm that producers are stopped and verify process creation identities, exit evidence, configuration digests, database inventory, and object inventory. Registration binds collected results to exact source, backup root, and target scope; duplicates, missing content, links, or changed bytes are rejected. When the scene is uncertain, inspect it read-only and do not invent a stop time or replay collection.
+
+## External Acceptance Driver for the Reference Environment
+
+An independent reference environment uses its own temporary working directory, single `config/app.toml`, empty databases, Redis namespace, object prefix, and provisioned credentials. The external acceptance driver verifies source and build receipts first, prepares the environment, starts API and Worker, executes real business flows, and cleans up through a normal stop. Every receipt binds the current source, configuration, and process identity; failures preserve the scene.

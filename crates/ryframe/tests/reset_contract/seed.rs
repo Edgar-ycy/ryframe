@@ -92,32 +92,43 @@ fn ordinary_seed_uses_initial_password_and_both_accounts_require_password_change
 }
 
 #[test]
-fn administrator_credentials_fail_closed_without_exposing_passwords() {
-    for (value, reason) in [
-        (None, "缺少"),
-        (Some("不可解码凭据"), "复杂度"),
-        (Some(""), "复杂度"),
-        (Some(password::INITIAL_USER_PASSWORD), "复杂度"),
-        (Some("Onlyletters"), "复杂度"),
+fn administrator_credentials_are_plain_length_bounded_without_exposing_passwords() {
+    let missing = seed_credentials(None)
+        .err()
+        .expect("缺少管理员密码必须失败")
+        .to_string();
+    for detail in [
+        "缺少",
+        "bootstrap.admin_password",
+        "所选配置文件",
+        "1~72",
+        "请填写",
     ] {
-        let error = match seed_credentials(value) {
-            Ok(_) => panic!("无效管理员凭据不得通过预检"),
-            Err(error) => error.to_string(),
-        };
-        assert!(!error.contains(password::INITIAL_USER_PASSWORD));
-        assert!(!error.contains("Onlyletters"));
-        assert!(!error.contains("不可解码凭据"));
-        for detail in [
-            reason,
-            "bootstrap.admin_password",
-            "所选配置文件",
-            "8~72",
-            "可见 ASCII",
-            "大小写字母",
-            "数字",
-            "符号",
-        ] {
-            assert!(error.contains(detail), "管理员诊断缺少原因或修复指引");
+        assert!(
+            missing.contains(detail),
+            "管理员诊断缺少原因或修复指引：{missing}"
+        );
+    }
+
+    for value in ["x", "admin123", ADMIN_PASSWORD] {
+        let seeds = seed_credentials(Some(value)).expect("初始化管理员密码只受长度限制");
+        assert!(password::verify(value, &seeds.admin_hash).unwrap());
+    }
+
+    let too_long = "x".repeat(73);
+    for value in ["", too_long.as_str()] {
+        let error = seed_credentials(Some(value))
+            .err()
+            .expect("非法长度必须失败")
+            .to_string();
+        for detail in ["bootstrap.admin_password", "所选配置文件", "1~72"] {
+            assert!(
+                error.contains(detail),
+                "管理员诊断缺少原因或修复指引：{error}"
+            );
+        }
+        if !value.is_empty() {
+            assert!(!error.contains(value));
         }
     }
 }

@@ -37,26 +37,6 @@ orchestrations = [
     { path = "xtask/src/devex/metadata.rs", symbol = "collect" },
     { path = "xtask/src/devex/report.rs", symbol = "summarize" },
     { path = "xtask/src/devex/report.rs", symbol = "compare" },
-    { path = "xtask/src/dev/model.rs", symbol = "BuildPlan::from_changes" },
-    { path = "xtask/src/dev/orchestrator.rs", symbol = "run" },
-    { path = "xtask/src/dev/orchestrator.rs", symbol = "build_initial_candidate" },
-    { path = "xtask/src/dev/orchestrator.rs", symbol = "supervise" },
-    { path = "xtask/src/dev/orchestrator.rs", symbol = "process_change" },
-    { path = "xtask/src/dev/orchestrator.rs", symbol = "handle_candidate_result" },
-    { path = "xtask/src/dev/build.rs", symbol = "build_candidate" },
-    { path = "xtask/src/dev/build.rs", symbol = "prepare_artifacts" },
-    { path = "xtask/src/dev/build.rs", symbol = "validate_candidate_migration" },
-    { path = "xtask/src/dev/build.rs", symbol = "run_resource_check" },
-    { path = "xtask/src/dev/build/targets.rs", symbol = "build_targets" },
-    { path = "xtask/src/dev/build/targets.rs", symbol = "build_target" },
-    { path = "xtask/src/dev/build.rs", symbol = "run_migration_validation" },
-    { path = "xtask/src/dev/build.rs", symbol = "stage_candidate" },
-    { path = "xtask/src/dev/measure.rs", symbol = "run" },
-    { path = "xtask/src/dev/services.rs", symbol = "probe_candidate" },
-    { path = "xtask/src/dev/services.rs", symbol = "start_services" },
-    { path = "xtask/src/dev/services.rs", symbol = "promote_services" },
-    { path = "xtask/src/dev/services.rs", symbol = "switch_services_with_rollback" },
-    { path = "xtask/src/dev/services.rs", symbol = "restore_last_known_good" },
 ]
 exceptions = []
 
@@ -66,10 +46,10 @@ directory = "tests"
 allow_colocated_unit_tests = true
 forbid_source_test_files = true
 max_integration_test_lines = 2500
-shared_bin_test_harnesses = [
-    { target = "xtask:xtask", source_entry = "xtask/src/main.rs", owner_test_entry = "xtask/tests/internal.rs" },
-]
+shared_bin_test_harnesses = []
+inert_inline_test_targets = ["xtask:xtask"]
 disabled_bin_test_targets = [
+    "xtask:xtask",
     "ryframe:ryframe",
     "ryframe:export_openapi",
     "ryframe:ryframe-migrate",

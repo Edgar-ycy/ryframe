@@ -36,7 +36,7 @@ ryframe-application（业务用例、事务、状态机、端口）
 ryframe（API、Worker、迁移与依赖装配）
 ```
 
-HTTP 层把请求解析为明确的 DTO，再调用 application 用例。用例通过端口访问数据库、Redis 和对象存储，便于独立测试业务规则。API 与 Worker 使用同一组应用服务。日常运行只读取当前工作目录下的 `config/app.toml`，并由根字段 `environment` 选择 dev、test 或 prod 校验；不读取 `APP_ENV` 或 `--config-dir`。密码、JWT、监控、Redis 和存储凭据直接写在 TOML 字段中，初始管理员密码来自 `[bootstrap] admin_password`。根字段 `snowflake_worker_id` 在同一部署的各实例间必须不同。生成器固定读取后端 Workspace 的 `config/app.toml`，工具配置来自 `config/tools.toml` 与可选的本机覆盖。本地化目录由 `app.locales_dir` 指定，默认 `locales`。隔离恢复和部署验收保留的内部临时目录只用于保护独立资源，不属于日常配置入口。
+HTTP 层把请求解析为明确的 DTO，再调用 application 用例。用例通过端口访问数据库、Redis 和对象存储，便于独立测试业务规则。API 与 Worker 使用同一组应用服务。日常运行只读取当前工作目录下的 `config/app.toml`，并由根字段 `environment` 选择 dev、test 或 prod 校验；不读取 `APP_ENV` 或 `--config-dir`。密码、JWT、监控、Redis 和存储凭据直接写在 TOML 字段中，初始管理员密码来自 `[bootstrap] admin_password`。根字段 `snowflake_worker_id` 在同一部署的各实例间必须不同。生成器固定读取后端 Workspace 的 `config/app.toml`，工具配置来自 `config/tools.toml` 与可选的本机覆盖。本地化目录由 `app.locales_dir` 指定，默认使用 locales 目录。隔离恢复和部署验收保留的内部临时目录只用于保护独立资源，不属于日常配置入口。
 
 ## 模块定位
 

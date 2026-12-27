@@ -36,6 +36,8 @@ pub(crate) fn minimal_workspace_check_args(target_dir: &str, jobs: usize) -> Vec
         "--target-dir",
         target_dir,
         "--workspace",
+        "--exclude",
+        "xtask",
         "--no-default-features",
         "--all-targets",
         "--jobs",

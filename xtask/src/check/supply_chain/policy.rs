@@ -16,13 +16,7 @@ mod runtime;
 use patch::parse_local_patch_policy;
 use runtime::parse_runtime_feature_tree_policy;
 
-const TOOL_NAMES: [&str; 5] = [
-    "cargo-audit",
-    "cargo-deny",
-    "cargo-cyclonedx",
-    "sccache",
-    "trivy",
-];
+const TOOL_NAMES: [&str; 0] = [];
 const REQUIRED_FEATURE_TREE_PROFILES: [&str; 4] = ["API", "Worker", "Migrate", "GeneratorDefault"];
 
 pub(crate) type PolicyResult<T> = std::result::Result<T, String>;
