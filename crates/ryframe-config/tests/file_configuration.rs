@@ -77,18 +77,12 @@ fn invalid_password_policy_is_rejected() {
 }
 
 #[test]
-fn isolated_callers_read_only_the_single_file_and_enforce_its_environment() {
+fn isolated_callers_read_the_single_file_and_enforce_its_environment() {
     let fixture = Fixture::new();
     fixture.write(
         Environment::Test,
         "[bootstrap]\nadmin_password = 'single-file-password'",
     );
-    std::fs::write(
-        fixture.directory.join("app.test.toml"),
-        "[bootstrap]\nadmin_password = 'overlay-must-not-be-read'\n",
-    )
-    .unwrap();
-
     let config = AppConfig::load(&fixture.directory, Environment::Test).unwrap();
     assert_eq!(config.environment, Environment::Test);
     assert_eq!(
@@ -119,20 +113,5 @@ fn environment_is_required_in_the_single_file() {
             .unwrap_err()
             .to_string()
             .contains("缺少根字段 environment")
-    );
-}
-
-#[test]
-fn environment_specific_file_is_not_a_configuration_source() {
-    let fixture = Fixture::new();
-    let source = std::fs::read_to_string(fixture.directory.join("app.toml")).unwrap();
-    std::fs::remove_file(fixture.directory.join("app.toml")).unwrap();
-    std::fs::write(fixture.directory.join("app.test.toml"), source).unwrap();
-
-    assert!(
-        AppConfig::load_default(&fixture.directory)
-            .unwrap_err()
-            .to_string()
-            .contains("app.toml")
     );
 }

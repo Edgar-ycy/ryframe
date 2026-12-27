@@ -1,5 +1,5 @@
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     time::SystemTime,
@@ -8,7 +8,6 @@ use std::{
 // 捕获内容包含真实配置，不派生 Debug，也不把解析器原文或字段值加入诊断。
 pub(super) struct CapturedConfiguration {
     source: PathBuf,
-    base: Option<CapturedFile>,
     selected: CapturedFile,
     table: toml::Table,
 }
@@ -29,30 +28,19 @@ struct Stamp {
 pub(super) struct PreparedConfiguration {
     captured: CapturedConfiguration,
     directory: PathBuf,
-    base: Option<CapturedFile>,
     selected: Vec<u8>,
 }
 
 impl CapturedConfiguration {
     pub(super) fn capture(source: &Path) -> Result<Self, String> {
         check_directory(source, "捕获共享源/检查目录")?;
-        let base = capture_optional_file(&source.join("app.toml"), "捕获共享源/app.toml")?;
-        let selected = capture_file(&source.join("app.test.toml"), "捕获共享源/app.test.toml")?;
-        if let Some(base) = &base {
-            parse_table(&base.bytes, &source.join("app.toml"))?;
-        }
-        let table = parse_table(&selected.bytes, &source.join("app.test.toml"))?;
-        // 读取结束后复核完整前像；公共文件的缺失同样属于本轮绑定。
-        for (name, expected) in [
-            ("app.toml", base.as_ref()),
-            ("app.test.toml", Some(&selected)),
-        ] {
-            verify_captured_file(&source.join(name), expected, "捕获共享源/结束复核")?;
-        }
+        let path = source.join("app.toml");
+        let selected = capture_file(&path, "捕获共享源/app.toml")?;
+        let table = parse_table(&selected.bytes, &path)?;
+        verify_captured_file(&path, &selected, "捕获共享源/结束复核")?;
         check_directory(source, "捕获共享源/结束检查目录")?;
         Ok(Self {
             source: source.to_path_buf(),
-            base,
             selected,
             table,
         })
@@ -60,12 +48,11 @@ impl CapturedConfiguration {
 
     fn verify(&self) -> Result<(), String> {
         check_directory(&self.source, "复核共享源/检查目录")?;
-        for (name, expected) in [
-            ("app.toml", self.base.as_ref()),
-            ("app.test.toml", Some(&self.selected)),
-        ] {
-            verify_captured_file(&self.source.join(name), expected, "复核共享源文件")?;
-        }
+        verify_captured_file(
+            &self.source.join("app.toml"),
+            &self.selected,
+            "复核共享源文件",
+        )?;
         Ok(())
     }
 
@@ -76,64 +63,57 @@ impl CapturedConfiguration {
     ) -> Result<PreparedConfiguration, String> {
         self.verify()?;
         check_directory(root, "准备私有配置/检查工作区")?;
-        let parent = root.join(".local-tests");
-        match fs::create_dir(&parent) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => {
-                return Err(io_error(
-                    "准备私有配置/创建父目录",
-                    &parent,
+        let directory = root.join("config");
+        if !directory.exists() {
+            fs::create_dir(&directory).map_err(|error| {
+                io_error(
+                    "准备私有配置/创建配置目录",
+                    &directory,
                     &error,
-                    "检查工作区父目录和写入权限，保留已有文件，不自动重放",
-                ));
-            }
+                    "检查派生工作区的配置目录和写入权限，保留现场",
+                )
+            })?;
         }
-        check_directory(&parent, "准备私有配置/检查父目录")?;
-        let directory = parent.join("导入 配置");
-        // 只接管本次 create_dir 创建的新目录；已有目录一律拒绝，不覆盖外来文件。
-        fs::create_dir(&directory).map_err(|error| {
+        check_directory(&directory, "准备私有配置/检查配置目录")?;
+        let selected = self.selected_for_schema(schema)?;
+        let path = directory.join("app.toml");
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        let mut file = options.open(&path).map_err(|error| {
             io_error(
-                "准备私有配置/创建独占目录",
-                &directory,
+                "准备私有配置/写入单文件",
+                &path,
                 &error,
-                "若目标已存在，保留原目录并选择新的独占测试工作区；否则检查写权限，不自动重放",
+                "检查派生工作区写入权限并保留现场，不自动重放",
             )
         })?;
-        check_directory(&directory, "准备私有配置/检查新目录")
-            .map_err(|error| retained_target(error, &directory))?;
-        let selected = self
-            .selected_for_schema(schema)
-            .map_err(|error| retained_target(error, &directory))?;
-        let base = if let Some(base) = &self.base {
-            let path = directory.join("app.toml");
-            publish_new(&path, &base.bytes)?;
-            let published = capture_file(&path, "发布私有配置/复核公共文件")?;
-            if published.bytes != base.bytes {
-                return Err(retained_target(
-                    changed_error("发布私有配置/复核公共文件", &path),
-                    &directory,
-                ));
-            }
-            Some(published)
-        } else {
-            None
-        };
-        publish_new(&directory.join("app.test.toml"), &selected)?;
+        file.write_all(&selected).map_err(|error| {
+            io_error(
+                "准备私有配置/写入单文件",
+                &path,
+                &error,
+                "检查磁盘状态并保留现场，不自动重放",
+            )
+        })?;
+        file.sync_all().map_err(|error| {
+            io_error(
+                "准备私有配置/同步单文件",
+                &path,
+                &error,
+                "检查磁盘状态并保留现场，不自动重放",
+            )
+        })?;
         let prepared = PreparedConfiguration {
             captured: self,
             directory,
-            base,
             selected,
         };
-        prepared
-            .verify()
-            .map_err(|error| retained_target(error, &prepared.directory))?;
+        prepared.verify()?;
         Ok(prepared)
     }
 
     fn selected_for_schema(&self, schema: &str) -> Result<Vec<u8>, String> {
-        let path = self.source.join("app.test.toml");
+        let path = self.source.join("app.toml");
         let mut table = self.table.clone();
         let database = table
             .entry("database")
@@ -165,15 +145,23 @@ impl PreparedConfiguration {
         Ok(&self.directory)
     }
 
+    pub(super) fn reinstall(&self) -> Result<(), String> {
+        let path = self.directory.join("app.toml");
+        fs::write(&path, &self.selected).map_err(|error| {
+            io_error(
+                "恢复私有配置/写入单文件",
+                &path,
+                &error,
+                "检查派生工作区写入权限并保留现场，不自动重放",
+            )
+        })?;
+        self.verify()
+    }
+
     pub(super) fn verify(&self) -> Result<(), String> {
         self.captured.verify()?;
         check_directory(&self.directory, "复核私有配置/检查目录")?;
-        verify_captured_file(
-            &self.directory.join("app.toml"),
-            self.base.as_ref(),
-            "复核私有配置文件",
-        )?;
-        let path = self.directory.join("app.test.toml");
+        let path = self.directory.join("app.toml");
         if capture_file(&path, "复核私有配置文件")?.bytes != self.selected {
             return Err(diagnostic(
                 "复核私有配置文件",
@@ -252,33 +240,11 @@ fn toml_error_kind(error: &toml::de::Error) -> &'static str {
     }
 }
 
-fn verify_captured_file(
-    path: &Path,
-    expected: Option<&CapturedFile>,
-    stage: &str,
-) -> Result<(), String> {
-    if capture_optional_file(path, stage)?.as_ref() != expected {
+fn verify_captured_file(path: &Path, expected: &CapturedFile, stage: &str) -> Result<(), String> {
+    if &capture_file(path, stage)? != expected {
         return Err(changed_error(stage, path));
     }
     Ok(())
-}
-
-fn capture_optional_file(path: &Path, stage: &str) -> Result<Option<CapturedFile>, String> {
-    let parent = path.parent().ok_or_else(|| changed_error(stage, path))?;
-    check_directory(parent, stage)?;
-    match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            check_directory(parent, stage)?;
-            Ok(None)
-        }
-        Err(error) => Err(io_error(
-            stage,
-            path,
-            &error,
-            "检查文件元数据及读取权限；不切换来源、不自动重放",
-        )),
-        Ok(_) => capture_file(path, stage).map(Some),
-    }
 }
 
 fn capture_file(path: &Path, stage: &str) -> Result<CapturedFile, String> {
@@ -287,7 +253,7 @@ fn capture_file(path: &Path, stage: &str) -> Result<CapturedFile, String> {
             stage,
             path,
             "文件缺少父目录",
-            "提供共享目录中 app.toml 或 app.test.toml 的绝对路径",
+            "提供共享目录中 config/app.toml 的绝对路径",
         )
     })?;
     check_directory(parent, stage)?;
@@ -432,29 +398,6 @@ fn stamp(metadata: &fs::Metadata) -> Stamp {
     }
 }
 
-fn publish_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut file: File = OpenOptions::new().write(true).create_new(true).open(path).map_err(|error| {
-        io_error("发布私有配置/创建文件", path, &error,
-            "本次目标目录已创建，当前文件创建未获成功确认；已有内容及其他部分文件保留，核对目标与权限，不覆盖、不自动重放")
-    })?;
-    file.write_all(bytes).map_err(|error| {
-        io_error(
-            "发布私有配置/写入文件",
-            path,
-            &error,
-            "目标文件已创建，可能只写入部分字节；部分文件保留，核对磁盘空间及写入权限，不自动重放",
-        )
-    })?;
-    file.sync_all().map_err(|error| {
-        io_error(
-            "发布私有配置/持久化文件",
-            path,
-            &error,
-            "目标文件已创建并写入，持久化尚未确认；文件保留，核对设备状态，不自动重放",
-        )
-    })
-}
-
 fn diagnostic(stage: &str, path: &Path, reason: &str, action: &str) -> String {
     format!(
         "阶段={stage}；路径={}；原因={reason}；处理={action}",
@@ -490,13 +433,6 @@ fn field_error(path: &Path, field: &str) -> String {
         path,
         &format!("字段 {field} 必须是 TOML 表"),
         "在编辑器中把该字段改为对应的 [database] 或 [database.primary] 表，保留其余连接字段",
-    )
-}
-
-fn retained_target(error: String, directory: &Path) -> String {
-    format!(
-        "{error}；本次目标目录已创建={}，已有或部分文件保留；先人工核对，不自动重放",
-        directory.display()
     )
 }
 

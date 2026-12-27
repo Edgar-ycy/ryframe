@@ -41,7 +41,6 @@ fn s3_uses_file_endpoint_without_inherited_proxy_routing() {
         .current_dir(directory.path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .env("APP_ENV", "test")
         .env("NO_PROXY", "")
         .env("no_proxy", "")
         .env_remove("REQUEST_METHOD");

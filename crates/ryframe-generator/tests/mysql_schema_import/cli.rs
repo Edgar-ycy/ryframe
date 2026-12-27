@@ -169,10 +169,9 @@ async fn verify_generated_schema(business: &Path) -> Result<(), String> {
 
 fn import_command(
     root: &Path,
-    configuration: &PreparedConfiguration,
+    _configuration: &PreparedConfiguration,
     tables: &str,
 ) -> Result<Command, String> {
-    let directory = configuration.directory()?;
     let mut command = Command::new(env!("CARGO_BIN_EXE_ryframe-generate"));
     command
         .args([
@@ -186,10 +185,7 @@ fn import_command(
             "--tables",
             tables,
         ])
-        .arg("--config-dir")
-        .arg(directory)
-        .current_dir(root.join("crates/cli-import-business/src"))
-        .env("APP_ENV", "test");
+        .current_dir(root.join("crates/cli-import-business/src"));
     Ok(command)
 }
 
@@ -209,11 +205,7 @@ async fn verify_physical_binding(
         .await
         .map_err(|_| "无法核对外层 MySQL fixture 物理身份".to_owned())?;
     let configuration_directory = configuration.directory()?;
-    let app = ryframe_config::AppConfig::load(
-        configuration_directory,
-        ryframe_config::Environment::Test,
-    )
-    .map_err(|error| format!("阶段=校验捕获的私有配置；路径={}；原因={}；处理=按文件与字段提示修正共享配置并核对fixture绑定；已创建目标保留，不自动重放", configuration_directory.display(), error.message()))?;
+    let app = ryframe_config::AppConfig::load_default(configuration_directory).map_err(|error| format!("阶段=校验捕获的私有配置；路径={}；原因={}；处理=按文件与字段提示修正共享配置并核对fixture绑定；已创建目标保留，不自动重放", configuration_directory.display(), error.message()))?;
     let candidate = ryframe_db::connection::connect(&app.database.primary)
         .await
         .map_err(|_| "捕获的 MySQL 配置无法连接 fixture schema；未执行导入".to_owned())?;

@@ -37,48 +37,39 @@ impl Fixture {
             .plan()?
             .execute()?;
         let configuration = captured.prepare(&root, schema)?;
-        let migration_configuration = root.join(".local-tests/adoption-migration-config");
-        fs::create_dir(&migration_configuration).map_err(message)?;
+        let migration_root = root.join(".local-tests/adoption-migration-run");
+        let migration_configuration = migration_root.join("config");
+        fs::create_dir_all(&migration_configuration).map_err(message)?;
         let mut configuration_bytes = Vec::new();
-        for name in ["app.toml", "app.test.toml"] {
-            let source = configuration.directory()?.join(name);
-            if !source.exists() {
-                continue;
-            }
-            let mut bytes = fs::read(source).map_err(message)?;
-            if name == "app.test.toml" {
-                let mut table: toml::Table =
-                    toml::from_str(std::str::from_utf8(&bytes).map_err(|_| "配置不是 UTF-8")?)
-                        .map_err(|_| "已捕获 TOML 解析失败")?;
-                for (section, field, value) in [
-                    ("multi_tenancy", "enabled", toml::Value::Boolean(false)),
-                    ("api_docs", "enabled", toml::Value::Boolean(false)),
-                    (
-                        "bootstrap",
-                        "admin_password",
-                        toml::Value::String("CliAdoption-Test-Password-42!".into()),
-                    ),
-                ] {
-                    let section = table
-                        .entry(section)
-                        .or_insert_with(|| toml::Value::Table(toml::Table::new()))
-                        .as_table_mut()
-                        .ok_or("迁移配置字段不是 TOML 表")?;
-                    section.insert(field.into(), value);
-                }
-                bytes = toml::to_string(&table)
-                    .map_err(|_| "迁移配置序列化失败")?
-                    .into_bytes();
-            }
-            let path = migration_configuration.join(name);
-            fs::write(&path, &bytes).map_err(message)?;
-            configuration_bytes.push((path, bytes));
+        let source = configuration.directory()?.join("app.toml");
+        let bytes = fs::read(source).map_err(message)?;
+        let mut table: toml::Table =
+            toml::from_str(std::str::from_utf8(&bytes).map_err(|_| "配置不是 UTF-8")?)
+                .map_err(|_| "已捕获 TOML 解析失败")?;
+        for (section, field, value) in [
+            ("multi_tenancy", "enabled", toml::Value::Boolean(false)),
+            ("api_docs", "enabled", toml::Value::Boolean(false)),
+            (
+                "bootstrap",
+                "admin_password",
+                toml::Value::String("CliAdoption-Test-Password-42!".into()),
+            ),
+        ] {
+            let section = table
+                .entry(section)
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+                .as_table_mut()
+                .ok_or("迁移配置字段不是 TOML 表")?;
+            section.insert(field.into(), value);
         }
-        ryframe_config::AppConfig::load(
-            &migration_configuration,
-            ryframe_config::Environment::Test,
-        )
-        .map_err(|_| "派生迁移配置加载失败；保留配置，不回显凭据")?;
+        let bytes = toml::to_string(&table)
+            .map_err(|_| "迁移配置序列化失败")?
+            .into_bytes();
+        let path = migration_configuration.join("app.toml");
+        fs::write(&path, &bytes).map_err(message)?;
+        configuration_bytes.push((path, bytes));
+        ryframe_config::AppConfig::load_default(&migration_configuration)
+            .map_err(|_| "派生迁移配置加载失败；保留配置，不回显凭据")?;
         Ok(Self {
             directory,
             root,
@@ -108,11 +99,8 @@ impl Fixture {
         &self,
         database: &DatabaseConnection,
     ) -> Result<(), String> {
-        let config = ryframe_config::AppConfig::load(
-            &self.migration_configuration,
-            ryframe_config::Environment::Test,
-        )
-        .map_err(|_| "迁移配置无法复核")?;
+        let config = ryframe_config::AppConfig::load_default(&self.migration_configuration)
+            .map_err(|_| "迁移配置无法复核")?;
         let candidate = ryframe_db::connection::connect(&config.database.primary)
             .await
             .map_err(|_| "迁移配置连接失败")?;

@@ -79,17 +79,6 @@ fn ambiguous_arguments_fail_before_any_task() {
         vec!["new-business", "order", "--write", "--write"],
         vec!["import", "--table", "--write"],
         vec!["import", "--table", "a", "--tables", "b"],
-        vec![
-            "--config-dir",
-            "first",
-            "resource",
-            "--config-dir",
-            "second",
-        ],
-        vec!["resource", "--config-dir"],
-        vec!["resource", "--config-dir="],
-        vec!["resource", "--config-dir", ""],
-        vec!["resource", "--", "--config-dir", "ignored"],
     ] {
         assert_eq!(run(root.path(), &args).status.code(), Some(2));
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);

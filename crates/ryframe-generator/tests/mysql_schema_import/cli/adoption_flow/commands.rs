@@ -36,7 +36,6 @@ impl Fixture {
         let mut command = Command::new("cargo");
         command
             .current_dir(&self.root)
-            .env("APP_ENV", "test")
             .args([
                 "build",
                 "--locked",
@@ -117,12 +116,11 @@ impl Fixture {
     ) -> Result<Output, String> {
         self.verify_configuration()?;
         let mut command = Command::new(executable);
-        command
-            .current_dir(&self.root)
-            .env("APP_ENV", "test")
-            .arg("--config-dir")
-            .arg(&self.migration_configuration)
-            .args(args);
+        let working_directory = self
+            .migration_configuration
+            .parent()
+            .ok_or("迁移配置缺少工作目录")?;
+        command.current_dir(working_directory).args(args);
         let result = self.run(command, stage);
         self.verify_configuration()?;
         result

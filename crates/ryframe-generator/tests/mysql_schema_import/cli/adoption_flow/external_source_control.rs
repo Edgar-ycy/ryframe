@@ -28,7 +28,6 @@ async fn actual_external_source_import_migrates_only_the_runtime_control_schema(
                 "runtime": {"server_uuid": runtime_identity.server_uuid, "database": runtime_identity.database},
             })).map_err(message)?).map_err(message)?;
             exercise(&source, &runtime, &fixture, &configuration).await?;
-            configuration.verify()?;
             fixture.verify_configuration()?;
             fixture.original.verify()?;
             fixture.completed = true;
@@ -71,6 +70,8 @@ async fn exercise(
     verify_generated_source(fixture, source_catalog.get("table1").ok_or("缺少源表")?)?;
     assert_source_unchanged(source, &source_before, &source_catalog).await?;
     assert_eq!(catalog(runtime).await?, runtime_before);
+    configuration.verify()?;
+    fixture.configuration.reinstall()?;
     migrate_runtime(source, runtime, fixture, &source_before, &source_catalog).await?;
     Ok(())
 }
@@ -120,55 +121,34 @@ fn prepare_source_configuration(
 ) -> Result<PreparedConfiguration, String> {
     fixture.verify_configuration()?;
     let declared = fixture.directory.join("external-source-declaration");
-    let binding = fixture.directory.join("external-source-binding");
     fs::create_dir(&declared).map_err(message)?;
-    fs::create_dir(&binding).map_err(message)?;
-    let mut primary = toml::Table::new();
-    let mut selected = None;
-    for name in ["app.toml", "app.test.toml"] {
-        let path = fixture.configuration.directory()?.join(name);
-        if !path.exists() {
-            continue;
-        }
-        let bytes = fs::read(path).map_err(message)?;
-        let table: toml::Table =
-            toml::from_str(std::str::from_utf8(&bytes).map_err(|_| "派生配置不是 UTF-8")?)
-                .map_err(|_| "派生配置 TOML 解析失败；不回显配置")?;
-        if let Some(connection) = table
-            .get("database")
-            .and_then(|db| db.get("primary"))
-            .and_then(toml::Value::as_table)
-        {
-            // DbConnection 是平面字段；公共文件先载入，环境文件覆盖同名字段。
-            primary.extend(connection.clone());
-        }
-        if name == "app.test.toml" {
-            selected = Some(table);
-        } else {
-            fs::write(declared.join(name), bytes).map_err(message)?;
-        }
-    }
+    let runtime = ryframe_config::AppConfig::load_default(fixture.configuration.directory()?)
+        .map_err(|_| "运行配置加载失败；不回显配置")?;
+    let table_path = fixture.configuration.directory()?.join("app.toml");
+    let bytes = fs::read(&table_path).map_err(message)?;
+    let mut selected: toml::Table =
+        toml::from_str(std::str::from_utf8(&bytes).map_err(|_| "派生配置不是 UTF-8")?)
+            .map_err(|_| "派生配置 TOML 解析失败；不回显配置")?;
+    let mut primary = selected
+        .get("database")
+        .and_then(|database| database.get("primary"))
+        .and_then(toml::Value::as_table)
+        .cloned()
+        .ok_or("已捕获 database.primary 必须是表")?;
     primary.insert("name".into(), "external".into());
     primary.insert("database".into(), source_schema.into());
-    let mut selected = selected.ok_or("缺少已捕获的 app.test.toml")?;
     selected
         .get_mut("database")
         .and_then(toml::Value::as_table_mut)
         .ok_or("已捕获 database 必须是表")?
         .insert("sources".into(), toml::Value::Array(vec![primary.into()]));
     fs::write(
-        declared.join("app.test.toml"),
+        declared.join("app.toml"),
         toml::to_string(&selected).map_err(|_| "外部来源配置序列化失败；不回显配置")?,
     )
     .map_err(message)?;
-    let runtime = ryframe_config::AppConfig::load(
-        fixture.configuration.directory()?,
-        ryframe_config::Environment::Test,
-    )
-    .map_err(|_| "运行配置加载失败；不回显配置")?;
     let prepared = CapturedConfiguration::capture(&declared)?
-        .prepare(&binding, &runtime.database.primary.database)?;
-    fixture.verify_configuration()?;
+        .prepare(&fixture.root, &runtime.database.primary.database)?;
     Ok(prepared)
 }
 
@@ -176,11 +156,8 @@ async fn verify_selected_source(
     source: &DatabaseConnection,
     configuration: &PreparedConfiguration,
 ) -> Result<(), String> {
-    let app = ryframe_config::AppConfig::load(
-        configuration.directory()?,
-        ryframe_config::Environment::Test,
-    )
-    .map_err(|_| "外部来源配置加载失败；不回显配置")?;
+    let app = ryframe_config::AppConfig::load_default(configuration.directory()?)
+        .map_err(|_| "外部来源配置加载失败；不回显配置")?;
     assert_eq!(app.database.sources.len(), 1);
     assert_eq!(app.database.sources[0].name, "external");
     let candidate = ryframe_db::connection::connect(&app.database.sources[0].connection)
@@ -207,23 +184,18 @@ fn import(
     stage: &str,
 ) -> Result<(), String> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ryframe-generate"));
-    command
-        .current_dir(fixture.business().join("src"))
-        .env("APP_ENV", "test")
-        .args([
-            "import",
-            "--package",
-            "cli-import-business",
-            "--database",
-            "control",
-            "--connection",
-            "sources.external",
-            "--tables",
-            "table1",
-            "--no-sync-frontend",
-            "--config-dir",
-        ])
-        .arg(configuration.directory()?);
+    command.current_dir(fixture.business().join("src")).args([
+        "import",
+        "--package",
+        "cli-import-business",
+        "--database",
+        "control",
+        "--connection",
+        "sources.external",
+        "--tables",
+        "table1",
+        "--no-sync-frontend",
+    ]);
     if write {
         command.arg("--write");
     }
