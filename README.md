@@ -103,26 +103,11 @@ cargo serve build -r
 
 #### 在 Windows 上获取 Linux 产物
 
-Windows 上直接执行 `cargo serve build -r` 只生成 Windows 可执行文件。不能通过重命名 `.exe`、修改压缩包格式或复制 DLL 得到 Linux 程序；Linux 需要 ELF 二进制。
+Windows 上直接执行 `cargo serve build -r` 只生成 Windows 可执行文件；重命名 `.exe`、修改压缩包格式或复制动态库都不能得到 Linux 程序。需要 x86_64 Linux 可执行文件时，推荐在 Linux 构建机或 Linux CI runner 上执行 `cargo serve build -r`，并在目标 Linux 环境验证启动、迁移和健康检查。
 
-项目使用 cross-rs 的 Docker 方案在当前 Windows 电脑上编译 Linux 产物。`cross` 会把源码挂载到 Linux 编译容器中，由容器内的目标工具链完成编译，不在 Windows 安装 Zig，也不手工维护 musl sysroot。
+如确需在 Windows 直接交叉编译，除安装 Rust target `x86_64-unknown-linux-musl` 外，还必须提供完整的 musl C 编译器、汇编器和链接器，并正确配置 Cargo 交叉链接器；只执行 `rustup target add x86_64-unknown-linux-musl` 不足以完成链接。生成的产物仍须在 Linux 目标环境实测，不能仅凭编译成功认定可用。
 
-前置条件是本机 Docker Engine 20.10 或更高版本已经启动，且 `docker info` 可以成功执行。Docker Desktop 的内存建议至少为 8 GB；发布配置启用了 fat LTO 和单代码生成单元，内存不足时容易在最终编译阶段被系统终止。首次使用前安装 `cross`，并在 Windows 上准备非宿主 Linux 工具链：
-
-```powershell
-cargo install cross --git https://github.com/cross-rs/cross --locked
-rustup toolchain install 1.101.0-x86_64-unknown-linux-gnu --profile minimal --force-non-host
-```
-
-从后端仓库根目录执行：
-
-```powershell
-cross build --locked --release --target x86_64-unknown-linux-musl -p ryframe --features bin-worker,bin-migrate -j 1
-```
-
-产物位于 `target\x86_64-unknown-linux-musl\release\`，包含 `ryframe`、`ryframe-worker` 和 `ryframe-migrate` 三个 x86_64 Linux musl 可执行文件。把它们复制到 Linux 目标目录，并提供私有 `config/app.toml` 和 `locales`，再在目标 Linux 环境验证启动、迁移和健康检查。
-
-如果 Docker Desktop 已运行但 `cross` 仍报告找不到容器引擎，请确认当前终端能直接执行 `docker info`；将 Docker Desktop 的 `resources\bin` 加入 `PATH`，需要时设置 `CROSS_CONTAINER_ENGINE` 指向 `docker.exe`。同一目录还提供 `docker-credential-desktop.exe`，拉取构建镜像时也必须能在 `PATH` 中找到。
+部署时把可执行文件复制到 Linux 目标目录，并提供私有 `config/app.toml` 和 `locales` 资源。
 
 ### 前端
 
