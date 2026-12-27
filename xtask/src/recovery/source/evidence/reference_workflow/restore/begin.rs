@@ -316,9 +316,6 @@ impl Begin<'_> {
             text(&inputs.target.value["fresh_target"]["initialized"]["sha256"])?,
             before,
         )?;
-        if registry.environment != target_config.environment {
-            return Err("开始登记的来源和目标配置环境不一致".into());
-        }
         let checkpoint = || -> Result<()> {
             check()?;
             registry.check()?;
@@ -402,16 +399,18 @@ impl Begin<'_> {
         let command = CommandSpec {
             program: self.maintenance.executable.clone(),
             args: vec![
-                "--config-dir".into(),
-                path_argument(&registry.directory)?,
                 "backup-register".into(),
                 "--manifest".into(),
                 path_argument(&copy.manifest.path)?,
                 "--backup-root".into(),
                 path_argument(&copy.root)?,
             ],
-            cwd: self.maintenance.root.clone(),
-            environment: BTreeMap::from([("APP_ENV".into(), registry.environment.clone())]),
+            cwd: registry
+                .directory
+                .parent()
+                .ok_or("登记配置缺少父工作目录")?
+                .to_path_buf(),
+            environment: BTreeMap::new(),
             stdin: None,
             stdout: StdoutTarget::Capture,
             work_dir: self.directory.to_path_buf(),
@@ -436,8 +435,6 @@ impl Begin<'_> {
         let command = CommandSpec {
             program: self.maintenance.executable.clone(),
             args: vec![
-                "--config-dir".into(),
-                path_argument(&registry.directory)?,
                 "restore-begin".into(),
                 "--plan".into(),
                 path_argument(&product_plan.path)?,
@@ -447,8 +444,12 @@ impl Begin<'_> {
                 path_argument(self.output)?,
                 "--target-preimage-stdin".into(),
             ],
-            cwd: self.maintenance.root.clone(),
-            environment: BTreeMap::from([("APP_ENV".into(), registry.environment.clone())]),
+            cwd: registry
+                .directory
+                .parent()
+                .ok_or("登记配置缺少父工作目录")?
+                .to_path_buf(),
+            environment: BTreeMap::new(),
             stdin: Some(preimage.raw.clone()),
             stdout: StdoutTarget::Capture,
             work_dir: self.directory.to_path_buf(),
@@ -475,16 +476,14 @@ struct Configuration<'a> {
     backend: &'a Path,
     binding: &'a Value,
     directory: PathBuf,
-    environment: String,
     protection: Inputs,
 }
 
 impl<'a> Configuration<'a> {
     fn open(backend: &'a Path, binding: &'a Value) -> Result<Self> {
         let directory = path(&binding["directory"])?.to_path_buf();
-        let environment = text(&binding["app_env"])?.to_owned();
         let verified =
-            native::s3::app_configuration::configuration_value(backend, &directory, &environment)?;
+            native::s3::app_configuration::configuration_value_single(backend, &directory)?;
         if verified != *binding {
             return Err("开始登记配置与原文件快照不同".into());
         }
@@ -494,7 +493,6 @@ impl<'a> Configuration<'a> {
             backend,
             binding,
             directory,
-            environment,
             protection,
         };
         result.check()?;
@@ -503,10 +501,9 @@ impl<'a> Configuration<'a> {
 
     fn check(&self) -> Result<()> {
         self.protection.check()?;
-        let current = native::s3::app_configuration::configuration_value(
+        let current = native::s3::app_configuration::configuration_value_single(
             self.backend,
             &self.directory,
-            &self.environment,
         )?;
         if current != *self.binding {
             return Err("开始登记配置与原文件快照不同".into());

@@ -48,16 +48,6 @@ pub(crate) fn binding_single(
     Ok(result)
 }
 
-pub(crate) fn binding(
-    backend: &Path,
-    target: &Value,
-    table: &Value,
-    _removed_environment: &BTreeMap<String, String>,
-    selected: &Value,
-) -> Result<Value> {
-    binding_single(backend, target, table, selected)
-}
-
 fn databases(
     backend: &Path,
     target: &Value,

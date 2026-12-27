@@ -82,25 +82,19 @@ pub(super) fn source_request(args: &Value) -> Result<Value> {
 fn runtime_configuration(configuration: &Value) -> Result<()> {
     document::exact(
         configuration,
-        &["app_env", "directory", "files", "sha256"],
+        &["directory", "files", "sha256"],
         "后继 API 配置绑定",
     )?;
-    if configuration["app_env"] != "test"
-        || !std::path::Path::new(document::text(
-            &configuration["directory"],
-            "后继 API 配置目录",
-        )?)
-        .is_absolute()
+    if !std::path::Path::new(document::text(
+        &configuration["directory"],
+        "后继 API 配置目录",
+    )?)
+    .is_absolute()
     {
-        return Err("后继 API 配置必须绑定test和明确目录".into());
+        return Err("后继 API 配置必须绑定明确目录".into());
     }
     let files = &configuration["files"];
-    let names = if files.get("app.toml").is_some() {
-        &["app.toml", "app.test.toml"][..]
-    } else {
-        &["app.test.toml"][..]
-    };
-    for file in document::exact(files, names, "后继 API 配置文件")?.values() {
+    for file in document::exact(files, &["app.toml"], "后继 API 配置文件")?.values() {
         document::exact(file, &["bytes", "sha256"], "后继 API 配置文件绑定")?;
         if !file["bytes"].is_u64() || !configuration_sha(&file["sha256"]) {
             return Err("后继 API 配置文件长度或摘要无效".into());

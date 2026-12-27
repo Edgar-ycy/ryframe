@@ -337,9 +337,6 @@ impl Scope<'_> {
         let evidence = self.evidence;
         let environment =
             common::environment(self.backend, &evidence.registration.value["environment"])?;
-        if environment.get("APP_ENV").map(String::as_str) != Some("test") {
-            return Err("两标记接续要求原 test 环境".into());
-        }
         let inputs = StorageInputs {
             backend: self.backend,
             request: &evidence.request.value,

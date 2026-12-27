@@ -24,9 +24,6 @@ pub(crate) struct Context {
 
 impl Context {
     pub fn load(root: &Path) -> Result<Self> {
-        if std::env::var("APP_ENV").as_deref() != Ok("test") {
-            return Err("全栈协调只接受 APP_ENV=test；请显式选择隔离文件配置".into());
-        }
         let control = crate::ci::databases::load_control(root)?;
         let output = PathBuf::from(control["runtime_dir"].as_str().ok_or("缺少运行目录")?);
         Ok(Self {

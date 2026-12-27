@@ -63,13 +63,13 @@ fn copy_captured(guard: &Path, output: &Path, before: &Value) -> Result<(PathBuf
     let source = Path::new(document::text(&before["directory"], "来源配置目录")?);
     let backend = source.parent().ok_or("源配置缺少执行根")?;
     let table = crate::rate_limit::load_app_table(backend, Some(source))
-        .map_err(|_| "源配置读取失败；检查显式 app.test.toml，不回显配置正文")?;
+        .map_err(|_| "源配置读取失败；检查唯一 config/app.toml，不回显配置正文")?;
     let api_id = table
         .get("snowflake_worker_id")
         .and_then(toml::Value::as_integer)
         .filter(|value| (0..=1023).contains(value) && *value != 2)
         .ok_or("源 API 实例编号无效或与 Worker 编号2冲突")?;
-    let names = ["app.toml", "app.test.toml"];
+    let names = ["app.toml"];
     files::private_directory(output)
         .map_err(|_| "无法创建私有恢复配置目录；检查已有现场、路径和权限，禁止覆盖")?;
     for (name, id) in [("config", u64::try_from(api_id)?), ("worker-config", 2)] {
@@ -80,30 +80,24 @@ fn copy_captured(guard: &Path, output: &Path, before: &Value) -> Result<(PathBuf
             if before["files"].get(filename).is_none() {
                 continue;
             }
-            let mut bytes = fs::read(source.join(filename))?;
-            if filename == "app.test.toml" {
-                let text = std::str::from_utf8(&bytes)
-                    .map_err(|_| "源 app.test.toml 不是 UTF-8")?
-                    .replace("\r\n", "\n")
-                    .replace('\r', "\n");
-                let result = files::dispatch("instance-text", json!({"text":text,"worker_id":id}))
-                    .map_err(
-                        |_| "角色实例配置改写失败；检查 TOML 根字段和实例编号，不回显配置正文",
-                    )?;
-                let text = document::text(&result["text"], "角色实例配置结果")?;
-                bytes = if cfg!(windows) {
-                    text.replace('\n', "\r\n").into_bytes()
-                } else {
-                    text.as_bytes().to_vec()
-                };
-            }
+            let bytes = fs::read(source.join(filename))?;
+            let text = std::str::from_utf8(&bytes)
+                .map_err(|_| "源 app.toml 不是 UTF-8")?
+                .replace("\r\n", "\n")
+                .replace('\r', "\n");
+            let result = files::dispatch("instance-text", json!({"text":text,"worker_id":id}))
+                .map_err(|_| "角色实例配置改写失败；检查 TOML 根字段和实例编号，不回显配置正文")?;
+            let text = document::text(&result["text"], "角色实例配置结果")?;
+            let bytes = if cfg!(windows) {
+                text.replace('\n', "\r\n").into_bytes()
+            } else {
+                text.as_bytes().to_vec()
+            };
             write(&destination.join(filename), &bytes)?;
         }
     }
     if source_configuration::capture(guard, source)? != *before {
-        return Err(
-            "源配置在快照期间漂移，包括原缺省app.toml的出现；保留私有快照，禁止继续或重放".into(),
-        );
+        return Err("源配置在快照期间漂移；保留私有快照，禁止继续或重放".into());
     }
     let canonical =
         crate::recovery::clone::native::target_verify::input::request_configuration::canonical_path;

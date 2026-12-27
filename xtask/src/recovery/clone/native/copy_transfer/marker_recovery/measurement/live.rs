@@ -49,9 +49,6 @@ pub(in crate::recovery) fn observe(
         }
         let environment =
             common::environment(backend, &evidence.registration.value["environment"])?;
-        if environment.get("APP_ENV").map(String::as_str) != Some("test") {
-            return Err("测量现场缺少原 test 环境绑定".into());
-        }
         let inputs = StorageInputs {
             backend,
             request: &evidence.request.value,

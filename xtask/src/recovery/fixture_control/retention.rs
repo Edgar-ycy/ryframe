@@ -36,11 +36,6 @@ pub(super) fn run(command: &FixtureRetentionCommand, root: &Path) -> Result<()> 
         LocalTestPathKind::ExistingDirectory,
         "历史运行目录",
     )?;
-    if std::env::var("APP_ENV").as_deref() != Ok("test") {
-        return Err(
-            "历史保留期操作要求 APP_ENV=test；选择明确的隔离文件配置后重试；尚未连接数据库".into(),
-        );
-    }
     let binding = super::artifact::runtime::verify(root, &options.runtime_dir)?;
     if command.writes()
         || matches!(

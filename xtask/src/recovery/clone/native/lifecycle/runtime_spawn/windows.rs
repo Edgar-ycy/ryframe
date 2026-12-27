@@ -306,14 +306,20 @@ pub(super) fn run_exec(args: &[String]) -> Result<()> {
     }
     request.verify_controller()?;
     request.verify_paths()?;
+    if request.configuration.file_name() != Some(std::ffi::OsStr::new("config")) {
+        return Err("角色配置目录必须命名为 config，以唯一 config/app.toml 启动产品".into());
+    }
+    let working_directory = request
+        .configuration
+        .parent()
+        .ok_or("角色配置目录缺少父工作目录")?
+        .to_path_buf();
     let artifact_input = Inputs::open([request.artifact.clone()])?;
     let log = new_log(&request.log)?;
     let mut command = Command::new(&request.artifact);
-    command
-        .arg("--config-dir")
-        .arg(&request.configuration)
-        .creation_flags(CREATE_NO_WINDOW);
+    command.creation_flags(CREATE_NO_WINDOW);
     prepare_command(&mut command, &request.backend, &request.environment, &log)?;
+    command.current_dir(working_directory);
     request_input.check()?;
     artifact_input.check()?;
     request.verify_controller()?;

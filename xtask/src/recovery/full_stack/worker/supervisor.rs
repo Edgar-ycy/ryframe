@@ -372,10 +372,12 @@ fn run_product(backend: &Path, op: &Operation, supervisor: &Value, monitor: &Val
     if let Some(environment) = &environment {
         environment.apply(&mut command)?;
     }
+    let configuration = runtime[op.role.config()?].as_str().ok_or("缺少产品配置")?;
+    let working_directory = Path::new(configuration)
+        .parent()
+        .ok_or("产品配置目录缺少工作目录")?;
     command
-        .arg("--config-dir")
-        .arg(runtime[op.role.config()?].as_str().ok_or("缺少产品配置")?)
-        .current_dir(backend)
+        .current_dir(working_directory)
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);

@@ -127,7 +127,6 @@ fn parse_restore(args: &[String]) -> Result<RestoreCommand, CliError> {
                 id: options.take_scalar("--id")?,
                 backup_root: options.take_directory("--backup-root")?,
                 output: options.take_output("--output")?,
-                config_dir: options.take_optional_directory("--config-dir")?,
                 restore_config_dir: options.take_directory("--restore-config-dir")?,
                 target_dir: options.take_optional_directory("--target-dir")?,
             });
@@ -188,7 +187,6 @@ fn parse_restore_verify(mut options: NamedOptions) -> Result<RestoreCommand, Cli
         coordinator_root,
         coordinator_sha,
         runner_root,
-        config_dir: options.take_optional_directory("--config-dir")?,
         restore_config_dir: options.take_directory("--restore-config-dir")?,
         target_dir: options.take_optional_directory("--target-dir")?,
     }));

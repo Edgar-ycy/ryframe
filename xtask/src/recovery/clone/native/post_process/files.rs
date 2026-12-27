@@ -268,12 +268,8 @@ pub(super) fn protected(
                 Path::new(document::text(&runtime[field], "原私有角色配置目录")?),
                 "原私有角色配置目录",
             )?;
-            for name in ["app.toml", "app.test.toml"] {
-                let path = directory.join(name);
-                if path.try_exists()? {
-                    paths.insert(common::common_file(backend, &path, "原私有角色配置")?);
-                }
-            }
+            let path = directory.join("app.toml");
+            paths.insert(common::common_file(backend, &path, "原私有角色配置")?);
         }
     }
     let held = Inputs::open(paths)?;

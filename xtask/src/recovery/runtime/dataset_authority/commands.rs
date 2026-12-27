@@ -155,20 +155,11 @@ fn request_commands(
     inputs: &mut Inputs,
 ) -> Result<Value> {
     let mut commands = json!({});
-    let legacy = crate::recovery::b0::matches(&request["authority"]);
     for role in ["api", "worker"] {
         path(&request["artifacts"][role]["executable"])?;
         path(&request["environment"]["configurations"][role]["directory"])?;
         let executable = &request["artifacts"][role]["executable"];
-        commands[role] = if legacy {
-            json!([executable])
-        } else {
-            json!([
-                executable,
-                "--config-dir",
-                request["environment"]["configurations"][role]["directory"]
-            ])
-        };
+        commands[role] = json!([executable]);
     }
     let production_asset_cache = verified_production_asset_cache(request, inputs)?;
     commands["frontend"] = frontend_command(request, frontend_program, production_asset_cache)?;

@@ -60,9 +60,6 @@ pub(crate) fn measurement_authority(driver: &Path, environment: &Value) -> Resul
 }
 
 fn inspect(driver: &Path, environment: &Value, quota: bool) -> Result<Value> {
-    if std::env::var("APP_ENV").as_deref() != Ok("test") {
-        return Err("测量身份核验只允许 APP_ENV=test".into());
-    }
     let mut inputs = Inputs::new(driver);
     let result = (|| {
         let descriptor = &environment["runtime"]["restore_receipt"];

@@ -137,7 +137,7 @@ impl Dependencies for Native {
             }
             .map_err(|error| {
                 format!(
-                    "浏览器配置读取失败（{}）：{}；请核对 {} 的环境文件与限流字段",
+                    "浏览器配置读取失败（{}）：{}；请核对 {} 的 app.toml 与限流字段",
                     error.code(),
                     error.message(),
                     config.display()

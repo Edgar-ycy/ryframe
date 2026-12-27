@@ -255,9 +255,7 @@ pub(super) fn open_log(path: &Path, expected: &Value) -> Result<File> {
 
 pub(in crate::recovery) fn restrict_environment(command: &mut Command, product_backend: bool) {
     command.env_clear().envs(system_environment());
-    if product_backend {
-        command.env("APP_ENV", "test");
-    }
+    if product_backend {}
 }
 
 pub(in crate::recovery) fn system_environment()

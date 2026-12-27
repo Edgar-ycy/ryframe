@@ -11,7 +11,7 @@ const RUNTIME_FILES: &[&str] = &[
     "runtime.json",
     CONTROL_GUARD,
 ];
-const CONFIG_FILES: &[&str] = &["app.toml", "app.test.toml"];
+const CONFIG_FILES: &[&str] = &["app.toml"];
 
 pub(super) struct Evidence {
     run: PathBuf,
@@ -61,12 +61,7 @@ impl Evidence {
                 Inputs::directory(&common::local_directory(backend, path, "原 API 准备目录")?)
             })
             .collect::<Result<Vec<_>>>()?;
-        let configured = [
-            api.join("app.toml"),
-            api.join("app.test.toml"),
-            worker.join("app.toml"),
-            worker.join("app.test.toml"),
-        ];
+        let configured = [api.join("app.toml"), worker.join("app.toml")];
         let prepared_result =
             common::bound_file(backend, &rows.prepare["result"], "原准备成功结果")?;
         let failed_result = state::result_path(run, rejected);

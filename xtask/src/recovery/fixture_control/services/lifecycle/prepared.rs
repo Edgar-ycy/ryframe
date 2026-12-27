@@ -189,12 +189,8 @@ impl Files {
                 .parent()
                 .ok_or("环境收据没有父目录")?
                 .join("environment.json"),
-            configuration.join("app.test.toml"),
+            configuration.join("app.toml"),
         ];
-        let common = configuration.join("app.toml");
-        if common.try_exists()? {
-            paths.push(common);
-        }
         paths.extend(secrets.iter().cloned());
         let protection =
             guard::Inputs::open(paths.into_iter().collect::<std::collections::BTreeSet<_>>())?;
@@ -303,9 +299,8 @@ fn private_environment(backend: &Path, receipt_path: &Path, receipt: &Value) -> 
     check(
         values
             .keys()
-            .all(|key| ["APP_ENV", "TEMP", "TMP"].contains(&key.as_str()))
-            && private["APP_ENV"] == "test",
-        "夹具进程环境只允许 APP_ENV 与受管临时目录",
+            .all(|key| ["TEMP", "TMP"].contains(&key.as_str())),
+        "夹具进程环境只允许受管临时目录",
     )?;
     Ok(private.clone())
 }

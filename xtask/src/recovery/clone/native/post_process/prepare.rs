@@ -58,9 +58,7 @@ pub(super) fn run(context: &Context<'_>) -> Result<Value> {
         runtime.join("runtime.json"),
         runtime.join("handoff.json"),
         api.join("app.toml"),
-        api.join("app.test.toml"),
         worker.join("app.toml"),
-        worker.join("app.test.toml"),
     ])?;
     super::images::verify(context, "after")?;
     if fixture_control::verify_full_stack_runtime(&product, runtime)? != contract {
@@ -100,15 +98,14 @@ fn snapshot(context: &Context<'_>) -> Result<(PathBuf, PathBuf)> {
         observation_dir: &context.output,
     };
     let execution = inputs.execution_backend()?;
-    let (source, original) = target_verify::input::request_configuration::fresh_files(
+    let (source, original) = target_verify::input::request_configuration::fresh_files_single(
         &execution,
-        &environment,
         &context.target,
     )?;
-    let source_files = [source.join("app.toml"), source.join("app.test.toml")];
+    let source_files = [source.join("app.toml")];
     let protected = Inputs::open(source_files.clone())?;
     let table = crate::rate_limit::load_app_table(&execution, Some(&source))
-        .map_err(|_| "目标文件配置读取失败；核对app.test.toml，不回显正文")?;
+        .map_err(|_| "目标文件配置读取失败；核对 config/app.toml，不回显正文")?;
     let id = table
         .get("snowflake_worker_id")
         .and_then(toml::Value::as_integer)
@@ -136,28 +133,22 @@ fn snapshot(context: &Context<'_>) -> Result<(PathBuf, PathBuf)> {
         let destination = configuration.join(name);
         if destination.try_exists()? {
             common::local_directory(context.backend, &destination, "原角色配置目录")?;
-            exact_names(&destination, &["app.toml", "app.test.toml"])?;
+            exact_names(&destination, &["app.toml"])?;
         } else {
             private(&destination)?;
         }
         for source in &source_files {
             protected.check()?;
             let filename = source.file_name().ok_or("源配置文件名缺失")?;
-            let mut bytes = fs::read(source)?;
-            if filename == "app.test.toml" {
-                bytes = instance(&bytes, id)?;
-            }
+            let bytes = instance(&fs::read(source)?, id)?;
             write(context.backend, &destination.join(filename), &bytes)?;
             protected.check()?;
         }
     }
     protected.check()?;
     context.check()?;
-    if target_verify::input::request_configuration::fresh_files(
-        &execution,
-        &environment,
-        &context.target,
-    )? != (source, original)
+    if target_verify::input::request_configuration::fresh_files_single(&execution, &context.target)?
+        != (source, original)
     {
         return Err("目标原配置在私有快照期间变化；保留现场，禁止重放".into());
     }

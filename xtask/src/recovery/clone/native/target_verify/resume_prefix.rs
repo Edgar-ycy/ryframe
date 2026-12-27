@@ -26,8 +26,8 @@ pub(crate) fn operations(executable: &str, request: &Value) -> Result<Value> {
     if executable.is_empty() || executable.chars().any(char::is_control) {
         return Err("迁移程序路径必须是非空且无控制字符的文本".into());
     }
-    let configuration = config_directory(request)?;
-    Ok(json!({"operations": sequence(executable, configuration)}))
+    config_directory(request)?;
+    Ok(json!({"operations": sequence(executable)}))
 }
 
 pub(crate) fn config_directory(request: &Value) -> Result<&str> {
@@ -42,19 +42,13 @@ pub(crate) fn configured_command(
     request: &Value,
     args: Vec<String>,
 ) -> Result<Vec<String>> {
-    let mut command = command_prefix(executable, config_directory(request)?);
+    config_directory(request)?;
+    let mut command = vec![executable.to_owned()];
     command.extend(args);
     Ok(command)
 }
 
-fn command_prefix(executable: &str, configuration: &str) -> Vec<String> {
-    vec![
-        executable.to_owned(),
-        "--config-dir".into(),
-        configuration.into(),
-    ]
-}
-fn sequence(executable: &str, configuration: &str) -> Vec<Operation> {
+fn sequence(executable: &str) -> Vec<Operation> {
     let mut scopes = vec![("control", None)];
     let mut keys = super::input::request::KEYS.map(|(key, _, _)| key);
     keys.sort();
@@ -63,7 +57,7 @@ fn sequence(executable: &str, configuration: &str) -> Vec<Operation> {
         .into_iter()
         .flat_map(|(scope, target)| {
             ["up", "verify"].into_iter().map(move |action| {
-                let mut command = command_prefix(executable, configuration);
+                let mut command = vec![executable.to_owned()];
                 command.extend([scope.into(), action.into()]);
                 let (id, stage, stdout) = match target {
                     Some(target) => {
@@ -105,8 +99,8 @@ fn parse_operations(value: &Value, request: &Value) -> Result<Vec<Operation>> {
         .first()
         .and_then(|item| item.command.first())
         .ok_or("迁移固定序列不能为空")?;
-    let configuration = config_directory(request)?;
-    if executable.is_empty() || operations != sequence(executable, configuration) {
+    config_directory(request)?;
+    if executable.is_empty() || operations != sequence(executable) {
         return Err("迁移操作不同于固定完整序列".into());
     }
     Ok(operations)
@@ -203,17 +197,14 @@ pub(crate) fn operation_record(backend: &Path, target: &Path, value: &Value) -> 
         serde_json::from_value(value.clone()).map_err(|_| "迁移操作结构无效")?;
     let executable = operation.command.first().ok_or("迁移操作命令为空")?;
     let request = json_io::read(&target.join("request.json"))?;
-    if !sequence(executable, config_directory(&request)?).contains(&operation) {
+    config_directory(&request)?;
+    if !sequence(executable).contains(&operation) {
         return Err("迁移操作不同于固定完整序列".into());
     }
-    scan(
-        backend,
-        target,
-        &sequence(executable, config_directory(&request)?),
-    )?
-    .success
-    .remove(&operation.id)
-    .ok_or_else(|| "续作操作没有产生唯一成功命令收据".into())
+    scan(backend, target, &sequence(executable))?
+        .success
+        .remove(&operation.id)
+        .ok_or_else(|| "续作操作没有产生唯一成功命令收据".into())
 }
 
 struct Receipts {
@@ -298,13 +289,7 @@ pub(super) fn failed_readonly(backend: &Path, target: &Path) -> Result<Option<(u
     let prepared = json_io::read(&target.join("prepare.json"))?;
     let executable =
         super::evidence_model::executable(&prepared["generation"]["maintenance"], "migrate")?;
-    let request = json_io::read(&target.join("request.json"))?;
-    Ok(scan(
-        backend,
-        target,
-        &sequence(executable, config_directory(&request)?),
-    )?
-    .failed)
+    Ok(scan(backend, target, &sequence(executable))?.failed)
 }
 
 /// 仅核验已在intent完整前像中绑定的原始失败只读收据，不枚举本次未完成写入。
@@ -316,7 +301,8 @@ pub(super) fn original_failed_read(backend: &Path, target: &Path, path: &Path) -
     let request = json_io::read(&target.join("request.json"))?;
     let executable =
         super::evidence_model::executable(&prepared["generation"]["maintenance"], "migrate")?;
-    let operations = sequence(executable, config_directory(&request)?);
+    config_directory(&request)?;
+    let operations = sequence(executable);
     let name = path
         .file_name()
         .and_then(|v| v.to_str())

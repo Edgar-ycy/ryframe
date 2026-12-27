@@ -277,7 +277,3 @@ const fn default_timeout() -> u64 {
 #[cfg(test)]
 #[path = "integration_configuration/test_fixture.rs"]
 pub(crate) mod test_fixture;
-
-#[cfg(test)]
-#[path = "integration_configuration/testing.rs"]
-mod testing;

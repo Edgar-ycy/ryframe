@@ -120,9 +120,7 @@ impl Runtime {
             "环境文件与 prepared 核验结果不一致",
         )?;
         guards.extend(plan::input_guards(&bootstrap_value)?);
-        for name in ["app.toml", "app.test.toml"] {
-            guards.push(snapshot(&configuration.join(name), MAX_BYTES)?);
-        }
+        guards.push(snapshot(&configuration.join("app.toml"), MAX_BYTES)?);
         for name in [
             "source-pair.json",
             "build-evidence.json",
@@ -193,7 +191,6 @@ impl Runtime {
     /// 只叠加已绑定的应用环境与可选临时目录，操作系统环境由调用方保留。
     pub(super) fn configure_environment(&self, command: &mut std::process::Command) -> Result<()> {
         unchanged(&self.environment_guard)?;
-        command.env("APP_ENV", text(&self.private["APP_ENV"])?);
         for key in ["TEMP", "TMP"] {
             if let Some(value) = self.private[key].as_str() {
                 command.env(key, value);

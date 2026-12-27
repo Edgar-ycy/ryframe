@@ -174,19 +174,16 @@ pub(crate) fn configuration_value(
 pub(crate) fn runtime_configuration(
     coordinator: &Path,
     execution: &Path,
-    environment: &BTreeMap<String, String>,
     runtime: &Value,
     role: &str,
 ) -> Result<(Value, BTreeMap<String, Value>)> {
     use super::super::{
         resources::common,
-        seed::runtime_model,
         target_verify::input::request_configuration::{
-            canonical_path, configuration_files, configuration_identity,
+            canonical_path, configuration_files_single, configuration_identity,
         },
     };
 
-    runtime_model::validate_api_environment(coordinator, environment)?;
     let declared = runtime
         .get(format!("{role}_config_dir"))
         .ok_or("源运行收据缺少角色配置目录")?;
@@ -200,14 +197,14 @@ pub(crate) fn runtime_configuration(
     } else {
         execution
     };
-    let (directory, files) = configuration_files(root, environment, Some(declared))?;
+    let (directory, files) = configuration_files_single(root, Some(declared))?;
     let sha = configuration_identity(&directory, &files)?;
     if runtime[format!("{role}_configuration_sha256")].as_str() != Some(sha.as_str()) {
         return Err("源 TOML 配置与运行收据摘要不同；请核对绑定文件".into());
     }
     let table = crate::rate_limit::load_app_table(execution, Some(&directory))
         .map_err(|_| "源 TOML 配置无法加载；请检查所选环境文件与字段类型")?;
-    if configuration_files(root, environment, Some(declared))? != (directory, files.clone()) {
+    if configuration_files_single(root, Some(declared))? != (directory, files.clone()) {
         return Err("源 TOML 配置在读取期间变化".into());
     }
     Ok((serde_json::to_value(table)?, files))

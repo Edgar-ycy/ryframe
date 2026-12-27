@@ -46,7 +46,7 @@ fn contract_inputs(root: &Path, directory: &Path, api: &Path, worker: &Path) -> 
     for path in [api, worker] {
         validate_absolute_path(path, LocalTestPathKind::ExistingDirectory)?;
         tables.push(crate::rate_limit::load_app_table(root, Some(path)).map_err(
-            |_| "运行登记配置读取失败；检查绑定目录的 app.test.toml 和字段类型，不回显配置正文",
+            |_| "运行登记配置读取失败；检查绑定目录的唯一 app.toml 和字段类型，不回显配置正文",
         )?);
         digests.push(configuration_digest(path)?);
     }
@@ -305,14 +305,8 @@ fn verify_binaries(directory: &Path, receipt: &Value) -> Result<()> {
 }
 
 pub(in crate::recovery) fn configuration_digest(path: &Path) -> Result<String> {
-    let mut files = BTreeMap::new();
-    for name in ["app.toml", "app.test.toml"] {
-        let file = path.join(name);
-        if name == "app.toml" && !file.exists() {
-            continue;
-        }
-        validate_absolute_path(&file, LocalTestPathKind::ExistingFile)?;
-        files.insert(name.to_owned(), file_binding(&file, "绑定配置")?);
-    }
+    let file = path.join("app.toml");
+    validate_absolute_path(&file, LocalTestPathKind::ExistingFile)?;
+    let files = BTreeMap::from([("app.toml".to_owned(), file_binding(&file, "绑定配置")?)]);
     configuration_identity(&canonical_path(path)?, &files)
 }

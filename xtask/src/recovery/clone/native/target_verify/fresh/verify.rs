@@ -166,13 +166,12 @@ pub(crate) fn binding(backend: &Path, args: &Value) -> Result<Value> {
             "observation",
             "storage_run",
             "temporary_directory",
-            "app_env",
             "write",
         ],
         "fresh 目标复验请求",
     )?;
-    if args["write"] != true || args["app_env"] != "test" {
-        return Err("fresh 目标复验需要本地写授权及明确 app_env=test".into());
+    if args["write"] != true {
+        return Err("fresh 目标复验需要本地写授权".into());
     }
     let observation = Path::new(document::text(&args["observation"], "fresh 观察目录")?);
     let active = if args["storage_run"].is_null() {
@@ -234,10 +233,8 @@ fn run(
 ) -> Result<(Value, super::super::guard::Inputs, Value)> {
     let filename = common::bound_file(backend, descriptor, "fresh 初始化绑定")?;
     let target = filename.parent().ok_or("初始化路径缺少目标目录")?;
-    if filename != target.join("initialized.json")
-        || environment.get("APP_ENV").map(String::as_str) != Some("test")
-    {
-        return Err("fresh 目标复验必须绑定 initialized.json 及 APP_ENV=test".into());
+    if filename != target.join("initialized.json") {
+        return Err("fresh 目标复验必须绑定 initialized.json".into());
     }
     let temporary = environment.get("TEMP").ok_or("fresh 复验缺少已绑定 TEMP")?;
     if environment.get("TMP") != Some(temporary) {

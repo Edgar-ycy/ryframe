@@ -156,12 +156,6 @@ fn environments(
         CloneSide::Source => source,
         CloneSide::Target => target,
     };
-    if !selected.iter().any(|(name, value)| {
-        (name == "APP_ENV" || cfg!(windows) && name.eq_ignore_ascii_case("APP_ENV"))
-            && value == "test"
-    }) {
-        return Err("运行启动要求原登记环境的 APP_ENV=test".into());
-    }
     Ok(selected)
 }
 

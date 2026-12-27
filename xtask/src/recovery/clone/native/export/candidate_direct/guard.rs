@@ -112,15 +112,15 @@ impl<'a, T: Transport> ReadOnly<'a, T> {
             ]
             .into_iter()
             .all(|flag| args.iter().any(|arg| arg == flag))
-        } else if args.first().is_some_and(|arg| arg == "--config-dir")
-            && args.get(1) == Some(&self.config)
+        } else if (spec.program == self.migrate || spec.program == self.tenant_data)
+            && Some(spec.cwd.as_path()) == self.config_path()?.parent()
         {
             matches!(
                 (
                     spec.program == self.migrate,
                     spec.program == self.tenant_data,
-                    args.get(2).map(String::as_str),
-                    args.get(3).map(String::as_str),
+                    args.first().map(String::as_str),
+                    args.get(1).map(String::as_str),
                 ),
                 (true, false, Some("control" | "tenant-data"), Some("verify"))
                     | (
@@ -137,6 +137,10 @@ impl<'a, T: Transport> ReadOnly<'a, T> {
             return Err("正式首次导出只允许已绑定工具的可核验只读操作".into());
         }
         Ok(())
+    }
+
+    fn config_path(&self) -> Result<&std::path::Path> {
+        Ok(std::path::Path::new(&self.config))
     }
 }
 

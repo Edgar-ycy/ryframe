@@ -131,9 +131,6 @@ pub(super) fn proof(request: &Value) -> Result<Value> {
     )?;
     let backend = path(&root["backend"], "后端目录")?;
     let directory = path(&root["directory"], "运行目录")?;
-    if std::env::var("APP_ENV").as_deref() != Ok("test") {
-        return Err("运行来源核验只允许 APP_ENV=test".into());
-    }
     let canonical = crate::recovery::fixture_control::portable_path(&backend.canonicalize()?);
     if canonical != backend {
         return Err("后端目录必须是规范绝对路径".into());

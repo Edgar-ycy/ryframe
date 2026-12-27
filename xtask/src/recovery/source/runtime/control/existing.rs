@@ -59,7 +59,7 @@ pub(super) fn unpublished(frame: &Frame<'_>, start: &Value, descriptor: &Value) 
     )?;
     document::exact(&private, &["environment"], "源私有运行环境")?;
     let physical = binding::physical(&json!({"backend":execution,"evidence_root":frame.backend,
-        "source":selected,"app_env":private["environment"]["APP_ENV"],"config_dir":contract["api_config_dir"]}))?;
+        "source":selected,"config_dir":contract["api_config_dir"]}))?;
     if physical != source["generation"]["physical_binding"] {
         return Err("失败 START 的实际冻结配置改变了 C52 完整物理来源".into());
     }

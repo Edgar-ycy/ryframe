@@ -123,7 +123,7 @@ impl Base {
         fresh: bool,
     ) -> Result<(Value, BTreeMap<String, PathBuf>)> {
         let Self {
-            boot,
+            boot: _,
             bootstrap_file,
             execution,
             runtime,
@@ -158,7 +158,10 @@ impl Base {
                     .join("node_modules/corepack/dist/corepack.js"),
             )?;
         }
-        let limits=api.call("limits",json!({"bootstrap":bootstrap_file,"execution":execution,"app_env":boot["private"]["APP_ENV"]}))?;
+        let limits = api.call(
+            "limits",
+            json!({"bootstrap":bootstrap_file,"execution":execution}),
+        )?;
         let outputs = outputs(frontend, runtime, run_id, server);
         if fresh && server == "preview" {
             check(

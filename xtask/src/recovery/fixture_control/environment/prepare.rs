@@ -288,7 +288,7 @@ fn publish(
     let (mysql, mysql_binding) = mysql;
     let values = &captured["inputs"];
     fs::create_dir(output.join("tmp"))?;
-    let environment = json!({"APP_ENV":"test","TEMP":output.join("tmp"),"TMP":output.join("tmp")});
+    let environment = json!({"TEMP":output.join("tmp"),"TMP":output.join("tmp")});
     let configuration = render::digest(execution, "test", &output.join("config"))?;
     let maintenance_file = Path::new(values[4].as_str().ok_or("维护收据缺失")?);
     let verified = maintenance::verify(execution, maintenance_file)?;

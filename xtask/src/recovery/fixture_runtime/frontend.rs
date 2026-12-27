@@ -190,7 +190,6 @@ fn validate_environment(environment: &Value, private: &Value, binding: &Value) -
                 "SYSTEMDRIVE",
                 "OS",
                 "NUMBER_OF_PROCESSORS",
-                "APP_ENV",
                 "COREPACK_ENABLE_NETWORK",
                 "COREPACK_HOME",
             ]
@@ -199,8 +198,7 @@ fn validate_environment(environment: &Value, private: &Value, binding: &Value) -
         )?;
     }
     check(
-        environment["APP_ENV"] == "test"
-            && environment["COREPACK_ENABLE_NETWORK"] == "0"
+        environment["COREPACK_ENABLE_NETWORK"] == "0"
             && environment["COREPACK_HOME"] == binding["tools"]["corepack_home"],
         "前端运行环境与冻结配置不一致",
     )?;

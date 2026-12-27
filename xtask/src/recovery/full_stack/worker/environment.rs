@@ -57,15 +57,13 @@ impl Environment {
         let values = value["environment"]
             .as_object()
             .ok_or("启动环境必须是对象")?;
-        if values.get("APP_ENV").and_then(Value::as_str) != Some("test")
-            || values.iter().any(|(key, value)| {
-                !matches!(key.as_str(), "APP_ENV" | "TEMP" | "TMP")
-                    || !value
-                        .as_str()
-                        .is_some_and(|v| !v.is_empty() && !v.contains('\0'))
-            })
-        {
-            return Err("启动环境只接受APP_ENV=test及非空TEMP/TMP字符串".into());
+        if values.iter().any(|(key, value)| {
+            !matches!(key.as_str(), "TEMP" | "TMP")
+                || !value
+                    .as_str()
+                    .is_some_and(|v| !v.is_empty() && !v.contains('\0'))
+        }) {
+            return Err("启动环境只接受非空TEMP/TMP字符串".into());
         }
         let values = values
             .iter()
@@ -120,7 +118,7 @@ impl Environment {
     pub fn apply(&self, command: &mut Command) -> Result<()> {
         self.check()?;
         // source不以宿主TEMP/TMP替代冻结环境；未登记的键保持缺失。
-        for key in ["APP_ENV", "TEMP", "TMP"] {
+        for key in ["TEMP", "TMP"] {
             command.env_remove(key);
         }
         command.envs(&self.values);
@@ -130,7 +128,7 @@ impl Environment {
     #[cfg(windows)]
     pub fn inherited(&self) -> Result<()> {
         self.check()?;
-        for key in ["APP_ENV", "TEMP", "TMP"] {
+        for key in ["TEMP", "TMP"] {
             if std::env::var_os(key) != self.values.get(key).map(std::ffi::OsString::from) {
                 return Err("监督跳板实际环境与冻结文件不一致".into());
             }

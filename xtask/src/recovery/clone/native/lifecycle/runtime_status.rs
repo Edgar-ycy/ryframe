@@ -30,13 +30,7 @@ fn observe(backend: &Path, options: &CloneRuntimeOptions) -> Result<Value> {
     let run = common::local_directory(&backend, &options.run_dir, "复制运行目录")?;
     let saved = manifest::registered(&backend, &run.join("manifest.json"))?;
     state::load(&run, false)?;
-    let environment = runtime_selection::environment(&backend, &saved.value, options.side)?;
-    if !environment.iter().any(|(name, value)| {
-        (name == "APP_ENV" || cfg!(windows) && name.eq_ignore_ascii_case("APP_ENV"))
-            && value == "test"
-    }) {
-        return Err("运行状态要求原登记环境的 APP_ENV=test".into());
-    }
+    let _environment = runtime_selection::environment(&backend, &saved.value, options.side)?;
     let selected = runtime_selection::selected(&backend, &saved.value, options.side)?;
     let context = Context::load(&backend, &selected)?;
     let mut processes = Map::new();

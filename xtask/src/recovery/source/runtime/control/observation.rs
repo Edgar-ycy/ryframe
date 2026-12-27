@@ -314,7 +314,7 @@ pub(super) fn physical(
     let execution = Path::new(document::text(&request["execution_backend"], "恢复执行根")?);
     let actual = binding::physical(
         &json!({"backend":execution,"evidence_root":backend,"source":selected,
-        "app_env":"test","config_dir":config}),
+        "config_dir":config}),
     )?;
     if actual != source["generation"]["physical_binding"] {
         return Err("来源恢复的实际配置改变了 C52 完整物理来源".into());

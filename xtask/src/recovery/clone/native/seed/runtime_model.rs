@@ -89,12 +89,11 @@ pub(in crate::recovery::clone::native) fn validate_api_environment(
     backend: &Path,
     environment: &BTreeMap<String, String>,
 ) -> Result<()> {
-    if environment.get("APP_ENV").map(String::as_str) != Some("test")
-        || environment
-            .keys()
-            .any(|key| !matches!(key.as_str(), "APP_ENV" | "TEMP" | "TMP"))
+    if environment
+        .keys()
+        .any(|key| !matches!(key.as_str(), "TEMP" | "TMP"))
     {
-        return Err("seed 来源环境只接受 APP_ENV=test 和原登记的 TEMP/TMP".into());
+        return Err("seed 来源环境只接受原登记的 TEMP/TMP".into());
     }
     match (environment.get("TEMP"), environment.get("TMP")) {
         (None, None) => Ok(()),

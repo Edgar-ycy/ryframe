@@ -191,14 +191,7 @@ impl<'a, 'c> Live<'a, 'c> {
         if let Some(successor) = &self.successor {
             successor.check(&self.runtime)?;
         }
-        inspection::require_actual_argv(
-            &self.api,
-            &json!([
-                self.api["executable"],
-                "--config-dir",
-                self.runtime["api_config_dir"]
-            ]),
-        )?;
+        inspection::require_actual_argv(&self.api, &json!([self.api["executable"]]))?;
         runtime::listener(
             document::text(&context.selected["api_url"], "目标 API 地址")?,
             &self.api,
@@ -386,12 +379,7 @@ fn api_bindings(context: &Context<'_>, product: &Path) -> Result<(Value, Value, 
             return Err("活动运行合同使用其他产品构建".into());
         }
         let config = Path::new(document::text(&runtime[key], "原角色配置目录")?);
-        paths.extend(
-            ["app.toml", "app.test.toml"]
-                .into_iter()
-                .map(|name| config.join(name))
-                .filter(|path| path.exists()),
-        );
+        paths.push(config.join("app.toml"));
     }
     let files = Inputs::open(paths)?;
     if document::read(&api_path)? != api

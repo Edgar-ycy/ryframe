@@ -50,9 +50,7 @@ impl Inputs {
         )?;
         let mut guards = plan::input_guards(&receipt)?;
         guards.extend([guard, environment_guard]);
-        for name in ["app.toml", "app.test.toml"] {
-            guards.push(snapshot(&configuration.join(name), MAX_BYTES)?);
-        }
+        guards.push(snapshot(&configuration.join("app.toml"), MAX_BYTES)?);
         check(
             runtime::bootstrap(backend, environment)? == boot,
             "夹具 prepared 输入在冻结期间变化",
@@ -110,9 +108,8 @@ pub(super) fn configured(
     check(
         private
             .keys()
-            .all(|key| ["APP_ENV", "TEMP", "TMP"].contains(&key.as_str()))
-            && private.get("APP_ENV").and_then(Value::as_str) == Some("test"),
-        "夹具构建环境必须明确选择 test",
+            .all(|key| ["TEMP", "TMP"].contains(&key.as_str())),
+        "夹具构建环境只允许受管临时目录",
     )?;
     let mut values = BTreeMap::new();
     for (key, value) in inherited {

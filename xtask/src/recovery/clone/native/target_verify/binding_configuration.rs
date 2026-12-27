@@ -1,6 +1,6 @@
 //! 当前 fresh 初始化调用方的文件配置检查，禁止从环境覆盖连接或凭据。
 
-use std::{collections::BTreeMap, path::Path};
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -12,25 +12,19 @@ const CONFIGURATION_CHANGED: &str =
     "目标应用配置摘要与登记不同或读取期间变化；请核对绑定 TOML，禁止自动重放";
 
 pub(super) fn validate(backend: &Path, args: &Value, reset: bool) -> Result<Value> {
-    json_io::exact(
-        args,
-        &["request", "selected", "app_env"],
-        "目标文件配置请求",
-    )?;
+    json_io::exact(args, &["request", "selected"], "目标文件配置请求")?;
     let request = &args["request"];
     let selected = &args["selected"];
-    let environment = json_io::text(&args["app_env"], "APP_ENV")?;
     let directory = request::config_directory(backend, request)?;
     let path = Path::new(json_io::text(&directory["path"], "config_dir")?);
-    let selected_environment = BTreeMap::from([("APP_ENV".into(), environment.to_owned())]);
-    let (canonical_directory, files) = super::input::request_configuration::configuration_files(
-        backend,
-        &selected_environment,
-        Some(&directory["path"]),
-    )
-    .map_err(|_| CONFIGURATION_CHANGED)?;
+    let (canonical_directory, files) =
+        super::input::request_configuration::configuration_files_single(
+            backend,
+            Some(&directory["path"]),
+        )
+        .map_err(|_| CONFIGURATION_CHANGED)?;
     let table = crate::rate_limit::load_app_table(backend, Some(path))
-        .map_err(|_| "目标文件配置无法读取；请检查 APP_ENV 与 config_dir 下的 TOML 文件")?;
+        .map_err(|_| "目标文件配置无法读取；请检查 config_dir 下的唯一 app.toml 文件")?;
     let table = serde_json::to_value(table)?;
     if reset {
         request::reset(request, selected)?;
@@ -79,9 +73,8 @@ pub(super) fn validate(backend: &Path, args: &Value, reset: bool) -> Result<Valu
     {
         return Err(CONFIGURATION_CHANGED.into());
     }
-    if super::input::request_configuration::configuration_files(
+    if super::input::request_configuration::configuration_files_single(
         backend,
-        &selected_environment,
         Some(&directory["path"]),
     )
     .map_err(|_| CONFIGURATION_CHANGED)?
@@ -95,7 +88,7 @@ pub(super) fn validate(backend: &Path, args: &Value, reset: bool) -> Result<Valu
 pub(super) fn diagnostic(reason: &str) -> Option<&'static str> {
     const MESSAGES: &[&str] = &[
         CONFIGURATION_CHANGED,
-        "目标文件配置无法读取；请检查 APP_ENV 与 config_dir 下的 TOML 文件",
+        "目标文件配置无法读取；请检查 config_dir 下的唯一 app.toml 文件",
         "所选配置文件的 reset.legacy_mysql_exclusive 必须为 true，与请求保持一致",
         "所选配置文件的 reset.legacy_redis_exclusive 必须为 true，与请求保持一致",
         "所选配置文件的 reset.legacy_object_storage_exclusive 必须为 true，与请求保持一致",

@@ -588,9 +588,6 @@ fn object_binding(inputs: &StorageInputs<'_>, execution: &Path) -> Result<(Value
 }
 
 fn temporary(backend: &Path, environment: &BTreeMap<String, String>) -> Result<(PathBuf, Value)> {
-    if environment.get("APP_ENV").map(String::as_str) != Some("test") {
-        return Err("复制目标必须使用已登记 APP_ENV=test".into());
-    }
     let selected = |key: &str| {
         let value = environment.get(key).ok_or("目标必须登记 TEMP 和 TMP")?;
         let directory = common::local_directory(backend, Path::new(value), "目标私有临时目录")?;

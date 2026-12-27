@@ -82,7 +82,7 @@ impl<T: Transport> Resources<'_, T> {
         (self.checkpoint)()?;
         let outcome = self.transport.source_cache_cleanup(&json!({"backend":self.backend,
             "directory":directory,"output":directory.join("cache-cleanup.json"),"request":self.request,
-            "environment":{"APP_ENV":"test"},"observation":observation,"comparisons":comparisons}))?;
+            "environment":{},"observation":observation,"comparisons":comparisons}))?;
         (self.checkpoint)()?;
         if outcome["status"] != "confirmed" {
             return Err(document::text(&outcome["message"], "原生缓存清理安全诊断")?

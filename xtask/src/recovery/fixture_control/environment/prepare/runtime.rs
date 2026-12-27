@@ -272,7 +272,7 @@ fn verify_material(
 
 fn runtime_document(tmp: &Path) -> Result<Value> {
     let path = path_text_canonical(tmp, "后继临时目录")?;
-    Ok(json!({"environment":{"APP_ENV":"test","TEMP":path,"TMP":path}}))
+    Ok(json!({"environment":{"TEMP":path,"TMP":path}}))
 }
 
 fn verify_temporary(root: &Path, tmp: &Path, identity: &Value, first: bool) -> Result<()> {

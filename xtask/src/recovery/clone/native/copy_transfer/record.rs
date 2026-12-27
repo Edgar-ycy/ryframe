@@ -329,8 +329,5 @@ fn environment(
             Ok((key.clone(), value.to_owned()))
         })
         .collect::<Result<BTreeMap<_, _>>>()?;
-    if values.get("APP_ENV").map(String::as_str) != Some("test") {
-        return Err("复制两侧必须明确使用 APP_ENV=test".into());
-    }
     Ok(values)
 }

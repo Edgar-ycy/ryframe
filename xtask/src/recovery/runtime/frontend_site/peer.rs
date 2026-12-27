@@ -115,12 +115,7 @@ fn api(generation: &Value, directory: &Path, scope: &Value) -> Result<Value> {
                 recorded_path(&request["artifacts"]["api"]["executable"])?,
                 recorded_path(&identity["executable"])?,
             )?
-            && role["command"]
-                == json!([
-                    request["artifacts"]["api"]["executable"],
-                    "--config-dir",
-                    request["environment"]["configurations"]["api"]["directory"]
-                ]),
+            && role["command"] == json!([request["artifacts"]["api"]["executable"]]),
         "前端代理的 API 创建身份、命令或进程树与同代记录不同",
     )?;
     for member in ["supervisor", "monitor", "process"] {

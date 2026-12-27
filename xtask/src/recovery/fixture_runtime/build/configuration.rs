@@ -1,4 +1,4 @@
-//! 保留既有旁置双配置目录、实例文本和文件字节处理合同。
+//! 为 API 与 Worker 派生各自唯一的 `app.toml`，并保留停写续跑时的文件字节合同。
 use super::super::model::*;
 use crate::{Result, ci::databases::files};
 use serde_json::json;
@@ -54,7 +54,7 @@ pub(super) fn verify(root: &Path, output: &Path, source: &Path) -> Result<(PathB
     Ok((api, worker))
 }
 
-fn source_files(root: &Path, source: &Path) -> Result<(u64, [serde_json::Value; 2])> {
+fn source_files(root: &Path, source: &Path) -> Result<(u64, Vec<serde_json::Value>)> {
     directory(source)?;
     let table = crate::rate_limit::load_app_table(root, Some(source))
         .map_err(|_| "夹具来源配置无效；检查所选配置字段，不回显正文")?;
@@ -65,10 +65,7 @@ fn source_files(root: &Path, source: &Path) -> Result<(u64, [serde_json::Value; 
         .ok_or("API 实例编号无效或与 Worker 2 冲突")?;
     Ok((
         id as u64,
-        [
-            snapshot(&source.join("app.toml"), MAX_BYTES)?,
-            snapshot(&source.join("app.test.toml"), MAX_BYTES)?,
-        ],
+        vec![snapshot(&source.join("app.toml"), MAX_BYTES)?],
     ))
 }
 
@@ -89,21 +86,17 @@ fn role_bytes(guard: &serde_json::Value, id: u64) -> Result<Vec<u8>> {
     unchanged(guard)?;
     let source = path(&guard["descriptor"]["path"])?;
     let bytes = fs::read(&source)?;
-    let bytes = if source.file_name().and_then(|v| v.to_str()) == Some("app.test.toml") {
-        let raw = std::str::from_utf8(&bytes)
-            .map_err(|_| "夹具配置不是 UTF-8")?
-            .replace("\r\n", "\n")
-            .replace('\r', "\n");
-        let value = files::dispatch("instance-text", json!({"text":raw,"worker_id":id}))
-            .map_err(|_| "角色配置实例文本无效；不回显配置正文")?;
-        let raw = text(&value["text"])?;
-        if cfg!(windows) {
-            raw.replace('\n', "\r\n").into_bytes()
-        } else {
-            raw.as_bytes().to_vec()
-        }
+    let raw = std::str::from_utf8(&bytes)
+        .map_err(|_| "夹具配置不是 UTF-8")?
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let value = files::dispatch("instance-text", json!({"text":raw,"worker_id":id}))
+        .map_err(|_| "角色配置实例文本无效；不回显配置正文")?;
+    let raw = text(&value["text"])?;
+    let bytes = if cfg!(windows) {
+        raw.replace('\n', "\r\n").into_bytes()
     } else {
-        bytes
+        raw.as_bytes().to_vec()
     };
     unchanged(guard)?;
     Ok(bytes)

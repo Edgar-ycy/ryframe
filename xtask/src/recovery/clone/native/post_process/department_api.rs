@@ -237,13 +237,9 @@ fn check_live(
         return Err("部门计划的 API 监听或监督进程不属于发布的后继".into());
     }
     let actual = protocol::arguments(backend, directory, &publication["api"], &live["identity"])?;
-    let argv = json!([
-        proof["runtime"]["artifacts"]["api"]["path"],
-        "--config-dir",
-        proof["runtime"]["api_config_dir"]
-    ]);
+    let argv = json!([proof["runtime"]["artifacts"]["api"]["path"]]);
     if actual["actual_arguments_sha256"] != digest::plan_hash(&argv)? {
-        return Err("部门计划的 API 启动参数不同于原冻结产物和私有配置".into());
+        return Err("部门计划的 API 启动参数不同于原冻结产物".into());
     }
     Ok(())
 }

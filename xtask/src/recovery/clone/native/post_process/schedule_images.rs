@@ -442,9 +442,7 @@ fn configuration(inputs: &StorageInputs<'_>, execution: &Path, side: CloneSide) 
         let bound = &inputs.target()["s3"]["configuration"];
         let directory = Path::new(document::text(&bound["directory"], "原源应用配置目录")?);
         let observed = app_configuration::configuration_value(inputs.backend, directory, "test")?;
-        if observed != *bound
-            || inputs.environment.get("APP_ENV").map(String::as_str) != Some("test")
-        {
+        if observed != *bound {
             return Err("管理员来源配置与已登记原文件不同".into());
         }
         return Ok(observed);

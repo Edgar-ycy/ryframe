@@ -125,8 +125,6 @@ fn bind(api: &mut impl Dependencies, paths: &Paths, run_id: &str, server: &str) 
     )
 }
 fn environment(context: &Context) -> Result<Value> {
-    let app = text(&context.private["APP_ENV"])?;
-    check(!app.is_empty(), "浏览器缺少APP_ENV")?;
     let mut values = serde_json::Map::new();
     for (key, value) in std::env::vars() {
         if [
@@ -155,7 +153,6 @@ fn environment(context: &Context) -> Result<Value> {
             values.insert(key, json!(value));
         }
     }
-    values.insert("APP_ENV".into(), json!(app));
     values.insert("COREPACK_ENABLE_NETWORK".into(), json!("0"));
     values.insert(
         "COREPACK_HOME".into(),

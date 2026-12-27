@@ -225,13 +225,9 @@ impl Frame {
                     &api["identity"],
                 )?;
             if actual["actual_arguments_sha256"]
-                != digest::plan_hash(&json!([
-                    self.runtime["artifacts"]["api"]["path"],
-                    "--config-dir",
-                    self.runtime["api_config_dir"]
-                ]))?
+                != digest::plan_hash(&json!([self.runtime["artifacts"]["api"]["path"]]))?
             {
-                return Err("API完整实际参数不同于冻结产物和明确配置目录".into());
+                return Err("API完整实际参数不同于冻结产物".into());
             }
         }
         self.check()?;

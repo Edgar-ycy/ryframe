@@ -104,13 +104,7 @@ impl StageRunner for Runner<'_> {
 }
 
 fn check_environment(backend: &Path, manifest: &Value, side: CloneSide) -> Result<()> {
-    let environment = runtime_selection::environment(backend, manifest, side)?;
-    if !environment.iter().any(|(name, value)| {
-        (name == "APP_ENV" || cfg!(windows) && name.eq_ignore_ascii_case("APP_ENV"))
-            && value == "test"
-    }) {
-        return Err("运行停止要求原登记环境的 APP_ENV=test".into());
-    }
+    let _environment = runtime_selection::environment(backend, manifest, side)?;
     Ok(())
 }
 

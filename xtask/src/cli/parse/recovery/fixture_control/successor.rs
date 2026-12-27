@@ -196,7 +196,6 @@ fn generation(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
             "--backend-build",
             "--maintenance-build",
             "--source-environment",
-            "--config-dir",
             "--execution-source",
             "--id",
             "--adapter-contract",
@@ -232,7 +231,6 @@ fn generation(args: &[String]) -> Result<FixtureSuccessorCommand, CliError> {
             backend_build: input(&options, "--backend-build")?,
             maintenance_build: input(&options, "--maintenance-build")?,
             source_environment: input(&options, "--source-environment")?,
-            config_dir: external_directory(options.require("--config-dir")?, "--config-dir")?,
             execution_source: options
                 .optional("--execution-source")
                 .map(|_| input(&options, "--execution-source"))

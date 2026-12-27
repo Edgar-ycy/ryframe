@@ -27,11 +27,7 @@ pub(super) struct Job {
 impl Job {
     pub(super) fn spawn(backend: &Path, argv: &[String], log: std::fs::File) -> Result<Self> {
         let mut command = child_command(argv.first().ok_or("生产者缺少已授权命令")?);
-        configure_environment(
-            &mut command,
-            &BTreeMap::from([("APP_ENV".into(), "test".into())]),
-            std::env::vars_os(),
-        )?;
+        configure_environment(&mut command, &BTreeMap::new(), std::env::vars_os())?;
         command
             .args(argv.iter().skip(1))
             .current_dir(backend)

@@ -108,13 +108,6 @@ pub(crate) fn control(
     if role == Role::Frontend {
         return Err("前端有限命令不能使用长期服务控制入口".into());
     }
-    if std::env::var("APP_ENV").as_deref() != Ok("test") {
-        return Err(super::Rejection(format!(
-            "{}控制要求APP_ENV=test并选择隔离文件配置",
-            role.label()
-        ))
-        .into());
-    }
     control_verified(role, action, backend, directory, timeout, started, None)
 }
 

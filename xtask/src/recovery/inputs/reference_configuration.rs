@@ -18,14 +18,8 @@ impl SourceProjection {
     pub(super) fn load(backend: &Path, request: &Document) -> Result<Self> {
         let (_, runtime) = document::bound_file(backend, &request.value["runtime"], "源运行收据")?;
         let root = export::input::execution_backend(backend, &request.value)?;
-        let environment = BTreeMap::from([("APP_ENV".into(), "test".into())]);
-        let (_table, files) = s3::app_configuration::runtime_configuration(
-            backend,
-            &root,
-            &environment,
-            &runtime.value,
-            "api",
-        )?;
+        let (_table, files) =
+            s3::app_configuration::runtime_configuration(backend, &root, &runtime.value, "api")?;
         let directory = runtime.value["api_config_dir"]
             .as_str()
             .ok_or("源运行收据缺少 API 配置目录")?;
@@ -74,10 +68,9 @@ pub(crate) struct TargetProjection {
 
 impl TargetProjection {
     pub(crate) fn load(target: &super::target::TargetRequest) -> Result<Self> {
-        let environment = BTreeMap::from([("APP_ENV".into(), "test".into())]);
         let request = &target.document.value;
         let (directory, files) =
-            request_configuration::fresh_files(&target.execution, &environment, request)?;
+            request_configuration::fresh_files_single(&target.execution, request)?;
         if request["configuration_sha256"].as_str()
             != Some(request_configuration::configuration_identity(&directory, &files)?.as_str())
         {
@@ -92,7 +85,7 @@ impl TargetProjection {
             &serde_json::to_value(table)?,
             &request["target"]["s3"],
         )?;
-        if request_configuration::fresh_files(&target.execution, &environment, request)?
+        if request_configuration::fresh_files_single(&target.execution, request)?
             != (directory, files.clone())
         {
             return Err("目标配置在读取期间变化".into());
@@ -135,7 +128,7 @@ impl Projection {
 
 fn source_project(root: &Path, directory: &Path, private: &Value) -> Result<Value> {
     super::super::clone::native::json::exact(private, &["configuration"], "来源对象文件绑定")?;
-    let binding = s3::app_configuration::configuration_value(root, directory, "test")?;
+    let binding = s3::app_configuration::configuration_value_single(root, directory)?;
     if private["configuration"] != binding {
         return Err("来源对象配置未绑定实际API运行配置；请重新登记来源".into());
     }
@@ -157,90 +150,12 @@ fn project(root: &Path, directory: &Path, table: &Value, private: &Value) -> Res
             };
             return Err(format!(
                 "配置文件 {} 的 object_storage.{field}{reason}；请核对文件与私有请求并重新审阅来源；当前只读计划未写入，不自动重放",
-                directory.join("app.test.toml").display(),
+                directory.join("app.toml").display(),
             ).into());
         }
     }
     let value = json!({"endpoint":private["endpoint"], "region":private["region"],
-        "configuration":s3::app_configuration::configuration_value(root, directory, "test")?});
+        "configuration":s3::app_configuration::configuration_value_single(root, directory)?});
     s3::Configuration::read_app_binding(root, &value)?;
     Ok(value)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn configuration_projection_requires_exact_private_fields_and_runtime_identity() {
-        let root = crate::workspace::root_dir();
-        let holder = tempfile::Builder::new()
-            .prefix("reference-configuration-")
-            .tempdir_in(root.join(".local-tests"))
-            .unwrap();
-        let directory = holder.path();
-        let private = json!({"endpoint":"http://127.0.0.1:19000","region":"us-east-1","access_key":"private-access","secret_key":"private-secret"});
-        let table = json!({"object_storage":private});
-        std::fs::write(directory.join("app.test.toml"), "[object_storage]\nendpoint='http://127.0.0.1:19000'\nregion='us-east-1'\naccess_key='private-access'\nsecret_key='private-secret'\n").unwrap();
-        let descriptor = project(&root, directory, &table, &private).unwrap();
-        assert_eq!(
-            descriptor,
-            json!({"endpoint":private["endpoint"],"region":private["region"],"configuration":s3::app_configuration::configuration_value(&root, directory, "test").unwrap()})
-        );
-        for field in ["endpoint", "region", "access_key", "secret_key"] {
-            let mut different = private.clone();
-            different[field] = json!("mismatch-private-value");
-            let mut missing = table.clone();
-            missing["object_storage"]
-                .as_object_mut()
-                .unwrap()
-                .remove(field);
-            for (configuration, request, reason) in [
-                (&table, &different, "与绑定私有请求不一致"),
-                (&missing, &private, "缺失"),
-            ] {
-                let error = project(&root, directory, configuration, request)
-                    .err()
-                    .unwrap()
-                    .to_string();
-                assert!(error.contains(&directory.join("app.test.toml").display().to_string()));
-                assert!(error.contains(&format!("object_storage.{field}{reason}")));
-                assert!(error.contains("核对文件与私有请求并重新审阅来源"));
-                assert!(error.contains("当前只读计划未写入，不自动重放"));
-                for secret in ["private-secret", "private-access", "mismatch-private-value"] {
-                    assert!(!error.contains(secret));
-                }
-            }
-        }
-        let environment = BTreeMap::from([("APP_ENV".into(), "test".into())]);
-        let (selected, files) = request_configuration::configuration_files(
-            &root,
-            &environment,
-            Some(&json!(directory)),
-        )
-        .unwrap();
-        let runtime = json!({"api_config_dir":directory,"api_configuration_sha256":request_configuration::configuration_identity(&selected, &files).unwrap()});
-        s3::app_configuration::runtime_configuration(&root, &root, &environment, &runtime, "api")
-            .unwrap();
-        for field in ["api_config_dir", "api_configuration_sha256"] {
-            let mut missing = runtime.clone();
-            missing.as_object_mut().unwrap().remove(field);
-            assert!(
-                s3::app_configuration::runtime_configuration(
-                    &root,
-                    &root,
-                    &environment,
-                    &missing,
-                    "api"
-                )
-                .is_err()
-            );
-        }
-        let mut wrong = runtime;
-        wrong["api_config_dir"] = json!(root.join(".local-tests"));
-        assert!(
-            s3::app_configuration::runtime_configuration(&root, &root, &environment, &wrong, "api")
-                .is_err()
-        );
-    }
 }

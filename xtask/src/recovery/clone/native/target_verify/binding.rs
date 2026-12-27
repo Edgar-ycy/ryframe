@@ -16,7 +16,7 @@ use crate::{
 };
 
 const DIAGNOSTICS: &[&str] = &[
-    "fresh 目标私有环境只允许 APP_ENV、TEMP 和 TMP；请将其他配置写入绑定 TOML 文件",
+    "fresh 目标私有环境只允许 TEMP 和 TMP；请将应用配置写入唯一 config/app.toml",
     "fresh 目标私有环境存在大小写重复、非文本或空字段；请修正环境文件",
     "fresh 目标 TEMP 与 TMP 必须绑定同一绝对私有目录；请检查环境文件和目录",
     "fresh 目标私有环境在读取期间变化；请保留现场并重新核对绑定",
@@ -165,10 +165,7 @@ pub(super) fn private_environment(backend: &Path, descriptor: &Value) -> Result<
     let mut folded = BTreeMap::new();
     for (key, value) in private {
         let upper = key.to_ascii_uppercase();
-        check(
-            matches!(upper.as_str(), "APP_ENV" | "TEMP" | "TMP"),
-            DIAGNOSTICS[0],
-        )?;
+        check(matches!(upper.as_str(), "TEMP" | "TMP"), DIAGNOSTICS[0])?;
         let text = value
             .as_str()
             .filter(|value| !value.is_empty() && !value.contains('\0'));

@@ -66,7 +66,7 @@ fn state_directory<T: Transport>(w: &Window<'_, T>, original: &Value) -> Result<
         w.inputs.backend,
         w.inputs.observation_dir,
         "reset-execution-configuration",
-        &json!({"execution_backend":w.inputs.execution_backend()?,"app_env":w.inputs.environment.get("APP_ENV"),"maintenance":original["maintenance"]}),
+        &json!({"execution_backend":w.inputs.execution_backend()?,"maintenance":original["maintenance"]}),
     )?;
     Ok(document::text(&value["path"], "reset状态目录")?.into())
 }

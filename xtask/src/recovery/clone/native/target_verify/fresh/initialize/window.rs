@@ -53,10 +53,16 @@ impl<T: Transport> Window<'_, T> {
             .map(|v| Ok(document::text(v, "固定维护参数")?.to_owned()))
             .collect::<Result<Vec<_>>>()?;
         self.checkpoint()?;
+        let configuration = document::text(&self.inputs.request["config_dir"], "维护配置目录")?;
+        let working_directory = std::path::Path::new(configuration)
+            .parent()
+            .ok_or("维护配置目录缺少父工作目录")?
+            .to_path_buf();
         let result = receipts::command_with_deadline(
             &self.inputs,
             self.transport,
             program,
+            working_directory,
             args,
             None,
             (label, Duration::from_secs(timeout)),

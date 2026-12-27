@@ -56,18 +56,13 @@ impl Inputs {
         }
         let execution = Path::new(document::text(&bootstrap["execution_backend"], "执行源码")?);
         let configuration =
-            crate::recovery::clone::native::s3::app_configuration::configuration_value(
+            crate::recovery::clone::native::s3::app_configuration::configuration_value_single(
                 execution,
                 Path::new(document::text(&bootstrap["config_dir"], "配置目录")?),
-                "test",
             )?;
-        for name in ["app.toml", "app.test.toml"] {
-            let path =
-                Path::new(document::text(&configuration["directory"], "配置目录")?).join(name);
-            if path.try_exists()? {
-                paths.push(path);
-            }
-        }
+        let path =
+            Path::new(document::text(&configuration["directory"], "配置目录")?).join("app.toml");
+        paths.push(path);
         let snapshots = paths
             .iter()
             .map(|path| storage::binding::snapshot(path))

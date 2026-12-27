@@ -143,23 +143,18 @@ fn safe_file_request(args: &Value) -> Result<Value> {
 }
 
 fn configuration_binding(args: &Value) -> Result<Value> {
-    exact(args, &["backend", "binding", "directory", "app_env"])?;
+    exact(args, &["backend", "binding", "directory"])?;
     let backend = Path::new(text(&args["backend"], "后端目录")?);
     let value = if !args["directory"].is_null() {
-        native::s3::app_configuration::configuration_value(
+        native::s3::app_configuration::configuration_value_single(
             backend,
             Path::new(text(&args["directory"], "配置目录")?),
-            text(&args["app_env"], "APP_ENV")?,
         )?
     } else {
-        let binding = exact(
-            &args["binding"],
-            &["app_env", "directory", "files", "sha256"],
-        )?;
-        let expected = native::s3::app_configuration::configuration_value(
+        let binding = exact(&args["binding"], &["directory", "files", "sha256"])?;
+        let expected = native::s3::app_configuration::configuration_value_single(
             backend,
             Path::new(text(&binding["directory"], "配置目录")?),
-            text(&binding["app_env"], "APP_ENV")?,
         )?;
         if expected != args["binding"] {
             return Err("参考配置绑定的文件或摘要发生变化".into());

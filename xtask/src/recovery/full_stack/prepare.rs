@@ -51,10 +51,6 @@ pub(super) fn phases(context: &Context, port: &mut impl Port, frozen: &Frozen) -
     port.storage(frozen)?;
     stage("databases")?;
     port.databases(frozen)?;
-    let config = vec![
-        "--config-dir".to_owned(),
-        context.output.join("config").to_string_lossy().into_owned(),
-    ];
     let redis = frozen.settings()["redis"]["database"]
         .as_u64()
         .ok_or("Redis 编号无效")?;
@@ -78,20 +74,23 @@ pub(super) fn phases(context: &Context, port: &mut impl Port, frozen: &Frozen) -
         None,
     )?;
     let reset = binary(&binaries, "ryframe-reset")?;
-    let mut args = config.clone();
-    args.push("plan".into());
-    let plan = port.command(reset, &args, Some(&context.output.join("reset-plan.log")))?;
+    let plan = port.command_at(
+        &context.output,
+        reset,
+        &["plan".into()],
+        Some(&context.output.join("reset-plan.log")),
+    )?;
     let hash = plan_hash(&plan)?;
     stage("reset")?;
-    let mut args = config.clone();
-    args.extend([
+    let args = vec![
         "execute".into(),
         "--plan-hash".into(),
         hash,
         "--confirm-reset".into(),
         format!("RESET-RYFRAME-test-{}", frozen.scope()?),
-    ]);
-    port.command(
+    ];
+    port.command_at(
+        &context.output,
         reset,
         &args,
         Some(&context.output.join("reset-execute.log")),
@@ -104,9 +103,8 @@ pub(super) fn phases(context: &Context, port: &mut impl Port, frozen: &Frozen) -
         vec!["tenant-data", "verify", "--all"],
     ] {
         stage("migrations")?;
-        let mut args = config.clone();
-        args.extend(suffix.into_iter().map(String::from));
-        port.command(migrate, &args, None)?;
+        let args = suffix.into_iter().map(String::from).collect::<Vec<_>>();
+        port.command_at(&context.output, migrate, &args, None)?;
     }
     Ok(())
 }

@@ -21,7 +21,7 @@ const DIAGNOSTICS: &[&str] = &[
     "所选配置文件的 reset.services_stopped 必须为 true",
     "所选配置文件缺少 reset.state_directory",
     "reset.state_directory 必须精确指向本次初始化的 reset-state 目录",
-    "fresh 目标文件配置无法读取；请检查 APP_ENV 及执行树 config/app.<环境>.toml，不通过环境变量注入其他配置",
+    "fresh 目标文件配置无法读取；请检查执行树唯一的 config/app.toml，不通过环境变量注入其他配置",
     "fresh 目标已出现业务数据",
     "外部新租户库 fence 或空槽行不符",
     "fresh 目标库存缺少明确数据库或行数；请核对完整只读库存，不自动初始化",
@@ -110,12 +110,11 @@ fn reset_output(text: &str) -> Result<Value> {
 fn configuration(target: &Path, args: &Value) -> Result<Value> {
     json_io::exact(
         args,
-        &["execution_backend", "app_env", "maintenance"],
+        &["execution_backend", "maintenance"],
         "reset 文件配置参数",
     )?;
     let backend = Path::new(json_io::text(&args["execution_backend"], "reset 执行树")?);
     validate_absolute_path(backend, LocalTestPathKind::ExistingDirectory)?;
-    let _environment = json_io::text(&args["app_env"], "APP_ENV")?;
     let request = json_io::read(&target.join("request.json"))?;
     let snapshot = super::fresh::initialize::reset_configuration::Snapshot::open(
         backend,

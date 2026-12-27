@@ -25,7 +25,7 @@ pub(super) fn initialized(backend: &Path, target: &Path, value: &Value) -> Resul
     if selected != value["redis"] {
         return Err("目标 Redis 读取不属于调用前已经核定的代次".into());
     }
-    let environment = BTreeMap::from([("APP_ENV".to_owned(), "test".to_owned())]);
+    let environment = BTreeMap::new();
     let inputs = StorageInputs {
         backend,
         request: &request,

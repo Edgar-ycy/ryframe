@@ -51,7 +51,7 @@ impl Snapshot {
         maintenance: &Value,
         create: bool,
     ) -> Result<Self> {
-        let environment = BTreeMap::from([("APP_ENV".into(), "test".into())]);
+        let environment = BTreeMap::new();
         let root = execution_root(backend, request)?;
         let (base, files) = request_configuration::fresh_files(&root, &environment, request)?;
         if request_configuration::configuration_identity(&base, &files)?.as_str()
@@ -75,7 +75,7 @@ impl Snapshot {
             publish(&directory, &bytes)?;
         }
         validate_absolute_path(&directory, LocalTestPathKind::ExistingDirectory)?;
-        let path = directory.join("app.test.toml");
+        let path = directory.join("app.toml");
         paths.push(path.clone());
         if fs::read(&path)? != bytes {
             return Err("reset 私有快照内容漂移或不属于唯一合法派生；禁止覆盖与重放".into());
@@ -126,7 +126,7 @@ impl Snapshot {
         let names = fs::read_dir(&self.directory)?
             .map(|entry| entry.map(|entry| entry.file_name()))
             .collect::<std::io::Result<Vec<_>>>()?;
-        if names.len() != 1 || names[0] != "app.test.toml" {
+        if names.len() != 1 || names[0] != "app.toml" {
             return Err("reset 私有快照不完整或含有未知文件；保留部分现场，禁止覆盖".into());
         }
         self.guard.check()
@@ -210,7 +210,7 @@ fn publish(directory: &Path, bytes: &[u8]) -> Result<()> {
     staged.flush()?;
     staged.as_file().sync_all()?;
     staged
-        .persist_noclobber(directory.join("app.test.toml"))
+        .persist_noclobber(directory.join("app.toml"))
         .map_err(|_| "reset 配置原子发布失败；保留部分目录，禁止覆盖或继续写资源")?;
     Ok(())
 }

@@ -32,7 +32,8 @@ pub(crate) fn run(backend: &Path, options: &FixtureSuccessorGeneration) -> Resul
 
 pub(crate) fn validate_options(backend: &Path, options: &FixtureSuccessorGeneration) -> Result<()> {
     use crate::local_test_path::{LocalTestPathKind, validate_absolute_path};
-    for path in [&options.source_backend, &options.config_dir] {
+    let config_dir = options.source_backend.join("config");
+    for path in [&options.source_backend, &config_dir] {
         validate_absolute_path(path, LocalTestPathKind::ExistingDirectory)?;
     }
     if let Some(path) = &options.product_backend {
@@ -70,13 +71,14 @@ fn validate_output(backend: &Path, output: &Path) -> Result<()> {
 }
 
 fn arguments(backend: &Path, options: &FixtureSuccessorGeneration) -> Result<Value> {
+    let config_dir = options.source_backend.join("config");
     Ok(
         json!({"backend":backend,"review_successor":common::binding(&options.successor)?,
         "execution_backend":options.source_backend,"expected_backend_sha":options.expected_head,
         "backend_build":common::binding(&options.backend_build)?,"maintenance_build":common::binding(&options.maintenance_build)?,
         "source_environment":common::binding(&options.source_environment)?,"id":options.id,
         "adapter_contract":options.adapter_contract,"product_backend":options.product_backend,
-        "configuration":configuration::capture(backend, &options.config_dir)?,
+        "configuration":configuration::capture(backend, &config_dir)?,
         "execution_source":options.execution_source.as_ref().map(|path|common::binding(path)).transpose()?}),
     )
 }
@@ -160,7 +162,7 @@ fn build(args: &Value) -> Result<Value> {
         return Err("当前来源构建与实际工具链或构建环境不符".into());
     }
     let physical = binding::physical(&json!({"backend":execution,"evidence_root":backend,
-        "source":source["request"]["source"],"app_env":"test","config_dir":configuration["directory"]}))?;
+        "source":source["request"]["source"],"config_dir":configuration["directory"]}))?;
     if physical != source["generation"]["physical_binding"] {
         return Err("当前请求配置改变了已登记C52完整物理来源".into());
     }

@@ -48,6 +48,7 @@ pub(super) fn settings(args: &Value) -> Result<Value> {
         value => u16::try_from(value.as_u64().ok_or("MySQL 端口必须是整数")?)?,
     };
     let settings = json!({
+        "environment":"test",
         "scope_id":scope,"snowflake_worker_id":3,
         "app":{"host":host(&api.0)?,"port":api.1},
         "multi_tenancy":{"enabled":true},"api_docs":{"enabled":false},

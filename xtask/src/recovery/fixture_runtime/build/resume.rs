@@ -105,7 +105,7 @@ fn capture(
     let sidecar = configurations.0.parent().ok_or("旁置配置缺少父目录")?;
     exact_directory(sidecar, &["config", "worker-config"])?;
     for configuration in [&configurations.0, &configurations.1] {
-        exact_directory(configuration, &["app.toml", "app.test.toml"])?;
+        exact_directory(configuration, &["app.toml"])?;
     }
     let captured = DOCUMENTS
         .into_iter()
@@ -153,9 +153,7 @@ fn capture(
     .map(|path| runtime::configuration_identity(&path).map(|identity| (path, identity)))
     .collect::<Result<Vec<_>>>()?;
     for configuration in [&configurations.0, &configurations.1] {
-        for name in ["app.toml", "app.test.toml"] {
-            guards.push(snapshot(&configuration.join(name), MAX_BYTES)?);
-        }
+        guards.push(snapshot(&configuration.join("app.toml"), MAX_BYTES)?);
     }
     for role in ROLES {
         guards.push(snapshot(&path(&documents[1][role])?, MAX_BYTES)?);

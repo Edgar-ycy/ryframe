@@ -71,7 +71,7 @@ pub(crate) fn history(
             && read(backend, &target.join("initialized-candidate.json"))? == terminal,
         "旧 reset 合同只接受完整已完成终态；混合或删除新快照绑定均拒绝",
     )?;
-    let environment = BTreeMap::from([("APP_ENV".into(), "test".into())]);
+    let environment = BTreeMap::new();
     let inputs = super::storage::StorageInputs {
         backend,
         request,

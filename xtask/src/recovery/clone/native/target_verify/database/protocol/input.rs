@@ -47,8 +47,8 @@ impl Inputs {
     }
 
     pub(crate) fn verify(&self, args: &Value, evidence: &std::path::Path) -> Result<()> {
-        if args["app_env"] != "test" || directory(&args["backend"])? != self.backend {
-            return Err("库存必须绑定原执行后端与APP_ENV=test".into());
+        if directory(&args["backend"])? != self.backend {
+            return Err("库存必须绑定原执行后端".into());
         }
         let plan = document::object(&args["plan"], "库存原始工具计划")?;
         if !plan.contains_key(self.side.as_str())
@@ -76,7 +76,7 @@ impl Inputs {
             }
         }
         selected(evidence, &plan[self.side.as_str()])?;
-        let private = std::collections::BTreeMap::from([("APP_ENV".into(), "test".into())]);
+        let private = std::collections::BTreeMap::new();
         let context = StorageInputs {
             backend: evidence,
             request: &self.port,
@@ -133,7 +133,7 @@ fn selected_shape(value: &Value) -> Result<()> {
     document::exact(&value["s3"], &["configuration"], "库存对象文件配置")?;
     document::exact(
         &value["s3"]["configuration"],
-        &["app_env", "directory", "files", "sha256"],
+        &["directory", "files", "sha256"],
         "库存文件配置绑定",
     )?;
     for binding in

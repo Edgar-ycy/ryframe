@@ -28,7 +28,6 @@ pub(crate) fn request(args: &Value) -> Result<Value> {
             "plan",
             "maintenance",
             "configuration",
-            "app_env",
             "output",
         ],
         "四目标库存采集参数",
@@ -57,7 +56,7 @@ fn collect(args: &Value, evidence: &std::path::Path, output: &std::path::Path) -
     let input = Inputs::load(args, evidence)?;
     // Scope 自行观察执行树及真实维护来源，不能使用请求内的摘要替代当前源码核验。
     let scope = Scope::load(&input.backend, &[], &[])?;
-    let private = BTreeMap::from([("APP_ENV".into(), "test".into())]);
+    let private = BTreeMap::new();
     let context = StorageInputs {
         backend: evidence,
         request: &input.port,

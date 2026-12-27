@@ -7,8 +7,7 @@ use crate::{
     Result,
     local_test_path::{LocalTestPathKind, validate_absolute_path},
     recovery::clone::native::{
-        digest,
-        target_verify::input::request_configuration::{canonical_path, configuration_file_digests},
+        digest, target_verify::input::request_configuration::canonical_path,
     },
 };
 
@@ -29,7 +28,7 @@ impl std::error::Error for PathSyntaxError {}
 pub(super) fn request(args: &Value) -> Result<Value> {
     documents::exact(
         args,
-        &["backend", "evidence_root", "config_dir", "app_env"],
+        &["backend", "evidence_root", "config_dir"],
         "库存配置快照参数",
     )?;
     let backend = existing_directory(&binding::path(&args["backend"])?)?;
@@ -44,33 +43,17 @@ pub(super) fn request(args: &Value) -> Result<Value> {
     {
         return Err(DIRECTORY_NOT_ALLOWED.into());
     }
-    let app_env = args["app_env"]
-        .as_str()
-        .filter(|app_env| matches!(*app_env, "dev" | "test" | "prod"))
-        .ok_or("库存 APP_ENV 必须明确选择 dev、test 或 prod")?;
-    // 按实际文件系统核验已选文件，包括 Windows 对名称大小写的处理。
-    validate_absolute_path(
-        &directory.join(format!("app.{app_env}.toml")),
-        LocalTestPathKind::ExistingFile,
-    )
-    .map_err(|_| "库存配置缺少无链接的已选环境文件")?;
-    let files = configuration_file_digests(&directory, is_toml).map_err(|error| {
-        let message = error.to_string();
-        if message.starts_with("复制证据必须是普通文件：")
-            || message.starts_with("复制证据打开后不是普通文件：")
-        {
-            "库存配置文件不能经过链接".into()
-        } else {
-            error
-        }
-    })?;
-    if files.is_empty() {
-        return Err("库存配置目录没有 TOML 文件".into());
-    }
+    let file = directory.join("app.toml");
+    validate_absolute_path(&file, LocalTestPathKind::ExistingFile)
+        .map_err(|_| "库存配置缺少无链接的唯一 app.toml")?;
+    let actual = digest::file(&file)?;
+    let files = serde_json::Map::from_iter([(
+        "app.toml".to_owned(),
+        json!({"bytes": actual.bytes, "sha256": actual.sha256}),
+    )]);
     Ok(json!({
         "directory": digest::path_text(&directory, "库存配置目录")?,
         "files": files,
-        "environment_sha256": digest::plan_hash(&json!({"APP_ENV": app_env}))?,
     }))
 }
 
@@ -123,17 +106,4 @@ fn existing_directory(path: &Path) -> Result<PathBuf> {
         return Err("库存配置目录必须为规范绝对路径".into());
     }
     Ok(directory)
-}
-
-fn is_toml(path: &Path) -> bool {
-    let Some(name) = path.file_name() else {
-        return false;
-    };
-    let name = name.as_encoded_bytes();
-    if cfg!(windows) {
-        name.last_chunk::<5>()
-            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b".toml"))
-    } else {
-        name.ends_with(b".toml")
-    }
 }

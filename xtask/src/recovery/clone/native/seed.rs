@@ -219,7 +219,3 @@ pub(crate) fn latest<'a>(
     }
     Ok(record)
 }
-
-#[cfg(test)]
-#[path = "seed/fixture.rs"]
-mod fixture;

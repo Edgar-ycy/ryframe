@@ -75,7 +75,6 @@ impl<'a> Native<'a> {
             180.0,
         )?;
         self.environment(&mut command);
-        command.env("APP_ENV", "test");
         let timeout = if role == Role::Api {
             worker::CONTROL_TIMEOUT
         } else {
@@ -252,9 +251,6 @@ impl Port for Native<'_> {
                 &self.context.root,
                 &mut command,
             )?;
-        }
-        if program == "corepack" || Path::new(program).is_absolute() {
-            command.env("APP_ENV", "test");
         }
         let cargo_json =
             program == "cargo" && args.iter().any(|arg| arg == "--message-format=json");

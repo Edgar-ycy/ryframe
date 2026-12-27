@@ -193,7 +193,7 @@ fn layout(backend: &Path, target: &Path, value: &Value) -> Result<Value> {
     let path = common::bound_file(backend, descriptor, "存储布局请求")?;
     let request = json_io::read(&path)?;
     let review = super::super::input::request_review::read(backend, &request["review"])?;
-    let environment = BTreeMap::from([("APP_ENV".to_owned(), "test".to_owned())]);
+    let environment = BTreeMap::new();
     let inputs = StorageInputs {
         backend,
         request: &request,

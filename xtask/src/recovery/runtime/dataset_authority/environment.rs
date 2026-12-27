@@ -8,7 +8,7 @@ use crate::{
     },
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path};
+use std::path::Path;
 
 #[path = "environment/legacy.rs"]
 mod legacy;
@@ -62,19 +62,11 @@ fn configuration(request: &Value, document: &Document) -> Result<Value> {
         frontend.scheme == "http",
         "恢复运行私有配置要求本机 HTTP 前端端点",
     )?;
-    let environment = BTreeMap::from([("APP_ENV".to_owned(), "test".to_owned())]);
     let evidence = document.path.parent().ok_or("恢复环境缺少证据目录")?;
     let mut identifiers = std::collections::BTreeSet::new();
     let mut configurations = serde_json::Map::new();
     for role_name in ["api", "worker"] {
-        let (id, snapshot) = role(
-            request,
-            private,
-            &execution,
-            evidence,
-            &environment,
-            role_name,
-        )?;
+        let (id, snapshot) = role(request, private, &execution, evidence, role_name)?;
         check(
             identifiers.insert(id),
             "恢复 API 与 Worker 实例编号必须不同",
@@ -90,7 +82,6 @@ fn role(
     private: &Value,
     execution: &Path,
     evidence: &Path,
-    environment: &BTreeMap<String, String>,
     role: &str,
 ) -> Result<(i64, Value)> {
     let declared = &private[format!("{role}_config_dir")];
@@ -101,7 +92,7 @@ fn role(
     } else {
         evidence
     };
-    let snapshot = request_configuration::configuration_files(base, environment, Some(declared))?;
+    let snapshot = request_configuration::configuration_files_single(base, Some(declared))?;
     let merged = table(&directory)?;
     let table = serde_json::to_value(&merged)?;
     let endpoint = crate::recovery::inputs::domain::endpoint(
@@ -130,12 +121,11 @@ fn role(
         "恢复角色配置与 scope、端点、令牌或实例编号不同",
     )?;
     check(
-        request_configuration::configuration_files(base, environment, Some(declared))? == snapshot,
+        request_configuration::configuration_files_single(base, Some(declared))? == snapshot,
         "恢复运行角色配置在读取期间变化",
     )?;
     let (directory, files) = snapshot;
-    let digest = digest::plan_hash(&json!({"APP_ENV":"test"}))?;
-    let mut result = json!({"directory":directory,"files":files,"environment_sha256":digest});
+    let mut result = json!({"directory":directory,"files":files});
     if crate::recovery::b0::matches(&request["authority"]) {
         result["legacy"] = legacy_runtime::recipe(&legacy::project(merged)?);
     }
@@ -143,9 +133,6 @@ fn role(
 }
 
 fn table(directory: &Path) -> Result<toml::Table> {
-    for name in ["app.toml", "app.test.toml"] {
-        super::reads::optional(&directory.join(name))?;
-    }
     ryframe_config::AppConfig::read_document(directory, ryframe_config::Environment::Test)
         .map_err(|_| "恢复角色 TOML 配置无法安全加载".into())
 }

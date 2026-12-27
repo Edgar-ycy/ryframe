@@ -10,7 +10,7 @@ use crate::{
             digest,
             resources::common::device_inode_for,
             target_verify::input::request_configuration::{
-                configuration_files, configuration_identity,
+                configuration_files_single, configuration_identity,
             },
         },
         monitoring::execution::ProtectedInputs,
@@ -18,22 +18,14 @@ use crate::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ffi::{OsStr, OsString},
-    fs,
-    io::Write,
-    path::Path,
-};
+use std::{collections::BTreeSet, ffi::OsString, fs, io::Write, path::Path};
 
-const COMMON: &str = "app.toml";
-const TEST: &str = "app.test.toml";
+const APP: &str = "app.toml";
 const API: &str = "config";
 const WORKER: &str = "worker-config";
 const INSTANCE: &str = "snowflake_worker_id";
 
 pub(in crate::recovery::runtime) struct RoleConfiguration {
-    common: Option<Vec<u8>>,
     api: Vec<u8>,
     worker: Vec<u8>,
 }
@@ -49,23 +41,15 @@ impl RoleConfiguration {
         }
         let root = source.parent().ok_or("fresh 配置缺少父目录")?;
         let before = directory_snapshot(source)?;
-        let environment = BTreeMap::from([("APP_ENV".into(), "test".into())]);
         let declared = json!(source);
-        let snapshot = || configuration_files(root, &environment, Some(&declared));
-        let selected = [COMMON, TEST]
-            .into_iter()
-            .filter(|name| before.members.contains(OsStr::new(name)));
-        let guard = ProtectedInputs::open(selected.map(|name| source.join(name)))?;
+        let snapshot = || configuration_files_single(root, Some(&declared));
+        let guard = ProtectedInputs::open([source.join(APP)])?;
         guard.finish((|| {
             let (directory, bindings) = snapshot()?;
             if configuration_identity(&directory, &bindings)? != expected {
                 return Err("fresh 角色配置与已登记的应用配置身份不同".into());
             }
-            let common = bindings
-                .get(COMMON)
-                .map(|binding| capture_file(&directory.join(COMMON), binding))
-                .transpose()?;
-            let api = capture_file(&directory.join(TEST), &bindings[TEST])?;
+            let api = capture_file(&directory.join(APP), &bindings[APP])?;
             let table = ryframe_config::AppConfig::read_document(
                 &directory,
                 ryframe_config::Environment::Test,
@@ -83,11 +67,7 @@ impl RoleConfiguration {
             if snapshot()? != (directory, bindings) || directory_snapshot(source)? != before {
                 return Err("fresh 配置在捕获期间变化".into());
             }
-            Ok(Self {
-                common,
-                api,
-                worker,
-            })
+            Ok(Self { api, worker })
         })())
     }
 
@@ -154,11 +134,7 @@ impl RoleConfiguration {
     }
 
     fn files<'a>(&'a self, role: &'a [u8]) -> impl Iterator<Item = (&'static str, &'a [u8])> + 'a {
-        self.common
-            .as_deref()
-            .map(|bytes| (COMMON, bytes))
-            .into_iter()
-            .chain([(TEST, role)])
+        [(APP, role)].into_iter()
     }
 }
 
@@ -183,9 +159,9 @@ fn render_roles(api: &[u8], effective: &toml::Table, worker_id: u16) -> Result<(
             return Err("fresh jobs.scheduler_enabled 必须是布尔值".into());
         }
     }
-    let source = std::str::from_utf8(api).map_err(|_| "fresh app.test.toml 必须为 UTF-8")?;
+    let source = std::str::from_utf8(api).map_err(|_| "fresh app.toml 必须为 UTF-8")?;
     let mut role: toml::Table =
-        toml::from_str(source).map_err(|_| "fresh app.test.toml 无法安全解析")?;
+        toml::from_str(source).map_err(|_| "fresh app.toml 无法安全解析")?;
     let jobs = role
         .entry("jobs")
         .or_insert_with(|| toml::Value::Table(toml::Table::new()))

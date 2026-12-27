@@ -1,6 +1,5 @@
 //! 来源配置与数据库凭据的唯一权威；秘密仅在内存比较、脱敏或写入显式私有配置。
 use std::{
-    collections::BTreeMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -21,23 +20,14 @@ use crate::{
 pub(crate) fn physical(args: &Value) -> Result<Value> {
     documents::exact(
         args,
-        &[
-            "backend",
-            "evidence_root",
-            "source",
-            "app_env",
-            "config_dir",
-        ],
+        &["backend", "evidence_root", "source", "config_dir"],
         "来源绑定参数",
     )?;
     let backend = path(&args["backend"])?;
     let evidence = path(&args["evidence_root"])?;
-    if args["app_env"] != "test" {
-        return Err("来源环境必须明确为test".into());
-    }
     let (directory, files) = configuration_files(&backend, &args["config_dir"])?;
     let table = crate::rate_limit::load_app_table(&backend, Some(&directory))
-        .map_err(|_| "来源配置不完整或无法安全解析；检查选定配置目录和app.test.toml")?;
+        .map_err(|_| "来源配置不完整或无法安全解析；检查选定配置目录的唯一 app.toml")?;
     let table = serde_json::to_value(table).map_err(|_| "来源配置无法安全解析")?;
     documents::exact(
         &args["source"]["s3"],
@@ -97,16 +87,10 @@ fn configuration_files(
             .unwrap_or(&directory.to_string_lossy()),
     );
     validate_absolute_path(&directory, LocalTestPathKind::ExistingDirectory)?;
-    let mut files = Vec::new();
-    for name in ["app.toml", "app.test.toml"] {
-        let file = directory.join(name);
-        if name == "app.toml" && !file.exists() {
-            continue;
-        }
-        validate_absolute_path(&file, LocalTestPathKind::ExistingFile)
-            .map_err(|_| "来源所选配置文件缺失或经过链接")?;
-        files.push((file.clone(), digest::file(&file)?));
-    }
+    let file = directory.join("app.toml");
+    validate_absolute_path(&file, LocalTestPathKind::ExistingFile)
+        .map_err(|_| "来源所选配置 app.toml 缺失或经过链接")?;
+    let files = vec![(file.clone(), digest::file(&file)?)];
     Ok((directory, files))
 }
 
@@ -126,13 +110,8 @@ fn physical_table(backend: &Path, source: &Value, table: &Value) -> Result<Value
             Ok(json!({"key":db["key"],"host":value["host"],"port":value["port"]}))
         })
         .collect::<Result<Vec<_>>>()?;
-    let value = request_physical::binding(
-        backend,
-        source,
-        table,
-        &BTreeMap::from([("APP_ENV".into(), "test".into())]),
-        &json!({"databases":selected}),
-    )?;
+    let value =
+        request_physical::binding_single(backend, source, table, &json!({"databases":selected}))?;
     for (path, expected) in before {
         if digest::file(&path)? != expected {
             return Err("来源数据库凭据在读取期间发生变化".into());
@@ -241,8 +220,8 @@ pub(in crate::recovery) fn configuration(args: &Value) -> Result<Value> {
     let backend = path(&args["backend"])?;
     let output = path(&args["output"])?;
     validate_local_test_path(&output, &backend, LocalTestPathKind::OutputFile)?;
-    if output.file_name().and_then(|value| value.to_str()) != Some("app.test.toml") {
-        return Err("夹具数据库配置只能写入明确的app.test.toml".into());
+    if output.file_name().and_then(|value| value.to_str()) != Some("app.toml") {
+        return Err("夹具数据库配置只能写入唯一 app.toml".into());
     }
     let file = path(&args["database"]["defaults_file"])?;
     validate_absolute_path(&file, LocalTestPathKind::ExistingFile)?;

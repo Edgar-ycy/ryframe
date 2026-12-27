@@ -72,8 +72,7 @@ pub(super) fn finish<T: Transport + Sync>(window: &Window<'_, '_, T>) -> Result<
     let mut context = window.context(&output)?;
     context.request = request;
     context.request_path = output.join("source-request.json");
-    // generation 的应用配置选择只接收 APP_ENV；OS 运行环境仍保留在实际采集窗口。
-    context.environment = std::collections::BTreeMap::from([("APP_ENV".into(), "test".into())]);
+    context.environment = std::collections::BTreeMap::new();
     let generation = proof::generation_in(&context, &window.frame.scope)?;
     document::write_new(&output.join("generation-verified.json"), &generation)?;
     window.checkpoint()

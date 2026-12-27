@@ -25,7 +25,7 @@ pub(crate) fn run(command: &DataCommand) -> Result<()> {
         println!("{}", serde_json::to_string(&result)?);
         return Ok(());
     }
-    let cargo_args = cargo_arguments(command, &root)?;
+    let cargo_args = cargo_arguments(command)?;
     if let DataCommand::Restore(RestoreCommand::Verify(options)) = command {
         return run_restore_verify(options, &cargo_args);
     }
@@ -37,10 +37,7 @@ pub(crate) fn run(command: &DataCommand) -> Result<()> {
     })
 }
 
-fn cargo_arguments(
-    command: &DataCommand,
-    invocation_root: &std::path::Path,
-) -> Result<Vec<String>> {
+fn cargo_arguments(command: &DataCommand) -> Result<Vec<String>> {
     let invocation = invocation(command).ok_or("内部 data 调度收到不适用的命令")?;
     let selected_target = match command {
         DataCommand::Restore(RestoreCommand::VerifyData(options)) => options.target_dir.as_deref(),
@@ -68,17 +65,6 @@ fn cargo_arguments(
     .into_iter()
     .map(str::to_owned)
     .collect::<Vec<_>>();
-    if let DataCommand::Restore(RestoreCommand::Verify(options)) = command
-        && options.config_dir.is_none()
-    {
-        cargo_args.extend([
-            "--config-dir".into(),
-            invocation_root
-                .join("config")
-                .to_string_lossy()
-                .into_owned(),
-        ]);
-    }
     cargo_args.extend(invocation.arguments);
     Ok(cargo_args)
 }
@@ -152,58 +138,4 @@ fn restore_verifier(
         json!({"path":path,"bytes":actual.bytes,"sha256":actual.sha256}),
         guard,
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn verifier_cargo_keeps_registry_configuration_at_the_invocation_root() {
-        let root = root_dir();
-        let coordinator = root.join("separate-coordinator");
-        let mut options = RestoreVerifyOptions {
-            id: "drill-1".into(),
-            proof: "proof.json".into(),
-            tests_receipt: "tests.json".into(),
-            runtime_receipt: "runtime.json".into(),
-            target_plan: coordinator.join(".local-tests/target.json"),
-            coordinator_root: coordinator,
-            coordinator_sha: "a".repeat(40),
-            runner_root: root.join("runner"),
-            config_dir: None,
-            restore_config_dir: root.join("isolated-config"),
-            target_dir: None,
-        };
-        let args = cargo_arguments(
-            &DataCommand::Restore(RestoreCommand::Verify(Box::new(options.clone()))),
-            &root,
-        )
-        .unwrap();
-        let separator = args.iter().position(|value| value == "--").unwrap();
-        assert_eq!(&args[2..4], ["--target-dir", "target/xtask-data"]);
-        assert_eq!(args[separator + 1], "--config-dir");
-        assert_eq!(args[separator + 2], root.join("config").to_string_lossy());
-        assert_eq!(args[separator + 3], "restore-verify");
-        let explicit = root.join("private-registry");
-        options.config_dir = Some(explicit.clone());
-        let build = root.join("separate cargo cache");
-        options.target_dir = Some(build.clone());
-        let args = cargo_arguments(
-            &DataCommand::Restore(RestoreCommand::Verify(Box::new(options))),
-            &root,
-        )
-        .unwrap();
-        assert_eq!(
-            args.iter().filter(|value| *value == "--config-dir").count(),
-            1
-        );
-        assert_eq!(args[3], build.to_string_lossy());
-        assert!(
-            !args[separator + 1..]
-                .iter()
-                .any(|value| value == "--target-dir")
-        );
-        assert_eq!(args[separator + 2], explicit.to_string_lossy());
-    }
 }

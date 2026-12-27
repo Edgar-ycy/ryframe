@@ -56,7 +56,7 @@ pub(super) fn validate(backend: &Path, product: &Path, value: &mut Value) -> Res
         let path = directory(&path, backend)?;
         let expected = digest_shape(&value[format!("{role}_configuration_sha256")])?;
         if configuration_digest(backend, &path)? != expected {
-            return Err("runtime 双配置文件摘要发生变化".into());
+            return Err("runtime 角色唯一 app.toml 摘要发生变化".into());
         }
         selected.push(path);
     }
@@ -83,17 +83,12 @@ pub(super) fn configuration_digest(backend: &Path, directory: &Path) -> Result<S
     let directory = super::directory(directory, backend)?;
     crate::rate_limit::load_app_table(backend, Some(&directory))
         .map_err(|error| error.message().to_owned())?;
-    let mut files = BTreeMap::new();
-    for name in ["app.toml", "app.test.toml"] {
-        let path = directory.join(name);
-        if name == "app.toml" && !path.try_exists()? {
-            continue;
-        }
-        let path = regular(&path, &directory, false)?;
-        files.insert(name, digest::file(&path)?.sha256);
-    }
-    python_configuration_hash(&json!({"environment": {"APP_ENV": "test"},
-        "config_directory": directory, "files": files}))
+    let path = regular(&directory.join("app.toml"), &directory, false)?;
+    let files = BTreeMap::from([("app.toml", digest::file(&path)?.sha256)]);
+    python_configuration_hash(&json!({
+        "config_directory": directory,
+        "files": files
+    }))
 }
 
 pub(super) fn ready_url(value: &Value, strict: bool) -> Result<()> {

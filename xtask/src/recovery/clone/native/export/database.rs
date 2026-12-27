@@ -262,14 +262,16 @@ pub(crate) fn run_logged<T: Transport>(
     let configuration = &context.source()["s3"]["configuration"];
     super::super::s3::app_configuration::private_configuration(&context.backend, configuration)?;
     let directory = json_io::text(&configuration["directory"], "来源CLI绑定配置目录")?;
-    let mut actual_args = vec!["--config-dir".to_owned(), directory.to_owned()];
-    actual_args.extend_from_slice(args);
+    let working_directory = Path::new(directory)
+        .parent()
+        .ok_or("来源CLI绑定配置目录缺少工作目录")?;
+    let actual_args = args.to_vec();
     let command_file = work.join(format!("{stage}.command.json"));
     json_io::write_new(
         &command_file,
         &json!({
             "command": actual_args,
-            "cwd": context.execution_backend,
+            "cwd": working_directory,
             "remote_operations": "read_only",
         }),
     )?;
@@ -277,7 +279,7 @@ pub(crate) fn run_logged<T: Transport>(
     let result = transport.run(CommandSpec {
         program: program.to_path_buf(),
         args: actual_args,
-        cwd: context.execution_backend.clone(),
+        cwd: working_directory.to_path_buf(),
         environment: mysql_environment(context),
         stdin,
         stdout: StdoutTarget::Capture,

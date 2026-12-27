@@ -115,45 +115,7 @@ pub(crate) fn configuration_files_single(
     Ok((directory, files))
 }
 
-pub(crate) fn configuration_files(
-    root: &Path,
-    _removed_environment: &BTreeMap<String, String>,
-    declared: Option<&Value>,
-) -> Result<(PathBuf, BTreeMap<String, Value>)> {
-    configuration_files_single(root, declared)
-}
-
-pub(crate) fn configuration_file_digests(
-    directory: &Path,
-    is_toml: impl Fn(&Path) -> bool,
-) -> Result<BTreeMap<String, Value>> {
-    use crate::recovery::runtime::dataset_authority::reads;
-
-    let mut files = BTreeMap::new();
-    let entries = reads::entries_with(directory, |path| {
-        fs::read_dir(path).map_err(|_| "目标配置目录无法读取".into())
-    })?;
-    for entry in entries {
-        let entry = entry.map_err(|_| "目标配置目录项无法读取")?;
-        let path = entry.path();
-        if !is_toml(&path) {
-            continue;
-        }
-        let actual = digest::file(&path)?;
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| "配置文件名必须为 UTF-8")?;
-        files.insert(
-            name,
-            json!({"bytes": actual.bytes, "sha256": actual.sha256}),
-        );
-    }
-    Ok(files)
-}
-
-/// 应用身份只摘要实际加载的公共文件和已选 test 环境文件。
-/// 全部 TOML 快照继续由 configuration_files 返回，供读取前后像守卫使用。
+/// 应用身份只摘要唯一实际加载的 `config/app.toml`。
 pub(crate) fn configuration_identity(
     directory: &Path,
     files: &BTreeMap<String, Value>,

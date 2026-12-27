@@ -88,10 +88,9 @@ impl Actor {
         common::directory_identity(&self.backend, &self.request["data_directory"])?;
         let values = self.private.as_object().ok_or("RustFS 私有环境无效")?;
         check(
-            self.private["APP_ENV"] == "test"
-                && values.iter().all(|(key, v)| {
-                    ["APP_ENV", "TEMP", "TMP"].contains(&key.as_str()) && v.is_string()
-                }),
+            values
+                .iter()
+                .all(|(key, v)| ["TEMP", "TMP"].contains(&key.as_str()) && v.is_string()),
             "RustFS 私有环境含非法覆盖",
         )?;
         self.timeout()?;

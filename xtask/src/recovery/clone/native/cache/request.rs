@@ -166,21 +166,16 @@ fn private_environment(private: &Value) -> Result<Value> {
     let mut names = std::collections::BTreeSet::new();
     for (key, value) in values {
         let name = key.to_ascii_uppercase();
-        if !matches!(name.as_str(), "APP_ENV" | "TEMP" | "TMP")
+        if !matches!(name.as_str(), "TEMP" | "TMP")
             || !names.insert(name)
             || !value
                 .as_str()
                 .is_some_and(|text| !text.is_empty() && !text.contains('\0'))
         {
             return Err(rejected(
-                "缓存私有环境只允许唯一的 APP_ENV、TEMP、TMP 文本字段；请将连接与密码写入绑定配置文件",
+                "缓存私有环境只允许 TEMP、TMP 文本字段；请将连接与密码写入 config/app.toml",
             ));
         }
-    }
-    if values.get("APP_ENV") != Some(&json!("test")) {
-        return Err(rejected(
-            "缓存恢复必须明确选择 APP_ENV=test；请核对绑定的私有环境文件",
-        ));
     }
     Ok(private["environment"].clone())
 }

@@ -472,7 +472,6 @@ fn source_files(context: &export::input::Context) -> Result<BTreeSet<PathBuf>> {
         let (_, files) = app_configuration::runtime_configuration(
             &context.backend,
             &context.execution_backend,
-            &context.environment,
             &runtime,
             role,
         )?;

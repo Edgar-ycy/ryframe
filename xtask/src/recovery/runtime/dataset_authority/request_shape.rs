@@ -78,18 +78,25 @@ pub(super) fn validate(value: &Value) -> Result<()> {
 }
 
 fn configuration(value: &Value, legacy: bool) -> Result<()> {
-    let mut fields = vec!["directory", "files", "environment_sha256"];
+    let mut fields = vec!["directory", "files"];
     if legacy {
+        fields.push("environment_sha256");
         fields.push("legacy");
     }
     strict::exact(value, &fields, "恢复请求配置快照")?;
     let directory = path(&value["directory"])?;
-    document::digest(&value["environment_sha256"], "恢复请求环境摘要")?;
+    if legacy {
+        document::digest(&value["environment_sha256"], "恢复请求环境摘要")?;
+    }
     let files = strict::object(&value["files"], "恢复请求配置文件")?;
-    check(
-        files.contains_key("app.test.toml"),
-        "恢复请求缺少所选环境文件",
-    )?;
+    if legacy {
+        check(
+            files.contains_key("app.test.toml"),
+            "恢复请求缺少历史环境文件",
+        )?;
+    } else {
+        check(files.contains_key("app.toml"), "恢复请求缺少唯一 app.toml")?;
+    }
     for (name, binding) in files {
         check(
             !name.contains(['/', '\\']) && name.ends_with(".toml"),

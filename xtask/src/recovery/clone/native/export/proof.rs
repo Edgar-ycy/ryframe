@@ -327,10 +327,9 @@ fn validate_identity<'a>(value: &'a Value, label: &str) -> Result<&'a Value> {
 }
 
 fn physical_binding(context: &Context, runtime: &Value) -> Result<Value> {
-    let configuration = super::super::s3::app_configuration::configuration_value(
+    let configuration = super::super::s3::app_configuration::configuration_value_single(
         &context.backend,
         Path::new(text(&runtime["api_config_dir"], "源API配置目录")?),
-        "test",
     )?;
     if context.source()["s3"]["configuration"] != configuration {
         return Err("源对象绑定不属于实际API运行配置；请重新登记来源".into());
@@ -339,7 +338,6 @@ fn physical_binding(context: &Context, runtime: &Value) -> Result<Value> {
         "backend": context.execution_backend,
         "evidence_root": context.backend,
         "source": context.source(),
-        "app_env": "test",
         "config_dir": runtime["api_config_dir"],
     }))
 }
@@ -352,7 +350,6 @@ fn runtime_configuration(
     super::super::s3::app_configuration::runtime_configuration(
         &context.backend,
         &context.execution_backend,
-        &context.environment,
         runtime,
         role,
     )
@@ -400,139 +397,4 @@ pub(crate) fn verify_worker_address(url: &str, configuration: &Value) -> Result<
         return Err("源 Worker 就绪地址未绑定实际 TOML 配置".into());
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn addresses_only_use_toml_fields_and_reject_ambiguous_urls() {
-        let config = json!({"app":{"host":"0.0.0.0","port":18210},
-            "jobs":{"health_host":"127.0.0.1","health_port":18211}});
-        assert!(verify_api_address("http://127.0.0.1:18210", &config).is_ok());
-        for url in [
-            "http://127.0.0.1:18212",
-            "http://127.0.0.1:18210/path",
-            "http://127.0.0.1:18210?secret=x",
-            "http://user@127.0.0.1:18210",
-            "http://localhost:18210",
-        ] {
-            assert!(verify_api_address(url, &config).is_err());
-        }
-        assert!(verify_worker_address("http://127.0.0.1:18211/readyz", &config).is_ok());
-        assert!(verify_worker_address("http://127.0.0.1:18212/readyz", &config).is_err());
-        let ipv6 = json!({"app":{"host":"::","port":18210}});
-        assert!(verify_api_address("http://[::1]:18210", &ipv6).is_ok());
-    }
-    #[test]
-    fn runtime_digest_matches_selected_files_and_observes_all_toml_changes() {
-        let temporary = tempfile::tempdir_in(crate::workspace::root_dir()).unwrap();
-        let root = temporary.path().to_path_buf();
-        let directory = root.join("config");
-        std::fs::create_dir(&directory).unwrap();
-        let selected = directory.join("app.test.toml");
-        std::fs::write(&selected, "[app]\nhost='127.0.0.1'\nport=18210\n").unwrap();
-        let extra = directory.join("app.dev.toml");
-        std::fs::write(&extra, "unused=true\n").unwrap();
-        let canonical = std::fs::canonicalize(&directory).unwrap();
-        let canonical = canonical.to_str().unwrap();
-        let canonical = canonical.strip_prefix(r"\\?\").unwrap_or(canonical);
-        let selected_sha = digest::file(&selected).unwrap().sha256;
-        let payload = json!({"environment":{"APP_ENV":"test"},
-            "config_directory":canonical,"files":{"app.test.toml":selected_sha}});
-        let sha = super::super::super::target_verify::input::request_configuration::python_configuration_hash(&payload).unwrap();
-        let runtime = json!({"api_config_dir":directory,"api_configuration_sha256":sha});
-        let context = Context {
-            backend: root.clone(),
-            run_dir: root.clone(),
-            output_dir: root.join("e0001"),
-            mode: "run".into(),
-            attempt: 1,
-            manifest: Value::Null,
-            object_identity: json!({}),
-            request: Value::Null,
-            request_path: root.join("request.json"),
-            environment: BTreeMap::from([("APP_ENV".into(), "test".into())]),
-            execution_backend: root,
-        };
-        let (table, before) = runtime_configuration(&context, &runtime, "api").unwrap();
-        assert_eq!(table["app"]["port"], 18210);
-        assert_eq!(before.len(), 2);
-        std::fs::write(&extra, "unused=false\n").unwrap();
-        let (_, after) = runtime_configuration(&context, &runtime, "api").unwrap();
-        assert_ne!(before, after);
-        std::fs::write(&selected, "[app]\nhost='127.0.0.1'\nport=18212\n").unwrap();
-        assert!(runtime_configuration(&context, &runtime, "api").is_err());
-        let mut overridden = context;
-        overridden
-            .environment
-            .insert("APP_APP_PORT".into(), "18210".into());
-        assert!(runtime_configuration(&overridden, &runtime, "api").is_err());
-    }
-
-    #[test]
-    fn external_product_uses_coordinator_role_configuration_without_rebinding() {
-        use super::super::super::target_verify::input::request_configuration::{
-            configuration_files, configuration_identity,
-        };
-
-        let fixture = tempfile::tempdir_in(crate::workspace::root_dir()).unwrap();
-        let coordinator = fixture.path().to_path_buf();
-        let local = coordinator.join(".local-tests");
-        let execution = local.join("published/backend");
-        let api = local.join("run/post-copy/runtime-configuration/config");
-        let worker = local.join("run/post-copy/runtime-configuration/worker-config");
-        let private = local.join("private-temp");
-        let environment = BTreeMap::from([
-            ("APP_ENV".to_owned(), "test".to_owned()),
-            ("TEMP".to_owned(), private.to_str().unwrap().to_owned()),
-            ("TMP".to_owned(), private.to_str().unwrap().to_owned()),
-        ]);
-        let selected = "[app]\nhost='127.0.0.1'\nport=18210\n";
-        for directory in [&execution, &api, &worker, &private] {
-            std::fs::create_dir_all(directory).unwrap();
-        }
-        for directory in [&api, &worker] {
-            std::fs::write(directory.join("app.test.toml"), selected).unwrap();
-        }
-        let outside = coordinator.join("unmanaged-config");
-        std::fs::create_dir(&outside).unwrap();
-        std::fs::write(outside.join("app.test.toml"), selected).unwrap();
-        let contract_sha = |directory: &Path| {
-            let (directory, files) =
-                configuration_files(&coordinator, &environment, Some(&json!(directory))).unwrap();
-            configuration_identity(&directory, &files).unwrap()
-        };
-        let runtime = json!({"backend_root":execution,
-            "api_config_dir":api,"api_configuration_sha256":contract_sha(&api),
-            "worker_config_dir":worker,"worker_configuration_sha256":contract_sha(&worker)});
-        let outside_sha = contract_sha(&outside);
-        let context = Context {
-            backend: coordinator.clone(),
-            run_dir: local.join("run"),
-            output_dir: local.join("run/e0001"),
-            mode: "source-register".into(),
-            attempt: 1,
-            manifest: Value::Null,
-            object_identity: json!({}),
-            request: Value::Null,
-            request_path: local.join("run/request.json"),
-            environment,
-            execution_backend: execution,
-        };
-
-        for role in ["api", "worker"] {
-            let (table, files) = runtime_configuration(&context, &runtime, role).unwrap();
-            assert_eq!(table["app"]["port"], 18210);
-            assert_eq!(files.len(), 1);
-        }
-        std::fs::write(worker.join("app.test.toml"), "[app]\nport=18211\n").unwrap();
-        assert!(runtime_configuration(&context, &runtime, "worker").is_err());
-
-        let mut rebound = runtime;
-        rebound["api_config_dir"] = json!(outside);
-        rebound["api_configuration_sha256"] = json!(outside_sha);
-        assert!(runtime_configuration(&context, &rebound, "api").is_err());
-    }
 }

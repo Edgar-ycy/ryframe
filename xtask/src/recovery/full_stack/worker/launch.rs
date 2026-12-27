@@ -34,7 +34,6 @@ pub(super) fn environment(command: &mut Command) {
             command.env(key, value);
         }
     }
-    command.env("APP_ENV", "test");
 }
 pub(super) fn command(operation: &str, args: &Value, directory: &Path) -> Result<Command> {
     let (mut command, request) = command_and_request(operation, args, directory)?;

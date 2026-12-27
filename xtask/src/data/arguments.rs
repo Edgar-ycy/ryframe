@@ -63,8 +63,7 @@ pub(crate) fn restore_arguments(command: &RestoreCommand) -> Option<Vec<String>>
     Some(match command {
         RestoreCommand::Begin(_) => return None,
         RestoreCommand::VerifyData(options) => {
-            let mut arguments = registry_arguments(options.config_dir.as_deref());
-            arguments.extend([
+            vec![
                 "restore-verify-data".into(),
                 "--id".into(),
                 options.id.clone(),
@@ -74,12 +73,10 @@ pub(crate) fn restore_arguments(command: &RestoreCommand) -> Option<Vec<String>>
                 path_argument(&options.output),
                 "--restore-config-dir".into(),
                 path_argument(&options.restore_config_dir),
-            ]);
-            arguments
+            ]
         }
         RestoreCommand::Verify(options) => {
-            let mut arguments = registry_arguments(options.config_dir.as_deref());
-            arguments.extend([
+            vec![
                 "restore-verify".into(),
                 "--id".into(),
                 options.id.clone(),
@@ -99,16 +96,9 @@ pub(crate) fn restore_arguments(command: &RestoreCommand) -> Option<Vec<String>>
                 path_argument(&options.runner_root),
                 "--restore-config-dir".into(),
                 path_argument(&options.restore_config_dir),
-            ]);
-            arguments
+            ]
         }
     })
-}
-
-fn registry_arguments(directory: Option<&Path>) -> Vec<String> {
-    directory
-        .map(|directory| vec!["--config-dir".into(), path_argument(directory)])
-        .unwrap_or_default()
 }
 
 pub(crate) fn target_inventory_arguments(options: &TargetInventoryOptions) -> Vec<String> {

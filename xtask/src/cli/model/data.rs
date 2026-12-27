@@ -67,7 +67,6 @@ pub(crate) struct RestoreDataOptions {
     pub(crate) id: String,
     pub(crate) backup_root: PathBuf,
     pub(crate) output: PathBuf,
-    pub(crate) config_dir: Option<PathBuf>,
     pub(crate) restore_config_dir: PathBuf,
     pub(crate) target_dir: Option<PathBuf>,
 }
@@ -82,7 +81,6 @@ pub(crate) struct RestoreVerifyOptions {
     pub(crate) coordinator_root: PathBuf,
     pub(crate) coordinator_sha: String,
     pub(crate) runner_root: PathBuf,
-    pub(crate) config_dir: Option<PathBuf>,
     pub(crate) restore_config_dir: PathBuf,
     pub(crate) target_dir: Option<PathBuf>,
 }

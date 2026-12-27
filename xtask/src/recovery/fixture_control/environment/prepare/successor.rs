@@ -318,17 +318,13 @@ fn render_private(root: &Path, context: &Context, directory: &Path) -> Result<In
 }
 
 fn check_private(
-    context: &Context,
+    _context: &Context,
     directory: &Path,
     settings: &Value,
     client: &Value,
 ) -> Result<Inputs> {
-    let common = directory.join("config/app.toml");
-    let private = directory.join("config/app.test.toml");
-    let held = Inputs::open([common.clone(), private.clone()])?;
-    if fs::read(common)? != fs::read(context.execution.join("config/app.toml"))? {
-        return Err("执行树公共配置回读不符".into());
-    }
+    let private = directory.join("config/app.toml");
+    let held = Inputs::open([private.clone()])?;
     verify_render(settings, client, &parsed(&fs::read_to_string(private)?)?)?;
     held.check()?;
     Ok(held)
@@ -342,7 +338,7 @@ fn verify_output(root: &Path, directory: &Path, published: bool) -> Result<()> {
         let mut expected = if path == directory {
             vec!["config"]
         } else {
-            vec!["app.test.toml", "app.toml"]
+            vec!["app.toml"]
         };
         if path == directory && published {
             expected.push("successor-environment.json");
@@ -361,7 +357,7 @@ fn verify_output(root: &Path, directory: &Path, published: bool) -> Result<()> {
         }
     }
     #[cfg(windows)]
-    for child in ["config", "config/app.toml", "config/app.test.toml"] {
+    for child in ["config", "config/app.toml"] {
         crate::windows_acl::read(&directory.join(child))?.verify_mysql(false)?;
     }
     Ok(())

@@ -1,4 +1,4 @@
-//! 共用原有操作系统白名单与明确绑定的应用环境，不读取应用覆盖变量。
+//! 共用原有操作系统白名单与明确绑定的临时目录，不读取应用覆盖变量。
 use super::super::storage::StorageInputs;
 use super::{receipts, registration::Registration};
 use crate::Result;
@@ -31,7 +31,6 @@ pub(super) fn test(
 ) -> BTreeMap<String, String> {
     let temporary = temporary.to_string_lossy().into_owned();
     let private = BTreeMap::from([
-        ("APP_ENV".into(), "test".into()),
         ("TEMP".into(), temporary.clone()),
         ("TMP".into(), temporary),
     ]);

@@ -360,13 +360,9 @@ pub(super) fn live_api(
         &common::binding(&directory.join("api.json"))?,
         &observed["identity"],
     )?;
-    let expected = json!([
-        runtime["artifacts"]["api"]["path"],
-        "--config-dir",
-        runtime["api_config_dir"]
-    ]);
+    let expected = json!([runtime["artifacts"]["api"]["path"]]);
     if actual["actual_arguments_sha256"] != digest::plan_hash(&expected)? {
-        return Err("API完整实际参数不同于冻结产物和明确配置目录".into());
+        return Err("API完整实际参数不同于冻结产物".into());
     }
     Ok(observed)
 }

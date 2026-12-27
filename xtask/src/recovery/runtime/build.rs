@@ -41,7 +41,7 @@ impl Port for Native {
             if upper.starts_with("RYFRAME_")
                 || upper.starts_with("VITE_")
                 || upper.starts_with("SNOWFLAKE_")
-                || upper.starts_with("APP_") && upper != "APP_ENV"
+                || upper.starts_with("APP_")
             {
                 command.env_remove(name);
             }

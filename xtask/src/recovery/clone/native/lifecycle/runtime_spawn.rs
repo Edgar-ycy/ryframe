@@ -75,7 +75,6 @@ fn prepare_command(
                 .iter()
                 .filter(|(key, _)| system_environment_key(key)),
         )
-        .env("APP_ENV", "test")
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log.try_clone()?);
@@ -90,11 +89,7 @@ pub(in crate::recovery) fn run_exec(args: &[String]) -> Result<()> {
 #[cfg(target_os = "linux")]
 fn platform_command(artifact: &Path, configuration: &Path) -> Result<Command> {
     let mut command = Command::new(std::env::current_exe()?);
-    command
-        .arg(EXEC_ENTRY)
-        .arg(artifact)
-        .arg("--config-dir")
-        .arg(configuration);
+    command.arg(EXEC_ENTRY).arg(artifact).arg(configuration);
     Ok(command)
 }
 
@@ -109,26 +104,24 @@ pub(in crate::recovery) fn run_exec(args: &[String]) -> Result<()> {
     use crate::recovery::runtime::start::actor::restrict_environment;
     use std::os::unix::process::CommandExt;
 
-    let [artifact, option, configuration] = args else {
+    let [artifact, configuration] = args else {
         return Err("旧版复制运行的启动跳板参数数量无效".into());
     };
-    if option != "--config-dir" {
-        return Err("旧版复制运行的启动跳板缺少明确的配置目录参数".into());
-    }
-    if std::env::var("APP_ENV").as_deref() != Ok("test") {
-        return Err("旧版复制运行的启动跳板要求 APP_ENV=test".into());
-    }
     let artifact = validate_absolute_path(Path::new(artifact), LocalTestPathKind::ExistingFile)?;
     let configuration = validate_absolute_path(
         Path::new(configuration),
         LocalTestPathKind::ExistingDirectory,
     )?;
+    let working_directory = configuration
+        .parent()
+        .ok_or("旧版复制运行配置目录缺少父工作目录")?;
 
     // 新会话先建立，产品随后占用同一个 PID 并继承已限制的环境和日志。
     nix::unistd::setsid()?;
     let mut command = Command::new(artifact);
     restrict_environment(&mut command, true);
-    Err(command.arg("--config-dir").arg(configuration).exec().into())
+    command.current_dir(working_directory);
+    Err(command.exec().into())
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]

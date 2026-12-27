@@ -76,10 +76,10 @@ pub(super) fn runtime(
     let mut selected = source["request"]["source"].clone();
     document::object(&selected, "谱系原始来源")?;
     selected["runtime_dir"] = json!(runtime);
-    let private = common::read_bound(backend, &request["source_environment"], "谱系私有环境")?;
+    let _private = common::read_bound(backend, &request["source_environment"], "谱系私有环境")?;
     let physical = binding::physical(
         &json!({"backend":execution,"evidence_root":backend,"source":selected,
-        "app_env":private["environment"]["APP_ENV"],"config_dir":contract["api_config_dir"]}),
+        "config_dir":contract["api_config_dir"]}),
     )?;
     if physical != source["generation"]["physical_binding"] {
         return Err("C68 运行配置改变了 C52 物理来源".into());
@@ -164,7 +164,7 @@ pub(in crate::recovery::source::evidence) fn api_address(
 ) -> Result<()> {
     let config = Path::new(document::text(config, "谱系绑定配置目录")?);
     let table = crate::rate_limit::load_app_table(execution, Some(config))
-        .map_err(|_| "谱系 API 配置读取失败；检查绑定目录和 app.test.toml")?;
+        .map_err(|_| "谱系 API 配置读取失败；检查绑定目录的唯一 app.toml")?;
     let app = table
         .get("app")
         .and_then(toml::Value::as_table)

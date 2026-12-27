@@ -58,10 +58,7 @@ pub(super) fn cleanup_with(
     {
         return Err("来源缓存后端必须是绝对普通目录；核对已绑定工作树".into());
     }
-    documents::exact(&args["environment"], &["APP_ENV"], "来源缓存配置选择")?;
-    if args["environment"]["APP_ENV"] != "test" {
-        return Err("来源缓存必须使用已绑定 test 配置；核对当前来源登记".into());
-    }
+    documents::exact(&args["environment"], &[], "来源缓存进程环境")?;
     let scope = documents::text(&args["request"]["target"]["scope_id"], "来源缓存 scope")?;
     if args["observation"]["namespace"] != format!("ryframe:{{{scope}}}:") {
         return Err("来源缓存 namespace 不属于绑定目标；重新核对完整前像".into());
@@ -71,7 +68,7 @@ pub(super) fn cleanup_with(
         return Err("缓存写请求不同于原源代次 seed 请求；核对原登记，禁止覆盖".into());
     }
     let attempt = frame.create(&args["observation"])?;
-    let environment = BTreeMap::from([("APP_ENV".into(), "test".into())]);
+    let environment = BTreeMap::new();
     let inputs = StorageInputs {
         backend: &backend,
         request: &args["request"],

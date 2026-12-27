@@ -233,7 +233,6 @@ impl Product {
         let environment =
             validate_local_test_path(&environment, backend, LocalTestPathKind::ExistingFile)?;
         let environment_binding = file_binding(&environment, "fresh 私有环境变量")?;
-        let values = document::read(&environment)?;
         let configuration =
             PathBuf::from(document::text(&prepared.receipt["config_dir"], "配置目录")?);
         request::config_directory(
@@ -247,8 +246,7 @@ impl Product {
                 .map_err(|_| "fresh-target 无法读取绑定的测试配置")?,
         )?;
         let selected = &prepared.review["scopes"][side];
-        if values["environment"]["APP_ENV"] != "test"
-            || settings["scope_id"] != selected["scope_id"]
+        if settings["scope_id"] != selected["scope_id"]
             || prepared.receipt["configuration_sha256"] != configuration_sha256
         {
             return Err("fresh-target 私有环境未绑定当前 scope 或配置摘要".into());

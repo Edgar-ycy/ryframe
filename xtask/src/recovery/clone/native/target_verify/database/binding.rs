@@ -85,13 +85,8 @@ pub(super) fn capture(context: &StorageInputs<'_>) -> Result<Value> {
         })?,
     )?;
     // 配置从执行工作树读取；凭据和物理资源的边界仍属于协调后端。
-    let physical = request_physical::binding(
-        context.backend,
-        context.target(),
-        &table,
-        context.environment,
-        selected,
-    )?;
+    let physical =
+        request_physical::binding_single(context.backend, context.target(), &table, selected)?;
     let maintenance_path = manifest::bound_file(
         context.backend,
         &context.request["maintenance_build"],
@@ -106,8 +101,8 @@ pub(super) fn capture(context: &StorageInputs<'_>) -> Result<Value> {
         .ok_or("维护构建缺少来源绑定")?;
     context.maintenance_executable("tenant-data")?;
     context.tool("mysql")?;
-    target["s3"] = json!({"configuration":super::super::super::s3::app_configuration::configuration_value(
-        &execution, std::path::Path::new(text(&configuration["directory"], "库存配置目录")?), "test")?});
+    target["s3"] = json!({"configuration":super::super::super::s3::app_configuration::configuration_value_single(
+        &execution, std::path::Path::new(text(&configuration["directory"], "库存配置目录")?))?});
     let plan = json!({"target": target, "tools": context.request["tools"]});
     let result = json!({"side": "target", "tools_plan_sha256": digest::plan_hash(&plan)?, "configuration": configuration,
         "physical": physical, "maintenance": maintenance_digest, "source": source});
@@ -128,10 +123,7 @@ pub(super) fn configuration(context: &StorageInputs<'_>) -> Result<Value> {
         context.environment,
         context.request,
     )?;
-    Ok(
-        json!({"directory": manifest::path_text(&directory, "config_dir")?, "files": files,
-        "environment_sha256": digest::plan_hash(&json!({"APP_ENV": "test"}))?}),
-    )
+    Ok(json!({"directory": manifest::path_text(&directory, "config_dir")?, "files": files}))
 }
 
 /// 只有来源父区间传入的冻结绑定走协调根；目标请求继续使用原执行根guard。
@@ -143,9 +135,6 @@ pub(super) fn source_configuration(
     let Some(binding) = binding else {
         return configuration(context);
     };
-    if binding["app_env"] != "test" {
-        return Err("来源库存配置必须显式选择test".into());
-    }
     let execution = context.execution_backend()?;
     let root = match side {
         CloneSide::Source => context.backend,
@@ -155,16 +144,15 @@ pub(super) fn source_configuration(
     let mut snapshots = Vec::new();
     super::super::super::s3::app_configuration::load(root, binding, &mut snapshots)?;
     let observed =
-        super::super::super::s3::app_configuration::configuration_value(root, directory, "test")?;
+        super::super::super::s3::app_configuration::configuration_value_single(root, directory)?;
     if observed != *binding {
         return Err("来源库存配置绑定或共同配置缺失状态发生变化".into());
     }
     super::super::super::s3::app_configuration::unchanged(&snapshots)?;
-    let (directory, files) = super::super::input::request_configuration::configuration_files(
-        root,
-        &std::collections::BTreeMap::from([("APP_ENV".into(), "test".into())]),
-        Some(&binding["directory"]),
-    )?;
-    Ok(json!({"directory":directory,"files":files,
-        "environment_sha256":digest::plan_hash(&json!({"APP_ENV":"test"}))?}))
+    let (directory, files) =
+        super::super::input::request_configuration::configuration_files_single(
+            root,
+            Some(&binding["directory"]),
+        )?;
+    Ok(json!({"directory":directory,"files":files}))
 }

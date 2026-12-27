@@ -90,7 +90,7 @@ fn runtime(
     if contract["backend_root"] != json!(execution)
         || contract["artifacts"] != json!(artifacts)
         || super::binding::physical(&json!({"backend":execution,"evidence_root":backend,
-            "source":selected,"app_env":"test","config_dir":contract["api_config_dir"]}))?
+            "source":selected,"config_dir":contract["api_config_dir"]}))?
             != *physical
     {
         return Err("运行中源配置、物理资源或产品产物变化".into());
