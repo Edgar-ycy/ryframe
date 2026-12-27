@@ -1,4 +1,4 @@
-use ryframe_config::{AppConfig, Environment};
+use ryframe_config::AppConfig;
 use ryframe_tenant_db::TenantDatabaseTargetRegistry;
 use sea_orm::DatabaseConnection;
 
