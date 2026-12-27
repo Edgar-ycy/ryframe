@@ -1,4 +1,4 @@
-use ryframe_config::{AppConfig, Environment, TenantDatabaseTargetKind};
+use ryframe_config::{AppConfig, TenantDatabaseTargetKind};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -126,7 +126,7 @@ pub(crate) async fn run(directory: &Path, options: Options) -> Result<(), Box<dy
         Action::Preview(_) => None,
     };
     let config = AppConfig::load_default(directory)?;
-    let files = configuration(directory, config.environment)?;
+    let files = configuration(directory)?;
     if let Some(plan) = &saved
         && (plan.manifest.version != 1
             || plan.fingerprint != state::digest(&serde_json::to_vec(&plan.manifest)?)
@@ -162,7 +162,7 @@ pub(crate) async fn run(directory: &Path, options: Options) -> Result<(), Box<dy
     let db = lease.as_ref().map_or(&primary, |lease| lease.connection());
     let result = execute(
         db,
-        (&primary, directory, config.environment, &files),
+        (&primary, directory, &files),
         &config,
         &options,
         saved.as_ref(),
@@ -179,7 +179,7 @@ pub(crate) async fn run(directory: &Path, options: Options) -> Result<(), Box<dy
 
 async fn execute(
     db: &DatabaseConnection,
-    inputs: (&DatabaseConnection, &Path, Environment, &[(String, String)]),
+    inputs: (&DatabaseConnection, &Path, &[(String, String)]),
     config: &AppConfig,
     options: &Options,
     saved: Option<&Plan>,
@@ -190,7 +190,7 @@ async fn execute(
     let result = if shared {
         perform(
             guard.session_mut(),
-            (None::<&DatabaseConnection>, inputs.1, inputs.2, inputs.3),
+            (None::<&DatabaseConnection>, inputs.1, inputs.2),
             config,
             options,
             saved,
@@ -201,7 +201,7 @@ async fn execute(
     } else {
         perform(
             guard.session_mut(),
-            (Some(inputs.0), inputs.1, inputs.2, inputs.3),
+            (Some(inputs.0), inputs.1, inputs.2),
             config,
             options,
             saved,
@@ -223,14 +223,14 @@ async fn execute(
 
 async fn perform<P: ConnectionTrait>(
     db: &mut DatabaseTransaction,
-    inputs: (Option<&P>, &Path, Environment, &[(String, String)]),
+    inputs: (Option<&P>, &Path, &[(String, String)]),
     config: &AppConfig,
     options: &Options,
     saved: Option<&Plan>,
     modules: &[ryframe_sdk::RyFrameBusinessModule],
     shared: bool,
 ) -> Result<(), Box<dyn Error>> {
-    let (_, directory, environment, files) = inputs;
+    let (_, directory, files) = inputs;
     async {
         cas::verify(db, &options.kind, modules, shared).await?;
         let current = current_manifest(
@@ -242,7 +242,7 @@ async fn perform<P: ConnectionTrait>(
             &ryframe_db::connection::physical_identity(db).await?,
         )
         .await?;
-        if configuration(directory, environment)? != files {
+        if configuration(directory)? != files {
             return Err("配置读取期间发生漂移".into());
         }
         match &options.action {
@@ -290,37 +290,23 @@ async fn perform<P: ConnectionTrait>(
     .await
 }
 
-fn configuration(
-    directory: &Path,
-    environment: Environment,
-) -> Result<Vec<(String, String)>, Box<dyn Error>> {
-    let mut files = Vec::new();
-    for name in [
-        "app.toml".to_owned(),
-        format!("app.{}.toml", environment.as_str()),
-    ] {
-        let path = directory.join(&name);
-        if name == "app.toml" && !path.exists() {
-            continue;
-        }
-        let path = path.canonicalize()?;
-        files.push((
-            path.to_string_lossy().into_owned(),
-            state::digest(&fs::read(path)?),
-        ));
-    }
-    Ok(files)
+fn configuration(directory: &Path) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+    let path = directory.join("app.toml").canonicalize()?;
+    Ok(vec![(
+        path.to_string_lossy().into_owned(),
+        state::digest(&fs::read(path)?),
+    )])
 }
 
 async fn current_manifest<P: ConnectionTrait>(
     db: &DatabaseTransaction,
-    inputs: (Option<&P>, &Path, Environment, &[(String, String)]),
+    inputs: (Option<&P>, &Path, &[(String, String)]),
     config: &AppConfig,
     options: &Options,
     modules: &[ryframe_sdk::RyFrameBusinessModule],
     identity: &ryframe_db::connection::DatabaseIdentity,
 ) -> Result<Manifest, Box<dyn Error>> {
-    let (primary, _, _, files) = inputs;
+    let (primary, _, files) = inputs;
     let before = state::snapshot(db).await?;
     let current = Manifest {
         version: 1,

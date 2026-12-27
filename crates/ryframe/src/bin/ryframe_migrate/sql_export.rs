@@ -40,7 +40,6 @@ pub(super) fn run(directory: &Path, output: &Path, write: bool) -> Result<(), Bo
     }
     let initial = Context {
         directory,
-        environment: None,
         config: None,
         command: "control export-sql",
         target: None,
@@ -48,7 +47,6 @@ pub(super) fn run(directory: &Path, output: &Path, write: bool) -> Result<(), Bo
     let config = AppConfig::load_default(directory)
         .map_err(|error| initial.error("配置加载", Writes::None, &error))?;
     let context = Context {
-        environment: Some(config.environment),
         config: Some(&config),
         ..initial
     };

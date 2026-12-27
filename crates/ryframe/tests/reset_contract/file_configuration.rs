@@ -15,6 +15,7 @@ use super::*;
 const PRIMARY_PASSWORD: &str = "primary-private-marker";
 const TENANT_PASSWORD: &str = "tenant-private-marker";
 const COMMON: &str = r#"
+environment = "test"
 scope_id = "reset-contract"
 snowflake_worker_id = 1
 [bootstrap]
@@ -60,6 +61,7 @@ redis_outside_sentinel_key = "outside-reset-sentinel"
 
 struct Fixture {
     directory: TempDir,
+    config_directory: PathBuf,
     config: AppConfig,
 }
 
@@ -69,14 +71,19 @@ impl Fixture {
         let directory = tempfile::tempdir_in(test_state_root()).unwrap();
         let storage = directory.path().join("objects");
         fs::create_dir(&storage).unwrap();
+        let config_directory = directory.path().join("config");
+        fs::create_dir(&config_directory).unwrap();
         let source = format!(
             "{COMMON}\n[object_storage]\nbackend = \"local\"\nlocal_base_dir = {}\n",
             serde_json::to_string(storage.to_str().unwrap()).unwrap()
         );
-        fs::write(directory.path().join("app.toml"), source).unwrap();
-        fs::write(directory.path().join("app.test.toml"), "").unwrap();
-        let config = AppConfig::load(directory.path(), Environment::Test).unwrap();
-        Self { directory, config }
+        fs::write(config_directory.join("app.toml"), source).unwrap();
+        let config = AppConfig::load(&config_directory, Environment::Test).unwrap();
+        Self {
+            directory,
+            config_directory,
+            config,
+        }
     }
 
     fn manifest(&self) -> ResetManifest {
@@ -508,15 +515,11 @@ fn directory_snapshot(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     entries
 }
 
-fn reset_cli(fixture: &Fixture, arguments: &[&str], environment: Option<&str>) -> String {
+fn reset_cli(fixture: &Fixture, arguments: &[&str]) -> String {
     let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_ryframe-reset"));
     command
         .current_dir(fixture.directory.path())
         .args(arguments);
-    command.env_remove("APP_ENV");
-    if let Some(environment) = environment {
-        command.env("APP_ENV", environment);
-    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -536,13 +539,9 @@ fn reset_cli_preserves_safe_diagnostics_without_state_writes_or_resource_connect
     let fixture = Fixture::new();
     let before = directory_snapshot(fixture.directory.path());
     let argument_sentinel = "reset-cli-argument-private-marker";
-    let invalid = format!("--config-dir={argument_sentinel}");
-    let diagnostic = reset_cli(&fixture, &["plan", &invalid], None);
-    assert!(diagnostic.contains("--config-dir <目录>"));
-    assert!(
-        !diagnostic.contains("APP_ENV"),
-        "配置目录参数必须先于环境读取失败"
-    );
+    let invalid = format!("--unknown-option={argument_sentinel}");
+    let diagnostic = reset_cli(&fixture, &["plan", &invalid]);
+    assert!(diagnostic.contains("用法"), "{diagnostic}");
     assert!(
         !diagnostic.contains(argument_sentinel),
         "参数错误不得回显输入"
@@ -575,30 +574,22 @@ fn reset_cli_preserves_safe_diagnostics_without_state_writes_or_resource_connect
         "{source}\n[object_storage]\nbackend = \"rustfs\"\nendpoint = \"http://127.0.0.1:{}\"\naccess_key = \"access-private-marker\"\nsecret_key = \"secret-private-marker\"\n",
         probes[2].local_addr().unwrap().port()
     );
-    fs::write(fixture.directory.path().join("app.toml"), source).unwrap();
+    fs::write(fixture.config_directory.join("app.toml"), source).unwrap();
     let before = directory_snapshot(fixture.directory.path());
     let diagnostic = reset_cli(
         &fixture,
         &[
             "execute",
-            "--config-dir",
-            fixture.directory.path().to_str().unwrap(),
             "--plan-hash",
             &"0".repeat(64),
             "--confirm-reset",
             "RESET-RYFRAME-test-reset-contract",
         ],
-        Some("test"),
     );
-    for detail in [
-        "app.toml",
-        "app.test.toml",
-        "database.primary.max_connections",
-        "修正 TOML",
-    ] {
+    for detail in ["app.toml", "database.primary.max_connections", "修正 TOML"] {
         assert!(
             diagnostic.contains(detail),
-            "配置诊断必须保留文件、字段与修复提示"
+            "配置诊断必须保留文件、字段与修复提示；缺少 {detail}：{diagnostic}"
         );
     }
     for secret in [

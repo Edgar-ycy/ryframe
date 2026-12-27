@@ -50,7 +50,7 @@ mod command {
     }
 
     #[test]
-    fn production_guard_precedes_configuration_and_external_runtime() {
+    fn production_guard_follows_file_mode_and_precedes_external_runtime() {
         let source = include_str!("../src/reset/mod.rs");
         let main_body = source
             .split_once("pub async fn run")
@@ -58,13 +58,15 @@ mod command {
             .map(|(body, _)| body)
             .expect("定位 reset main 函数");
         let guard = main_body
-            .find("reject_production(environment)")
+            .find("reject_production(config.environment)")
             .expect("生产环境保护存在");
-        let config = main_body.find("AppConfig::load(").expect("配置加载存在");
+        let config = main_body
+            .find("AppConfig::load_default(")
+            .expect("单文件配置加载存在");
         let runtime = main_body
             .find("ExternalResetRuntime::new")
             .expect("外部资源运行时存在");
-        assert!(guard < config);
+        assert!(config < guard);
         assert!(guard < runtime);
     }
 

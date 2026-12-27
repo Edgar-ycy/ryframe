@@ -1,8 +1,6 @@
 //! MySQL 真实协议测试共用的精确隔离 fixture；只有显式文件配置才连接外部服务。
 use futures_util::FutureExt;
-use ryframe_config::{
-    AppConfig, DatabaseConfig, DbConnection, DbTlsMode, Environment, SqlLogLevel,
-};
+use ryframe_config::{AppConfig, DatabaseConfig, DbConnection, DbTlsMode, SqlLogLevel};
 use ryframe_db::connection;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, sqlx};
 use std::{
@@ -459,22 +457,17 @@ fn load_configuration_at(directory: &Path) -> Result<AppConfig, String> {
     if !integration_enabled_at(directory)? {
         return Err("缺少 MySQL 显式配置目录；本次未验收".into());
     }
-    for name in ["app.toml", "app.test.toml"] {
-        let metadata = match fs::symlink_metadata(directory.join(name)) {
-            Ok(metadata) => metadata,
-            Err(error) if name == "app.toml" && error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => {
-                return Err(format!(
-                    "MySQL 配置缺少或无法读取 {name}（{}）；请提供普通无链接配置文件",
-                    error.kind()
-                ));
-            }
-        };
-        if !ordinary(&metadata) || !metadata.is_file() {
-            return Err(format!("MySQL 配置 {name} 必须是普通无链接文件"));
-        }
+    let name = "app.toml";
+    let metadata = fs::symlink_metadata(directory.join(name)).map_err(|error| {
+        format!(
+            "MySQL 配置缺少或无法读取 {name}（{}）；请提供普通无链接配置文件",
+            error.kind()
+        )
+    })?;
+    if !ordinary(&metadata) || !metadata.is_file() {
+        return Err(format!("MySQL 配置 {name} 必须是普通无链接文件"));
     }
-    let config = AppConfig::load(directory, Environment::Test)
+    let config = AppConfig::load_default(directory)
         .map_err(|error| format!("MySQL 文件配置无效：{}", error.message()))?;
     if config.database.primary.tls_mode == DbTlsMode::Disabled {
         return Err("MySQL 真实协议测试必须启用 TLS；请修复 database.primary.tls_mode".into());

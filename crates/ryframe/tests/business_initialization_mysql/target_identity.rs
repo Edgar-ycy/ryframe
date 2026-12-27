@@ -28,7 +28,6 @@ async fn dedicated_aliases_of_one_physical_database_fail_before_any_migration() 
             TenantDatabaseTargetRegistry::new(&config, SqlLogLevel::Off, 200).map_err(message)?;
         let context = diagnostic::Context {
             directory: std::path::Path::new(".local-tests/mysql/config"),
-            environment: Some(ryframe_config::Environment::Test),
             config: None,
             command: "tenant-data verify",
             target: None,
@@ -149,7 +148,7 @@ async fn shared_aliases_coalesce_only_without_dedicated_slot_identity() {
             ..TenantDataConfig::default() };
         let registry = TenantDatabaseTargetRegistry::new(&config,SqlLogLevel::Off,200).map_err(message)?;
         let context = diagnostic::Context { directory: std::path::Path::new(".local-tests/mysql/config"),
-            environment: Some(ryframe_config::Environment::Test), config: None,
+            config: None,
             command: "tenant-data up", target: None };
         let keys = ["first".into(),"second".into()];
         let selected = migration_targets::preflight(&registry,&primary,SqlLogLevel::Off,200,&keys,&context)
@@ -193,7 +192,6 @@ fn operation_and_close_failures_keep_both_stages_and_conservative_write_state() 
         ryframe_config::AppConfig::load(&selected, ryframe_config::Environment::Test).unwrap();
     let context = diagnostic::Context {
         directory: &selected,
-        environment: Some(config.environment),
         config: Some(&config),
         command: "control up",
         target: None,
@@ -253,10 +251,6 @@ fn operation_and_close_failures_keep_both_stages_and_conservative_write_state() 
             &std::io::Error::other("apply failed"),
         )
         .to_string();
-    assert!(
-        error
-            .contains("cargo migrate -- --config-dir <当前已显示配置目录> control adopt --inspect")
-    );
-    assert!(!error.contains("cargo migrate -- control"));
+    assert!(error.contains("cargo migrate -- control adopt --inspect"));
     assert!(!error.contains("或 tenant-data"));
 }

@@ -1,4 +1,4 @@
-use ryframe_config::{AppConfig, DatabaseReplicaConfig, DbConnection, DbTlsMode, Environment};
+use ryframe_config::{AppConfig, DatabaseReplicaConfig, DbConnection, DbTlsMode};
 use sha2::{Digest, Sha256};
 use std::{
     fs, io,
@@ -22,14 +22,14 @@ impl Configuration {
             .find(|p| p.join("architecture/crate-boundaries.toml").is_file())
             .ok_or("无法定位副本测试的 backend")?;
         let directory = root.join(".local-tests/mysql/config");
-        let images = ["app.toml", "app.test.toml"]
+        let images = ["app.toml"]
             .into_iter()
             .map(|name| {
                 let path = directory.join(name);
-                Ok((path.clone(), image(&path, name == "app.toml")?))
+                Ok((path.clone(), image(&path, true)?))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let app = AppConfig::load(&directory, Environment::Test)
+        let app = AppConfig::load_default(&directory)
             .map_err(|e| format!("副本测试文件配置无效：{}", e.message()))?;
         if !matches!(
             app.database.primary.host.as_str(),

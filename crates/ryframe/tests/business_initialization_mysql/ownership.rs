@@ -73,18 +73,10 @@ pub(super) fn config_for(
 }
 
 fn command(directory: &Path, args: &[&str]) -> Command {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_ryframe-migrate"));
     command
-        .current_dir(root)
-        .arg("--config-dir")
-        .arg(directory)
+        .current_dir(directory)
         .args(args)
-        .env("APP_ENV", "test")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     command

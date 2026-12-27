@@ -18,29 +18,19 @@ fn workspace_root() -> &'static Path {
 }
 
 fn run(output: &Path, mode: &str, password: Option<&str>) -> Output {
-    run_from(workspace_root(), output, mode, password)
+    let root = directory();
+    run_from(root.path(), output, mode, password)
 }
 
 fn run_from(root: &Path, output: &Path, mode: &str, password: Option<&str>) -> Output {
-    let configuration = directory();
-    let config = configuration.path().join("config");
+    let config = root.join("config");
     configuration_fixture::write_configuration(&config, 8080, 9091, password);
     let mut command = Command::new(env!("CARGO_BIN_EXE_ryframe-migrate"));
     command
         .current_dir(root)
-        .arg("--config-dir")
-        .arg(&config)
         .args(["control", "export-sql", "--output"])
         .arg(output)
-        .arg(mode)
-        .env(
-            "APP_ENV",
-            if mode == "--plan" {
-                "not-a-runtime-environment"
-            } else {
-                "test"
-            },
-        );
+        .arg(mode);
     command.output().unwrap()
 }
 
@@ -76,14 +66,11 @@ fn sql_plan_does_not_read_secrets_or_create_output_directories() {
 #[test]
 fn ownership_plan_is_offline_and_separate_from_business_adoption() {
     let directory = directory();
-    let missing = directory.path().join("missing-config");
     let output = directory.path().join("missing-output/plan.json");
     let result = Command::new(env!("CARGO_BIN_EXE_ryframe-migrate"))
-        .arg("--config-dir")
-        .arg(&missing)
+        .current_dir(directory.path())
         .args(["control", "ownership-adopt", "--plan", "--output"])
         .arg(&output)
-        .env("APP_ENV", "invalid-environment")
         .output()
         .unwrap();
     assert!(
@@ -91,15 +78,14 @@ fn ownership_plan_is_offline_and_separate_from_business_adoption() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    assert!(!missing.exists() && !output.parent().unwrap().exists());
+    assert!(!output.parent().unwrap().exists());
     let mixed = Command::new(env!("CARGO_BIN_EXE_ryframe-migrate"))
-        .arg("--config-dir")
-        .arg(&missing)
+        .current_dir(directory.path())
         .args(["control", "ownership-adopt", "--module", "order", "--plan"])
         .output()
         .unwrap();
     assert!(!mixed.status.success());
-    assert!(!missing.exists());
+    assert!(!directory.path().join("config").exists());
 }
 
 #[test]
@@ -321,8 +307,6 @@ fn adoption(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ryframe-migrate"))
         .current_dir(workspace_root())
         .args(args)
-        .args(["--config-dir", "must-not-read-for-plan"])
-        .env("APP_ENV", "must-not-read-for-plan")
         .output()
         .unwrap()
 }
@@ -476,62 +460,18 @@ fn adoption_reads_explicit_external_plans_before_runtime_configuration() {
 }
 
 #[test]
-fn configuration_arguments_fail_before_plan_or_runtime_access() {
-    for args in [
-        vec![
-            "control",
-            "adopt",
-            "--module",
-            "order",
-            "--plan",
-            "--config-dir",
-            "other",
-        ],
-        vec![
-            "control",
-            "adopt",
-            "--module",
-            "order",
-            "--plan",
-            "--config-dir",
-        ],
-        vec![
-            "control",
-            "adopt",
-            "--module",
-            "order",
-            "--plan",
-            "--config-dir=",
-        ],
-    ] {
-        let result = adoption(&args);
-        assert!(!result.status.success());
-        let error = String::from_utf8_lossy(&result.stderr);
-        assert!(error.contains("--config-dir"), "{error}");
-        assert!(!error.contains("APP_ENV"), "{error}");
-        assert!(
-            error.contains("cargo migrate -- --config-dir <当前已显示配置目录> control status")
-        );
-        assert!(!error.contains("cargo migrate -- control"));
-        assert!(!error.contains("或 tenant-data"));
-    }
-}
-
-#[test]
 fn invalid_configured_password_never_appears_in_export_diagnostics_or_output() {
     let directory = directory();
     let output = directory.path().join("init.sql");
-    let password = "private-but-invalid-password";
-    let result = run(&output, "--write", Some(password));
+    let password = "private-but-invalid-password".repeat(4);
+    let result = run(&output, "--write", Some(&password));
     assert!(!result.status.success());
     let error = String::from_utf8_lossy(&result.stderr);
     assert!(error.contains("config.bootstrap.admin_password"), "{error}");
-    assert!(!error.contains(password));
-    assert!(!String::from_utf8_lossy(&result.stdout).contains(password));
-    assert!(
-        error.contains("cargo migrate -- --config-dir <当前已显示配置目录> control export-sql")
-    );
-    assert!(!error.contains("cargo migrate -- control"));
+    assert!(error.contains("1-72 字节"), "{error}");
+    assert!(!error.contains(&password));
+    assert!(!String::from_utf8_lossy(&result.stdout).contains(&password));
+    assert!(error.contains("config/app.toml"), "{error}");
     assert!(!output.exists());
 }
 
@@ -540,15 +480,13 @@ fn invalid_worker_id_reports_the_configuration_cause_before_selecting_database_f
     let root = directory();
     let config = root.path().join("config");
     configuration_fixture::write_configuration(&config, 8080, 9091, None);
-    fs::write(
-        config.join("app.test.toml"),
-        "snowflake_worker_id = 20000\n",
-    )
-    .unwrap();
+    let source = fs::read_to_string(config.join("app.toml"))
+        .unwrap()
+        .replace("snowflake_worker_id = 1", "snowflake_worker_id = 20000");
+    fs::write(config.join("app.toml"), source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_ryframe-migrate"))
-        .args(["control", "verify", "--config-dir"])
-        .arg(&config)
-        .env("APP_ENV", "test")
+        .current_dir(root.path())
+        .args(["control", "verify"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
@@ -566,25 +504,23 @@ fn invalid_worker_id_reports_the_configuration_cause_before_selecting_database_f
 }
 
 #[test]
-fn ordinary_migration_modes_use_the_explicit_directory_before_any_connection() {
+fn ordinary_migration_modes_use_the_working_directory_file_before_any_connection() {
     let directory = directory();
-    let missing = directory.path().join("selected-but-absent");
     for scope in ["control", "tenant-data"] {
         for operation in ["up", "verify", "status"] {
             let mut command = Command::new(env!("CARGO_BIN_EXE_ryframe-migrate"));
             command
-                .args([scope, operation, "--config-dir"])
-                .arg(&missing)
-                .env("APP_ENV", "test");
+                .current_dir(directory.path())
+                .args([scope, operation]);
             if scope == "tenant-data" {
                 command.args(["--target", "shared-control"]);
             }
             let output = command.output().unwrap();
             assert!(!output.status.success());
             let error = String::from_utf8_lossy(&output.stderr);
-            assert!(error.contains("selected-but-absent"), "{error}");
+            assert!(error.contains("app.toml"), "{error}");
             assert!(!error.contains("用法"), "{error}");
-            assert!(!missing.exists());
+            assert!(!directory.path().join("config").exists());
         }
     }
 }
@@ -632,11 +568,8 @@ fn write_unreachable_database_configuration(config: &Path, port: u16) {
             "min_connections = 0",
             "min_connections = 1\nconnect_timeout_secs = 1\nacquire_timeout_secs = 1",
         );
-    fs::write(config.join("app.toml"), base).unwrap();
-    fs::write(
-        config.join("app.test.toml"),
-        format!(
-            r#"
+    let targets = format!(
+        r#"
 [[tenant_data.targets]]
 key = "shared-control"
 mode = "shared"
@@ -651,9 +584,8 @@ database = "diagnostic_tenant_only"
 username = "private-tenant-user"
 password = "private-tenant-password"
 "#
-        ),
-    )
-    .unwrap();
+    );
+    fs::write(config.join("app.toml"), format!("{base}\n{targets}")).unwrap();
     let loaded =
         ryframe_config::AppConfig::load(config, ryframe_config::Environment::Test).unwrap();
     assert!(
@@ -702,10 +634,7 @@ fn migration_connection_failures_keep_phase_files_and_safe_repair_without_writes
         ),
     ] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ryframe-migrate"));
-        command
-            .args([scope, operation, "--config-dir"])
-            .arg(&config)
-            .env("APP_ENV", "test");
+        command.current_dir(root.path()).args([scope, operation]);
         if let Some(target) = target {
             command.args(["--target", target]);
         }
@@ -716,7 +645,7 @@ fn migration_connection_failures_keep_phase_files_and_safe_repair_without_writes
         for expected in [
             phase,
             field,
-            "app.test.toml",
+            "config/app.toml",
             "原因链=",
             "当前命令尚未发起",
             "cargo migrate --",
@@ -733,8 +662,8 @@ fn migration_connection_failures_keep_phase_files_and_safe_repair_without_writes
         }
         for (suggestion, _) in error.match_indices("cargo migrate --") {
             assert!(
-                error[suggestion..]
-                    .starts_with("cargo migrate -- --config-dir <当前已显示配置目录>")
+                error[suggestion..].starts_with("cargo migrate -- control")
+                    || error[suggestion..].starts_with("cargo migrate -- tenant-data")
             );
         }
         assert!(!error.contains("Error: Database("));

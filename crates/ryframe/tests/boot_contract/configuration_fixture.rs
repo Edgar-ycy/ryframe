@@ -48,6 +48,4 @@ local_base_dir = "must-not-create-storage"
 "#
     );
     fs::write(directory.join("app.toml"), base).unwrap();
-    // 旧隔离验收仍通过显式 Environment::Test 加载时保留空叠加文件；日常入口只读取 app.toml。
-    fs::write(directory.join("app.test.toml"), "").unwrap();
 }

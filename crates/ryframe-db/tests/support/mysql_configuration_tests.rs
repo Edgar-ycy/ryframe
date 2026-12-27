@@ -2,7 +2,8 @@ use super::*;
 
 static DIRECTORY_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 const SECRET: &str = "offline-mysql-secret-do-not-print";
-const BASE: &str = r#"snowflake_worker_id = 1
+const BASE: &str = r#"environment = "test"
+snowflake_worker_id = 1
 scope_id = "mysql-file-fixture"
 [app]
 name = "mysql-file-fixture"
@@ -68,7 +69,6 @@ impl Directory {
         let config = self.config();
         fs::create_dir(&config).unwrap();
         fs::write(config.join("app.toml"), BASE).unwrap();
-        fs::write(config.join("app.test.toml"), "").unwrap();
         config
     }
 }
@@ -156,24 +156,21 @@ fn absent_directory_is_the_only_opt_out_and_missing_files_are_errors() {
     assert!(rejected(&directory).contains("未验收"));
     fs::create_dir(&directory).unwrap();
     assert!(integration_enabled_at(&directory).unwrap());
-    assert!(rejected(&directory).contains("app.test.toml"));
+    assert!(rejected(&directory).contains("app.toml"));
     fs::write(directory.join("app.toml"), BASE).unwrap();
-    assert!(rejected(&directory).contains("app.test.toml"));
+    assert!(load_configuration_at(&directory).is_ok());
 }
 
 #[test]
-fn selected_only_configuration_uses_the_same_validated_snapshot_without_writes() {
+fn single_configuration_rejects_invalid_updates() {
     let fixture = Directory::new();
     let directory = fixture.write();
-    fs::write(directory.join("app.test.toml"), BASE).unwrap();
-    fs::remove_file(directory.join("app.toml")).unwrap();
-    let before = fs::read(directory.join("app.test.toml")).unwrap();
+    let before = fs::read(directory.join("app.toml")).unwrap();
     let config = load_configuration_at(&directory).unwrap();
     assert_eq!(config.scope_id.as_str(), "mysql-file-fixture");
     assert_eq!(config.database.primary.password, SECRET);
     assert_eq!(config.database.primary.tls_mode, DbTlsMode::VerifyIdentity);
-    assert_eq!(fs::read(directory.join("app.test.toml")).unwrap(), before);
-    assert!(!directory.join("app.toml").exists());
+    assert_eq!(fs::read(directory.join("app.toml")).unwrap(), before);
     fs::write(directory.join("app.toml"), "[broken").unwrap();
     assert!(rejected(&directory).contains("TOML 语法错误"));
 }
@@ -186,15 +183,13 @@ fn non_directory_opt_in_and_non_file_configuration_are_rejected() {
     assert!(integration_enabled_at(&fixture.config().join("missing")).is_err());
     fs::remove_file(fixture.config()).unwrap();
     let directory = fixture.write();
-    for name in ["app.toml", "app.test.toml"] {
-        let file = directory.join(name);
-        let bytes = fs::read(&file).unwrap();
-        fs::remove_file(&file).unwrap();
-        fs::create_dir(&file).unwrap();
-        assert!(rejected(&directory).contains("普通无链接文件"));
-        fs::remove_dir(&file).unwrap();
-        fs::write(file, bytes).unwrap();
-    }
+    let file = directory.join("app.toml");
+    let bytes = fs::read(&file).unwrap();
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    assert!(rejected(&directory).contains("普通无链接文件"));
+    fs::remove_dir(&file).unwrap();
+    fs::write(file, bytes).unwrap();
 }
 
 #[test]
@@ -216,31 +211,28 @@ fn invalid_toml_types_fields_and_disabled_tls_fail_without_echoing_secrets() {
         assert!(!rejected(&directory).is_empty());
     }
     fs::write(directory.join("app.toml"), BASE).unwrap();
-    fs::write(
-        directory.join("app.test.toml"),
-        format!("scope_id = \"{SECRET}\"\n[broken"),
-    )
-    .unwrap();
-    assert!(rejected(&directory).contains("app.test.toml"));
+    assert!(load_configuration_at(&directory).is_ok());
 }
 
 #[test]
-fn environment_file_overrides_base_and_required_tls_remains_valid() {
+fn edited_single_file_keeps_scope_connection_and_tls_validation() {
     let fixture = Directory::new();
     let directory = fixture.write();
     fs::write(
-        directory.join("app.test.toml"),
-        "scope_id = \"mysql-overlay\"\n[database.primary]\nport = 13307\ntls_mode = \"required\"\n",
+        directory.join("app.toml"),
+        BASE.replace("mysql-file-fixture", "mysql-edited")
+            .replace("port = 13306", "port = 13307")
+            .replace("tls_mode = \"verify_identity\"", "tls_mode = \"required\""),
     )
     .unwrap();
     let config = load_configuration_at(&directory).unwrap();
-    assert_eq!(config.scope_id.as_str(), "mysql-overlay");
+    assert_eq!(config.scope_id.as_str(), "mysql-edited");
     assert_eq!(config.database.primary.port, 13307);
     assert_eq!(config.database.primary.tls_mode, DbTlsMode::Required);
     assert_eq!(config.database.primary.password, SECRET);
     fs::write(
-        directory.join("app.test.toml"),
-        "[database.primary]\ntls_mode = \"disabled\"\n",
+        directory.join("app.toml"),
+        BASE.replace("tls_mode = \"verify_identity\"", "tls_mode = \"disabled\""),
     )
     .unwrap();
     assert!(rejected(&directory).contains("必须启用 TLS"));
@@ -288,40 +280,16 @@ fn linked_files_directories_ancestors_and_dangling_links_are_not_opt_outs() {
     fs::remove_file(&link).unwrap();
     #[cfg(windows)]
     fs::remove_dir(&link).unwrap();
-    for name in ["app.toml", "app.test.toml"] {
-        let file = directory.join(name);
-        let bytes = fs::read(&file).unwrap();
-        fs::remove_file(&file).unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(
-            directory.join(if name == "app.toml" {
-                "app.test.toml"
-            } else {
-                "app.toml"
-            }),
-            &file,
-        )
-        .unwrap();
-        #[cfg(windows)]
-        std::os::windows::fs::symlink_file(
-            directory.join(if name == "app.toml" {
-                "app.test.toml"
-            } else {
-                "app.toml"
-            }),
-            &file,
-        )
-        .unwrap();
-        assert!(rejected(&directory).contains("普通无链接文件"));
-        fs::remove_file(&file).unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(fixture.0.join("absent"), &file).unwrap();
-        #[cfg(windows)]
-        std::os::windows::fs::symlink_file(fixture.0.join("absent"), &file).unwrap();
-        assert!(rejected(&directory).contains("普通无链接文件"));
-        fs::remove_file(&file).unwrap();
-        fs::write(&file, bytes).unwrap();
-    }
+    let file = directory.join("app.toml");
+    let bytes = fs::read(&file).unwrap();
+    fs::remove_file(&file).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(fixture.0.join("absent"), &file).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(fixture.0.join("absent"), &file).unwrap();
+    assert!(rejected(&directory).contains("普通无链接文件"));
+    fs::remove_file(&file).unwrap();
+    fs::write(&file, bytes).unwrap();
     fs::remove_dir_all(&directory).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(fixture.0.join("absent"), &directory).unwrap();

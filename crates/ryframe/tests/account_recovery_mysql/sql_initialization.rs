@@ -49,19 +49,13 @@ pub(super) async fn import(database: &DatabaseConnection) -> Result<Export, Stri
         .map_err(|_| "无法创建私有 SQL 测试目录；请检查工作区权限")?;
     let config = directory.path().join("config");
     let sql = directory.path().join("initialization.sql");
-    let resources = Export {
-        directory: Some(directory),
-    };
     configuration_fixture::write_configuration(&config, 8080, 9091, Some(ADMIN_PASSWORD));
     let result = async {
         let output = Command::new(env!("CARGO_BIN_EXE_ryframe-migrate"))
-            .current_dir(root)
-            .arg("--config-dir")
-            .arg(&config)
+            .current_dir(directory.path())
             .args(["control", "export-sql", "--output"])
             .arg(&sql)
             .arg("--write")
-            .env("APP_ENV", "test")
             .output()
             .map_err(|error| {
                 format!(
@@ -92,5 +86,7 @@ pub(super) async fn import(database: &DatabaseConnection) -> Result<Export, Stri
     }
     .await;
     result?;
-    Ok(resources)
+    Ok(Export {
+        directory: Some(directory),
+    })
 }

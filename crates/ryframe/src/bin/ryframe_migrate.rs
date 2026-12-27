@@ -69,7 +69,6 @@ async fn execute() -> Result<(), diagnostic::Failure> {
     use diagnostic::{Context, Writes};
     let initial = Context {
         directory: std::path::Path::new("config"),
-        environment: None,
         config: None,
         command: "参数与运行环境",
         target: None,
@@ -109,7 +108,6 @@ async fn execute() -> Result<(), diagnostic::Failure> {
     let config = AppConfig::load_default(&directory)
         .map_err(|error| initial.error("配置加载", Writes::None, &error))?;
     let context = Context {
-        environment: Some(config.environment),
         config: Some(&config),
         ..initial
     };

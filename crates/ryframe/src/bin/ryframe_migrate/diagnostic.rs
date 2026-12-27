@@ -1,6 +1,6 @@
 use std::{error::Error, path::Path};
 
-use ryframe_config::{AppConfig, Environment, TenantDatabaseTargetKind};
+use ryframe_config::{AppConfig, TenantDatabaseTargetKind};
 
 pub(super) type Failure = Box<dyn Error>;
 
@@ -14,7 +14,6 @@ pub(super) enum Writes {
 #[derive(Clone, Copy)]
 pub(super) struct Context<'a> {
     pub directory: &'a Path,
-    pub environment: Option<Environment>,
     pub config: Option<&'a AppConfig>,
     pub command: &'a str,
     pub target: Option<&'a str>,
@@ -23,15 +22,9 @@ pub(super) struct Context<'a> {
 impl Context<'_> {
     pub fn error(&self, phase: &str, writes: Writes, error: &(dyn Error + 'static)) -> Failure {
         let cause = self.cause(error);
-        let files = match self.environment {
-            Some(environment) => format!(
-                "{}（可选）与 {}",
-                self.directory.join("app.toml").display(),
-                self.directory
-                    .join(format!("app.{environment}.toml"))
-                    .display()
-            ),
-            None => "尚未选择或读取运行配置".into(),
+        let files = match self.config {
+            Some(_) => self.directory.join("app.toml").display().to_string(),
+            None => "尚未读取 config/app.toml".into(),
         };
         let state = match writes {
             Writes::None => "当前命令尚未发起迁移、接管账本或导出文件写入；此前命令可能已完成 DDL",
@@ -51,7 +44,7 @@ impl Context<'_> {
             },
         );
         let message = format!(
-            "迁移命令失败：操作={}；目标={target}；阶段={phase}；配置文件={files}；配置键={field}；原因链={cause}；{state}。{} 命令中的 <当前已显示配置目录> 必须替换为上述配置文件的父目录并按当前 shell 正确引用；PowerShell 使用单引号时，目录内单引号写为两个单引号。目录尚未确定时先修正参数，不执行占位命令。",
+            "迁移命令失败：操作={}；目标={target}；阶段={phase}；配置文件={files}；配置键={field}；原因链={cause}；{state}。请在包含 config/app.toml 的后端工作目录运行修复命令。{}",
             self.command,
             self.repair()
         );

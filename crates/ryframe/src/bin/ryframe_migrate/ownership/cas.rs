@@ -115,12 +115,7 @@ pub(super) async fn apply<P: ConnectionTrait>(
     db: &mut DatabaseTransaction,
     plan: &Plan,
     expected: &ryframe_db::connection::DatabaseIdentity,
-    inputs: (
-        Option<&P>,
-        &std::path::Path,
-        ryframe_config::Environment,
-        &[(String, String)],
-    ),
+    inputs: (Option<&P>, &std::path::Path, &[(String, String)]),
     config: &ryframe_config::AppConfig,
     target: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
@@ -152,7 +147,7 @@ pub(super) async fn apply<P: ConnectionTrait>(
         let mut expected_after = plan.manifest.clone();
         expected_after.before = state::snapshot(tx).await?;
         if !inspect(plan,&expected_after)? { return Err("归属写入后像不匹配".into()); }
-        if super::configuration(inputs.1,inputs.2)? != inputs.3 {
+        if super::configuration(inputs.1)? != inputs.2 {
             return Err("归属提交前配置漂移".into());
         }
         let primary_identity = match inputs.0 {

@@ -1,6 +1,6 @@
 use std::{error::Error, path::Path};
 
-use ryframe_config::{AppConfig, Environment, TenantDatabaseTargetKind};
+use ryframe_config::{AppConfig, TenantDatabaseTargetKind};
 use ryframe_sdk::{BusinessAdoptionPlan, BusinessMigrationScope, RyFrameBusinessModule};
 use ryframe_tenant_db::{TenantDatabasePoolLease, TenantDatabaseTargetRegistry};
 use sea_orm::DatabaseConnection;
@@ -53,7 +53,6 @@ fn tasks(options: &Options) -> Vec<Task> {
 struct State {
     saved: Option<BusinessAdoptionPlan>,
     config: Option<AppConfig>,
-    environment: Option<Environment>,
     modules: Vec<RyFrameBusinessModule>,
     connection: Option<Connection>,
 }
@@ -108,7 +107,6 @@ pub(super) async fn run(directory: &Path, options: Options) -> Result<(), Box<dy
         if let Err(error) = execute(task, directory, &options, &mut state).await {
             let context = Context {
                 directory,
-                environment: state.environment,
                 config: state.config.as_ref(),
                 command: &command,
                 target: options.target.as_deref(),
@@ -161,7 +159,6 @@ async fn execute(
         Task::ReadPlan => read_plan(options, state)?,
         Task::LoadConfig => {
             let config = AppConfig::load_default(directory)?;
-            state.environment = Some(config.environment);
             state.config = Some(config)
         }
         Task::RegisterModules => state.modules = ryframe::business::registered_business_modules()?,
