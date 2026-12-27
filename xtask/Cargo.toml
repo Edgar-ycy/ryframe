@@ -12,11 +12,6 @@ publish = false
 default = []
 resource = ["dep:ryframe-generator"]
 
-[[bin]]
-name = "xtask"
-path = "src/main.rs"
-test = false
-
 [dependencies]
 async-trait.workspace = true
 axum = { workspace = true, features = ["http1", "tokio"] }
