@@ -214,7 +214,7 @@ fn later_live(original: u64, creation: u64, exit: u64) -> bool {
 #[cfg(windows)]
 fn retired_or_reused(expected: &Value, historical_git: bool) -> Result<Option<u64>> {
     use crate::recovery::clone::native::lifecycle::identity;
-    use winsafe::{HPROCESS, co, prelude::kernel_Hprocess};
+    use winsafe::{HPROCESS, co};
 
     let pid = u32::try_from(expected["pid"].as_u64().ok_or("原 API 成员PID无效")?)?;
     let handle = match HPROCESS::OpenProcess(

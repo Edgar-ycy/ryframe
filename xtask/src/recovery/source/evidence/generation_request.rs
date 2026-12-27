@@ -328,7 +328,7 @@ mod tests {
         for tool in ["cargo", "rustc"] {
             let mut current = recorded.clone();
             current["environment"]["sha256"] = json!("e".repeat(64));
-            current["toolchain"][tool] = json!("1.100.0");
+            current["toolchain"][tool] = json!("1.101.0");
             assert!(
                 !matches_build_context(&recorded, &current, &request, &source),
                 "{tool}"

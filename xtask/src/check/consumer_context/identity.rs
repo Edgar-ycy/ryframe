@@ -27,7 +27,7 @@ impl Identity {
         }
         #[cfg(windows)]
         {
-            use winsafe::{co, prelude::kernel_Hfile};
+            use winsafe::co;
             let path = path.to_str().ok_or(FILE_ERROR)?;
             let flags = co::FILE_FLAG::BACKUP_SEMANTICS | co::FILE_FLAG::OPEN_REPARSE_POINT;
             let (handle, _) = winsafe::HFILE::CreateFile(
@@ -109,26 +109,17 @@ fn unix_key(metadata: &std::fs::Metadata) -> (u64, u64) {
 
 #[cfg(windows)]
 fn windows_key(handle: &winsafe::HFILE, directory: bool) -> Result<(u32, u64)> {
-    use winsafe::{
-        BY_HANDLE_FILE_INFORMATION, co,
-        prelude::{NativeBitflag, kernel_Hfile},
-    };
-    let mut information = BY_HANDLE_FILE_INFORMATION::default();
-    handle
-        .GetFileInformationByHandle(&mut information)
+    use winsafe::co;
+    let information = handle
+        .GetFileInformationByHandle()
         .map_err(|_| FILE_ERROR)?;
-    if information
-        .dwFileAttributes
-        .has(co::FILE_ATTRIBUTE::REPARSE_POINT)
-        || information
-            .dwFileAttributes
-            .has(co::FILE_ATTRIBUTE::DIRECTORY)
+    if information.dwFileAttributes & co::FILE_ATTRIBUTE::REPARSE_POINT
+        == co::FILE_ATTRIBUTE::REPARSE_POINT
+        || (information.dwFileAttributes & co::FILE_ATTRIBUTE::DIRECTORY
+            == co::FILE_ATTRIBUTE::DIRECTORY)
             != directory
     {
         return Err(FILE_ERROR.into());
     }
-    Ok((
-        information.dwVolumeSerialNumber,
-        (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow),
-    ))
+    Ok((information.dwVolumeSerialNumber, information.nFileIndex()))
 }

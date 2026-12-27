@@ -2,27 +2,72 @@
 
 [English](operations.en.md)
 
+## 阅读导航
+
+本文同时覆盖日常运维和框架发布验收，两类内容的阅读顺序不同。
+
+| 你想完成的事 | 先读 | 需要时再看 |
+| --- | --- | --- |
+| 部署 API、Worker 和迁移任务 | [部署与发布](#部署与发布) | [TLS 证书](#tls-证书)、[数据指南](data.md#全新环境初始化) |
+| 确认管理端、API 和 Nginx 地址 | [管理端与 API 的访问地址](#管理端与-api-的访问地址) | [API：认证与授权](api.md#认证与授权) |
+| 排查 5xx、高延迟、限流或 Redis | [HTTP 5xx 与高延迟](#http-5xx-与高延迟) | [Redis 与对象存储约定](#redis-与对象存储约定)、[依赖与任务排障](#依赖与任务排障) |
+| 处理备份失败、过期或恢复演练 | [备份失败或过期](#备份失败或过期) | [数据指南：备份、恢复与保留](data.md#备份恢复与保留) |
+| 核对 TLS、故障记录或发布失败 | [TLS 证书](#tls-证书) | [故障记录](#故障记录)、[架构说明](architecture.md#发布门禁排障) |
+
+日常运维先读“部署与发布、HTTP 5xx、Redis、依赖与任务排障”。从“备份失败或过期”开始的大量内部命令、收据和参考环境要求属于发布与恢复验收，只在执行对应维护任务时查阅。
+
 ## 部署与发布
 
-生产镜像的构建阶段使用固定摘要的 Rust Alpine 和 musl。构建会检查 API、迁移和 Worker 三个 ELF 文件，发现动态解释器或共享库依赖时停止。部署时请使用同一次构建生成的完整镜像，Distroless Static 运行层无法直接运行依赖 glibc 的普通 Linux 构建产物。
+### 1. 准备各角色的配置
 
-生产镜像使用固定摘要的 Distroless Debian 13 运行层，只包含 API、迁移、Worker 及其运行依赖，不带 shell、包管理器、`curl`、生成器、文件维护或 reset。API 与 Worker 由自身的 `--healthcheck` 命令探测本机 `/readyz`。运行镜像仅设置应用环境变量 `APP_ENV=prod`，在工作目录 `/opt/ryframe` 下默认读取必须存在的明文 `config/app.prod.toml`，可用 `config/app.toml` 提供公共默认值；数据库、JWT、Redis、对象存储和监控凭据直接填写字段。真实文件保存在 Git 工作树之外的受控私有目录，并只读挂载到各实例容器的独立配置目录，CLI 用 `--config-dir <directory>` 选择；`scope_id` 保持稳定，各实例根字段 `snowflake_worker_id` 必须不同。镜像在部署配置中使用完整 `image@sha256:<digest>`，维护命令如提供镜像摘要选项则按其 CLI help 指定，不再使用项目环境变量传递。API、Worker、控制库迁移、租户数据迁移四角色模板及各自私有配置目录已集成，资产结构与 CI 工具测试通过；真实容器、镜像和部署整链仍未验收。若使用本地存储后端，在所选角色配置文件的 `object_storage.local_base_dir` 字段设置存储目录，不使用环境变量覆盖。下列命令是后续核对挂载、固定镜像和实际启动的示例，不代表运行验收已通过： 镜像构建使用 Docker 的 `SOURCE_COMMIT` 构建参数绑定 40 位小写提交 SHA。Dockerfile 校验后将它写入构建容器内的受管 `.local-tests/build/source-commit`，产品组合根的 Rust 构建脚本只读取该文件；它不属于应用环境变量，也不会进入运行镜像。仓库内正式维护构建和恢复构建由 Rust/Python 协调器独占创建同一受管文件，完成后核对内容再清理；并发、漂移或未知清理结果会失败并保留现场。直接运行普通开发构建且没有该文件时，版本信息明确为 `development`，不能用于正式恢复证明。
+API、Worker、控制库迁移和租户数据迁移各使用一个配置文件。每个角色的工作目录下都放置唯一的 `config/app.toml`；容器内工作目录为 `/opt/ryframe`，因此挂载目标为 `/opt/ryframe/config`。
+
+- 生产配置根字段设为 `environment = "prod"`。应用不读取 `APP_ENV`，也不接受 `--config-dir`。
+- 数据库、JWT、Redis、对象存储和监控凭据直接写在各自 TOML 字段中。真实配置放在 Git 工作树之外的受控私有目录，并只读挂载。
+- 同一部署保持 `scope_id` 一致，各实例使用不同的 `snowflake_worker_id`。
+- 生产只允许 `jobs.mode = "external"`，API 与 Worker 必须分别运行。Worker 先就绪，再启动 API。
+- 本地对象存储通过 `object_storage.local_base_dir` 指定目录；生产 API 通过 `app.locales_dir` 提供完整的 `zh-CN.toml` 和 `en-US.toml`。
+- 四个角色的公开模板位于 `deploy/templates/`，均故意使用无效示例域名和凭据，部署前必须全部替换。
+
+### 2. 构建生产镜像
+
+镜像使用固定摘要的 Rust Alpine 构建层和 musl 静态链接，并检查 API、迁移和 Worker 三个 ELF 文件；任何产物依赖动态解释器或共享库都会使构建失败。运行层固定为 Distroless Debian 13，只包含 API、迁移、Worker 及其依赖，不包含 shell、包管理器、`curl`、生成器、文件维护或 reset。
+
+镜像构建用 Docker 构建参数 `SOURCE_COMMIT` 绑定 40 位提交 SHA。Dockerfile 把该值写入构建容器内的受管文件，Rust 构建脚本只读取该文件；它不是应用环境变量，也不会进入运行镜像。普通开发构建没有该文件时版本为 `development`，不能用于正式恢复证明。
+
 ```powershell
 $sourceCommit = git rev-parse HEAD
 docker build --build-arg "SOURCE_COMMIT=$sourceCommit" -f deploy/Dockerfile .
 ```
-将公开的 `deploy/compose.prod.yml` 样例复制到自己的工作树外部署目录。使用该副本设置真实镜像摘要，并将四个角色的配置和共享 TLS 挂载的宿主机 `source` 改为实际目录的绝对路径。保留容器内挂载目标、只读设置和 `create_host_path: false`。CI 在后端仓库根目录校验受版本控制的模板，实际部署使用上述工作树外的副本。配置解析、固定镜像和实际启动需要分别验证。
+
+### 3. 使用 Docker Compose 部署
+
+1. 将 `deploy/compose.prod.yml` 复制到工作树外的部署目录，不要直接修改仓库内模板。
+2. 在副本中把镜像替换为真实且经过验证的 `image@sha256:<digest>`。
+3. 将四个角色配置和共享 TLS 目录的宿主机 `source` 改成绝对路径；保留只读设置、容器内挂载目标与 `create_host_path: false`。
+4. 先校验配置解析，再启动四个服务。迁移任务先更新控制库和租户库，随后启动 Worker 与 API。
+
 ```powershell
 docker compose -f "D:/deployments/ryframe/compose.prod.yml" config
 docker compose -f "D:/deployments/ryframe/compose.prod.yml" up -d
 ```
-四角色部署顺序是先更新控制库与租户库，再启动 Worker 和 API；模板结构检查不替代真实环境的启动和升级验收。启动后检查 API `/livez`、`/readyz`，以及 Worker 健康端口的 `/readyz`。Nginx 只代理 API 的 edge 网络端口，MySQL、Redis 和对象存储保持在内部网络。直接在主机运行时，先创建空数据库并设置 `APP_ENV` 与配置，再按 `control up`、`control verify`、`tenant-data up --target shared-control`、`tenant-data verify --target shared-control`、`cargo serve` 的顺序执行。默认单租户也有控制库和 `shared-control` 两套迁移账本；`verify` 只校验，新空库必须先 `up`。完整步骤见[数据指南](data.md#全新环境初始化)；完整 SQL 导入同一物理控制库后，直接执行 `control verify` 与 `tenant-data verify --target shared-control`，无需补 `up`；其他独立 MySQL 租户目标仍须各自 `tenant-data up/verify`。生产默认且只允许 `jobs.mode="external"`，不能只启动 API；为 API、Worker 分别准备含 `app.prod.toml` 的私有目录，在两个终端均显式设置 `APP_ENV=prod`，以各自的 `--config-dir <directory>` 先启动 Worker 再启动 API；两角色使用不同 `snowflake_worker_id`，指向同一控制库和 scope。 本机沿用 README 的仓库外配置目录时，本文默认 `config` 的 Cargo 别名示例须在 `--` 后传 `--config-dir ../ryframe-dev-config`，例如 `cargo migrate -- --config-dir ../ryframe-dev-config control verify` 或 `cargo serve -- --config-dir ../ryframe-dev-config`；后续校验、导出和运行继续选择同一目录，避免连接另一份未初始化配置。 完整 SQL 的结构断言失败会输出迁移、阶段与类别；保存原始结果和现场，不因账本仍为空就认定 DDL 已回滚。先只读核对，禁止自动重放或补写完成标记。 当前版本只接受全新生产库。已有真实生产旧库需要先设计并演练非破坏升级方案，不能使用 reset 代替升级。 生产 API 还必须通过 TOML 的 `app.locales_dir` 提供完整 `zh-CN.toml` 与 `en-US.toml`；默认目录为 `locales`，普通应用相对进程当前工作目录解析，不读取 `APP_LOCALES_DIR`。缺失或加载失败会严格拒绝生产启动；开发环境的内嵌回退不能替代生产资源部署。
+
+启动后检查 API 的 `/livez`、`/readyz`，以及 Worker 健康端口的 `/readyz`。Nginx 只代理 edge 网络上的 API 端口；MySQL、Redis 和对象存储保持在内部网络。模板结构检查不能代替真实环境的启动与升级验收。
+
+### 4. 直接在主机运行
+
+1. 创建隔离的空数据库并准备 `config/app.toml`，步骤见[数据指南](data.md#全新环境初始化)。
+2. 依次执行 `cargo migrate -- control up`、`cargo migrate -- control verify`、`cargo migrate -- tenant-data up --target shared-control`、`cargo migrate -- tenant-data verify --target shared-control`。
+3. 开发联调可运行 `cargo serve dev`。构建时运行 `cargo serve build -r`，按目标平台选择对应可执行文件；Windows 生成 Linux 产物及交叉编译条件见 [README：构建与检查](../README.md#构建与检查)。
+4. 生产环境先启动 Worker，确认健康检查通过后再启动 API。完整 SQL 导入物理控制库后直接执行两侧 `verify`，无需再次 `up`；其他独立 MySQL 租户目标仍分别执行 `tenant-data up/verify`。
+
+> 当前版本只接受全新的生产数据库。已有旧生产库必须先设计并演练非破坏升级，不能用 reset 代替升级。结构断言、DDL 或账本更新失败时，先只读核对现场，禁止自动重放、删除账本或补写完成标记。
 
 ### 管理端与 API 的访问地址
 
 使用 [Nginx 模板](../deploy/nginx/ryframe.conf) 时，先在部署副本中替换域名、证书路径、静态目录和后端地址。前端只填写公开地址，数据库、认证和监控凭据仅保留在后端私有配置中。
 
-- **同站分域**。模板的 `admin.example.com` 提供页面和静态文件，`api.example.com` 代理 API 与 WebSocket。在前端公开配置 `app.prod.toml` 顶层设置 `api_origin = "https://api.example.com"` 后重新构建。在后端 API 的私有配置中将 `cors.allow_origins` 设为实际页面来源，例如 `["https://admin.example.com"]`。两个域名均须使用 HTTPS 并属于同一站点，以便浏览器发送 `SameSite=Lax` Cookie。将 `OPTIONS` 预检交给后端处理，保持带凭据的跨域访问。替换页面内容安全策略中的 API 和 `wss://api.example.com` 地址。
+- **同站分域**。模板的 `admin.example.com` 提供页面和静态文件，`api.example.com` 代理 API 与 WebSocket。在前端 `config/app.toml` 顶层设置 `api_origin = "https://api.example.com"` 后重新构建。在后端 API 的私有配置中将 `cors.allow_origins` 设为实际页面来源，例如 `["https://admin.example.com"]`。两个域名均须使用 HTTPS 并属于同一站点，以便浏览器发送 `SameSite=Lax` Cookie。将 `OPTIONS` 预检交给后端处理，保持带凭据的跨域访问。替换页面内容安全策略中的 API 和 `wss://api.example.com` 地址。
 - **同源**。前端保持 `api_origin = ""`，在页面站点为 `/api/` 配置独立的转发规则。保留路径和浏览器的 `Origin`，为 `/api/v1/ws` 转发 `Upgrade` 和 `Connection`，避免在访问日志中记录含票据的地址。后端仍须允许实际页面来源。仅页面导航可回退到 `index.html`，避免把 API 错误或缺失静态文件改为成功响应。
 
 两种部署都保留登录、上传、导入、WebSocket 和普通 API 的请求速率、连接数及请求体限制，保留监控来源限制和鉴权。检查 `429` 时区分代理与应用返回的限流响应，核对 `Retry-After`，避免立即重试。
@@ -56,7 +101,7 @@ docker compose -f "D:/deployments/ryframe/compose.prod.yml" up -d
 | 现象 | 核对与处理 |
 | --- | --- |
 | 限流拒绝 | 区分租户配额、账号策略和基础设施故障。只在确认业务容量允许后调整配置，不删除限流键或绕过租户边界。 |
-| 数据库连接、启动与容量 | 必需数据库启动失败诊断区分连接池建立与 PING 阶段，标明安全目标、`database.primary` 或 `database.sources[i]` 及 source name，并保留脱敏后的底层原因；本次进程启动已中止，尚未进入服务监听阶段。核对所选配置的 host/port/database、MySQL 服务监听、网络、账号及数据库访问权限、TLS/证书和连接/获取超时与池容量，修复后重新启动；pool timeout 本身不证明密码错误。日志不输出用户名、密码、凭据 URL 或私钥。连接容量按控制库、租户目标和 Worker 分别统计；优先处理泄漏、慢查询和错误并发，再调整池上限，总连接预算不得超过数据库限制。 `cargo migrate` 的 stderr 区分配置、连接、预检、执行、关闭和文件发布；同时保留操作与关闭错误。迁移阶段失败时不能套用启动前零写入结论，先用原配置执行 `status`、`verify` 并核对账本；独立目标不可用不等于 `1045`，不得猜测未保留的底层原因或自动重放。 建议命令中的 `--config-dir` 占位必须替换为原配置目录并正确引用，不能省略后改查默认库。 独立 MySQL 目标的底层原因只以脱敏文本进入内部诊断，不进入公开 API 响应。 |
+| 数据库连接、启动与容量 | 必需数据库启动失败诊断区分连接池建立与 PING 阶段，标明安全目标、`database.primary` 或 `database.sources[i]` 及 source name，并保留脱敏后的底层原因；本次进程启动已中止，尚未进入服务监听阶段。核对所选配置的 host/port/database、MySQL 服务监听、网络、账号及数据库访问权限、TLS/证书和连接/获取超时与池容量，修复后重新启动；pool timeout 本身不证明密码错误。日志不输出用户名、密码、凭据 URL 或私钥。连接容量按控制库、租户目标和 Worker 分别统计；优先处理泄漏、慢查询和错误并发，再调整池上限，总连接预算不得超过数据库限制。 `cargo migrate` 的 stderr 区分配置、连接、预检、执行、关闭和文件发布；同时保留操作与关闭错误。迁移阶段失败时不能套用启动前零写入结论，先用原配置执行 `status`、`verify` 并核对账本；独立目标不可用不等于 `1045`，不得猜测未保留的底层原因或自动重放。 独立 MySQL 目标的底层原因只以脱敏文本进入内部诊断，不进入公开 API 响应。 |
 | 数据库副本与读回退 | 检查复制延迟、连接健康和 read consistency。授权、任务、导出与状态变更必须回到主库；不要把强一致读临时改为副本读。 |
 | 后台任务 | 检查 lease、heartbeat、attempt、公开错误和死信状态。数据库会拒绝重复领取；修复原因后使用受控重试，不直接改任务终态。用 `background_job` span 的 `job_id` 和 `claim_sequence` 关联持久化的任务尝试，并查看 `outcome`。|
 | 定时调度 | 核对表达式、时区、misfire 策略和下一次运行时间。夏令时回拨时，预览保留原有的本地时刻顺序，调度执行只选取 UTC 时间严格晚于计算起点的触发时刻。避免同一业务任务由多个 scheduler 重复创建。 |
@@ -66,9 +111,18 @@ docker compose -f "D:/deployments/ryframe/compose.prod.yml" up -d
 
 ## 备份失败或过期
 
+### 先做日常判断
+
+1. 停止依赖该备份的迁移或其他写入操作，保留失败目录、日志和原备份，不手工标记为成功。
+2. 核对待恢复目标的连接身份、备份清单、校验和、采集时间与保留期限。只有完整备份且校验通过后，才交给外部恢复工具还原字节。
+3. 恢复完成后重新执行数据库与对象校验、登记新的备份并验证；失败现场不自动重放。
+4. 若当前任务是正式恢复演练、源码来源核验或参考环境验收，再继续阅读下面的内部流程和收据要求。
+
+### 恢复验收与内部核对
+
 业务表复制目录由原生业务目录加载器从执行后端的显式 Workspace 成员读取，统一核验受管生成资产、内容摘要、模块归属及完整表描述；返回表顺序保留 Workspace 与机器目录的声明顺序。业务迁移账本的完整列和类型来自同一 Rust 校验入口读取的正式 SDK DDL。普通源导出同样使用该完整目录进行结构核验，包含已登记业务的迁移账本，不再单独拼装完整表清单；用于数据复制的受审查目录与用于结构核验的完整目录仍分别保留其职责。验收调用方通过显式绑定当前工具的只读协议取得结果；Python 桥接不再单独解析或接受片段目录。目录或归属被拒绝时，应核对执行工作树，并通过正式生成入口修复受管资产；账本结构被拒绝时，应核对执行树的 SDK 版本及 DDL。不能过滤未知表或绕过校验继续复制。 普通源导出的逻辑库存先逐项核对常规业务像和逐目标原始业务像，再纳入 `biz_data_scope_owner`、`biz_data_scope_dept` 和 `biz_data_scope_projection` 的实际行数与摘要；这些投影非空时不能把遗漏目标补作空目标。账本和 ownership 不因此成为业务数据。多库转储目录在本次批次开始时仅独占创建一次；已有目录或载荷不会被覆盖，失败后保留原 attempt，先核对完整现场再使用正式恢复入口。
 
-参考复制工具由 Rust 读取和精确解码完整 SQL 转储，再向现有协调调用方提供受管分块结果，不逐行启动子进程。即使只选取租户声明表，也先校验完整表目录、全部列和未选表的数据；数字保留精确值，JSON 拒绝重复键和非有限数字。结果目录绑定原转储、目录摘要、文件身份和完整结果摘要；每块读取继续核对这些绑定，只有完整消费并核对 EOF、行数和来源后才精确删除该次结果。创建、读取或关闭失败时保留失败现场，不自动重试或删除原转储。 正式复制失败时，先检查阶段记录和运行清单。首次复制创建新目录后若失败，目录内的 `failure.json` 记录失败阶段、Rust 调用方与收据处理位置，以及可用的本机错误码（Windows 为 `winerror`，Unix 为 `errno`）。位置仅包含文件名、函数名和行号，不含完整堆栈、异常正文、参数或源码正文。出现 `CopyReceiptFailure` 时，本次失败收据未能确认发布，保留已有文件并检查目录和阶段记录。先核对完整前后像，不能仅凭失败类别重放。 来源快照提示无法执行 Git 时，核对本机 Git 安装和操作系统 PATH；协调器切换应用环境时保留安全白名单中的 OS 变量，应用配置仍仅由 APP_ENV 选择文件。 全栈构建与运行核验共用原生来源事实，同时核对模型文件、完整 Git 快照和适用的 CI 运行身份；来源不符时保留现场，不手工改写原来源收据。报错指向的 `.local-tests/sql-row-streams/sql-rows-*` 是本地派生结果，不表示已完成远端复制；先保存诊断并核对来源及完整目标像，再通过正式恢复入口继续。 停止依赖无效备份的迁移操作，检查目标、校验和、采集时间和保留策略。恢复后重新生成并验证备份，不手工标记为成功。外部工具负责备份与还原字节，RyFrame 只负责清单采集、登记、恢复验证、状态和告警。 源导出与后续代次核验共用完整物理绑定：数据库连接身份、目标模式、对象存储公开元数据及整体摘要均须一致，不包含凭据。绑定不完整或不一致时保留原导出和失败证据；核实源数据与目标后像后，通过正式入口在新运行目录重新只读导出，不改写、补签旧导出或自动重放复制。
+参考复制工具由 Rust 读取和精确解码完整 SQL 转储，再向现有协调调用方提供受管分块结果，不逐行启动子进程。即使只选取租户声明表，也先校验完整表目录、全部列和未选表的数据；数字保留精确值，JSON 拒绝重复键和非有限数字。结果目录绑定原转储、目录摘要、文件身份和完整结果摘要；每块读取继续核对这些绑定，只有完整消费并核对 EOF、行数和来源后才精确删除该次结果。创建、读取或关闭失败时保留失败现场，不自动重试或删除原转储。 正式复制失败时，先检查阶段记录和运行清单。首次复制创建新目录后若失败，目录内的 `failure.json` 记录失败阶段、Rust 调用方与收据处理位置，以及可用的本机错误码（Windows 为 `winerror`，Unix 为 `errno`）。位置仅包含文件名、函数名和行号，不含完整堆栈、异常正文、参数或源码正文。出现 `CopyReceiptFailure` 时，本次失败收据未能确认发布，保留已有文件并检查目录和阶段记录。先核对完整前后像，不能仅凭失败类别重放。 来源快照提示无法执行 Git 时，核对本机 Git 安装和操作系统 PATH；协调器切换应用环境时保留安全白名单中的 OS 变量，应用配置固定读取工作目录下的 `config/app.toml`，运行模式来自文件根字段 `environment`。 全栈构建与运行核验共用原生来源事实，同时核对模型文件、完整 Git 快照和适用的 CI 运行身份；来源不符时保留现场，不手工改写原来源收据。报错指向的 `.local-tests/sql-row-streams/sql-rows-*` 是本地派生结果，不表示已完成远端复制；先保存诊断并核对来源及完整目标像，再通过正式恢复入口继续。 停止依赖无效备份的迁移操作，检查目标、校验和、采集时间和保留策略。恢复后重新生成并验证备份，不手工标记为成功。外部工具负责备份与还原字节，RyFrame 只负责清单采集、登记、恢复验证、状态和告警。 源导出与后续代次核验共用完整物理绑定：数据库连接身份、目标模式、对象存储公开元数据及整体摘要均须一致，不包含凭据。绑定不完整或不一致时保留原导出和失败证据；核实源数据与目标后像后，通过正式入口在新运行目录重新只读导出，不改写、补签旧导出或自动重放复制。
 
 ### 参考环境与一致性
 

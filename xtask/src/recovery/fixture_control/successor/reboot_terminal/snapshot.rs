@@ -7,7 +7,7 @@ use crate::Result;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
-use winsafe::{HPROCESS, co, prelude::kernel_Hprocess};
+use winsafe::{HPROCESS, co};
 
 pub(super) const STOPPED: &str = "0f98e753fdb2c80913f4e45487d1570e41746974eb0985f81bce1a248917f0ae";
 const SLOTS: [(u32, u64, u64); 2] = [

@@ -1,4 +1,4 @@
-//! 使用收据明确选择的环境读取公开配置，不读取宿主 APP_ENV。
+//! 读取收据绑定的单文件公开配置，并从文件根字段核对运行模式。
 use super::{
     fail,
     files::{self, StableFile},
@@ -77,7 +77,12 @@ fn origin(value: &toml::Value, empty: bool) -> Result<String> {
         .map_err(|_| fail("HTTP(S) origin 无效；检查地址、身份信息、路径、查询及片段"))
 }
 fn validate(value: &toml::Value, complete: bool) -> Result<()> {
-    known(value, &["api_origin", "server"])?;
+    known(value, &["environment", "api_origin", "server"])?;
+    if let Some(environment) = value.get("environment")
+        && !matches!(environment.as_str(), Some("dev" | "test" | "prod"))
+    {
+        return Err(fail("environment 必须为 dev、test 或 prod"));
+    }
     if let Some(api) = value.get("api_origin") {
         origin(api, true)?;
     }
@@ -108,13 +113,14 @@ fn validate(value: &toml::Value, complete: bool) -> Result<()> {
         }
     }
     if complete
-        && (value.get("api_origin").is_none()
+        && (value.get("environment").is_none()
+            || value.get("api_origin").is_none()
             || ["host", "port", "proxy_target"]
                 .iter()
                 .any(|key| value.get("server").and_then(|v| v.get(*key)).is_none()))
     {
         return Err(fail(
-            "缺少 api_origin 或 server.host/port/proxy_target；补齐所选配置",
+            "缺少 environment、api_origin 或 server.host/port/proxy_target；补齐 app.toml",
         ));
     }
     Ok(())
@@ -123,35 +129,22 @@ fn js_space(c: char) -> bool {
     matches!(c,'\u{0009}'..='\u{000d}'|'\u{0020}'|'\u{00a0}'|'\u{1680}'|'\u{2000}'..='\u{200a}'|'\u{2028}'|'\u{2029}'|'\u{202f}'|'\u{205f}'|'\u{3000}'|'\u{feff}')
 }
 fn tool_directory(root: &Path, observed: &mut Vec<Observation>) -> Result<(PathBuf, Vec<Value>)> {
-    let mut directory = "config".to_owned();
     let mut tools = Vec::new();
     for relative in model::TOOLS {
         if let Some((raw, binding)) = bound_read(root, &root.join(relative), true, true, observed)?
         {
             let value = files::parse(&raw)?;
             if value.as_object().unwrap().keys().any(|key| {
-                ![
-                    "application_config_dir",
-                    "api_contract",
-                    "real_browser",
-                    "browser_smoke",
-                ]
-                .contains(&key.as_str())
+                !["api_contract", "real_browser", "browser_smoke"].contains(&key.as_str())
             }) {
                 return Err(fail(
-                    "tools JSON 包含未知 root 字段；只接受当前四个工具配置节",
+                    "tools JSON 包含未知 root 字段；只接受当前三个工具配置节",
                 ));
-            }
-            if let Some(value) = value.get("application_config_dir") {
-                directory = model::text(value)?.to_owned();
-                if directory.is_empty() || directory.contains(['\0', '\r', '\n']) {
-                    return Err(fail("application_config_dir 路径无效"));
-                }
             }
             tools.push(binding);
         }
     }
-    Ok((files::directory(root, Path::new(&directory))?, tools))
+    Ok((files::directory(root, Path::new("config"))?, tools))
 }
 fn application(
     root: &Path,
@@ -159,40 +152,19 @@ fn application(
     environment: &str,
     observed: &mut Vec<Observation>,
 ) -> Result<Vec<Value>> {
-    let mut merged = toml::Table::new();
-    let mut bindings = Vec::new();
-    for (index, name) in ["app.toml".into(), format!("app.{environment}.toml")]
-        .iter()
-        .enumerate()
-    {
-        if let Some((raw, binding)) =
-            bound_read(root, &directory.join(name), index == 0, false, observed)?
-        {
-            let text = std::str::from_utf8(&raw).map_err(|_| fail("TOML UTF8 无效"))?;
-            let value: toml::Value = toml::from_str(text)
-                .map_err(|_| fail("TOML 语法、重复键或嵌套无效；检查公共和所选环境文件"))?;
-            validate(&value, false)?;
-            for (key, value) in value.as_table().unwrap() {
-                if key == "server" {
-                    let table = merged
-                        .entry(key.clone())
-                        .or_insert_with(|| toml::Value::Table(toml::Table::new()))
-                        .as_table_mut()
-                        .ok_or_else(|| fail("server table 无效"))?;
-                    table.extend(value.as_table().unwrap().clone());
-                } else {
-                    merged.insert(key.clone(), value.clone());
-                }
-            }
-            bindings.push(binding);
-        }
-    }
-    let value = toml::Value::Table(merged);
+    let (raw, binding) = bound_read(root, &directory.join("app.toml"), false, false, observed)?
+        .ok_or_else(|| fail("缺少 config/app.toml"))?;
+    let text = std::str::from_utf8(&raw).map_err(|_| fail("TOML UTF8 无效"))?;
+    let value: toml::Value = toml::from_str(text)
+        .map_err(|_| fail("TOML 语法、重复键或嵌套无效；检查 config/app.toml"))?;
     validate(&value, true)?;
+    if value["environment"].as_str() != Some(environment) {
+        return Err(fail("app.toml 的 environment 与构建收据不一致"));
+    }
     if !origin(&value["api_origin"], true)?.is_empty() {
         return Err(fail("真实构建要求 api_origin 为空；改为浏览器同源"));
     }
-    Ok(bindings)
+    Ok(vec![binding])
 }
 fn identity(root: &Path, observed: &mut Vec<Observation>) -> Result<Value> {
     let mut identity = json!({"frontend_commit":"development","source_file":null});
@@ -226,7 +198,7 @@ fn identity(root: &Path, observed: &mut Vec<Observation>) -> Result<Value> {
 }
 pub(crate) fn capture(root: &Path, environment: &str) -> Result<Inputs> {
     if !matches!(environment, "dev" | "test" | "prod") {
-        return Err(fail("APP_ENV 只能明确选择 dev/test/prod"));
+        return Err(fail("构建收据的 environment 必须为 dev/test/prod"));
     }
     let root = files::directory(root, root)?;
     let mut observed = Vec::new();

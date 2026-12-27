@@ -329,7 +329,11 @@ fn hit_rate(hits: u64, misses: u64) -> Result<Option<f64>> {
     let cacheable = hits
         .checked_add(misses)
         .ok_or("sccache 可缓存请求计数溢出")?;
-    Ok((cacheable > 0).then(|| hits as f64 / cacheable as f64))
+    Ok(if cacheable > 0 {
+        Some(hits as f64 / cacheable as f64)
+    } else {
+        None
+    })
 }
 
 fn counter_delta(before: u64, after: u64, name: &str) -> Result<u64> {

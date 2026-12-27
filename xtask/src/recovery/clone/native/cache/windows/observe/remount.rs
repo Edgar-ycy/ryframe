@@ -11,7 +11,7 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::Path;
-use winsafe::{HPROCESS, co, guard::CloseHandleGuard, prelude::kernel_Hprocess};
+use winsafe::{HPROCESS, co, guard::CloseHandleGuard};
 use wmi::WMIConnection;
 
 #[derive(Deserialize, PartialEq, Eq)]

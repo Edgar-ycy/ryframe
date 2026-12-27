@@ -153,7 +153,7 @@ pub(crate) fn same(expected: &Value, actual: Option<&Value>) -> Result<(bool, bo
 
 #[cfg(windows)]
 fn platform(pid: u32) -> Result<Option<Value>> {
-    use winsafe::{HPROCESS, co, prelude::kernel_Hprocess};
+    use winsafe::{HPROCESS, co};
 
     let handle = match HPROCESS::OpenProcess(
         co::PROCESS::QUERY_LIMITED_INFORMATION | co::PROCESS::SYNCHRONIZE,
@@ -185,7 +185,7 @@ fn platform(pid: u32) -> Result<Option<Value>> {
 
 #[cfg(windows)]
 pub(crate) fn windows_snapshot(handle: &winsafe::HPROCESS, pid: u32) -> Result<Value> {
-    use winsafe::{co, prelude::kernel_Hprocess};
+    use winsafe::co;
 
     let (started, _) = windows_lifetime(handle, pid)?;
     let executable = handle
@@ -205,14 +205,10 @@ pub(crate) fn windows_snapshot(handle: &winsafe::HPROCESS, pid: u32) -> Result<V
 
 #[cfg(windows)]
 pub(crate) fn windows_lifetime(handle: &winsafe::HPROCESS, pid: u32) -> Result<(u64, u64)> {
-    use winsafe::{FILETIME, prelude::kernel_Hprocess};
+    use winsafe::FILETIME;
 
-    let mut creation = FILETIME::default();
-    let mut exit = FILETIME::default();
-    let mut kernel = FILETIME::default();
-    let mut user = FILETIME::default();
-    handle
-        .GetProcessTimes(&mut creation, &mut exit, &mut kernel, &mut user)
+    let (creation, exit, _, _) = handle
+        .GetProcessTimes()
         .map_err(|error| windows_error(pid, "读取创建时间", error))?;
     let ticks =
         |value: FILETIME| (u64::from(value.dwHighDateTime) << 32) | u64::from(value.dwLowDateTime);

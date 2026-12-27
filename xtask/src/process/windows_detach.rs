@@ -3,7 +3,7 @@ use crate::Result;
 #[cfg(windows)]
 use std::path::Path;
 #[cfg(windows)]
-use winsafe::{HPROCESS, STARTUPINFO, co, guard::CloseHandlePiGuard, prelude::kernel_Hprocess};
+use winsafe::{STARTUPINFO, co, guard::CloseHandlePiGuard};
 
 /// 从已约束环境的跳板启动持久进程，继承当前环境与工作目录，不继承句柄。
 #[cfg(windows)]
@@ -22,14 +22,14 @@ pub(crate) fn spawn_detached_with_handle(
     let base = co::CREATE::NO_WINDOW | co::CREATE::UNICODE_ENVIRONMENT;
     // winsafe 0.0.19 的自定义环境缓冲区生命周期不可靠，沿用跳板继承入口。
     let create = |flags, startup: &mut STARTUPINFO| {
-        HPROCESS::CreateProcess(
+        winsafe::CreateProcess(
             Some(executable),
             Some(&line),
             None,
             None,
             false,
             flags,
-            None,
+            &[],
             None,
             startup,
         )

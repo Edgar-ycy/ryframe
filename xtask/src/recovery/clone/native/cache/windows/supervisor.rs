@@ -17,7 +17,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use winsafe::{HPROCESS, co, guard::CloseHandleGuard, prelude::kernel_Hprocess};
+use winsafe::{HPROCESS, co, guard::CloseHandleGuard};
 
 pub(super) fn serve(launch: &BoundLaunch) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(60);

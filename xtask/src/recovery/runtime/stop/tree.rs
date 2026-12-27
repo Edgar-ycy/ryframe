@@ -137,7 +137,7 @@ fn open(
     pid: u32,
     terminate: bool,
 ) -> Result<Option<winsafe::guard::CloseHandleGuard<winsafe::HPROCESS>>> {
-    use winsafe::{HPROCESS, co, prelude::kernel_Hprocess};
+    use winsafe::{HPROCESS, co};
     let mut access = co::PROCESS::QUERY_LIMITED_INFORMATION | co::PROCESS::SYNCHRONIZE;
     if terminate {
         access |= co::PROCESS::TERMINATE;
@@ -152,7 +152,7 @@ fn open(
 #[cfg(windows)]
 fn observe(handle: &winsafe::HPROCESS, pid: u32) -> Result<Option<Value>> {
     use crate::recovery::clone::native::lifecycle::identity;
-    use winsafe::{co, prelude::kernel_Hprocess};
+    use winsafe::co;
     let exited =
         || -> Result<bool> { Ok(handle.WaitForSingleObject(Some(0))? == co::WAIT::OBJECT_0) };
     if exited()? {
@@ -167,7 +167,6 @@ fn force(
     supervisor_was_alive: bool,
     checkpoint: impl Fn() -> Result<()>,
 ) -> Result<()> {
-    use winsafe::prelude::kernel_Hprocess;
     if !supervisor_was_alive {
         return Err("原 Job 监督进程已退出但产品仍在，拒绝回收单个产品进程".into());
     }

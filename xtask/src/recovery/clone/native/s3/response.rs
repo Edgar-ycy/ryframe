@@ -223,7 +223,7 @@ fn validate_root(raw: &str, expected: &str) -> Result<()> {
         match reader.read_event().map_err(|_| "S3 XML 文档结构无效")? {
             Event::Start(tag) => {
                 if depth == 0 {
-                    if seen || tag.local_name().as_ref() != expected.as_bytes() {
+                    if seen || tag.local_name().as_ref() != expected {
                         return Err("S3 XML 根节点不匹配或重复".into());
                     }
                     seen = true;
@@ -237,7 +237,13 @@ fn validate_root(raw: &str, expected: &str) -> Result<()> {
                 depth = depth.checked_sub(1).ok_or("S3 XML 结束节点无效")?;
             }
             Event::DocType(_) => return Err("S3 XML 禁止文档类型声明".into()),
-            Event::Text(value) if depth == 0 && !value.iter().all(u8::is_ascii_whitespace) => {
+            Event::Text(value)
+                if depth == 0
+                    && !value
+                        .as_ref()
+                        .bytes()
+                        .all(|byte| byte.is_ascii_whitespace()) =>
+            {
                 return Err("S3 XML 根节点之外存在正文".into());
             }
             Event::Eof => break,

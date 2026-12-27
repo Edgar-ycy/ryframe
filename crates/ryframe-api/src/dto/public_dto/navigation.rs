@@ -32,10 +32,10 @@ impl From<MenuType> for ServiceMenuType {
     }
 }
 
-impl TryFrom<&str> for MenuType {
-    type Error = AppError;
+impl core::str::FromStr for MenuType {
+    type Err = AppError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "M" => Ok(Self::Directory),
             "C" => Ok(Self::Page),
@@ -45,6 +45,14 @@ impl TryFrom<&str> for MenuType {
                 Err(AppError::Internal("菜单数据包含未识别的 menu_type".into()))
             }
         }
+    }
+}
+
+impl TryFrom<&str> for MenuType {
+    type Error = AppError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
     }
 }
 
@@ -185,10 +193,10 @@ impl From<PermissionType> for ServicePermissionType {
     }
 }
 
-impl TryFrom<&str> for PermissionType {
-    type Error = AppError;
+impl core::str::FromStr for PermissionType {
+    type Err = AppError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "api" => Ok(Self::Api),
             "menu" => Ok(Self::Menu),
@@ -197,6 +205,14 @@ impl TryFrom<&str> for PermissionType {
                 Err(AppError::Internal("权限数据包含未识别的 perm_type".into()))
             }
         }
+    }
+}
+
+impl TryFrom<&str> for PermissionType {
+    type Error = AppError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
     }
 }
 

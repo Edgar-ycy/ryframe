@@ -344,7 +344,7 @@ struct Held(winsafe::guard::CloseHandleGuard<winsafe::HFILE>);
 #[cfg(windows)]
 impl Held {
     fn open(path: &Path, _directory: bool) -> Result<Self> {
-        use winsafe::{co, prelude::kernel_Hfile};
+        use winsafe::co;
         let text = path.to_str().ok_or_else(|| fail("path", path))?;
         let (handle, _) = winsafe::HFILE::CreateFile(
             text,
@@ -361,15 +361,14 @@ impl Held {
         Ok(Self(handle))
     }
     fn state(&self, path: &Path, directory: bool) -> Result<State> {
-        use winsafe::prelude::kernel_Hfile;
-        let mut info = winsafe::BY_HANDLE_FILE_INFORMATION::default();
-        self.0
-            .GetFileInformationByHandle(&mut info)
+        let info = self
+            .0
+            .GetFileInformationByHandle()
             .map_err(|_| fail("read", path))?;
         windows_state(&info, path, directory)
     }
     fn read(&mut self, path: &Path) -> Result<Vec<u8>> {
-        use winsafe::{co, prelude::kernel_Hfile};
+        use winsafe::co;
         self.0
             .SetFilePointerEx(0, co::FILE_STARTING_POINT::BEGIN)
             .map_err(|_| fail("read", path))?;
@@ -379,7 +378,7 @@ impl Held {
             let capacity = buffer.len().min(FILE_LIMIT + 1 - bytes.len());
             let count = self
                 .0
-                .ReadFile(&mut buffer[..capacity], None)
+                .ReadFile(&mut buffer[..capacity])
                 .map_err(|_| fail("read", path))? as usize;
             if count == 0 {
                 return Ok(bytes);
@@ -396,11 +395,15 @@ fn windows_state(
     path: &Path,
     directory: bool,
 ) -> Result<State> {
-    use winsafe::{co, prelude::NativeBitflag};
-    if info.dwFileAttributes.has(co::FILE_ATTRIBUTE::REPARSE_POINT) {
+    use winsafe::co;
+    if info.dwFileAttributes & co::FILE_ATTRIBUTE::REPARSE_POINT
+        == co::FILE_ATTRIBUTE::REPARSE_POINT
+    {
         return Err(fail("link", path));
     }
-    if info.dwFileAttributes.has(co::FILE_ATTRIBUTE::DIRECTORY) != directory {
+    if (info.dwFileAttributes & co::FILE_ATTRIBUTE::DIRECTORY == co::FILE_ATTRIBUTE::DIRECTORY)
+        != directory
+    {
         return Err(fail("path", path));
     }
     let time = |v: winsafe::FILETIME| {
@@ -410,8 +413,8 @@ fn windows_state(
     };
     Ok(State {
         device: u64::from(info.dwVolumeSerialNumber),
-        inode: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
-        size: (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow),
+        inode: info.nFileIndex(),
+        size: info.nFileSize(),
         mtime: time(info.ftLastWriteTime),
         ctime: time(info.ftCreationTime),
     })

@@ -4,13 +4,32 @@
 
 > 普通运行只读取 `config/app.toml` 并通过根字段 `environment` 选择模式。下文涉及隔离恢复、旧收据或内部测试夹具的目录说明不适用于日常启动；日常步骤以 [README](../README.md) 为准。
 
+本文说明数据库初始化、迁移、租户路由、备份恢复和数据归属。日常开发通常只读前半部分；数据复制、正式恢复和内部验收目录属于框架维护内容。
+
+## 阅读导航
+
+| 你想完成的事 | 先读 | 需要时再看 |
+| --- | --- | --- |
+| 创建空库并启动第一次运行 | [全新环境初始化](#全新环境初始化) | [README：直接运行](../README.md#直接运行) |
+| 用 SQL 初始化数据库 | [控制库初始化 SQL](#控制库初始化-sql) | [全新环境初始化](#全新环境初始化) |
+| 理解控制库、租户库和迁移边界 | [数据边界与迁移](#数据边界与迁移) | [租户路由](#租户路由) |
+| 接管已有业务表或已有数据库 | [已有表接管](#已有表接管) | [首次初始化与既有数据库归属接管](#首次初始化与既有数据库归属接管) |
+| 配置独立租户数据库或副本 | [租户路由](#租户路由) | [文件配置与凭据](#文件配置与凭据) |
+| 备份、恢复或核对数据一致性 | [备份、恢复与保留](#备份恢复与保留) | [运维指南](operations.md#备份失败或过期) |
+
+首次部署按“全新环境初始化 → 控制库初始化 SQL（可选）→ 数据边界与迁移”阅读。已有表或已有库必须先核对归属并按接管流程登记，不能把直接启动当成接管。
+
 ## 全新环境初始化
 
-先创建隔离的 MySQL 空库，通过 `APP_ENV` 选择 `dev`、`test` 或 `prod`，并按 [README：下载后首次运行](../README.md#下载后首次运行)准备明文数据库密码、JWT 和 `[bootstrap] admin_password`。`config/app.toml` 可省略，所选 `config/app.<environment>.toml` 必须存在；省略公共文件时，环境文件须完整提供必填配置。应用相对路径以当前工作目录解析。默认单租户仍有控制库与 `shared-control` 两个独立账本，按 README 顺序完成两侧初始化、校验后再启动。本机沿用 README 的仓库外配置目录时，本文默认 `config` 的 Cargo 别名示例须在 `--` 后传 `--config-dir ../ryframe-dev-config`，例如 `cargo migrate -- control verify` 或 `cargo serve dev`；后续校验、导出和运行继续选择同一目录，避免连接另一份未初始化配置。
+先创建隔离的 MySQL 空库，并按 [README：直接运行](../README.md#直接运行)准备唯一的 `config/app.toml`。运行模式写入该文件根字段 `environment`，可取 `dev`、`test` 或 `prod`；数据库密码、JWT 和首次初始化管理员密码直接填写对应 TOML 字段。应用不读取 `APP_ENV`，也不通过 `--config-dir` 选择另一份配置。应用相对路径以当前工作目录解析。
 
-`cargo migrate` 的失败诊断写入 stderr，标明实际阶段、已选择的配置文件、配置键和脱敏原因；成功输出保持原契约。连接或配置失败时尚未执行迁移；进入 `up` 或 `adopt --apply` 后，DDL 或账本可能已部分提交，不代表整体回滚。保留现场，修正原因后使用同一 `--config-dir` 和 `APP_ENV` 先执行 `status` 与 `verify`，不能自动重放写入；导出失败也须先核对已创建的目录、临时文件或目标文件。独立 MySQL 目标保留已脱敏的连接、健康及结构校验原因供内部诊断；公开 API 不包含该原因，无底层错误时不可据“不可用”猜测认证错误。租户数据访问返回 503 时，按 `request_id` 关联服务日志中的 `tenant_data_error` 分类，区分投影版本、目标、放置和连接预算；日志只保留安全原因，不自动重放写入；生成的业务持久化复用同一转换入口，事务内投影锁定也记录缺失或落后的具体版本。 建议命令均显式携带 `--config-dir` 目录占位，必须先替换为诊断中显示配置文件的父目录，再按当前 shell 正确引用；PowerShell 单引号内的单引号须写成两个单引号，不得照抄占位或省略目录后检查默认另一库。
+默认单租户仍有控制库与 `shared-control` 两个独立账本。按 README 顺序完成两侧初始化、校验后再启动。后续 `status`、`verify`、导出和运行继续使用同一份 `config/app.toml`，避免连接到另一份未初始化的数据库配置。
 
-迁移路径使用 `control up` 新建或升级控制库；全新空物理库也可选下文完整 SQL 一次初始化；`control verify` 只校验账本、结构和编译期业务目录，新空库上不能代替初始化。首次初始化需要配置 `[bootstrap] admin_password`，API 与 Worker 启动时只校验，不执行 DDL。非生产默认 `jobs.mode="embedded"`，`cargo serve` 已消费后台任务；验证独立进程时按[开发指南](development.md#启动后端)创建 API／Worker 两份私有配置，均设置 `jobs.mode="external"`，采用不同实例编号并显式传入各自配置目录。每个 MySQL 租户目标都要先创建空库、登记配置并单独执行 `tenant-data up/verify`。 首次 `up` 报告归属提交结果未知时，保留现场，用同一配置执行只读 `status` 和 `verify`，并从独立连接核对物理库及 `ryframe_resource_ownership` 中对应记录的 `scope_id` 和 marker。核对完成前不要重跑 `up`。
+`cargo migrate` 的失败诊断写入 stderr，标明实际阶段、配置文件、配置键和脱敏原因；成功输出保持原契约。连接或配置失败时尚未执行迁移；进入 `up` 或 `adopt --apply` 后，DDL 或账本可能已部分提交，不代表整体回滚。保留现场，修正原因后先执行 `status` 与 `verify`，不能自动重放写入；导出失败也须先核对已创建的目录、临时文件或目标文件。
+
+独立 MySQL 目标保留已脱敏的连接、健康及结构校验原因供内部诊断；公开 API 不包含该原因，无底层错误时不可据“不可用”猜测认证错误。租户数据访问返回 503 时，按 `request_id` 关联服务日志中的 `tenant_data_error` 分类，区分投影版本、目标、放置和连接预算；日志只保留安全原因，不自动重放写入。
+
+迁移路径使用 `control up` 新建或升级控制库；全新空物理库也可选下文完整 SQL 一次初始化；`control verify` 只校验账本、结构和编译期业务目录，新空库上不能代替初始化。首次初始化需要配置 `[bootstrap] admin_password`，API 与 Worker 启动时只校验，不执行 DDL。非生产默认 `jobs.mode="embedded"`，`cargo serve dev` 已消费后台任务；验证独立进程时按[开发指南](development.md#启动后端)为 API 与 Worker 准备各自工作目录中的 `config/app.toml`，均设置 `jobs.mode="external"` 并使用不同实例编号。每个 MySQL 租户目标都要先创建空库、登记配置并单独执行 `tenant-data up/verify`。首次 `up` 报告归属提交结果未知时，保留现场，用同一配置执行只读 `status` 和 `verify`，并从独立连接核对物理库及 `ryframe_resource_ownership` 中对应记录的 `scope_id` 和 marker。核对完成前不要重跑 `up`。
 
 首次安装会建立默认用户角色和角色权限。后续运行 `control up` 会同步权限目录，保留已撤销的授权和自定义分配，即使配置中仍有初始密码。升级不会自动撤销旧版迁移曾补回的权限。若此前曾在撤权后重跑迁移，请对照授权审计记录核对实际用户角色和角色权限，通过管理界面更正差异。
 
@@ -19,7 +38,7 @@
 - 预览：`cargo migrate -- control export-sql --output D:/ryframe-private/migration/control-init.sql --plan`
 - 导出：`cargo migrate -- control export-sql --output D:/ryframe-private/migration/control-init.sql --write`
 
-`control export-sql --plan` 不读密码、应用配置或数据库，也不写文件；实际 `--write` 导出按需创建产物的父目录，通过 `APP_ENV` 和 `--config-dir <directory>` 加载文件配置并读取 `[bootstrap] admin_password` 生成哈希，不连接数据库。正式 `control export-sql` 从选定配置的 `scope_id` 生成 control 与 tenant-data 两类归属，并覆盖同一物理库的控制面与 `shared-control` 租户数据面：控制库结构、后置约束、系统数据、fence/slot/投影基础表和初始化行、两个框架迁移账本，以及已注册 Control 与 Tenant 业务初始化迁移及单一业务账本，不包含明文密码；手写业务迁移必须提供与 `up` 同源的 schema 和初始化 SQL。导出文件含密码哈希，须按凭据保管。将示例的 `--output` 换成自己选择的工作树外私有文件的绝对路径，路径中不能含有 `..`，目标文件已存在时会拒绝。选择空库并使用客户端遇错停止，不使用 `--force`。下例为本机库；客户端主机、端口、账号和数据库须与所选配置一致。远程生产还须显式选择主机名校验和相应 CA，不能依赖客户端默认 TLS 模式。PowerShell 下将 `source` 指向本次导出的文件：
+`control export-sql --plan` 不读密码、应用配置或数据库，也不写文件；实际 `--write` 导出按需创建产物的父目录，读取当前 `config/app.toml` 并读取 `[bootstrap] admin_password` 生成哈希，不连接数据库。正式 `control export-sql` 从选定配置的 `scope_id` 生成 control 与 tenant-data 两类归属，并覆盖同一物理库的控制面与 `shared-control` 租户数据面：控制库结构、后置约束、系统数据、fence/slot/投影基础表和初始化行、两个框架迁移账本，以及已注册 Control 与 Tenant 业务初始化迁移及单一业务账本，不包含明文密码；手写业务迁移必须提供与 `up` 同源的 schema 和初始化 SQL。导出文件含密码哈希，须按凭据保管。将示例的 `--output` 换成自己选择的工作树外私有文件的绝对路径，路径中不能含有 `..`，目标文件已存在时会拒绝。选择空库并使用客户端遇错停止，不使用 `--force`。下例为本机库；客户端主机、端口、账号和数据库须与所选配置一致。远程生产还须显式选择主机名校验和相应 CA，不能依赖客户端默认 TLS 模式。PowerShell 下将 `source` 指向本次导出的文件：
 
 - `mysql --default-character-set=utf8mb4 -h 127.0.0.1 -P 3306 -u ryframe_app -p ryframe_dev --execute="source D:/ryframe-private/migration/control-init.sql"`
 
@@ -81,11 +100,13 @@ cargo xtask data target inventory --target <target-key> --output <absolute-new-t
 
 ## 文件配置与凭据
 
-`APP_ENV` 是唯一项目配置环境入口，只接受精确的 `dev`、`test`、`prod`，不接受大小写变体或空白；普通 API、Worker 和迁移进程未设置时选 `dev`，reset 则要求显式设置，操作示例始终主动选择环境。API、Worker、迁移和 reset 从 `--config-dir <directory>` 指定的目录读取可选公共 `app.toml`，再递归合并必须存在的 `app.<environment>.toml`；公共文件确实不存在时，环境文件须完整提供必填字段，已存在但损坏、不可读或为悬空链接的公共文件仍会报错；默认目录为 `config`，相对路径以当前工作目录解析。生产连接、密钥强度、TLS、实例编号和资源隔离校验继续保留。 本地化使用 TOML 的 `app.locales_dir`，默认 `locales`，普通应用相对进程当前工作目录解析；不读取 `APP_LOCALES_DIR`。资源缺失或加载失败时生产严格失败，开发环境可内嵌回退。
+API、Worker、迁移和 reset 只读取当前工作目录下的 `config/app.toml`。运行模式来自根字段 `environment`，可取 `dev`、`test` 或 `prod`。应用不再读取 `APP_ENV`，也不存在 `app.dev.toml`、`app.test.toml`、`app.prod.toml` 或 `--config-dir`。隔离恢复和部署验收可以在内部临时工作目录放置同名的 `config/app.toml`，这是资源隔离机制，不是日常配置入口。
 
-数据库、Redis、对象存储、JWT、监控 token 和初始管理员密码直接写入对应明文字段；真实配置只保存在仓库外的私有目录，不进入日志、公开收据或版本库。根字段 `snowflake_worker_id` 在同一部署的每个实例上必须不同；`[bootstrap] admin_password` 显式提供管理员初始密码。普通初始化用户 `user`、新建和导入的普通用户仍使用 `123456` 并强制首次改密。数组在环境文件中整体替换：`cors.allow_origins`、`proxy.trusted_cidrs` 使用 TOML 字符串数组；`database.replicas`、`database.sources` 和 `tenant_data.targets` 使用完整 TOML 表数组，不能只覆盖其中一项。产品的兼容 S3 客户端和默认 OTLP HTTP 客户端分别使用 `object_storage.endpoint` 与 `telemetry.endpoint`，不读取 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 及其小写形式，也不自动使用系统代理；访问密钥、区域和导出参数仍来自文件字段。
+数据库、Redis、对象存储、JWT、监控 token 和初始管理员密码直接写入对应明文字段。日常开发直接编辑仓库中的 `config/app.toml`；部署配置含真实凭据，应放在工作树外的受控目录，不进入日志、公开收据或版本库。根字段 `snowflake_worker_id` 在同一部署的每个实例上必须不同。`[bootstrap] admin_password` 是首次初始化管理员 `admin` 的密码，默认开发配置为 `admin123`。普通初始化用户 `user`、新建和导入的普通用户仍使用 `123456` 并强制首次改密。`[auth.password_policy]` 配置新密码长度及是否要求大小写、数字和符号，默认只要求 6～72 个可见 ASCII 字符。
 
-生成器的 `--config-dir <directory>` 和 Builder `.configuration_directory(path)` 以后端 Workspace 根目录解析相对路径，从业务 crate 的 `src` 运行也不改变默认的 `workspace/config`。优先级为显式 CLI/Builder、本机 `.local-tests/tools.toml`、公共 `config/tools.toml`、`workspace/config`；工具文件中的 `[generator] config_dir` 可省略。共享 MySQL 测试固定读取后端根 `.local-tests/mysql/config`，公共 `app.toml` 可省略，`app.toml` 必须存在；完整连接与 TLS 参数来自 `database.primary`，不接受 Disabled。目录缺失仅跳过且未验收；已有非法或链接路径、缺失环境文件及无效配置均失败。文件 `scope_id` 参与唯一 schema，详细 opt-in 与证据边界见[集成验证](development.md#集成验证)；仅实际运行的用例构成对应服务证据，配置或门禁入口本身不代表完整真实链路验收。部署模板与私有配置目录的结构及 CI 工具测试已通过，真实容器、镜像和整链仍未验收，不能以局部测试代替整体门禁。
+`cors.allow_origins`、`proxy.trusted_cidrs` 使用 TOML 字符串数组；`database.replicas`、`database.sources` 和 `tenant_data.targets` 使用完整 TOML 表数组。产品的兼容 S3 客户端和默认 OTLP HTTP 客户端分别使用 `object_storage.endpoint` 与 `telemetry.endpoint`，不读取代理环境变量，也不自动使用系统代理。
+
+生成器固定读取后端 Workspace 的 `config/app.toml`，不再接受 `--config-dir`、Builder `.configuration_directory(path)` 或工具文件中的 `[generator] config_dir`。结构导入的来源选择和运行范围由 `--connection`、`--database` 与 `[generator]` 的 `source`、`storage` 决定。共享 MySQL 测试使用固定的后端忽略目录 `.local-tests/mysql/config/app.toml`；目录不存在时相关真实测试跳过并保持未验收，已有目录中的配置非法、链接路径或缺少文件时直接失败。`scope_id` 参与唯一 schema 命名，真实服务验收边界见[集成验证](development.md#集成验证)。
 
 ## 租户路由
 

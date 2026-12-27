@@ -10,7 +10,7 @@ pub(super) fn normalize(
         "排序规则须为当前 MySQL 可用的 utf8mb4 规则；其他字符集先审阅迁移或使用强类型扩展，生成器不会转换已有数据")
         .with_resource(resource).with_file(path)
     };
-    normalize_name(&mut spec.database.collation).map_err(&error)?;
+    normalize_name(&mut spec.database.collation).map_err(error)?;
     for field in &mut spec.fields {
         if field.collation.is_some() && field.value_type != ValueType::String {
             return Err(error("只有字符串字段可以声明 collation".into()).with_field(&field.name));

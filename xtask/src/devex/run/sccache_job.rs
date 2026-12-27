@@ -12,7 +12,7 @@ use std::{
 
 use serde::Serialize;
 use serde_json::Value;
-use winsafe::{FILETIME, HPROCESS, co, guard::CloseHandleGuard, prelude::kernel_Hprocess};
+use winsafe::{HPROCESS, co, guard::CloseHandleGuard};
 
 use super::super::memory::MemoryReading;
 use crate::{Result, process::windows_tcp};
@@ -371,12 +371,8 @@ fn client_command(
 }
 
 fn creation(handle: &HPROCESS) -> Result<u64> {
-    let mut created = FILETIME::default();
-    let mut exit = FILETIME::default();
-    let mut kernel = FILETIME::default();
-    let mut user = FILETIME::default();
-    handle
-        .GetProcessTimes(&mut created, &mut exit, &mut kernel, &mut user)
+    let (created, _, _, _) = handle
+        .GetProcessTimes()
         .map_err(|_| "读取原前台 sccache 创建身份失败")?;
     Ok((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
 }

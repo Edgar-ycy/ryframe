@@ -22,7 +22,14 @@ pub(crate) fn toolchain_violations(channel: &str, minimum: &str, source: &str) -
     }
     let image_version = captures_all(r"(?m)^ARG RUST_IMAGE=rust:([^\s-]+)-", source);
     if image_version != [channel] {
-        violations.push("生产构建镜像的 Rust 版本必须与 rust-toolchain.toml 完全一致".to_owned());
+        let install = format!("rustup toolchain install {channel}");
+        let selected = format!("rustup default {channel}");
+        if image_version.len() != 1 || !source.contains(&install) || !source.contains(&selected) {
+            violations.push(
+                "生产构建镜像必须使用与 rust-toolchain.toml 一致的 Rust 版本，或在固定基础镜像中通过 rustup 安装并选用该版本"
+                    .to_owned(),
+            );
+        }
     }
     violations
 }

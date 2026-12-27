@@ -113,7 +113,7 @@ fn wait(tree: &Value, timeout: Duration) -> Result<bool> {
 
 #[cfg(windows)]
 fn force(tree: &Value, _crash: bool, initially_alive: bool) -> Result<bool> {
-    use winsafe::{co, prelude::kernel_Hprocess};
+    use winsafe::co;
     check(
         initially_alive,
         "Job 监督进程已退出但产品仍在，拒绝单进程回收",

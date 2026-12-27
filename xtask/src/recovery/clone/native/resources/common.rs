@@ -302,7 +302,7 @@ pub(crate) fn link_count_for(path: &Path, _metadata: &fs::Metadata) -> Result<u6
 
 #[cfg(windows)]
 fn windows_file_information(path: &Path) -> Result<winsafe::BY_HANDLE_FILE_INFORMATION> {
-    use winsafe::{self as w, co, prelude::*};
+    use winsafe::{self as w, co};
 
     let text = windows_path(path)?;
     let (handle, _) = w::HFILE::CreateFile(
@@ -316,9 +316,7 @@ fn windows_file_information(path: &Path) -> Result<winsafe::BY_HANDLE_FILE_INFOR
         None,
         None,
     )?;
-    let mut information = w::BY_HANDLE_FILE_INFORMATION::default();
-    handle.GetFileInformationByHandle(&mut information)?;
-    Ok(information)
+    Ok(handle.GetFileInformationByHandle()?)
 }
 
 #[cfg(windows)]
@@ -375,7 +373,7 @@ fn terminate_platform(pid: u32) -> Result<()> {
     if output.status.success() {
         Ok(())
     } else {
-        use winsafe::{HPROCESS, co, prelude::kernel_Hprocess};
+        use winsafe::{HPROCESS, co};
         let handle = HPROCESS::OpenProcess(
             co::PROCESS::TERMINATE | co::PROCESS::SYNCHRONIZE,
             false,

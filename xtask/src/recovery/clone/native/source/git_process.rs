@@ -84,7 +84,7 @@ pub(in crate::recovery) fn output(command: &mut Command) -> std::io::Result<Outp
 #[cfg(all(test, windows))]
 #[test]
 fn supervisor_git_keeps_exited_child_openable_until_guard_drop() -> crate::Result<()> {
-    use winsafe::{HPROCESS, co, prelude::kernel_Hprocess};
+    use winsafe::{HPROCESS, co};
     let window = SupervisorHandles::begin()?;
     assert!(SupervisorHandles::begin().is_err());
     let result = output(Command::new("git").arg("--version"))?;

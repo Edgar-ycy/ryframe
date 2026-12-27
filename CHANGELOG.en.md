@@ -2,7 +2,9 @@
 
 [简体中文](CHANGELOG.md)
 
-## [Unreleased]
+## [v1.0.0]
+
+- Upgraded the pinned Rust toolchain and the Workspace minimum Rust version to 1.101.0, and updated locked backend dependencies including `jiff` 1.1, `jsonwebtoken` 12, `sysinfo` 0.40, `calamine` 0.41, `rust_xlsxwriter` 0.107, `redis` 1.8, `zip` 9.10, `quick-xml` 0.43, and the platform and HTTP tooling dependencies used by `xtask`. Adapted the affected APIs.
 
 - Fixed an issue that allowed existing WebSocket connections to receive messages or acknowledge delivery after the refresh session was revoked. The server rechecks the session before sending each text frame or recording a valid ACK. If the check fails, it rejects the operation and closes the connection.
 
@@ -17,8 +19,6 @@
 - On Windows, candidate dataset preparation now waits up to one second within the stage deadline for the original Job to report zero active processes and an empty member list after the producer exits successfully.
 
 - The complete local gate honors the existing build concurrency setting and runs the main and resource workspaces in sequence with one job.
-
-## [v1.0.0]
 
 - Direct recovery verifies tenants and live business samples against the same source generation bound to the backup.
 

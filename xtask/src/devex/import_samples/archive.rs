@@ -207,23 +207,23 @@ fn parse_shared_strings(xml: &[u8]) -> Result<Vec<String>> {
     let mut current = None::<String>;
     loop {
         match reader.read_event()? {
-            Event::Start(element) if element.local_name().as_ref() == b"si" => {
+            Event::Start(element) if element.local_name().as_ref() == "si" => {
                 current = Some(String::new());
             }
-            Event::End(element) if element.local_name().as_ref() == b"si" => {
+            Event::End(element) if element.local_name().as_ref() == "si" => {
                 values.push(current.take().ok_or("XLSX shared string 结构无效")?);
             }
             Event::Text(text) if current.is_some() => {
                 current
                     .as_mut()
                     .ok_or("XLSX shared string 结构无效")?
-                    .push_str(&text.decode()?);
+                    .push_str(text.as_ref());
             }
             Event::GeneralRef(reference) if current.is_some() => {
                 current
                     .as_mut()
                     .ok_or("XLSX shared string 结构无效")?
-                    .push_str(&decode_reference(&reference.decode()?));
+                    .push_str(&decode_reference(reference.as_ref()));
             }
             Event::Eof => break,
             _ => {}
@@ -241,25 +241,25 @@ fn parse_rows(xml: &[u8]) -> Result<Vec<Vec<RawCell>>> {
     let mut nested = 0usize;
     loop {
         match reader.read_event()? {
-            Event::Start(element) if element.local_name().as_ref() == b"sheetData" => {
+            Event::Start(element) if element.local_name().as_ref() == "sheetData" => {
                 in_sheet_data = true;
             }
-            Event::End(element) if element.local_name().as_ref() == b"sheetData" => break,
-            Event::Start(element) if in_sheet_data && element.local_name().as_ref() == b"row" => {
+            Event::End(element) if element.local_name().as_ref() == "sheetData" => break,
+            Event::Start(element) if in_sheet_data && element.local_name().as_ref() == "row" => {
                 if row.replace(Vec::new()).is_some() {
                     return Err("模板工作表行结构无效".into());
                 }
             }
-            Event::End(element) if in_sheet_data && element.local_name().as_ref() == b"row" => {
+            Event::End(element) if in_sheet_data && element.local_name().as_ref() == "row" => {
                 rows.push(row.take().ok_or("模板工作表行结构无效")?);
             }
             Event::Start(element)
-                if in_sheet_data && row.is_some() && element.local_name().as_ref() == b"c" =>
+                if in_sheet_data && row.is_some() && element.local_name().as_ref() == "c" =>
             {
                 if cell.is_none() {
                     cell = Some(RawCell {
-                        reference: attribute(&element, b"r")?,
-                        kind: attribute(&element, b"t")?,
+                        reference: attribute(&element, "r")?,
+                        kind: attribute(&element, "t")?,
                         value: String::new(),
                     });
                     nested = 0;
@@ -268,7 +268,7 @@ fn parse_rows(xml: &[u8]) -> Result<Vec<Vec<RawCell>>> {
                 }
             }
             Event::Start(_) if cell.is_some() => nested += 1,
-            Event::End(element) if cell.is_some() && element.local_name().as_ref() == b"c" => {
+            Event::End(element) if cell.is_some() && element.local_name().as_ref() == "c" => {
                 if nested == 0 {
                     let finished = cell.take().ok_or("模板工作表单元格结构无效")?;
                     row.as_mut()
@@ -285,13 +285,13 @@ fn parse_rows(xml: &[u8]) -> Result<Vec<Vec<RawCell>>> {
                 cell.as_mut()
                     .ok_or("模板工作表单元格结构无效")?
                     .value
-                    .push_str(&text.decode()?);
+                    .push_str(text.as_ref());
             }
             Event::GeneralRef(reference) if cell.is_some() => {
                 cell.as_mut()
                     .ok_or("模板工作表单元格结构无效")?
                     .value
-                    .push_str(&decode_reference(&reference.decode()?));
+                    .push_str(&decode_reference(reference.as_ref()));
             }
             Event::Eof => return Err("模板缺少有效工作表".into()),
             _ => {}
@@ -315,7 +315,7 @@ fn resolve_cell(cell: &RawCell, strings: &[String]) -> Result<String> {
         .ok_or_else(|| "XLSX shared string 索引无效".into())
 }
 
-fn attribute(element: &BytesStart<'_>, name: &[u8]) -> Result<Option<String>> {
+fn attribute(element: &BytesStart<'_>, name: &str) -> Result<Option<String>> {
     for attribute in element.attributes() {
         let attribute = attribute?;
         if attribute.key.local_name().as_ref() == name {
@@ -353,21 +353,21 @@ fn rewrite_sheet(xml: &[u8], rows: &[[String; 5]]) -> Result<Vec<u8>> {
     loop {
         let event = reader.read_event()?;
         match event {
-            Event::Start(element) if element.local_name().as_ref() == b"dimension" => {
+            Event::Start(element) if element.local_name().as_ref() == "dimension" => {
                 if dimension_done {
                     return Err("模板包含重复维度声明".into());
                 }
                 dimension_done = true;
                 writer.write_event(Event::Start(rewrite_dimension(&element, rows.len())?))?;
             }
-            Event::Empty(element) if element.local_name().as_ref() == b"dimension" => {
+            Event::Empty(element) if element.local_name().as_ref() == "dimension" => {
                 if dimension_done {
                     return Err("模板包含重复维度声明".into());
                 }
                 dimension_done = true;
                 writer.write_event(Event::Empty(rewrite_dimension(&element, rows.len())?))?;
             }
-            Event::Start(element) if element.local_name().as_ref() == b"sheetData" => {
+            Event::Start(element) if element.local_name().as_ref() == "sheetData" => {
                 if in_sheet_data || sheet_data_done {
                     return Err("模板包含重复数据区".into());
                 }
@@ -376,7 +376,7 @@ fn rewrite_sheet(xml: &[u8], rows: &[[String; 5]]) -> Result<Vec<u8>> {
                 writer.write_event(Event::Start(element))?;
             }
             Event::End(element)
-                if in_sheet_data && element.local_name().as_ref() == b"sheetData" =>
+                if in_sheet_data && element.local_name().as_ref() == "sheetData" =>
             {
                 if row_depth != 0 {
                     return Err("模板工作表行结构无效".into());
@@ -387,7 +387,7 @@ fn rewrite_sheet(xml: &[u8], rows: &[[String; 5]]) -> Result<Vec<u8>> {
                 sheet_data_done = true;
             }
             Event::Start(element)
-                if in_sheet_data && row_depth == 0 && element.local_name().as_ref() == b"row" =>
+                if in_sheet_data && row_depth == 0 && element.local_name().as_ref() == "row" =>
             {
                 row_depth = 1;
                 copy_row = !wrote_header;
@@ -435,7 +435,7 @@ fn rewrite_dimension(element: &BytesStart<'_>, row_count: usize) -> Result<Bytes
     for attribute in element.attributes().with_checks(false) {
         let attribute = attribute?;
         attributes.push((
-            attribute.key.as_ref().to_vec(),
+            attribute.key.as_ref().to_owned(),
             attribute.value.into_owned(),
         ));
     }
@@ -443,17 +443,9 @@ fn rewrite_dimension(element: &BytesStart<'_>, row_count: usize) -> Result<Bytes
     owned.clear_attributes();
     let mut found = false;
     for (key, value) in attributes {
-        if key
-            .rsplit(|byte| *byte == b':')
-            .next()
-            .is_some_and(|local| local == b"ref")
-        {
+        if key.rsplit(':').next().is_some_and(|local| local == "ref") {
             found = true;
-            push_raw_attribute(
-                &mut owned,
-                &key,
-                format!("A1:E{}", row_count + 1).as_bytes(),
-            );
+            push_raw_attribute(&mut owned, &key, &format!("A1:E{}", row_count + 1));
         } else {
             push_raw_attribute(&mut owned, &key, &value);
         }
@@ -465,7 +457,7 @@ fn rewrite_dimension(element: &BytesStart<'_>, row_count: usize) -> Result<Bytes
     }
 }
 
-fn push_raw_attribute(element: &mut BytesStart<'static>, key: &[u8], value: &[u8]) {
+fn push_raw_attribute(element: &mut BytesStart<'static>, key: &str, value: &str) {
     element.push_attribute(Attribute {
         key: QName(key),
         value: Cow::Borrowed(value),
@@ -475,9 +467,8 @@ fn push_raw_attribute(element: &mut BytesStart<'static>, key: &[u8], value: &[u8
 fn prefix_of(element: &BytesStart<'_>) -> String {
     let name = element.name();
     let raw = name.as_ref();
-    raw.iter()
-        .rposition(|byte| *byte == b':')
-        .and_then(|index| std::str::from_utf8(&raw[..=index]).ok())
+    raw.rfind(':')
+        .map(|index| &raw[..=index])
         .unwrap_or_default()
         .to_owned()
 }

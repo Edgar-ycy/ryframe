@@ -216,7 +216,7 @@ pub fn validate_restore_record(record: &RestoreRecord) -> AppResult<()> {
         }
         RestoreStatus::Succeeded => {
             verified
-                && record.data_verified_at.is_some_and(&completed_after)
+                && record.data_verified_at.is_some_and(completed_after)
                 && record
                     .completed_at
                     .is_some_and(|completed| completed - record.started_at <= Duration::hours(1))

@@ -1,6 +1,21 @@
+# API
+
 [简体中文](api.md)
 
-# API
+This is the entry point for using the RyFrame HTTP API. It groups session, contract, error, export, and special state-transition rules. The [OpenAPI snapshot](../openapi/openapi.json) remains authoritative for complete paths, fields, and operation IDs.
+
+## Reading Guide
+
+| Goal | Read first | Then, if needed |
+| --- | --- | --- |
+| Locate endpoints, Swagger, or generated callers | [Contract Entry Points](#contract-entry-points) | [Contract Validation](#contract-validation) |
+| Integrate login, refresh, CSRF, or WebSocket | [Authentication and Authorization](#authentication-and-authorization) | [Errors](#errors) |
+| Recover an account with an unknown password or handle first-login password change | [Recovering Accounts with Unknown Passwords](#recovering-accounts-with-unknown-passwords) | [Authentication and Authorization](#authentication-and-authorization) |
+| Call exports, job deletion, or tenant plan APIs | [Filtered Exports](#filtered-exports) | [Deleting Export Records](#deleting-export-records), [Tenant Product Changes](#tenant-product-changes) |
+| Diagnose 400, 401, 403, 409, 413, or 503 | [Errors](#errors) | [Development Guide](development.en.md) |
+| Change or validate the API contract | [Contract Entry Points](#contract-entry-points) | [Contract Validation](#contract-validation), [Architecture](architecture.en.md#access-control-and-contracts) |
+
+For a first integration, read “Contract Entry Points → Authentication and Authorization → Errors.” The session restrictions below are enforced by the server; hiding controls in the UI is not a substitute.
 
 Login, refresh, and `/auth/context` use the same `SessionContext`, which must contain the boolean field `password_change_required`. When this value is true, the super administrator flag is false, and the role, permission, menu, and capability collections are empty. A restricted token can only read the session context, change the user's own password, and log out; it cannot issue message tickets. A successful password change clears the flag, updates the authorization version, and revokes the user's login sessions. The client must log in again.
 

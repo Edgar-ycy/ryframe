@@ -13,7 +13,7 @@ ryframe-vue3/     Vue 3 frontend
 
 ### 1. Install prerequisites
 
-- Install [rustup](https://rustup.rs/). In the repository, run `rustup show` and install the fixed toolchain declared by `rust-toolchain.toml`.
+- Install [rustup](https://rustup.rs/). In the repository, run `rustup show` and install the fixed Rust 1.101.0 toolchain declared by `rust-toolchain.toml`.
 - On Windows, install the Visual Studio or Build Tools “Desktop development with C++” workload and the Windows SDK. On macOS and Linux, install the native C/C++ build tools. Build natively on each platform.
 - Install MySQL 8.0.16 or newer. Redis 7.x is optional; start it when you need realtime messages, session caching, or distributed rate limiting.
 - Install Node.js 24.21 or newer with Corepack enabled. The frontend pins pnpm in `package.json`.
@@ -86,7 +86,7 @@ Adjust these fields and restart to require stronger passwords. `max_length` cann
 
 Object storage defaults to local `uploads/`; RustFS, MinIO, and S3 are not required for the first run. Configure another backend under `[object_storage]` in the same `config/app.toml`. Redis defaults to `mode = "optional"`; use `required` with a running Redis server for full realtime messaging.
 
-## Build, check, and package
+## Build and check
 
 ### Backend
 
@@ -99,22 +99,30 @@ This release build produces the API `ryframe`, standalone worker `ryframe-worker
 - Windows: `target\release\ryframe.exe`, `ryframe-worker.exe`, and `ryframe-migrate.exe`
 - macOS / Linux: `target/release/ryframe`, `ryframe-worker`, and `ryframe-migrate`
 
-Windows package example (PowerShell):
+These artifacts contain only executables. Prepare the runtime working directory, private `config/app.toml`, and `locales` resources separately during deployment; never place development configuration or real secrets in a source archive.
+
+#### Obtaining Linux artifacts on Windows
+
+Running `cargo serve build -r` directly on Windows produces Windows executables only. Renaming an `.exe`, changing the archive format, or copying DLLs cannot produce a Linux program; Linux requires ELF binaries.
+
+The project uses cross-rs with Docker to build Linux artifacts on the current Windows computer. `cross` mounts the source tree into a Linux build container and compiles with the target toolchain inside the container. It does not install Zig on Windows or require a manually maintained musl sysroot.
+
+Prerequisites are a running Docker Engine 20.10 or newer on the local machine and a working `docker info`. Allocate at least 8 GB to Docker Desktop: the release profile enables fat LTO with one code generation unit, so insufficient memory can cause the final compilation stage to be killed. Install `cross`, and on Windows prepare the non-host Linux toolchain, before the first cross build:
 
 ```powershell
-New-Item -ItemType Directory -Force dist | Out-Null
-Compress-Archive -Force -Path target/release/ryframe.exe,target/release/ryframe-worker.exe,target/release/ryframe-migrate.exe,config,locales -DestinationPath dist/ryframe-windows-x64.zip
+cargo install cross --git https://github.com/cross-rs/cross --locked
+rustup toolchain install 1.101.0-x86_64-unknown-linux-gnu --profile minimal --force-non-host
 ```
 
-macOS / Linux package example:
+Run this from the backend repository root:
 
-```bash
-rm -rf dist/ryframe && mkdir -p dist/ryframe
-cp target/release/ryframe target/release/ryframe-worker target/release/ryframe-migrate config/app.toml locales dist/ryframe/
-tar -C dist -czf dist/ryframe-linux-x64.tar.gz ryframe
+```powershell
+cross build --locked --release --target x86_64-unknown-linux-musl -p ryframe --features bin-worker,bin-migrate -j 1
 ```
 
-Use `ryframe-macos-<architecture>.tar.gz` on macOS. Binaries are not portable across arbitrary operating systems; run the build on the target platform. For cross compilation, install the Rust target and platform linker first, then run `cargo serve build -r --target <triple>`. Replace any development credentials in the package with a private deployment `config/app.toml`; never ship real production secrets.
+Artifacts are written to `target\x86_64-unknown-linux-musl\release\` and contain the `ryframe`, `ryframe-worker`, and `ryframe-migrate` x86_64 Linux musl executables. Copy them to the Linux target directory with a private `config/app.toml` and `locales`, then validate startup, migrations, and health checks on the target Linux environment.
+
+If Docker Desktop is running but `cross` still reports that no container engine is available, confirm that the current terminal can run `docker info`. Add Docker Desktop's `resources\bin` directory to `PATH`, and set `CROSS_CONTAINER_ENGINE` to `docker.exe` when needed. The same directory provides `docker-credential-desktop.exe`, which must also be discoverable through `PATH` when pulling build images.
 
 ### Frontend
 
@@ -125,7 +133,7 @@ corepack pnpm check
 corepack pnpm build
 ```
 
-The production site is written to `dist/`. Package it with `Compress-Archive -Path dist -DestinationPath dist-frontend-windows.zip` on Windows or `tar -C dist -czf ../dist-frontend.tar.gz .` on macOS/Linux. Serve static files from the web root and fall back to `index.html` only for unmatched page navigations.
+The production site is written to `dist/` and can be served directly by a web server on any operating system. Serve these static files from the web root and fall back to `index.html` only for unmatched page navigations. If dependencies must be reinstalled and rebuilt, do so on the target system or a matching CI runner; do not copy `node_modules` across operating systems.
 
 ### Routine checks
 

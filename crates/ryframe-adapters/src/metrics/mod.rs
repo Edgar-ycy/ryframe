@@ -408,7 +408,13 @@ pub fn set_otel_exporter_degraded(degraded: bool) {
 pub fn spawn_process_metrics_updater() {
     ensure_registered();
     tokio::spawn(async {
-        let mut system = sysinfo::System::new_all();
+        let mut system = match sysinfo::System::new_all() {
+            Ok(system) => system,
+            Err(error) => {
+                tracing::warn!(%error, "failed to initialize process metrics");
+                return;
+            }
+        };
         let pid = sysinfo::Pid::from_u32(std::process::id());
 
         loop {

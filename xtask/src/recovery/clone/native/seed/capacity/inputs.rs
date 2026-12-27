@@ -110,10 +110,10 @@ impl<'a> Reads<'a> {
             fs::create_dir(root)?;
         }
         let before = directory(self.backend, root)?.ok_or("配额动作目录缺失")?;
-        if previous.as_ref().map_or_else(
-            || !before.children.is_empty(),
-            |expected| *expected != before,
-        ) {
+        if previous
+            .as_ref()
+            .map_or(!before.children.is_empty(), |expected| *expected != before)
+        {
             return Err("配额动作目录在创建前变化".into());
         }
         let name = format!("{:04}", count + 1);

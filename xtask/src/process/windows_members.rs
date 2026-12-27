@@ -1,6 +1,6 @@
 use std::{error::Error, fmt};
 
-use winsafe::{FILETIME, HPROCESS, co, guard::CloseHandleGuard, prelude::kernel_Hprocess};
+use winsafe::{HPROCESS, co, guard::CloseHandleGuard};
 
 use crate::Result;
 
@@ -84,12 +84,8 @@ fn wait_for_exit(
 }
 
 fn creation_identity(handle: &HPROCESS, pid: u32) -> Result<u64> {
-    let mut creation = FILETIME::default();
-    let mut exit = FILETIME::default();
-    let mut kernel = FILETIME::default();
-    let mut user = FILETIME::default();
-    handle
-        .GetProcessTimes(&mut creation, &mut exit, &mut kernel, &mut user)
+    let (creation, _, _, _) = handle
+        .GetProcessTimes()
         .map_err(|error| member_error("GetProcessTimes", pid, None, error))?;
     Ok((u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime))
 }

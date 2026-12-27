@@ -56,7 +56,7 @@ fn local_root(requested: &Path, compiled: &Path) -> Result<PathBuf> {
 // 逐层打开节点自身并保留所有祖先句柄，避免在检查父目录前解析子路径。
 fn binding_node(path: &Path, directory: bool) -> Result<super::Held> {
     use crate::recovery::clone::native::resources::common::windows_path;
-    use winsafe::{HFILE, co, prelude::kernel_Hfile};
+    use winsafe::{HFILE, co};
     let name = windows_path(path).map_err(|_| fail("path", path))?;
     let (handle, _) = HFILE::CreateFile(
         &name,
@@ -78,9 +78,8 @@ fn binding_node(path: &Path, directory: bool) -> Result<super::Held> {
         None,
     )
     .map_err(|_| fail("read", path))?;
-    let mut info = winsafe::BY_HANDLE_FILE_INFORMATION::default();
-    handle
-        .GetFileInformationByHandle(&mut info)
+    let info = handle
+        .GetFileInformationByHandle()
         .map_err(|_| fail("read", path))?;
     let state = super::windows_state(&info, path, directory)?;
     if !directory && info.nNumberOfLinks != 1 {

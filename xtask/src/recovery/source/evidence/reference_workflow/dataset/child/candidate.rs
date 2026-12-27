@@ -7,7 +7,7 @@ use processkit::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::time::{self, Instant};
-use winsafe::{HPROCESS, co, guard::CloseHandleGuard, prelude::kernel_Hprocess};
+use winsafe::{HPROCESS, co, guard::CloseHandleGuard};
 
 use super::super::producer::{CandidateInputs, Completed};
 use super::{

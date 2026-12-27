@@ -75,7 +75,7 @@ fn require_started_in_window(value: &Value, lower: u64, upper: u64) -> Result<()
 }
 
 fn strict_present(expected: &Value) -> Result<bool> {
-    use winsafe::{HPROCESS, co, prelude::kernel_Hprocess};
+    use winsafe::{HPROCESS, co};
 
     let pid = expected["pid"]
         .as_u64()

@@ -101,18 +101,17 @@ pub(crate) fn context(value: &Value) -> Result<()> {
         Some("dev" | "test" | "prod")
     ) || config["directory"] != "." && !path_value(&config["directory"])
     {
-        return Err(fail("APP_ENV 或规范配置目录无效"));
+        return Err(fail("构建收据的 environment 或规范配置目录无效"));
     }
     let prefix = if config["directory"] == "." {
         String::new()
     } else {
         format!("{}/", text(&config["directory"])?.trim_end_matches('/'))
     };
-    let selected = format!("{prefix}app.{}.toml", text(&config["environment"])?);
-    let common = format!("{prefix}app.toml");
+    let selected = format!("{prefix}app.toml");
     let files = descriptors(&config["files"])?;
-    if files != vec![selected.as_str()] && files != vec![common.as_str(), selected.as_str()] {
-        return Err(fail("配置必须按公共、所选环境文件顺序绑定"));
+    if files != vec![selected.as_str()] {
+        return Err(fail("配置必须绑定唯一的 app.toml 来源"));
     }
     let tools = descriptors(&config["tools"])?;
     if tools

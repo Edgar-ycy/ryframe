@@ -219,22 +219,18 @@ pub fn encode_csrf(
         iat: now,
         exp,
     };
-    encode(
-        &Header::default(),
-        &claims,
-        &EncodingKey::from_secret(settings.secret().as_bytes()),
-    )
-    .map_err(|e| AppError::Internal(format!("CSRF encode failed: {e}")))
+    let key = EncodingKey::from_secret(settings.secret().as_bytes())
+        .map_err(|error| AppError::Internal(format!("CSRF key initialization failed: {error}")))?;
+    encode(&Header::default(), &claims, &key)
+        .map_err(|e| AppError::Internal(format!("CSRF encode failed: {e}")))
 }
 
 pub fn decode_csrf(token: &str, settings: &TokenSettings) -> AppResult<CsrfClaims> {
-    let claims = decode::<CsrfClaims>(
-        token,
-        &DecodingKey::from_secret(settings.secret().as_bytes()),
-        &Validation::default(),
-    )
-    .map(|data| data.claims)
-    .map_err(|_| AppError::Authorization("invalid or expired CSRF challenge".into()))?;
+    let key = DecodingKey::from_secret(settings.secret().as_bytes())
+        .map_err(|error| AppError::Internal(format!("CSRF key initialization failed: {error}")))?;
+    let claims = decode::<CsrfClaims>(token, &key, &Validation::default())
+        .map(|data| data.claims)
+        .map_err(|_| AppError::Authorization("invalid or expired CSRF challenge".into()))?;
     if claims.token_type != "csrf" {
         return Err(AppError::Authorization("invalid CSRF challenge".into()));
     }
@@ -242,23 +238,19 @@ pub fn decode_csrf(token: &str, settings: &TokenSettings) -> AppResult<CsrfClaim
 }
 
 fn encode_claims(claims: &Claims, settings: &TokenSettings) -> AppResult<String> {
-    encode(
-        &Header::default(),
-        claims,
-        &EncodingKey::from_secret(settings.secret().as_bytes()),
-    )
-    .map_err(|e| AppError::Internal(format!("JWT encode failed: {}", e)))
+    let key = EncodingKey::from_secret(settings.secret().as_bytes())
+        .map_err(|error| AppError::Internal(format!("JWT key initialization failed: {error}")))?;
+    encode(&Header::default(), claims, &key)
+        .map_err(|e| AppError::Internal(format!("JWT encode failed: {}", e)))
 }
 
 /// 验证并解码 JWT
 pub fn decode_token(token: &str, settings: &TokenSettings) -> AppResult<Claims> {
-    let claims = decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(settings.secret().as_bytes()),
-        &Validation::default(),
-    )
-    .map(|data| data.claims)
-    .map_err(|e| AppError::Authentication(format!("令牌无效或已过期: {}", e)))?;
+    let key = DecodingKey::from_secret(settings.secret().as_bytes())
+        .map_err(|error| AppError::Internal(format!("JWT key initialization failed: {error}")))?;
+    let claims = decode::<Claims>(token, &key, &Validation::default())
+        .map(|data| data.claims)
+        .map_err(|e| AppError::Authentication(format!("令牌无效或已过期: {}", e)))?;
     if claims.sid.is_empty() {
         return Err(AppError::Authentication("令牌会话标识无效".into()));
     }

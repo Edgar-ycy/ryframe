@@ -251,6 +251,10 @@ fn sccache_delta(before: Option<SccacheCounters>, after: SccacheCounters) -> Opt
             .saturating_sub(before.compile_requests),
         cache_hits,
         cache_misses,
-        hit_rate: (cacheable > 0).then(|| cache_hits as f64 / cacheable as f64),
+        hit_rate: if cacheable > 0 {
+            Some(cache_hits as f64 / cacheable as f64)
+        } else {
+            None
+        },
     })
 }

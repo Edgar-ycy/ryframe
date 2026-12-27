@@ -13,7 +13,7 @@ ryframe-vue3/     Vue 3 前端
 
 ### 1. 准备工具
 
-- 安装 [rustup](https://rustup.rs/)；进入仓库后执行 `rustup show`，按 `rust-toolchain.toml` 安装固定工具链。
+- 安装 [rustup](https://rustup.rs/)；进入仓库后执行 `rustup show`，按 `rust-toolchain.toml` 安装固定的 Rust 1.101.0 工具链。
 - Windows 需要 Visual Studio 或 Build Tools 的“使用 C++ 的桌面开发”工作负载以及 Windows SDK。macOS 和 Linux 使用对应平台的 C/C++ 构建工具。三个平台都执行原生构建。
 - 准备 MySQL 8.0.16 或更高版本。Redis 7.x 可选；需要实时消息、会话缓存或分布式限流时启动 Redis。
 - 安装 Node.js 24.21 或更高版本，并启用 Corepack。前端固定使用 `package.json` 中的 pnpm 版本。
@@ -86,7 +86,7 @@ require_symbol = false
 
 默认对象存储使用本机 `uploads/`，不要求 RustFS、MinIO 或 S3。切换对象存储时在同一个 `config/app.toml` 修改 `[object_storage]`。Redis 默认 `mode = "optional"`；需要完整实时消息能力时启动 Redis 并改为 `required`。
 
-## 构建、检查与打安装包
+## 构建与检查
 
 ### 后端
 
@@ -99,22 +99,30 @@ cargo serve build -r
 - Windows：`target\release\ryframe.exe`、`ryframe-worker.exe`、`ryframe-migrate.exe`
 - macOS / Linux：`target/release/ryframe`、`ryframe-worker`、`ryframe-migrate`
 
-Windows 打包示例（PowerShell）：
+这些产物只有可执行文件。运行时所需的工作目录、私有 `config/app.toml` 和 `locales` 资源由部署流程分别准备，不把开发配置或真实密钥放进源码包。
+
+#### 在 Windows 上获取 Linux 产物
+
+Windows 上直接执行 `cargo serve build -r` 只生成 Windows 可执行文件。不能通过重命名 `.exe`、修改压缩包格式或复制 DLL 得到 Linux 程序；Linux 需要 ELF 二进制。
+
+项目使用 cross-rs 的 Docker 方案在当前 Windows 电脑上编译 Linux 产物。`cross` 会把源码挂载到 Linux 编译容器中，由容器内的目标工具链完成编译，不在 Windows 安装 Zig，也不手工维护 musl sysroot。
+
+前置条件是本机 Docker Engine 20.10 或更高版本已经启动，且 `docker info` 可以成功执行。Docker Desktop 的内存建议至少为 8 GB；发布配置启用了 fat LTO 和单代码生成单元，内存不足时容易在最终编译阶段被系统终止。首次使用前安装 `cross`，并在 Windows 上准备非宿主 Linux 工具链：
 
 ```powershell
-New-Item -ItemType Directory -Force dist | Out-Null
-Compress-Archive -Force -Path target/release/ryframe.exe,target/release/ryframe-worker.exe,target/release/ryframe-migrate.exe,config,locales -DestinationPath dist/ryframe-windows-x64.zip
+cargo install cross --git https://github.com/cross-rs/cross --locked
+rustup toolchain install 1.101.0-x86_64-unknown-linux-gnu --profile minimal --force-non-host
 ```
 
-macOS / Linux 打包示例：
+从后端仓库根目录执行：
 
-```bash
-rm -rf dist/ryframe && mkdir -p dist/ryframe
-cp target/release/ryframe target/release/ryframe-worker target/release/ryframe-migrate config/app.toml locales dist/ryframe/
-tar -C dist -czf dist/ryframe-linux-x64.tar.gz ryframe
+```powershell
+cross build --locked --release --target x86_64-unknown-linux-musl -p ryframe --features bin-worker,bin-migrate -j 1
 ```
 
-macOS 把压缩包名换成 `ryframe-macos-<架构>.tar.gz`。二进制不能在任意操作系统之间直接复用；在目标平台运行上述构建命令。需要交叉编译时，先安装对应 Rust target 和该平台的链接器，再执行 `cargo serve build -r --target <triple>`。安装包中不要放入开发数据库密码或真实生产密钥，部署时再用私有的 `config/app.toml` 替换。
+产物位于 `target\x86_64-unknown-linux-musl\release\`，包含 `ryframe`、`ryframe-worker` 和 `ryframe-migrate` 三个 x86_64 Linux musl 可执行文件。把它们复制到 Linux 目标目录，并提供私有 `config/app.toml` 和 `locales`，再在目标 Linux 环境验证启动、迁移和健康检查。
+
+如果 Docker Desktop 已运行但 `cross` 仍报告找不到容器引擎，请确认当前终端能直接执行 `docker info`；将 Docker Desktop 的 `resources\bin` 加入 `PATH`，需要时设置 `CROSS_CONTAINER_ENGINE` 指向 `docker.exe`。同一目录还提供 `docker-credential-desktop.exe`，拉取构建镜像时也必须能在 `PATH` 中找到。
 
 ### 前端
 
@@ -125,7 +133,7 @@ corepack pnpm check
 corepack pnpm build
 ```
 
-构建产物位于 `dist/`。Windows 可执行 `Compress-Archive -Path dist -DestinationPath dist-frontend-windows.zip`；macOS / Linux 可执行 `tar -C dist -czf ../dist-frontend.tar.gz .`。静态文件应部署到 Web 服务器根目录，并把未命中的页面请求回退到 `index.html`。
+构建产物位于 `dist/`，可直接部署到任意操作系统的 Web 服务器。静态文件放在站点根目录，并只把未命中的页面导航回退到 `index.html`。需要重新安装依赖并构建时，应在目标系统或匹配的 CI runner 上执行，不跨操作系统复制 `node_modules`。
 
 ### 日常检查
 

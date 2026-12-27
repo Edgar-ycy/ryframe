@@ -29,10 +29,10 @@ macro_rules! fixed_string_enum {
             }
         }
 
-        impl TryFrom<&str> for $name {
-            type Error = AppError;
+        impl core::str::FromStr for $name {
+            type Err = AppError;
 
-            fn try_from(value: &str) -> Result<Self, Self::Error> {
+            fn from_str(value: &str) -> Result<Self, Self::Err> {
                 match value {
                     $($value => Ok(Self::$variant),)+
                     _ => {
@@ -47,6 +47,14 @@ macro_rules! fixed_string_enum {
                         )))
                     }
                 }
+            }
+        }
+
+        impl TryFrom<&str> for $name {
+            type Error = AppError;
+
+            fn try_from(value: &str) -> Result<Self, Self::Error> {
+                value.parse()
             }
         }
     };

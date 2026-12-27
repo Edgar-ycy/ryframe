@@ -11,7 +11,7 @@ resolver = "3"
 [workspace.package]
 version = "1.0.0"
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 authors = ["edgar_ye <edgar@example.com>"]
 license = "MIT"
 repository = "https://github.com/Edgar-ycy/ryframe"
@@ -24,13 +24,13 @@ unsafe_code = "forbid"
 
 [workspace.dependencies]
 axum = { version = "0.8", default-features = false }
-axum-extra = { version = "0.12.6", default-features = false, features = ["cookie"] }
+axum-extra = { version = "0.12.7", default-features = false, features = ["cookie"] }
 cookie = "0.18"
 tokio = { version = "1", default-features = false }
 async-trait = { version = "0.1" }
-jiff = "=0.2.16"
+jiff = "=1.1.1"
 jiff-cron = "=0.3.0"
-jiff-tzdb = "=0.1.4"
+jiff-tzdb = "=1.0.0"
 time = "0.3.55"
 sea-orm = { version = "=2.0.4", default-features = false, features = [
     "runtime-tokio-rustls",
@@ -44,7 +44,7 @@ rand = "0.10"
 serde = "1"
 serde_json = "1"
 rust_decimal = { version = "=1.43.0", default-features = false, features = ["std"] }
-jsonwebtoken = { version = "11.0", default-features = false }
+jsonwebtoken = { version = "12.0", default-features = false }
 #密码哈希
 base64 = "0.23"
 argon2 = "0.6.0"
@@ -61,23 +61,23 @@ thiserror = "2"
 http = "1"
 http-body-util = "0.1"
 
-sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 image = { version = "0.25", default-features = false }
-calamine = { version = "0.39.0" }
-rust_xlsxwriter = { version = "0.100.0" }
+calamine = { version = "0.41.0" }
+rust_xlsxwriter = { version = "0.107.0" }
 utoipa = { version = "6.0.0", features = ["axum_extras", "time"] }
 utoipa-swagger-ui = { version = "10.0.2", default-features = false, features = ["vendored"] }
-redis = { version = "1.4", default-features = false, features = ["tokio-rustls-comp", "connection-manager"] }
+redis = { version = "1.8", default-features = false, features = ["tokio-rustls-comp", "connection-manager"] }
 
 regex = "1"
 tower-http = { version = "0.7" }
 tower = { version = "0.5", default-features = false }
 dashmap = "6"
-zip = { version = "9.0.5", default-features = false, features = [
+zip = { version = "9.10.1", default-features = false, features = [
     "deflate-flate2-zlib-rs",
 ] }
-quick-xml = "0.41.0"
+quick-xml = "0.43.0"
 prometheus = { version = "0.14", default-features = false }
 lazy_static = "1"
 futures-util = "0.3"
@@ -102,7 +102,7 @@ percent-encoding = "2"
 url = "=2.5.9"
 same-file = "=1.0.6"
 # 消息队列 (Kafka, 可选 feature)
-syn = { version = "3.0.6", features = ["full"] }
+syn = { version = "3.0.10", features = ["full"] }
 quote = "1"
 proc-macro2 = "1"
 tempfile = "3"

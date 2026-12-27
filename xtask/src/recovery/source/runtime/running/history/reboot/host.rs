@@ -22,8 +22,7 @@ pub(super) fn exited(identity: &Value, boot: u64) -> Result<bool> {
 
 #[cfg(windows)]
 fn collect() -> Result<(u64, u64)> {
-    let mut observed = winsafe::FILETIME::default();
-    winsafe::GetSystemTimeAsFileTime(&mut observed);
+    let observed = winsafe::GetSystemTimeAsFileTime();
     let observed = (u64::from(observed.dwHighDateTime) << 32) | u64::from(observed.dwLowDateTime);
     let uptime = winsafe::GetTickCount64()
         .checked_mul(10_000)

@@ -21,7 +21,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use winsafe::{HPROCESS, co, guard::CloseHandleGuard, prelude::kernel_Hprocess};
+use winsafe::{HPROCESS, co, guard::CloseHandleGuard};
 
 const LAUNCH_TIMEOUT_MS: u32 = 15_000;
 const EXIT_TIMEOUT: Duration = Duration::from_secs(5);

@@ -17,17 +17,12 @@ pub fn parse_list_objects_response(
         match reader.read_event().map_err(|error| {
             StorageError::InvalidResponse(format!("invalid S3 object list XML: {error}"))
         })? {
-            Event::Start(element) if element.local_name().as_ref() == b"Key" => {
+            Event::Start(element) if element.local_name().as_ref() == "Key" => {
                 let name = element.name();
                 let text = reader.read_text(name).map_err(|error| {
                     StorageError::InvalidResponse(format!("invalid S3 object key element: {error}"))
                 })?;
-                let decoded = text.decode().map_err(|error| {
-                    StorageError::InvalidResponse(format!(
-                        "invalid S3 object key encoding: {error}"
-                    ))
-                })?;
-                let key = unescape(&decoded)
+                let key = unescape(text.as_ref())
                     .map_err(|error| {
                         StorageError::InvalidResponse(format!(
                             "invalid S3 object key escaping: {error}"
@@ -52,19 +47,14 @@ pub fn parse_list_objects_response(
                     ));
                 }
             }
-            Event::Start(element) if element.local_name().as_ref() == b"NextContinuationToken" => {
+            Event::Start(element) if element.local_name().as_ref() == "NextContinuationToken" => {
                 let name = element.name();
                 let text = reader.read_text(name).map_err(|error| {
                     StorageError::InvalidResponse(format!(
                         "invalid S3 continuation token element: {error}"
                     ))
                 })?;
-                let decoded = text.decode().map_err(|error| {
-                    StorageError::InvalidResponse(format!(
-                        "invalid S3 continuation token encoding: {error}"
-                    ))
-                })?;
-                let token = unescape(&decoded)
+                let token = unescape(text.as_ref())
                     .map_err(|error| {
                         StorageError::InvalidResponse(format!(
                             "invalid S3 continuation token escaping: {error}"
@@ -78,17 +68,12 @@ pub fn parse_list_objects_response(
                 }
                 next_cursor = Some(token);
             }
-            Event::Start(element) if element.local_name().as_ref() == b"IsTruncated" => {
+            Event::Start(element) if element.local_name().as_ref() == "IsTruncated" => {
                 let name = element.name();
                 let text = reader.read_text(name).map_err(|error| {
                     StorageError::InvalidResponse(format!("invalid S3 truncation element: {error}"))
                 })?;
-                let decoded = text.decode().map_err(|error| {
-                    StorageError::InvalidResponse(format!(
-                        "invalid S3 truncation flag encoding: {error}"
-                    ))
-                })?;
-                is_truncated = Some(match decoded.as_ref() {
+                is_truncated = Some(match text.as_ref() {
                     "true" => true,
                     "false" => false,
                     _ => {

@@ -175,7 +175,7 @@ fn check_process(name: &str, service: &YamlValue, violations: &mut Vec<String>) 
     if service.get("command").is_some() {
         expect_yaml(
             service.get("command"),
-            &command,
+            command,
             &format!("{name}.command"),
             violations,
         );

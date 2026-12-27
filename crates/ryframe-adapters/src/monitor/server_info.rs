@@ -41,7 +41,7 @@ impl ServerInfoSampler {
     ) -> AppResult<(Self, tokio::task::JoinHandle<()>)> {
         let collector = tokio::task::spawn_blocking(ServerInfoCollector::initialize)
             .await
-            .map_err(|error| AppError::Internal(format!("服务器信息初始化任务失败: {error}")))?;
+            .map_err(|error| AppError::Internal(format!("服务器信息初始化任务失败: {error}")))??;
         let initial = collector.snapshot();
         let (sender, receiver) = watch::channel(initial);
         let handle = tokio::task::spawn_blocking(move || {
@@ -65,18 +65,19 @@ struct ServerInfoCollector {
 }
 
 impl ServerInfoCollector {
-    fn initialize() -> Self {
-        let mut system = System::new_all();
+    fn initialize() -> AppResult<Self> {
+        let mut system = System::new_all()
+            .map_err(|error| AppError::Internal(format!("读取本机系统信息失败: {error}")))?;
         system.refresh_all();
         thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
         system.refresh_cpu_all();
-        Self {
+        Ok(Self {
             cpu_cores: system.cpus().len(),
             system,
             os: Arc::from(std::env::consts::OS),
             hostname: Arc::from(System::host_name().unwrap_or_default()),
             pid: std::process::id(),
-        }
+        })
     }
 
     fn refresh(&mut self) {
@@ -101,7 +102,7 @@ impl ServerInfoCollector {
             used_memory: round_two_decimals(used_memory),
             memory_usage,
             pid: self.pid,
-            uptime: System::uptime(),
+            uptime: System::uptime().unwrap_or(0),
         }
     }
 }

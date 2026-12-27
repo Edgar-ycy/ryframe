@@ -519,7 +519,7 @@ fn cache_runtime(
 // 拒绝旧身份、启动时刻在安全余量内的身份及无法打开或无法稳定读取的复用 PID。
 // 原同代进程一律不得借用其他事故的快照或已退出映像例外。
 fn current_process(pid: u32) -> Result<Option<Value>> {
-    use winsafe::{HPROCESS, co, prelude::kernel_Hprocess};
+    use winsafe::{HPROCESS, co};
 
     let handle = match HPROCESS::OpenProcess(
         co::PROCESS::QUERY_LIMITED_INFORMATION | co::PROCESS::SYNCHRONIZE,

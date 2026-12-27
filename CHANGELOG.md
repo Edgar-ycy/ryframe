@@ -2,7 +2,9 @@
 
 [English](CHANGELOG.en.md)
 
-## [Unreleased]
+## [v1.0.0]
+
+- 将固定 Rust 工具链和 Workspace 最低 Rust 版本升级到 1.101.0，并升级锁定的后端依赖，包括 `jiff` 1.1、`jsonwebtoken` 12、`sysinfo` 0.40、`calamine` 0.41、`rust_xlsxwriter` 0.107、`redis` 1.8、`zip` 9.10、`quick-xml` 0.43 以及 `xtask` 使用的平台与 HTTP 工具依赖。同步适配相关 API 变化。
 
 - 修复刷新会话被撤销后旧 WebSocket 连接仍可接收消息或确认送达的问题。服务端在每次发送文本帧和写入有效 ACK 前复核会话，复核失败时拒绝该操作并关闭连接。
 
@@ -17,8 +19,6 @@
 - Windows 候选数据准备确认生产者正常退出后，在原阶段时限内最多等待一秒，核实原 Job 的活动数归零且成员列表为空。
 
 - 本地完整门禁采用现有构建并发配置，单作业模式串行运行主 Workspace 和资源 Workspace。
-
-## [v1.0.0]
 
 - 正式直建恢复按备份绑定的同代来源血缘核对租户和真实业务样本。
 

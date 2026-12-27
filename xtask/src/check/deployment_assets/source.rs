@@ -15,7 +15,7 @@ const ALERT_RULES: &str = "deploy/prometheus/ryframe-alerts.yml";
 const EXPECTED_BASE_IMAGES: [(&str, &str); 2] = [
     (
         "RUST_IMAGE",
-        "rust:1.100.0-alpine3.24@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33",
+        "rust:1.100.1-alpine3.24@sha256:8dff9d92dbf2ec89a5f1dca2cc9f1e8fff245268023e8697a1c219c5c175f31d",
     ),
     (
         "RUNTIME_IMAGE",

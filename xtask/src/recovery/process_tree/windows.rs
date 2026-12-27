@@ -9,7 +9,7 @@ use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
 use std::time::{Duration, Instant};
-use winsafe::{HPROCESS, co, guard::CloseHandleGuard, prelude::kernel_Hprocess};
+use winsafe::{HPROCESS, co, guard::CloseHandleGuard};
 
 struct Member {
     pid: u32,

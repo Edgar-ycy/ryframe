@@ -118,7 +118,7 @@ fn wait_roots(tree: &Value, timeout: Duration) -> Result<bool> {
 #[cfg(windows)]
 fn force(tree: &Value) -> Result<()> {
     use crate::recovery::clone::native::lifecycle::identity;
-    use winsafe::{HPROCESS, co, prelude::kernel_Hprocess};
+    use winsafe::{HPROCESS, co};
     if !alive(&tree["supervisor"])? {
         return Err("Job 监督进程已退出但产品进程仍在，拒绝降级为单进程回收".into());
     }

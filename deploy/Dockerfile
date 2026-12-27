@@ -1,10 +1,13 @@
 # syntax=docker/dockerfile:1.7
 ARG SOURCE_COMMIT
-ARG RUST_IMAGE=rust:1.100.0-alpine3.24@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33
+ARG RUST_IMAGE=rust:1.100.1-alpine3.24@sha256:8dff9d92dbf2ec89a5f1dca2cc9f1e8fff245268023e8697a1c219c5c175f31d
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 FROM ${RUST_IMAGE} AS builder
 ARG SOURCE_COMMIT
+
+RUN rustup toolchain install 1.101.0 --profile minimal --no-self-update \
+    && rustup default 1.101.0
 
 WORKDIR /workspace
 COPY . .

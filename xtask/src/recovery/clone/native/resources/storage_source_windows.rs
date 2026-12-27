@@ -7,7 +7,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use winsafe::{co, prelude::kernel_Hprocess};
+use winsafe::co;
 
 use super::{
     super::{

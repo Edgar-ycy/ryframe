@@ -8,7 +8,7 @@ pub(super) fn open(
     pid: u32,
     terminate: bool,
 ) -> Result<Option<winsafe::guard::CloseHandleGuard<winsafe::HPROCESS>>> {
-    use winsafe::{HPROCESS, co, prelude::kernel_Hprocess};
+    use winsafe::{HPROCESS, co};
     let mut access = co::PROCESS::QUERY_LIMITED_INFORMATION | co::PROCESS::SYNCHRONIZE;
     if terminate {
         access |= co::PROCESS::TERMINATE;
@@ -30,7 +30,7 @@ pub(in crate::recovery) fn observe(pid: u32) -> Result<Option<Value>> {
 
 #[cfg(windows)]
 pub(super) fn stop_process(pid: u32, expected: &Value) -> Result<bool> {
-    use winsafe::{co, prelude::kernel_Hprocess};
+    use winsafe::co;
 
     let Some(handle) = open(pid, true)? else {
         return Ok(false);
@@ -50,7 +50,7 @@ pub(super) fn stop_process(pid: u32, expected: &Value) -> Result<bool> {
 
 #[cfg(windows)]
 pub(super) fn snapshot(handle: &winsafe::HPROCESS, pid: u32) -> Result<Option<Value>> {
-    use winsafe::{FILETIME, co, prelude::kernel_Hprocess};
+    use winsafe::co;
     let started = std::time::Instant::now();
     let deadline = Duration::from_secs(5);
     let exited =
@@ -58,13 +58,7 @@ pub(super) fn snapshot(handle: &winsafe::HPROCESS, pid: u32) -> Result<Option<Va
     let now = || started.elapsed();
     let creation = query_with(
         || {
-            let mut creation = FILETIME::default();
-            let mut exit = FILETIME::default();
-            let mut kernel = FILETIME::default();
-            let mut user = FILETIME::default();
-            handle
-                .GetProcessTimes(&mut creation, &mut exit, &mut kernel, &mut user)
-                .map_err(query_error)?;
+            let (creation, _, _, _) = handle.GetProcessTimes().map_err(query_error)?;
             Ok((u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime))
         },
         exited,

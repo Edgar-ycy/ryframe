@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use super::document;
 use crate::Result;
 
-const NS: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const SHEET: &str = "xl/worksheets/sheet2.xml";
 
@@ -130,7 +130,7 @@ impl Node {
 
 fn node(element: &quick_xml::events::BytesStart<'_>, sheet: bool) -> Result<Node> {
     let mut result = Node {
-        name: std::str::from_utf8(element.local_name().as_ref())?.to_owned(),
+        name: element.local_name().as_ref().to_owned(),
         sheet,
         text_parts: vec![String::new()],
         ..Node::default()
@@ -138,12 +138,12 @@ fn node(element: &quick_xml::events::BytesStart<'_>, sheet: bool) -> Result<Node
     for attr in element.attributes() {
         let attr = attr?;
         match attr.key.as_ref() {
-            b"r" => {
+            "r" => {
                 result.reference = attr
                     .normalized_value(quick_xml::XmlVersion::Explicit1_0)?
                     .into_owned()
             }
-            b"t" => {
+            "t" => {
                 result.kind = attr
                     .normalized_value(quick_xml::XmlVersion::Explicit1_0)?
                     .into_owned()
@@ -186,23 +186,23 @@ fn xml(content: &[u8]) -> Result<Node> {
                 finish_node(&mut stack, &mut root, value)?;
             }
             Event::Text(text) => {
-                let text = text.decode()?;
+                let text = text.as_ref();
                 if stack.is_empty() && !text.trim().is_empty() {
                     return Err("部门模板 XML 根节点之外存在文本".into());
                 }
-                append(&mut stack, &text);
+                append(&mut stack, text);
             }
             Event::CData(text) => {
                 if stack.is_empty() {
                     return Err("部门模板 XML 根节点之外存在数据".into());
                 }
-                append(&mut stack, &text.decode()?);
+                append(&mut stack, text.as_ref());
             }
             Event::GeneralRef(reference) => {
                 if stack.is_empty() {
                     return Err("部门模板 XML 根节点之外存在引用".into());
                 }
-                let text = reference.decode()?;
+                let text = reference.as_ref();
                 let decoded = quick_xml::escape::unescape(&format!("&{text};"))?.into_owned();
                 append(&mut stack, &decoded);
             }

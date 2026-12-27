@@ -488,7 +488,7 @@ fn open_handle(
     allow_write: bool,
     metadata_only: bool,
 ) -> Result<Handle> {
-    use winsafe::{self as w, co, prelude::*};
+    use winsafe::{self as w, co};
     let flags = co::FILE_FLAG::OPEN_REPARSE_POINT
         | if directory {
             co::FILE_FLAG::BACKUP_SEMANTICS
@@ -519,13 +519,16 @@ fn open_handle(
 
 #[cfg(windows)]
 fn handle_identity(handle: &Handle, directory: bool) -> Result<Identity> {
-    use winsafe::{co, prelude::*};
-    let mut info = winsafe::BY_HANDLE_FILE_INFORMATION::default();
-    handle.GetFileInformationByHandle(&mut info)?;
-    if info.dwFileAttributes.has(co::FILE_ATTRIBUTE::REPARSE_POINT) {
+    use winsafe::co;
+    let info = handle.GetFileInformationByHandle()?;
+    if info.dwFileAttributes & co::FILE_ATTRIBUTE::REPARSE_POINT
+        == co::FILE_ATTRIBUTE::REPARSE_POINT
+    {
         return Err("目标保护句柄不能指向链接或重解析点".into());
     }
-    if info.dwFileAttributes.has(co::FILE_ATTRIBUTE::DIRECTORY) != directory {
+    if (info.dwFileAttributes & co::FILE_ATTRIBUTE::DIRECTORY == co::FILE_ATTRIBUTE::DIRECTORY)
+        != directory
+    {
         return Err("目标保护句柄的节点类型不符".into());
     }
     if !directory && info.nNumberOfLinks == 0 {
@@ -533,12 +536,8 @@ fn handle_identity(handle: &Handle, directory: bool) -> Result<Identity> {
     }
     Ok(Identity {
         device: u64::from(info.dwVolumeSerialNumber),
-        inode: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
-        bytes: if directory {
-            0
-        } else {
-            (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow)
-        },
+        inode: info.nFileIndex(),
+        bytes: if directory { 0 } else { info.nFileSize() },
         links: if directory {
             0
         } else {
