@@ -8,7 +8,7 @@ use std::{
 };
 
 use nix::{
-    fcntl::AtFlags,
+    fcntl::{AT_FDCWD, AtFlags},
     unistd::{Gid, Uid, fchownat, geteuid, getgid, getuid},
 };
 use serde::Serialize;
@@ -328,7 +328,7 @@ fn chown_delegated_paths(plan: &CgroupPlan) -> GateResult<()> {
             directory.join("cgroup.subtree_control"),
         ] {
             fchownat(
-                None,
+                AT_FDCWD,
                 &path,
                 Some(uid),
                 Some(gid),
